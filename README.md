@@ -11,11 +11,13 @@ the device, with the same outputs as Python.
 - **Small and safe.** No dependencies, no ONNX Runtime, no pickles: models
   ship as a plain JSON file.
 
-> **Status: M4 (React Native API).** Scalers, `SimpleImputer`,
-> `OneHotEncoder`, `OrdinalEncoder`, `ColumnTransformer`, `Pipeline`, the
-> linear models, the tree models (with categorical features), naive Bayes
-> and `IsolationForest` run on the device and match scikit-learn, with every
-> method in JavaScript. Next: the v0.1.0 release. See
+**Documentation:** https://benjaminharringtonrose.github.io/react-native-learnkit/
+
+> **Status: M5 (release).** Scalers, `SimpleImputer`, `OneHotEncoder`,
+> `OrdinalEncoder`, `ColumnTransformer`, `Pipeline`, the linear models, the
+> tree models (with categorical features), naive Bayes and `IsolationForest`
+> run on the device and match scikit-learn, with every method in JavaScript.
+> Next: publishing v0.1.0 to npm and PyPI. See
 > [Supported models](docs/supported-models.md).
 
 ## How it works
@@ -102,6 +104,8 @@ npm run test:python   # exporter: needs pip install -e "python[test]"
 ```
 
 The model file format is specified in [docs/model-format.md](docs/model-format.md).
+`npm run docs:build` builds the documentation site from `docs/` into
+`build/docs/index.html`.
 
 ## License
 
