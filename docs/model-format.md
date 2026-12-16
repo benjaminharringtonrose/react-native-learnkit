@@ -58,12 +58,12 @@ each other, and both check `schema_version`.
 | `schema_version` | integer | yes | Version of this spec. The runtime refuses a file newer than it reads |
 | `exporter_version` | string | yes | `learnkit-export` version that wrote the file |
 | `sklearn_version` | string | yes | scikit-learn version the model was fitted with |
-| `input.features` | array | yes | One entry per input column, in order: `name` (unique, from `feature_names_in_`, or `x0`, `x1`, ... for array input) and `type`: `"number"` (a number or `null`), `"category"` (a string or `null`) or `"unused"` (a column the first step, a `ColumnTransformer`, drops: any value, or none). The first step that reads a column decides its type ([Categories](#categories)) |
+| `input.features` | array | yes | One entry per input column, in order: `name` (unique, from `feature_names_in_`, or `x0`, `x1`, ... for array input) and `type`: `"number"` (a number or `null`) or `"category"` (a string or `null`). The first step that reads a column decides its type ([Categories](#categories)). Columns a leading `ColumnTransformer` drops are left out, and its column indices count only the columns kept |
 | `steps` | array | yes | Pipeline steps in order, at least one: any number of transformers, then at most one final estimator. Each is `{ "type": <sklearn class name>, ...fitted parameters }` ([Steps](#steps)). A nested `Pipeline` is flattened |
 | `output.task` | string | yes | `classification`, `regression`, `anomaly_detection` or `transform`. It must agree with the final step: a classifier, a regressor, an anomaly detector (`IsolationForest`), or none (`transform`) |
 | `output.classes` | array | classifiers only | `classes_` of the final estimator, strings or numbers |
 | `output.methods` | array | yes | Methods the model supports: any of `predict`, `predict_proba`, `decision_function`, `transform`, `score_samples`, `apply`. The runtime refuses a file that lists a method it can't compute for the model |
-| `sample` | object | no | Parity sample: `inputs` (rows keyed by feature name, every feature but unused ones present, `null` for missing) and `outputs` (one array per method, one entry per input row, shaped as sklearn returns them; an entry may be nested, as `GradientBoosting*.apply`'s stages × trees, and is read in row-major order). `selfTest()` runs it |
+| `sample` | object | no | Parity sample: `inputs` (rows keyed by feature name, every feature present, `null` for missing) and `outputs` (one array per method, one entry per input row, shaped as sklearn returns them; an entry may be nested, as `GradientBoosting*.apply`'s stages × trees, and is read in row-major order). `selfTest()` runs it |
 
 ## Numbers
 
@@ -146,12 +146,9 @@ transformer selects are dropped (`remainder="drop"`); `"drop"` transformers
 and ones that select no columns are left out. A nested `Pipeline` is
 flattened into `steps`, and an identity `FunctionTransformer` is left out.
 
-A tree model with categorical features (`categorical_features` in
-`HistGradientBoosting*`, and from scikit-learn 1.10 in `DecisionTree*`,
-`RandomForest*` and `ExtraTrees*`) encodes them with an internal
-`ColumnTransformer` (`_preprocessor`): the exporter writes it as a step of
-its own before the model, so the file's steps can be one more than the
-pipeline's.
+When the first step is a `ColumnTransformer`, the input columns it drops
+are not features of the file: an app needn't send them, and its row objects
+may carry them anyway (keys that aren't features are ignored).
 
 
 ### Linear estimators
@@ -177,6 +174,15 @@ within the [parity tolerance](#parity), not bit for bit.
 `predict_proba`.
 
 ### Trees
+
+A tree model with categorical features (`categorical_features` in
+`HistGradientBoosting*`, and from scikit-learn 1.10 in `DecisionTree*`,
+`RandomForest*` and `ExtraTrees*`) encodes them with an internal
+`ColumnTransformer` (sklearn's `_preprocessor`). Its step carries it as
+`preprocessor`, a [`ColumnTransformer`](#columntransformer) step object,
+which runs as part of the step: the trees read its output columns.
+Errors in it name the model's step ("step 2 (HistGradientBoostingClassifier),
+categorical encoding, ..."). `preprocessor` is `null` or absent otherwise.
 
 Every tree model holds its trees in sklearn's own node numbering, so `apply`
 reports sklearn's leaf ids. A tree is an object of arrays with one entry per

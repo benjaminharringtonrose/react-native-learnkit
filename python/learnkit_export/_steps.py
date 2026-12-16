@@ -116,7 +116,7 @@ def input_kinds(step):
             return None
         return [_column_kind([v], f"SimpleImputer.statistics_[{j}]") for j, v in enumerate(stats)]
     if name == "ColumnTransformer":
-        kinds = ["unused"] * step.n_features_in_
+        kinds = ["unused"] * step.n_features_in_  # build_document leaves these out
         for _, steps, columns in _column_transformer_branches(step):
             inner = input_kinds(steps[0]) if steps else None
             for k, c in enumerate(columns):
@@ -411,9 +411,12 @@ def _value_tree(estimator, name, **kw):
 
 
 def _with_preprocessor(pre_doc, doc):
-    """A model with categorical features: its internal ColumnTransformer, then
-    the model (an exporter may return a list of steps)."""
-    return doc if pre_doc is None else [pre_doc, doc]
+    """A model with categorical features carries its internal ColumnTransformer
+    (sklearn's `_preprocessor`) as "preprocessor", which runs as part of the
+    model's step."""
+    if pre_doc is not None:
+        doc["preprocessor"] = pre_doc
+    return doc
 
 
 @register("DecisionTreeClassifier", "RandomForestClassifier", "ExtraTreesClassifier")

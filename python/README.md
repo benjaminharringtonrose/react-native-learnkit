@@ -25,5 +25,6 @@ Supported in M3: `StandardScaler`, `MinMaxScaler`, `MaxAbsScaler`,
 `GradientBoosting*`, `HistGradientBoosting*`, `IsolationForest`,
 `GaussianNB`, `MultinomialNB`, `BernoulliNB` and `ComplementNB`. Columns an
 encoder reads first become `"category"` features (strings in the app);
-columns a `ColumnTransformer` drops become `"unused"`. See
+columns a leading `ColumnTransformer` drops are left out of the file's
+features. See
 [docs/supported-models.md](../docs/supported-models.md) for the full plan.

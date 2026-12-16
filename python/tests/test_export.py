@@ -223,7 +223,8 @@ def test_categorical_hist_gradient_boosting():
     y = (X["a"] == 1).astype(int)
     model = HistGradientBoostingClassifier(categorical_features=[1], max_iter=2).fit(X, y)
     doc = build_document(model)
-    ct, hgb = doc["steps"]
+    (hgb,) = doc["steps"]
+    ct = hgb["preprocessor"]
     # The internal preprocessor puts the categorical column first.
     assert ct["type"] == "ColumnTransformer" and [t["columns"] for t in ct["transformers"]] == [[1], [0]]
     assert ct["transformers"][0]["steps"][0]["type"] == "OrdinalEncoder" and ct["transformers"][1]["steps"] == []
@@ -282,10 +283,13 @@ def test_column_transformer_feature_types_and_branches():
     ct = make_column_transformer(
         (OneHotEncoder(handle_unknown="ignore"), ["plan", "tier"]), (StandardScaler(), ["age"]), remainder="drop"
     )
-    doc = build_document(make_pipeline(ct, LogisticRegression()).fit(X, y))
-    assert [f["type"] for f in doc["input"]["features"]] == ["unused", "category", "number", "number"]
+    doc = build_document(make_pipeline(ct, LogisticRegression()).fit(X, y), sample=X.head(3))
+    # "id", which the ColumnTransformer drops, is left out; the columns renumbered.
+    features = [(f["name"], f["type"]) for f in doc["input"]["features"]]
+    assert features == [("plan", "category"), ("tier", "number"), ("age", "number")]
     branches = doc["steps"][0]["transformers"]
-    assert [(b["name"], b["columns"]) for b in branches] == [("onehotencoder", [1, 2]), ("standardscaler", [3])]
+    assert [(b["name"], b["columns"]) for b in branches] == [("onehotencoder", [0, 1]), ("standardscaler", [2])]
+    assert sorted(doc["sample"]["inputs"][0]) == ["age", "plan", "tier"]
     ohe = branches[0]["steps"][0]
     assert ohe["categories"] == [["free", "pro", "team", None], [1.0, 2.0, 3.0]]
     assert ohe["columns"] == [[0, 1, 2, 3], [0, 1, 2]] and ohe["unknown"] == [None, None]

@@ -411,18 +411,41 @@ void testCategories() {
       " \"scale\": [2, 1]}]}, {\"name\": \"keep\", \"columns\": [0], \"steps\": []}]},"
       " {\"type\": \"LinearRegression\", \"coef\": [1, 10, 100, 1000, 10000], \"intercept\": 0}]";
   const std::string reg = "{\"task\": \"regression\", \"methods\": [\"predict\"]}";
-  auto composite = withFeatures({{"a", "number"}, {"c", "category"}, {"b", "number"}, {"id", "unused"}}, ct, reg);
+  auto composite = withFeatures({{"a", "number"}, {"c", "category"}, {"b", "number"}}, ct, reg);
   // cat: [0, 1]; num: [(5 - 1) / 2, 7]; keep: [7].
-  check(sameValues(runRows(*composite, Method::Predict, {7, composite->categoryValue("y"), 5, nan}),
+  check(sameValues(runRows(*composite, Method::Predict, {7, composite->categoryValue("y"), 5}),
                    {0 + 10 + 200 + 7000 + 70000}),
-        "ColumnTransformer: branches side by side, in their order, unused columns dropped");
+        "ColumnTransformer: branches side by side, in their order");
   check(same(composite->estimator->inputNames(), {"cat__c_x", "cat__c_y", "num__b", "num__a", "keep__a"}),
         "ColumnTransformer output names");
-  throwsWith([&] { runRows(*composite, Method::Predict, {INFINITY, kUnknownString, 0, 0}); },
+  throwsWith([&] { runRows(*composite, Method::Predict, {INFINITY, kUnknownString, 0}); },
              "row 0: 'a' is infinite; step 0 (ColumnTransformer), 'num' step 0 (StandardScaler) needs finite values",
              "an inner step's error names its place");
-  throwsWith([&] { withFeatures({{"a", "unused"}, {"c", "category"}, {"b", "number"}, {"id", "unused"}}, ct, reg); },
-             "input feature 'a' is marked unused, but step 0 (ColumnTransformer) reads it", "unused but read");
+  throwsWith([&] { withFeatures({{"a", "unused"}}, ct, reg); },
+             "'input.features[0].type' must be 'number' or 'category'", "no third feature type");
+
+  // A model that encodes its own categories carries the encoder as
+  // "preprocessor", run as part of its step.
+  const std::string encoded =
+      "[{\"type\": \"DecisionTreeRegressor\", \"accepts_missing\": true, \"accepts_infinite\": false,"
+      " \"preprocessor\": {\"type\": \"ColumnTransformer\", \"transformers\": [{\"name\": \"categorical\","
+      " \"columns\": [1], \"steps\": [{\"type\": \"OrdinalEncoder\", \"categories\": [[\"x\", \"y\"]],"
+      " \"codes\": [[0, 1]], \"unknown_error\": true, \"unknown_value\": null}]},"
+      " {\"name\": \"numerical\", \"columns\": [0], \"steps\": []}]},"
+      " \"trees\": [{\"children_left\": [1, -1, -1], \"children_right\": [2, -1, -1], \"feature\": [0, -2, -2],"
+      " \"threshold\": [0, -2, -2], \"missing_go_to_left\": [0, 0, 0], \"value\": [0, 1, 2],"
+      " \"categories\": [[1], null, null]}]}]";
+  auto withPre = withFeatures({{"n", "number"}, {"c", "category"}}, encoded, reg);
+  check(withPre->steps.size() == 1 && withPre->transformers.size() == 1,
+        "the preprocessor is part of the model's step");
+  check(sameValues(runRows(*withPre, Method::Predict, {0, withPre->categoryValue("y"), 0, withPre->categoryValue("x")}),
+                   {1, 2}),
+        "preprocessor codes reach the tree");
+  throwsWith(
+      [&] { runRows(*withPre, Method::Predict, {0, kUnknownString}); },
+      "row 0: 'c' has a category that step 0 (DecisionTreeRegressor), categorical encoding, 'categorical' step 0 "
+      "(OrdinalEncoder) didn't see in fitting",
+      "preprocessor errors name the model's step");
   throwsWith(
       [&] {
         withFeatures({{"plan", "category"}},

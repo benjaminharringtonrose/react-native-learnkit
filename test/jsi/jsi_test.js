@@ -173,12 +173,13 @@ function matrixOf(rows, names) {
   check(churn.selfTest().passed, 'ColumnTransformer pipeline passes selfTest in Hermes');
   var types = {};
   churn.featureNames.forEach(function (n, j) { types[n] = churn.featureTypes[j]; });
-  check(types.plan === 'category' && types.age === 'number' && types.user_id === 'unused', 'featureTypes');
+  check(types.plan === 'category' && types.age === 'number', 'featureTypes');
+  check(churn.featureNames.indexOf('user_id') < 0, 'a column the ColumnTransformer drops is not a feature');
   var churnRow = { plan: 'pro', region: 'eu', device: 'ios', tier: 2, age: 40, spend: null, visits: 3 };
   var p1 = churn.predictProba([churnRow]);
-  check(p1.length === 2 && Math.abs(p1[0] + p1[1] - 1) < 1e-12, 'string rows; an unused feature may be left out');
+  check(p1.length === 2 && Math.abs(p1[0] + p1[1] - 1) < 1e-12, 'string rows');
   var withId = Object.assign({ user_id: 'anything' }, churnRow);
-  check(sameBits(churn.predictProba([withId]), p1), 'an unused feature takes any value');
+  check(sameBits(churn.predictProba([withId]), p1), 'keys that are not features are ignored');
   var unknownRow = Object.assign({}, churnRow, { plan: 'platinum' });
   check(churn.predict([unknownRow]).length === 1, "an unknown category follows handle_unknown='ignore'");
   throws(function () { churn.predict([Object.assign({}, churnRow, { plan: 3 })]); },
@@ -194,8 +195,8 @@ function matrixOf(rows, names) {
   var strict = lk.loadModel(readText(FIXTURES + '/../fixtures/one_hot_encoder_strict.lk.json'));
   check(strict.selfTest().passed, 'OneHotEncoder fixture passes selfTest in Hermes');
   var hgbCat = lk.loadModel(readText(FIXTURES + '/../fixtures/hist_gradient_boosting_categorical.lk.json'));
-  check(hgbCat.selfTest().passed && same(hgbCat.steps, ['ColumnTransformer', 'HistGradientBoostingClassifier']),
-    'HistGradientBoosting with categorical features');
+  check(hgbCat.selfTest().passed && same(hgbCat.steps, ['HistGradientBoostingClassifier']),
+    'HistGradientBoosting with categorical features: one step, as in sklearn');
   var nb = lk.loadModel(readText(FIXTURES + '/../fixtures/gaussian_nb.lk.json'));
   check(nb.selfTest().passed, 'GaussianNB passes selfTest in Hermes');
 

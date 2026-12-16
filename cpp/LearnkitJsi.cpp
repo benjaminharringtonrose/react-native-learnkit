@@ -79,14 +79,13 @@ struct Input {
 };
 
 // Reads one row object: every feature by name. A number feature takes a
-// number, a category feature a string, either null (missing); an unused
-// feature is ignored.
+// number, a category feature a string, either null (missing). Other keys are
+// ignored.
 void readRowObject(jsi::Runtime& rt, const jsi::Object& row, size_t r, const Model& m,
                    const std::vector<jsi::PropNameID>& names, double* out) {
   for (size_t j = 0; j < names.size(); ++j) {
     const FeatureType type = m.features[j].type;
     out[j] = std::nan("");
-    if (type == FeatureType::Unused) continue;
     const jsi::Value v = row.getProperty(rt, names[j]);
     if (v.isNull()) continue;
     if (type == FeatureType::Number && v.isNumber()) {

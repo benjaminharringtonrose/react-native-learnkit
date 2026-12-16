@@ -156,10 +156,8 @@ void readInput(const Value& root, Model& m) {
       feature.type = FeatureType::Number;
     } else if (type == "category") {
       feature.type = FeatureType::Category;
-    } else if (type == "unused") {
-      feature.type = FeatureType::Unused;
     } else {
-      fail("'" + path + "type' must be 'number', 'category' or 'unused' (got '" + type + "')");
+      fail("'" + path + "type' must be 'number' or 'category' (got '" + type + "')");
     }
     m.features.push_back(std::move(feature));
   }
@@ -216,6 +214,18 @@ void readSteps(const Value& root, Model& m) {
         fail("step " + index + " (" + step.type + ") is for " + taskName(expected) + " but 'output.task' is " +
              taskName(m.task));
       }
+      // A model that encodes its own categorical features (sklearn's
+      // `_preprocessor`) carries that ColumnTransformer as "preprocessor". It
+      // runs as part of this step, before the model.
+      const Value* pre = json.find("preprocessor");
+      if (pre && !pre->isNull()) {
+        if (!pre->isObject()) fail("'" + path + "preprocessor' must be an object or null");
+        StepInput pin{*pre, path + "preprocessor.", in.label + ", categorical encoding", names, kinds, m.strings, 0};
+        auto t = makeTransformer("ColumnTransformer", pin);
+        in.names = t->outputNames();
+        in.kinds = t->outputKinds();
+        m.transformers.push_back(std::move(t));
+      }
       m.estimator = kind->estimator(in);
       checkKinds(*m.estimator);
     }
@@ -223,15 +233,6 @@ void readSteps(const Value& root, Model& m) {
   }
   if (!m.estimator && m.task != Task::Transform) {
     fail("'output.task' is " + std::string(taskName(m.task)) + " but the pipeline has no final estimator");
-  }
-  // An unused feature must be one the first step drops.
-  for (size_t j = 0; j < m.numFeatures(); ++j) {
-    if (m.features[j].type != FeatureType::Unused) continue;
-    const bool dropped = !m.transformers.empty() && !m.transformers[0]->usesColumn(j);
-    if (!dropped) {
-      fail("input feature '" + m.features[j].name + "' is marked unused, but step 0 (" + m.steps[0].type +
-           ") reads it");
-    }
   }
 }
 
@@ -348,10 +349,6 @@ void readSample(const Value& root, Model& m) {
     const Value& row = inputs.at(r);
     for (const auto& f : m.features) {
       const Value* v = row.find(f.name);
-      if (f.type == FeatureType::Unused) {
-        s.inputs.push_back(std::nan(""));
-        continue;
-      }
       if (!v) fail("'" + path + "' has no '" + f.name + "'");
       if (v->isNull()) {
         s.inputs.push_back(std::nan(""));
@@ -429,8 +426,6 @@ const char* featureTypeName(FeatureType t) {
       return "number";
     case FeatureType::Category:
       return "category";
-    case FeatureType::Unused:
-      return "unused";
   }
   return "number";
 }

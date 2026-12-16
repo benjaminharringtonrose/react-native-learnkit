@@ -115,9 +115,6 @@ class Transformer : public StepBase {
   // The output columns: names (for messages) and kinds.
   const std::vector<std::string>& outputNames() const { return outputNames_; }
   const std::vector<ColumnKind>& outputKinds() const { return outputKinds_; }
-  // Whether the step reads input column j (false only for columns a
-  // ColumnTransformer drops).
-  virtual bool usesColumn(size_t) const { return true; }
 
  protected:
   // For steps whose outputs are their inputs, column for column.

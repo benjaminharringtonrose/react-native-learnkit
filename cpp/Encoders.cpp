@@ -283,7 +283,7 @@ class OrdinalEncoder : public Transformer {
 // transformer selects are dropped (remainder="drop").
 class ColumnTransformer : public Transformer {
  public:
-  explicit ColumnTransformer(const StepInput& in) : Transformer(in), used_(in.width(), false) {
+  explicit ColumnTransformer(const StepInput& in) : Transformer(in) {
     const Value& list = array(in.json, "transformers", in.path);
     if (list.size() == 0) fail("'" + in.path + "transformers' must not be empty");
     for (size_t b = 0; b < list.size(); ++b) {
@@ -298,7 +298,6 @@ class ColumnTransformer : public Transformer {
       std::vector<ColumnKind> kinds;
       for (int64_t c : cols) {
         branch.columns.push_back(static_cast<size_t>(c));
-        used_[static_cast<size_t>(c)] = true;
         names.push_back(in.names[static_cast<size_t>(c)]);
         kinds.push_back(in.kinds[static_cast<size_t>(c)]);
       }
@@ -333,7 +332,6 @@ class ColumnTransformer : public Transformer {
   bool acceptsMissing() const override { return true; }
   bool acceptsInfinite() const override { return true; }  // the branches check their own inputs
   bool acceptsStrings() const override { return true; }
-  bool usesColumn(size_t j) const override { return used_[j]; }
 
   void transform(const double* in, double* out) const override {
     std::vector<double> a(maxWidth_), b(maxWidth_);
@@ -361,7 +359,6 @@ class ColumnTransformer : public Transformer {
   };
 
   std::vector<Branch> branches_;
-  std::vector<bool> used_;
   size_t maxWidth_ = 0;
 };
 

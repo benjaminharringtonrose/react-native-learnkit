@@ -25,9 +25,8 @@ namespace learnkit {
 // SCHEMA_VERSION (python/learnkit_export/_format.py) and docs/model-format.md.
 constexpr int kSchemaVersion = 1;
 
-// number: a number or null. category: a string or null. unused: read by no
-// step (a column a ColumnTransformer drops); any value, or none.
-enum class FeatureType { Number, Category, Unused };
+// number: a number or null. category: a string or null.
+enum class FeatureType { Number, Category };
 
 struct Feature {
   std::string name;

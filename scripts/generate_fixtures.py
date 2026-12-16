@@ -496,6 +496,15 @@ def fixtures():
         extra=unseen,
     )
 
+    add(
+        "column_transformer_numpy_drop",
+        make_pipeline(
+            ColumnTransformer([("scale", StandardScaler(), [0, 3]), ("keep", "passthrough", [4])]),
+            Ridge(),
+        ),
+        numpy_regression(),
+    )
+
     # Native categorical splits.
     add(
         "hist_gradient_boosting_categorical",

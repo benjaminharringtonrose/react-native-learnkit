@@ -35,6 +35,8 @@ def _steps_of(estimator):
 
 
 def _input_schema(estimator, first):
+    """The input features, and the indices of input columns no step reads
+    (columns a leading ColumnTransformer drops), which the file leaves out."""
     names = getattr(estimator, "feature_names_in_", None)
     if names is None:
         n = getattr(estimator, "n_features_in_", None)
@@ -47,7 +49,23 @@ def _input_schema(estimator, first):
     kinds = input_kinds(first) or ["number"] * len(names)
     if len(kinds) != len(names):
         raise ExportError(f"the model has {len(names)} input columns but its first step reads {len(kinds)}")
-    return {"features": [{"name": str(name), "type": kind} for name, kind in zip(names, kinds)]}
+    features = [{"name": str(name), "type": kind} for name, kind in zip(names, kinds) if kind != "unused"]
+    dropped = [j for j, kind in enumerate(kinds) if kind == "unused"]
+    return {"features": features}, dropped
+
+
+def _renumber_columns(ct_doc, dropped):
+    """Renumbers a ColumnTransformer's column indices for an input without
+    the `dropped` columns."""
+    if not dropped:
+        return
+    gone = set(dropped)
+    index = {}
+    for j in range(max(c for t in ct_doc["transformers"] for c in t["columns"]) + 1):
+        if j not in gone:
+            index[j] = len(index)
+    for t in ct_doc["transformers"]:
+        t["columns"] = [index[c] for c in t["columns"]]
 
 
 def _task(final):
@@ -94,10 +112,14 @@ def _sample(estimator, X, methods, feature_names):
         rows = X.to_dict(orient="records")
     else:
         arr = np.asarray(X, dtype=object)
-        if arr.ndim != 2 or arr.shape[1] != len(feature_names):
-            raise ExportError(f"sample must have {len(feature_names)} columns")
-        rows = [dict(zip(feature_names, row)) for row in arr]
-    inputs = [{str(k): _plain(v) for k, v in row.items()} for row in rows]
+        names = getattr(estimator, "feature_names_in_", None)
+        if names is None:
+            names = [f"x{i}" for i in range(getattr(estimator, "n_features_in_", len(feature_names)))]
+        if arr.ndim != 2 or arr.shape[1] != len(names):
+            raise ExportError(f"sample must have {len(names)} columns")
+        rows = [dict(zip([str(n) for n in names], row)) for row in arr]
+    keep = set(feature_names)
+    inputs = [{str(k): _plain(v) for k, v in row.items() if str(k) in keep} for row in rows]
     outputs = {}
     for m in methods:
         out = getattr(estimator, m)(X)
@@ -127,8 +149,11 @@ def build_document(estimator, *, sample=None):
         fn = exporter_for(step)
         if fn is None:
             raise UnsupportedStepError(index, step)
-        doc = fn(step)
-        exported.extend(doc if isinstance(doc, list) else [doc])
+        exported.append(fn(step))
+
+    input_schema, dropped = _input_schema(estimator, steps[0])
+    if dropped:
+        _renumber_columns(exported[0], dropped)
 
     final = steps[-1]
     task = _task(final)
@@ -148,7 +173,7 @@ def build_document(estimator, *, sample=None):
         "schema_version": SCHEMA_VERSION,
         "exporter_version": _exporter_version(),
         "sklearn_version": sklearn.__version__,
-        "input": _input_schema(estimator, steps[0]),
+        "input": input_schema,
         "steps": exported,
         "output": output,
     }
