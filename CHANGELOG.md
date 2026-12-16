@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The minimum React Native version is now 0.88, the oldest version CI
+  tests (Expo SDK 58). 0.1.0 declared 0.87 without testing it.
+
 ## 0.1.0
 
 The first release of react-native-learnkit and learnkit-export.

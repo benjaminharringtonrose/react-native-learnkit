@@ -90,7 +90,7 @@ the device, with the same outputs as Python.
 
 ## Requirements
 
-- React Native 0.87 or later, New Architecture (the default).
+- React Native 0.88 or later, New Architecture (the default).
 - Expo: a development build (`npx expo prebuild`), not Expo Go.
 
 ## Development

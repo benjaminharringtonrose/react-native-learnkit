@@ -9,7 +9,7 @@ There are two packages: **react-native-learnkit** runs models in the app, and **
 
 ## Requirements
 
-- React Native 0.87 or later, with the New Architecture (the default since 0.76).
+- React Native 0.88 or later, with the New Architecture (the default since 0.76). Expo SDK 58 (React Native 0.88) and later work in a development build.
 - iOS 15.1 or later, Android API 24 or later (React Native's own minimums).
 - Expo: a [development build](https://docs.expo.dev/develop/development-builds/introduction/), not Expo Go.
 - For the exporter: Python 3.10 or later and scikit-learn 1.6 to 1.10.
