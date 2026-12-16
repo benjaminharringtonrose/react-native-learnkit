@@ -1,16 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
-- Loading is about 4× faster on Android and 3× on iOS. A 9.9 MB forest
-  loads from a file in 97 ms on a Pixel 7 (was about 400 ms) and 30 ms on an
-  iPhone 17. The JSON parser reads numbers itself, giving the same bits as
-  `strtod`; Android's `strtod` was most of the load time. Building the model
-  no longer formats a field name for every value it checks.
-- Benchmarks on physical phones (Pixel 7, iPhone 17): see
-  [`benchmark/README.md`](benchmark/README.md). On the Pixel 7, an async call
-  on a very large batch still stalls the JS thread while it reads the input
-  (40–120 ms for 100,000 rows).
+Models from anywhere: load a model from a file, including one the app
+downloaded, and trust the loader with files you didn't write.
+
 - `loadModelFromFile(path)`, `loadModelFromFileAsync(path)` and
   `useModelFromFile(path)` load a model from a path or `file://` URI. Native
   code reads and parses the file, so a large or downloaded model's text never
@@ -21,6 +15,18 @@
   use (a few bytes could claim a million output columns).
 - The loader is fuzzed in CI: `test/fuzz`, under ASan and UBSan with
   allocations capped at 64 MB.
+- Loading is about 4× faster on Android and 3× on iOS. A 9.9 MB forest
+  loads from a file in 97 ms on a Pixel 7 (was about 400 ms) and 30 ms on an
+  iPhone 17. The JSON parser reads numbers itself, giving the same bits as
+  `strtod`; Android's `strtod` was most of the load time. Building the model
+  no longer formats a field name for every value it checks.
+- Benchmarks on physical phones (Pixel 7, iPhone 17): see
+  [`benchmark/README.md`](benchmark/README.md). On the Pixel 7, an async call
+  on a very large batch still stalls the JS thread while it reads the input
+  (40–120 ms for 100,000 rows).
+- learnkit-export 0.2.0 has no changes of its own: the two packages share a
+  version. The file format is unchanged (`schema_version` 1), so files
+  written for 0.1 load in 0.2.
 
 ## 0.1.1
 
