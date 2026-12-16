@@ -372,6 +372,26 @@ void testCategories() {
   check(same(ohe->transformers[0]->outputNames(), {"plan_free", "plan_pro", "tier_1", "tier_2"}),
         "OneHotEncoder output names");
 
+  RowStrings rowStrings(ohe->strings);
+  const double gold = rowStrings.id("gold");
+  check(rowStrings.id("free") == free && gold == static_cast<double>(ohe->strings.size()) &&
+            rowStrings.id("gold") == gold && *rowStrings.text(gold) == "gold" && *rowStrings.text(free) == "free" &&
+            rowStrings.text(kUnknownString) == nullptr,
+        "RowStrings: known strings keep their ids, others get new ones per call");
+  check(sameValues(runRows(*ohe, Method::Transform, {gold, 1}), {0, 0, 1, 0}),
+        "a per-call id is an unknown category to the encoder");
+
+  auto picked = load(doc(kHeader,
+                         "[{\"name\": \"plan\", \"type\": \"category\", \"categories\": [\"free\", \"pro\"]},"
+                         " {\"name\": \"tier\", \"type\": \"number\"}]",
+                         "[" + onehot + "]", kTransform));
+  check(same(picked->features[0].categories, {"free", "pro"}) && picked->features[1].categories.empty(),
+        "feature categories");
+  throwsWith([&] { load(doc(kHeader, "[{\"name\": \"n\", \"type\": \"number\", \"categories\": [\"a\"]}]")); },
+             "'input.features[0].categories' is only for a category feature", "categories on a number feature");
+  throwsWith([&] { load(doc(kHeader, "[{\"name\": \"c\", \"type\": \"category\", \"categories\": [1]}]")); },
+             "'input.features[0].categories' must be an array of strings", "categories that are not strings");
+
   auto strict = withFeatures({{"plan", "category"}},
                              "[{\"type\": \"OneHotEncoder\", \"categories\": [[\"free\", \"pro\"]], \"widths\": [2],"
                              " \"columns\": [[0, 1]], \"unknown\": [null], \"unknown_error\": true}]",

@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "Learnkit Expo",
+    "slug": "learnkit-expo-example",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "dev.learnkit.expoexample"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "dev.learnkit.expoexample"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "scheme": "learnkitexpo"
+  }
+}

@@ -159,6 +159,17 @@ void readInput(const Value& root, Model& m) {
     } else {
       fail("'" + path + "type' must be 'number' or 'category' (got '" + type + "')");
     }
+    const Value* cats = f.find("categories");
+    if (cats && !cats->isNull()) {
+      if (feature.type != FeatureType::Category) fail("'" + path + "categories' is only for a category feature");
+      if (!cats->isArray()) fail("'" + path + "categories' must be an array of strings");
+      for (size_t k = 0; k < cats->size(); ++k) {
+        if (cats->type() != Value::Type::Array || !cats->at(k).isString()) {
+          fail("'" + path + "categories' must be an array of strings");
+        }
+        feature.categories.push_back(cats->at(k).string());
+      }
+    }
     m.features.push_back(std::move(feature));
   }
 }
@@ -428,6 +439,25 @@ const char* featureTypeName(FeatureType t) {
       return "category";
   }
   return "number";
+}
+
+double RowStrings::id(const std::string& s) {
+  const double known = known_.find(s);
+  if (known != kUnknownString) return known;
+  auto it = index_.find(s);
+  if (it == index_.end()) {
+    it = index_.emplace(s, extra_.size()).first;
+    extra_.push_back(s);
+  }
+  return static_cast<double>(known_.size() + it->second);
+}
+
+const std::string* RowStrings::text(double id) const {
+  if (!(id >= 0)) return nullptr;
+  const auto i = static_cast<size_t>(id);
+  if (i < known_.size()) return &known_.text(id);
+  if (i - known_.size() < extra_.size()) return &extra_[i - known_.size()];
+  return nullptr;
 }
 
 bool Model::hasCategories() const {

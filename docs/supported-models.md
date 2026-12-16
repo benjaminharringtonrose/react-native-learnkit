@@ -5,7 +5,7 @@ group: Reference
 
 # Supported models
 
-**Status: M3 (categories).** Every component in the table runs on the
+**Status: M4 (React Native API).** Every component in the table runs on the
 device and matches scikit-learn on every parity fixture. Exporting anything else raises `UnsupportedStepError` naming the
 step, and loading a file with an unknown step fails with
 `step N (...) is not supported`.
@@ -31,10 +31,11 @@ formulas for each step are in [Model file format](model-format.md#steps).
 | `ColumnTransformer` (`remainder` `"drop"`, `"passthrough"` or a transformer) | all | M3 | supported |
 | `GaussianNB`, `BernoulliNB`, `MultinomialNB`, `ComplementNB` | `predict`, `predict_proba` | M3 | supported |
 
-In the app, `predict`, `predictProba`, `decisionFunction` (each with an
-`*Async` form) and `selfTest` are available. `transform`, `apply` and
-`scoreSamples` run in the C++ core, and the parity fixtures check them, but
-they reach JavaScript in M4 (`selfTest` already checks them).
+In the app, each method is a camel-cased call with an `*Async` form:
+`predict`, `predictProba`, `decisionFunction`, `transform`, `scoreSamples`
+and `apply`, plus `selfTest`. As in scikit-learn, `transform` belongs to a
+pipeline of transformers only; its output keeps category strings as strings
+(a string the model never saw passes through as itself).
 
 Tree models take missing values and infinities exactly where the fitted
 sklearn model does: `HistGradientBoosting*` and `IsolationForest` take both,

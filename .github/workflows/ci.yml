@@ -64,3 +64,122 @@ jobs:
       - run: pip install "scikit-learn~=${{ matrix.sklearn }}.0" -e "python[test]"
       - run: python -m pytest -q
         working-directory: python
+
+  example:
+    name: Example app (typecheck, bundle, autolinking)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            example/package-lock.json
+      - run: npm ci
+      - run: npm ci
+        working-directory: example
+      - run: npm run typecheck
+        working-directory: example
+      - name: Bundle for Android and iOS (with every parity fixture)
+        working-directory: example
+        run: |
+          mkdir -p build
+          npm run bundle:android
+          npm run bundle:ios
+      - name: Autolinking picks up the pure C++ module
+        working-directory: example
+        run: |
+          npx react-native config > build/config.json
+          node -e "
+            const d = require('./build/config.json').dependencies['react-native-learnkit'];
+            const a = d.platforms.android;
+            if (!a.isPureCxxDependency || a.cxxModuleHeaderName !== 'NativeLearnkitModule') throw new Error(JSON.stringify(a));
+            if (!d.platforms.ios.podspecPath.endsWith('react-native-learnkit.podspec')) throw new Error('podspec');
+            console.log('autolinking ok');
+          "
+      - name: iOS codegen registers the module provider
+        working-directory: example
+        run: |
+          node node_modules/react-native/scripts/generate-codegen-artifacts.js -p . -t ios -o build/codegen
+          grep -q '@"Learnkit": @"LearnkitModuleProvider"' build/codegen/build/generated/ios/ReactCodegen/RCTModuleProviders.mm
+
+  example-android:
+    name: Example app (Android native build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            example/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+      - run: npm ci
+        working-directory: example
+      - name: Build debug APK (compiles the C++ module with the NDK)
+        working-directory: example/android
+        run: ./gradlew -PreactNativeArchitectures=arm64-v8a :app:assembleDebug
+      - name: APK contains the module
+        working-directory: example/android
+        run: |
+          unzip -o -q app/build/outputs/apk/debug/app-debug.apk 'lib/arm64-v8a/libappmodules.so' -d build/apk
+          strings build/apk/lib/arm64-v8a/libappmodules.so | grep -q __learnkit
+
+  example-ios:
+    name: Example app (iOS build, Swift Package Manager)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            example/package-lock.json
+      - run: npm ci
+      - name: npm ci (its postinstall runs `react-native spm`)
+        run: npm ci
+        working-directory: example
+      - name: Package.swift is picked up as a self-managed package
+        working-directory: example
+        run: |
+          npx react-native spm sync | tee build-sync.log
+          grep -q 'Self-managed: ReactNativeLearnkit' build-sync.log
+      - name: Build for the simulator
+        working-directory: example/ios
+        run: >
+          xcodebuild -project LearnkitExample.xcodeproj -scheme LearnkitExample
+          -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
+          -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO build
+
+  example-expo:
+    name: Expo example (typecheck, bundle)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            example-expo/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm ci
+        working-directory: example-expo
+      - run: npm run typecheck
+        working-directory: example-expo
+      - name: Bundle for Android and iOS
+        working-directory: example-expo
+        run: npx expo export --platform android --platform ios --output-dir build/export

@@ -11,11 +11,12 @@ the device, with the same outputs as Python.
 - **Small and safe.** No dependencies, no ONNX Runtime, no pickles: models
   ship as a plain JSON file.
 
-> **Status: M3 (categories).** Scalers, `SimpleImputer`, `OneHotEncoder`,
-> `OrdinalEncoder`, `ColumnTransformer`, `Pipeline`, the linear models, the
-> tree models (with categorical features) and naive Bayes run on the device
-> and match scikit-learn, with string category values in plain row objects.
-> See [Supported models](docs/supported-models.md).
+> **Status: M4 (React Native API).** Scalers, `SimpleImputer`,
+> `OneHotEncoder`, `OrdinalEncoder`, `ColumnTransformer`, `Pipeline`, the
+> linear models, the tree models (with categorical features), naive Bayes
+> and `IsolationForest` run on the device and match scikit-learn, with every
+> method in JavaScript. Next: the v0.1.0 release. See
+> [Supported models](docs/supported-models.md).
 
 ## How it works
 
@@ -42,11 +43,12 @@ the device, with the same outputs as Python.
    const { model, error, loading } = useModel(churnFile);
    ```
 
-3. Score rows: plain objects keyed by feature name, `null` for a missing
-   value:
+3. Score rows: plain objects keyed by feature name, strings for categories,
+   `null` for a missing value:
 
    ```ts
-   const [pStay, pChurn] = model.predictProbaOne({ tenure_months: 14, monthly_spend: null });
+   const [pStay, pChurn] = model.predictProbaOne({ tenure_months: 14, plan: 'pro', monthly_spend: null });
+   model.featureCategories.plan;                    // ['enterprise', 'free', 'pro', 'team'], for a picker
    const labels = model.predict(rows);              // ['stay', 'churn', ...]
    const scores = model.decisionFunction(rows);     // one per row (binary) or one per class
 
@@ -54,12 +56,26 @@ the device, with the same outputs as Python.
    // place and gives a flat Float64Array back; *Async runs off the JS thread.
    const probs = await model.predictProbaAsync(matrix); // rows * classes.length values
 
+   // The other scikit-learn methods, where the model has them:
+   model.transform(rows);      // a pipeline of transformers; names in model.featureNamesOut
+   model.scoreSamples(rows);   // IsolationForest anomaly scores
+   model.apply(rows);          // leaf index per tree (trees, forests, gradient boosting)
+
    // On the device, check the model against the sample exported with it:
    model.selfTest().passed; // true
    ```
 
    Every path (one row or many, objects or `Float64Array`, sync or async)
    gives bit-identical numbers.
+
+## Example apps
+
+- [`example/`](example): a React Native 0.89 app (Swift Package Manager on
+  iOS) with live churn scoring from a `ColumnTransformer` + random forest
+  pipeline, anomaly scores from an `IsolationForest`, a benchmark, and a
+  parity check that runs `selfTest()` on every fixture in the repository.
+- [`example-expo/`](example-expo): the same parity check in an Expo SDK 58
+  development build (CocoaPods on iOS).
 
 ## Requirements
 

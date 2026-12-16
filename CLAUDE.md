@@ -6,14 +6,14 @@ a thin TypeScript wrapper in `src/` sits on top. Models reach the app as
 `.lk.json` files written by the Python exporter in `python/`. The C++ core has
 no dependencies and must match scikit-learn's outputs.
 
-Status: **M3 (categories)**. Scalers, `SimpleImputer`, encoders,
+Status: **M4 (React Native API)**. Scalers, `SimpleImputer`, encoders,
 `ColumnTransformer`, `Pipeline`, the linear models, the tree models
-(including categorical splits) and naive Bayes run end to end (C++, JSI, TS):
-`predict`, `predictProba`, `decisionFunction` (sync and `*Async`, object rows
-and `Float64Array`; string category values only in object rows) and
-`selfTest`. `transform`, `apply` and `score_samples` are C++-only until M4.
-Milestones M4 and M5 add the remaining methods, the example app and the
-release (see `docs/supported-models.md`).
+(including categorical splits), naive Bayes and `IsolationForest` run end to
+end (C++, JSI, TS): `predict`, `predictProba`, `decisionFunction`,
+`transform`, `scoreSamples`, `apply` (sync and `*Async`, object rows and
+`Float64Array`; string category values only in object rows) and `selfTest`.
+The example apps run on iOS, Android and an Expo development build. M5 is the
+release: docs site, the ONNX Runtime benchmark, npm and PyPI.
 
 The design comes from the sibling project react-native-forest (XGBoost and
 LightGBM); its patterns for layouts, parity testing and threading apply here.
@@ -36,6 +36,8 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `ios/LearnkitModuleProvider.*` | iOS module provider (wired by `codegenConfig.ios.modulesProvider`) |
 | `react-native.config.js` | Android autolinking of `cpp/CMakeLists.txt` as a pure C++ module |
 | `python/learnkit_export/` | Exporter: `build_document`/`export`, step registry in `_steps.py`, constants in `_format.py` |
+| `example/` | React Native 0.89 app (SPM on iOS); `scripts/train_models.py` writes its models; `learnkitexample://parity` (Android) or launch argument `-LearnkitParity YES` (iOS) runs `selfTest()` on every fixture |
+| `example-expo/` | Expo SDK 58 development build (CocoaPods); runs the parity check on launch; native folders come from `expo prebuild` and aren't committed |
 | `test/cpp/` | Core tests (`learnkit_test <dir>`, or `--load <files>`) |
 | `test/jsi/` | Hermes host (`jsi_host.cpp`) running `jsi_test.js` against the bindings and `lib/commonjs` |
 | `test/format/` | Hand-written format test files (not generated) |
@@ -86,6 +88,10 @@ cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON 
 - **New `.cpp` files** must be added to `cpp/CMakeLists.txt` (Android),
   `test/cpp/CMakeLists.txt` and `test/jsi/CMakeLists.txt`. The podspec and
   `Package.swift` pick them up by directory.
+- **Example apps use the library from the repository** (`../src` through
+  Metro, `../cpp` and `../ios` through autolinking). Their Metro configs block
+  the root's `node_modules` so there is one React Native. Edits to `../cpp`
+  need a native rebuild.
 - **Native API changes touch five places:** `cpp/LearnkitJsi.cpp` (including
   `getPropertyNames`), `src/types.ts` (`NativeLearnkitModel` /
   `NativeLearnkit`), `src/LearnkitModel.ts` or `src/load.ts`,

@@ -18,6 +18,7 @@ export type {
   SelfTestResult,
   SklearnMethod,
   Task,
+  TransformValue,
 } from './types';
 
 /** Version of the native runtime. */

@@ -22,10 +22,11 @@ export type SklearnMethod =
 /**
  * The top of a `.lk.json` file, as Metro gives it to you when you import the
  * file: `import churn from './models/churn.lk.json'`. The full format is in
- * docs/model-format.md.
+ * docs/model-format.md. (`format` is typed `string` because TypeScript types
+ * an imported JSON file's strings that way; the loader checks it.)
  */
 export interface LearnkitModelFile {
-  readonly format: 'learnkit';
+  readonly format: string;
   readonly schema_version: number;
   readonly [key: string]: unknown;
 }
@@ -67,6 +68,22 @@ export type Prediction = ClassLabel;
  */
 export type DecisionValues = number[] | number[][];
 
+/**
+ * One value of `transform` output for row objects: a number, or for a column
+ * of category strings (as a `SimpleImputer` or a passthrough gives one) the
+ * string, or `null` where it is missing.
+ */
+export type TransformValue = number | string | null;
+
+/**
+ * Native `transform` output when some output columns hold category strings:
+ * in those columns, `values` holds an index into `strings` (NaN for missing).
+ */
+export interface NativeTransformOutput {
+  readonly values: Float64Array;
+  readonly strings: string[];
+}
+
 /** A value `selfTest()` found that differs from scikit-learn's output. */
 export interface SelfTestFailure {
   readonly method: SklearnMethod;
@@ -103,6 +120,12 @@ export interface NativeLearnkitModel {
   readonly classes: ClassLabel[] | undefined;
   readonly featureNames: string[];
   readonly featureTypes: FeatureType[];
+  /** Each category feature's known strings, by feature name. */
+  readonly featureCategories: Readonly<Record<string, string[]>>;
+  /** Names of the `transform` output columns; transform pipelines only. */
+  readonly featureNamesOut: string[] | undefined;
+  /** Type of each `transform` output column; transform pipelines only. */
+  readonly featureTypesOut: FeatureType[] | undefined;
   /** scikit-learn class name of each pipeline step, in order. */
   readonly steps: string[];
   readonly methods: SklearnMethod[];
@@ -114,11 +137,20 @@ export interface NativeLearnkitModel {
   predictProba(input: Rows): Float64Array;
   /** Row-major: 1 value per row for a binary classifier, else 1 per class. */
   decisionFunction(input: Rows): Float64Array;
+  /** Row-major, `featureNamesOut.length` values per row. */
+  transform(input: Rows): Float64Array | NativeTransformOutput;
+  /** One value per row. */
+  scoreSamples(input: Rows): Float64Array;
+  /** Row-major, one leaf index per tree. */
+  apply(input: Rows): Float64Array;
   selfTest(): SelfTestResult;
   /** The async methods are absent only outside React Native (no JS-thread dispatcher). */
   predictAsync?(input: Rows): Promise<Float64Array>;
   predictProbaAsync?(input: Rows): Promise<Float64Array>;
   decisionFunctionAsync?(input: Rows): Promise<Float64Array>;
+  transformAsync?(input: Rows): Promise<Float64Array | NativeTransformOutput>;
+  scoreSamplesAsync?(input: Rows): Promise<Float64Array>;
+  applyAsync?(input: Rows): Promise<Float64Array>;
   selfTestAsync?(): Promise<SelfTestResult>;
   dispose(): void;
 }
