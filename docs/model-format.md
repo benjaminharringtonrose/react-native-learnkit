@@ -58,12 +58,12 @@ each other, and both check `schema_version`.
 | `schema_version` | integer | yes | Version of this spec. The runtime refuses a file newer than it reads |
 | `exporter_version` | string | yes | `learnkit-export` version that wrote the file |
 | `sklearn_version` | string | yes | scikit-learn version the model was fitted with |
-| `input.features` | array | yes | One entry per input column, in order: `name` (unique, from `feature_names_in_`, or `x0`, `x1`, ... for array input) and `type` (`"number"`; `"category"` arrives with the encoders in M3, and this runtime refuses it) |
+| `input.features` | array | yes | One entry per input column, in order: `name` (unique, from `feature_names_in_`, or `x0`, `x1`, ... for array input) and `type`: `"number"` (a number or `null`), `"category"` (a string or `null`) or `"unused"` (a column the first step, a `ColumnTransformer`, drops: any value, or none). The first step that reads a column decides its type ([Categories](#categories)) |
 | `steps` | array | yes | Pipeline steps in order, at least one: any number of transformers, then at most one final estimator. Each is `{ "type": <sklearn class name>, ...fitted parameters }` ([Steps](#steps)). A nested `Pipeline` is flattened |
 | `output.task` | string | yes | `classification`, `regression`, `anomaly_detection` or `transform`. It must agree with the final step: a classifier, a regressor, an anomaly detector (`IsolationForest`), or none (`transform`) |
 | `output.classes` | array | classifiers only | `classes_` of the final estimator, strings or numbers |
 | `output.methods` | array | yes | Methods the model supports: any of `predict`, `predict_proba`, `decision_function`, `transform`, `score_samples`, `apply`. The runtime refuses a file that lists a method it can't compute for the model |
-| `sample` | object | no | Parity sample: `inputs` (rows keyed by feature name, every feature present, `null` for missing) and `outputs` (one array per method, one entry per input row, shaped as sklearn returns them; an entry may be nested, as `GradientBoosting*.apply`'s stages × trees, and is read in row-major order). `selfTest()` runs it |
+| `sample` | object | no | Parity sample: `inputs` (rows keyed by feature name, every feature but unused ones present, `null` for missing) and `outputs` (one array per method, one entry per input row, shaped as sklearn returns them; an entry may be nested, as `GradientBoosting*.apply`'s stages × trees, and is read in row-major order). `selfTest()` runs it |
 
 ## Numbers
 
@@ -78,6 +78,23 @@ each other, and both check `schema_version`.
 - The runtime's parser also reads the tokens `NaN`, `Infinity` and
   `-Infinity`, but `learnkit-export` never writes them.
 - Other numbers are never written as strings; the runtime rejects them.
+
+## Categories
+
+A `"category"` feature takes strings. Every string a step was fitted with
+(an encoder's categories, a `SimpleImputer` statistic or `missing_values`)
+is known to the model; an input string it doesn't know is an unknown
+category, which each encoder handles as its `handle_unknown` says. Strings
+reach only the steps that take them: encoders, `SimpleImputer` and
+`ColumnTransformer`. A file that sends a string column to any other step is
+refused when it loads.
+
+`null` is the missing value for both types. In a category list, `null` is
+the missing-value category (sklearn's NaN or None; the exporter refuses a
+list with both). A `Float64Array` input can't hold strings, so models with
+category features take row objects.
+
+In a sample's `transform` output, a column of strings holds strings.
 
 ## Steps
 
@@ -97,9 +114,45 @@ bit-identical to sklearn's.
 | `RobustScaler` | `center` (per column, or `null` when `with_centering=False`), `scale` (per column, or `null` when `with_scaling=False`) | `x = x - center`, then `x = x / scale` |
 | `SimpleImputer` | `missing_values` (a number, or `null` for NaN), `statistics` (per column), `keep_empty_features` (boolean), `indicator` (column indices from `indicator_.features_` when `add_indicator=True`, else `null`) | A missing value becomes its column's statistic. Columns whose statistic is `null` are dropped unless `keep_empty_features`. Then one column per `indicator` entry is appended: 1 where that input column was missing, else 0 |
 
-Scalers pass NaN through, as sklearn does. `SimpleImputer` with numeric
-`missing_values` refuses NaN, as sklearn does. Only numeric columns are
-supported until the encoders land (M3).
+Scalers pass NaN through, as sklearn does. `SimpleImputer` with numeric or
+string `missing_values` refuses NaN, as sklearn does. On a category column
+(strategy `most_frequent` or `constant`), its statistic is a string, and
+`missing_values` may be a string.
+
+### Encoders
+
+An encoder's `categories` holds one list per column: `categories_`, strings
+for a category column, numbers for a number column, `null` for the missing
+category. The exporter records what sklearn's `transform` gives for each
+category and for an unknown value, so `drop`, infrequent categories
+(`min_frequency`, `max_categories`) and `handle_unknown` come down to a
+lookup.
+
+| `type` | Parameters | Transform |
+| --- | --- | --- |
+| `OneHotEncoder` | `categories`, `widths` (output columns per input column), `columns` (per column, per category: the output column it sets to 1 within the column's block, or `null` for none, as for a dropped category), `unknown` (per column: the output column an unknown value sets, or `null` for none), `unknown_error` (`handle_unknown="error"`) | Each column becomes a block of `widths[j]` zeros; a category sets `columns[j][k]` to 1. An unknown value sets `unknown[j]`, or is an error when `unknown_error` |
+| `OrdinalEncoder` | `categories`, `codes` (per column, per category: its output, `null` for NaN, as `encoded_missing_value=np.nan` gives for the missing category), `unknown_error`, `unknown_value` (a number or `null`) | Category `k` becomes `codes[j][k]`; an unknown value becomes `unknown_value`, or is an error when `unknown_error` |
+
+A missing value (`null`) is the missing category when the list has one, and
+an unknown value otherwise, as in sklearn.
+
+### ColumnTransformer
+
+`transformers` lists, in output order, the transformers that output
+columns: `{ "name", "columns", "steps" }`, the input columns it selects (by
+index) and the transformers it runs on them in order (`[]` for
+`"passthrough"`). Their outputs are put side by side. Input columns no
+transformer selects are dropped (`remainder="drop"`); `"drop"` transformers
+and ones that select no columns are left out. A nested `Pipeline` is
+flattened into `steps`, and an identity `FunctionTransformer` is left out.
+
+A tree model with categorical features (`categorical_features` in
+`HistGradientBoosting*`, and from scikit-learn 1.10 in `DecisionTree*`,
+`RandomForest*` and `ExtraTrees*`) encodes them with an internal
+`ColumnTransformer` (`_preprocessor`): the exporter writes it as a step of
+its own before the model, so the file's steps can be one more than the
+pipeline's.
+
 
 ### Linear estimators
 
@@ -136,9 +189,12 @@ node:
 | `threshold` | Split threshold: a number, or `"inf"`/`"-inf"`. Leaves hold `-2` |
 | `missing_go_to_left` | `1` if NaN goes left at this split, else `0` |
 | `value` | `width` numbers per node, node after node; only leaves are read, so the exporter writes `0` for the others |
+| `categories` | Optional, for trees with categorical splits: per node `null` (a numeric split or a leaf), the category codes (0-255) that go left, or `{ "hash_seed": n }` (sklearn's hashed split: left when `mix_uint32(seed ^ code) & 1`) |
 
 A row walks from node 0: NaN goes where `missing_go_to_left` says; any other
-value goes left when `x <= threshold`. Every tree model also has
+value goes left when `x <= threshold`, or at a categorical split when its
+code (the value, cast to an integer) is one that goes left. A categorical
+split's threshold is not read. Every tree model also has
 `accepts_missing` and `accepts_infinite` (booleans): which inputs the fitted
 model takes, as the exporter found by asking it. The runtime refuses the
 others, naming the row, column and step.
@@ -153,7 +209,7 @@ does; a value whose magnitude is too large for a float32 counts as infinite.
 | `DecisionTreeClassifier`, `RandomForestClassifier`, `ExtraTreesClassifier` | `trees` (one tree for a `DecisionTree*`); `value` width = number of classes, each leaf the class fractions | `predict_proba` = the leaf values summed tree by tree, then divided by the number of trees. `predict` = the class with the largest probability (the first on a tie). `apply` = the leaf id per tree |
 | `DecisionTreeRegressor`, `RandomForestRegressor`, `ExtraTreesRegressor` | `trees`; `value` width 1 | `predict` = the sum of the leaf values divided by the number of trees. `apply` as above |
 | `GradientBoostingClassifier`, `GradientBoostingRegressor` | `init` (the init estimator's raw prediction, one per output), `learning_rate`, `trees` (one array per stage, of `K` trees: `K` = number of classes for more than two, else 1); `proba` for classifiers | raw `r_k = init_k`, then for each stage and `k`: `r_k += learning_rate * leaf`. NaN always goes right (`missing_go_to_left` is 0) |
-| `HistGradientBoostingClassifier`, `HistGradientBoostingRegressor` | `baseline` (`_baseline_prediction`, one per output), `trees` (one array per iteration, `K` trees as above); `proba` for classifiers, `link` (`"identity"` or `"log"`) for regressors | raw `r_k = 0 + baseline_k`, then `r_k += leaf` per iteration. Regressor `predict` = `r` or `exp(r)` per `link`. No `apply` |
+| `HistGradientBoostingClassifier`, `HistGradientBoostingRegressor` | `baseline` (`_baseline_prediction`, one per output), `trees` (one array per iteration, `K` trees as above), `known_categories` (`null`, or per column `null` or the category codes it saw in fitting: at a categorical split, a code outside them goes where NaN goes); `proba` for classifiers, `link` (`"identity"` or `"log"`) for regressors | raw `r_k = 0 + baseline_k`, then `r_k += leaf` per iteration. Regressor `predict` = `r` or `exp(r)` per `link`. No `apply` |
 | `IsolationForest` | `trees` (`value` = the depth term per node, `(path length + average path length) - 1`), `features` (per tree, the columns it uses, or `null` for all), `denominator` (`n_estimators * average path length of max_samples`), `offset` | `score_samples = -(2 ** -(sum of depth terms / denominator))` (the ratio is 1 when `denominator` is 0); `decision_function = score_samples - offset`; `predict` = -1 where the decision is below 0, else 1 |
 
 Boosting classifiers: `decision_function` = the raw scores (one per row for
@@ -163,9 +219,17 @@ with the largest score. `proba` is `"logistic"` (`[1 - p, p]` with
 `p = 1 / (1 + exp(-r))`), `"exponential"` (the same with `exp(-2r)`, for
 `loss="exponential"`) or `"softmax"` (as for the linear models).
 
-Categorical splits (`HistGradientBoosting*` with `categorical_features`, and
-tree splits on categories) arrive with the encoders in M3; the exporter
-refuses them. So does a `GradientBoosting*` with a custom `init` estimator.
+The exporter refuses a `GradientBoosting*` with a custom `init` estimator.
+
+### Naive Bayes
+
+`predict` picks the class with the largest joint log likelihood (`jll`), the
+first on a tie; `predict_proba` is `exp(jll - logsumexp(jll))`.
+
+| `type` | Parameters | Joint log likelihood |
+| --- | --- | --- |
+| `GaussianNB` | `class_log_prior` (`log(class_prior_)`), `norm` (`-0.5 * sum(log(2 pi var_))` per class), `theta`, `var` (one row per class) | `jll_k = class_log_prior_k + (norm_k - 0.5 * sum_j (x_j - theta_kj)^2 / var_kj)`, the sum taken as numpy's `np.sum` takes it, so it matches sklearn bit for bit |
+| `MultinomialNB`, `BernoulliNB`, `ComplementNB` | `coef` (one row per class), `intercept` (one per class), `binarize` (`BernoulliNB`'s threshold, else `null`) | `jll_k = sum_j x_j * coef_kj + intercept_k`, with `x_j` first mapped to 1 when above `binarize`, else 0. `coef` is `feature_log_prob_` (`BernoulliNB`: `feature_log_prob_ - log(1 - exp(feature_log_prob_))`); `intercept` is `class_log_prior_` (`BernoulliNB`: plus that log term summed; `ComplementNB`: 0) |
 
 ## Parity
 
@@ -174,7 +238,8 @@ Outputs match scikit-learn's when, for every value,
 where `scale` is the size of the terms the final estimator sums for that row
 (for a linear model, the largest over outputs of `|intercept| + sum |coef * x|`;
 for a boosting model, of `|init| + sum |leaf term|` over the leaves the row
-reaches; for a forest regressor, `sum |leaf|`) and 1 for transforms and
+reaches; for a forest regressor, `sum |leaf|`; for naive Bayes, the largest
+over classes of the summed `jll` terms) and 1 for transforms and
 probabilities averaged from trees. Labels must match exactly, except where the decisions
 of the two classes are equal within that tolerance. `selfTest()`, the C++
 tests and the parity fixtures (`test/fixtures`) all use this rule.

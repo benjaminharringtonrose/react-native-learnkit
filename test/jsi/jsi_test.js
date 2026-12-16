@@ -167,6 +167,38 @@ function matrixOf(rows, names) {
   asyncTests.push(rejects(lk.loadModelAsync('{"format": "learnkit", "schema_version": 9}'),
     /^\[react-native-learnkit\] .*schema_version 9/, 'loadModelAsync rejects with prefix'));
 
+  // Category inputs (M3).
+  var churnText = readText(FIXTURES + '/../fixtures/column_transformer_logistic.lk.json');
+  var churn = lk.loadModel(churnText);
+  check(churn.selfTest().passed, 'ColumnTransformer pipeline passes selfTest in Hermes');
+  var types = {};
+  churn.featureNames.forEach(function (n, j) { types[n] = churn.featureTypes[j]; });
+  check(types.plan === 'category' && types.age === 'number' && types.user_id === 'unused', 'featureTypes');
+  var churnRow = { plan: 'pro', region: 'eu', device: 'ios', tier: 2, age: 40, spend: null, visits: 3 };
+  var p1 = churn.predictProba([churnRow]);
+  check(p1.length === 2 && Math.abs(p1[0] + p1[1] - 1) < 1e-12, 'string rows; an unused feature may be left out');
+  var withId = Object.assign({ user_id: 'anything' }, churnRow);
+  check(sameBits(churn.predictProba([withId]), p1), 'an unused feature takes any value');
+  var unknownRow = Object.assign({}, churnRow, { plan: 'platinum' });
+  check(churn.predict([unknownRow]).length === 1, "an unknown category follows handle_unknown='ignore'");
+  throws(function () { churn.predict([Object.assign({}, churnRow, { plan: 3 })]); },
+    /row 0: 'plan' must be a string or null \(got a number\)/, 'number for a category feature');
+  throws(function () { churn.predict([Object.assign({}, churnRow, { age: '40' })]); },
+    /row 0: 'age' must be a number or null \(got a string\)/, 'string for a number feature');
+  throws(function () { churn.predict(new Float64Array(churn.featureNames.length)); },
+    /this model has category features \('plan'\), which a Float64Array can't hold/, 'Float64Array refused');
+  var churnRows = JSON.parse(churnText).sample.inputs;
+  asyncTests.push(churn.predictProbaAsync(churnRows).then(function (p) {
+    check(sameBits(p, churn.predictProba(churnRows)), 'category rows: async gives the same bits');
+  }));
+  var strict = lk.loadModel(readText(FIXTURES + '/../fixtures/one_hot_encoder_strict.lk.json'));
+  check(strict.selfTest().passed, 'OneHotEncoder fixture passes selfTest in Hermes');
+  var hgbCat = lk.loadModel(readText(FIXTURES + '/../fixtures/hist_gradient_boosting_categorical.lk.json'));
+  check(hgbCat.selfTest().passed && same(hgbCat.steps, ['ColumnTransformer', 'HistGradientBoostingClassifier']),
+    'HistGradientBoosting with categorical features');
+  var nb = lk.loadModel(readText(FIXTURES + '/../fixtures/gaussian_nb.lk.json'));
+  check(nb.selfTest().passed, 'GaussianNB passes selfTest in Hermes');
+
   // Tree models (M2).
   ['hist_gradient_boosting_multiclass', 'gradient_boosting_binary', 'random_forest_missing', 'isolation_forest']
     .forEach(function (name) {
@@ -227,6 +259,10 @@ function matrixOf(rows, names) {
 
   check(same(model.predict(sampleRows), expected.predict), 'predict gives labels');
   check(model.predictOne(sampleRows[2]) === 'stay', 'predictOne');
+  var churnDoc = JSON.parse(readText(FIXTURES + '/../fixtures/column_transformer_logistic.lk.json'));
+  var churnModel = api.loadModel(churnDoc);
+  check(same(churnModel.predict(churnDoc.sample.inputs), churnDoc.sample.outputs.predict),
+    'category rows through the wrapper give sklearn labels');
   var proba = model.predictProba(sampleRows);
   check(Array.isArray(proba) && proba.length === 3 && sameBits(flatten(proba), flatten(expected.predict_proba)),
     'predictProba gives an array per row');

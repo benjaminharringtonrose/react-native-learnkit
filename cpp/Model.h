@@ -25,7 +25,9 @@ namespace learnkit {
 // SCHEMA_VERSION (python/learnkit_export/_format.py) and docs/model-format.md.
 constexpr int kSchemaVersion = 1;
 
-enum class FeatureType { Number, Category };
+// number: a number or null. category: a string or null. unused: read by no
+// step (a column a ColumnTransformer drops); any value, or none.
+enum class FeatureType { Number, Category, Unused };
 
 struct Feature {
   std::string name;
@@ -81,11 +83,16 @@ struct Model {
   // pipeline of transformers only, whose task is "transform").
   std::vector<std::unique_ptr<Transformer>> transformers;
   std::unique_ptr<Estimator> estimator;
-  // Names of the columns entering step i (transformers, then the estimator),
-  // for error messages.
-  std::vector<std::vector<std::string>> stepInputNames;
+  // The category strings the steps know. Input strings become their ids
+  // (inputValue()).
+  StringTable strings;
 
   size_t numFeatures() const { return features.size(); }
+  // Whether any input feature is a category (string) feature.
+  bool hasCategories() const;
+  // The value a category feature's string takes in an input row: its id, or
+  // kUnknownString for a string no step knows.
+  double categoryValue(const std::string& s) const { return strings.find(s); }
 };
 
 const char* taskName(Task t);

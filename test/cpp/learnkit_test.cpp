@@ -108,6 +108,10 @@ bool sameValues(const std::vector<double>& a, const std::vector<double>& b) {
 }
 
 const double nan = std::nan("");
+
+bool same(const std::vector<std::string>& a, const std::vector<std::string>& b) {
+  return a == b;
+}
 const std::string kTransform = "{\"task\": \"transform\", \"methods\": [\"transform\"]}";
 
 void testJson() {
@@ -343,6 +347,159 @@ void testTrees() {
       "step 0 (IsolationForest) is for anomaly_detection but 'output.task' is regression", "task must match");
 }
 
+// A model over features given as {"name", "type"} pairs.
+std::shared_ptr<Model> withFeatures(const std::vector<std::pair<std::string, std::string>>& features,
+                                    const std::string& steps, const std::string& output) {
+  std::string f = "[";
+  for (size_t i = 0; i < features.size(); ++i) {
+    f += std::string(i ? ", " : "") + "{\"name\": \"" + features[i].first + "\", \"type\": \"" + features[i].second +
+         "\"}";
+  }
+  return load(doc(kHeader, f + "]", steps, output));
+}
+
+void testCategories() {
+  std::printf("categories\n");
+  const std::string onehot =
+      "{\"type\": \"OneHotEncoder\", \"categories\": [[\"free\", \"pro\", null], [1, 2]], \"widths\": [2, 2],"
+      " \"columns\": [[0, 1, null], [0, 1]], \"unknown\": [null, 1], \"unknown_error\": false}";
+  auto ohe = withFeatures({{"plan", "category"}, {"tier", "number"}}, "[" + onehot + "]", kTransform);
+  const double free = ohe->categoryValue("free"), pro = ohe->categoryValue("pro");
+  check(ohe->categoryValue("gold") == kUnknownString, "unknown strings read as kUnknownString");
+  check(sameValues(runRows(*ohe, Method::Transform, {pro, 1, free, 2, nan, 1, ohe->categoryValue("gold"), 7}),
+                   {0, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1}),
+        "OneHotEncoder: categories, the dropped missing category, unknown strings and numbers");
+  check(same(ohe->transformers[0]->outputNames(), {"plan_free", "plan_pro", "tier_1", "tier_2"}),
+        "OneHotEncoder output names");
+
+  auto strict = withFeatures({{"plan", "category"}},
+                             "[{\"type\": \"OneHotEncoder\", \"categories\": [[\"free\", \"pro\"]], \"widths\": [2],"
+                             " \"columns\": [[0, 1]], \"unknown\": [null], \"unknown_error\": true}]",
+                             kTransform);
+  throwsWith([&] { runRows(*strict, Method::Transform, {strict->categoryValue("free"), kUnknownString}); },
+             "row 1: 'plan' has a category that step 0 (OneHotEncoder) didn't see in fitting, and its handle_unknown "
+             "is 'error'",
+             "handle_unknown='error' names row, column and step");
+  throwsWith([&] { runRows(*strict, Method::Transform, {nan}); },
+             "row 0: 'plan' is missing (null or NaN), which step 0 (OneHotEncoder) didn't see in fitting",
+             "a missing value the encoder didn't see");
+
+  auto ordinal = withFeatures({{"plan", "category"}},
+                              "[{\"type\": \"OrdinalEncoder\", \"categories\": [[\"a\", \"b\", null]],"
+                              " \"codes\": [[0, 1, null]], \"unknown_error\": false, \"unknown_value\": -1}]",
+                              kTransform);
+  check(sameValues(runRows(*ordinal, Method::Transform, {ordinal->categoryValue("b"), nan, kUnknownString}),
+                   {1, nan, -1}),
+        "OrdinalEncoder: codes, encoded_missing_value, unknown_value");
+
+  auto imputer = withFeatures({{"plan", "category"}, {"n", "number"}},
+                              "[{\"type\": \"SimpleImputer\", \"missing_values\": null, \"statistics\": [\"free\", 3],"
+                              " \"keep_empty_features\": false, \"indicator\": [0]}]",
+                              kTransform);
+  check(sameValues(runRows(*imputer, Method::Transform, {nan, nan, kUnknownString, 1}),
+                   {imputer->categoryValue("free"), 3, 1, kUnknownString, 1, 0}),
+        "SimpleImputer fills a string column with its string statistic");
+  check(imputer->transformers[0]->outputKinds()[0] == ColumnKind::String, "string columns stay strings");
+
+  const std::string ct =
+      "[{\"type\": \"ColumnTransformer\", \"transformers\": ["
+      "{\"name\": \"cat\", \"columns\": [1], \"steps\": [" +
+      std::string(
+          "{\"type\": \"OneHotEncoder\", \"categories\": [[\"x\", \"y\"]], \"widths\": [2],"
+          " \"columns\": [[0, 1]], \"unknown\": [null], \"unknown_error\": false}") +
+      "]}, {\"name\": \"num\", \"columns\": [2, 0], \"steps\": [{\"type\": \"StandardScaler\", \"mean\": [1, 0],"
+      " \"scale\": [2, 1]}]}, {\"name\": \"keep\", \"columns\": [0], \"steps\": []}]},"
+      " {\"type\": \"LinearRegression\", \"coef\": [1, 10, 100, 1000, 10000], \"intercept\": 0}]";
+  const std::string reg = "{\"task\": \"regression\", \"methods\": [\"predict\"]}";
+  auto composite = withFeatures({{"a", "number"}, {"c", "category"}, {"b", "number"}, {"id", "unused"}}, ct, reg);
+  // cat: [0, 1]; num: [(5 - 1) / 2, 7]; keep: [7].
+  check(sameValues(runRows(*composite, Method::Predict, {7, composite->categoryValue("y"), 5, nan}),
+                   {0 + 10 + 200 + 7000 + 70000}),
+        "ColumnTransformer: branches side by side, in their order, unused columns dropped");
+  check(same(composite->estimator->inputNames(), {"cat__c_x", "cat__c_y", "num__b", "num__a", "keep__a"}),
+        "ColumnTransformer output names");
+  throwsWith([&] { runRows(*composite, Method::Predict, {INFINITY, kUnknownString, 0, 0}); },
+             "row 0: 'a' is infinite; step 0 (ColumnTransformer), 'num' step 0 (StandardScaler) needs finite values",
+             "an inner step's error names its place");
+  throwsWith([&] { withFeatures({{"a", "unused"}, {"c", "category"}, {"b", "number"}, {"id", "unused"}}, ct, reg); },
+             "input feature 'a' is marked unused, but step 0 (ColumnTransformer) reads it", "unused but read");
+  throwsWith(
+      [&] {
+        withFeatures({{"plan", "category"}},
+                     "[{\"type\": \"ColumnTransformer\", \"transformers\": [{\"name\": \"s\", \"columns\": [0],"
+                     " \"steps\": [{\"type\": \"StandardScaler\", \"mean\": [0], \"scale\": [1]}]}]}]",
+                     kTransform);
+      },
+      "step 0 (ColumnTransformer), 's' step 0 (StandardScaler) needs numbers, but its column 'plan' holds category "
+      "strings",
+      "a scaler on a string column");
+  throwsWith(
+      [&] {
+        withFeatures({{"n", "number"}},
+                     "[{\"type\": \"OneHotEncoder\", \"categories\": [[\"a\"]], \"widths\": [1], \"columns\": [[0]],"
+                     " \"unknown\": [null], \"unknown_error\": false}]",
+                     kTransform);
+      },
+      "'steps[0].categories[0][0]' is a string but column 'n' holds numbers", "string categories on a number column");
+
+  const std::string three =
+      "{\"task\": \"classification\", \"classes\": [\"a\", \"b\", \"c\"], \"methods\": [\"predict\", "
+      "\"predict_proba\"]}";
+  auto gnb = pipeline(2,
+                      "[{\"type\": \"GaussianNB\", \"class_log_prior\": [-1, -1, -1], \"norm\": [0, 0, 0],"
+                      " \"theta\": [[0, 0], [5, 5], [10, 10]], \"var\": [[1, 1], [1, 1], [1, 1]]}]",
+                      three);
+  check(sameValues(runRows(*gnb, Method::Predict, {1, 0, 6, 4, 9, 30}), {0, 1, 2}), "GaussianNB predict");
+  const auto gp = runRows(*gnb, Method::PredictProba, {5, 5});
+  check(std::fabs(gp[0] - gp[2]) < 1e-15 && gp[1] > 0.99 && std::fabs(gp[0] + gp[1] + gp[2] - 1) < 1e-15,
+        "GaussianNB probabilities");
+  check(numpySum(std::vector<double>{1, 1e100, 1, -1e100}.data(), 4) == 0, "numpySum adds left to right below 8");
+
+  auto bnb = pipeline(2,
+                      "[{\"type\": \"BernoulliNB\", \"coef\": [[1, 0], [0, 1], [0, 0]], \"intercept\": [0, 0, 0.5],"
+                      " \"binarize\": 2}]",
+                      three);
+  check(sameValues(runRows(*bnb, Method::Predict, {3, 0, 0, 2.5, 2, 2}), {0, 1, 2}), "BernoulliNB binarizes");
+
+  // Categorical splits: codes 1 and 3 go left; for HistGradientBoosting, code 2
+  // was never seen, so it goes where missing values go (left here).
+  const std::string catTree =
+      "{\"children_left\": [1, -1, -1], \"children_right\": [2, -1, -1], \"feature\": [0, -2, -2],"
+      " \"threshold\": [0, -2, -2], \"missing_go_to_left\": [1, 0, 0], \"value\": [0, 1, 2],"
+      " \"categories\": [[1, 3], null, null]}";
+  const std::string flags = "\"accepts_missing\": true, \"accepts_infinite\": true";
+  const std::string treeOut = "{\"task\": \"regression\", \"methods\": [\"predict\"]}";
+  auto dt =
+      pipeline(1, "[{\"type\": \"DecisionTreeRegressor\", " + flags + ", \"trees\": [" + catTree + "]}]", treeOut);
+  check(sameValues(runRows(*dt, Method::Predict, {1, 3, 0, 2, nan, 300}), {1, 1, 2, 2, 1, 2}),
+        "categorical bitset split");
+  auto hgb = pipeline(1,
+                      "[{\"type\": \"HistGradientBoostingRegressor\", " + flags +
+                          ", \"baseline\": [0], \"link\": \"identity\", \"known_categories\": [[0, 1, 3]],"
+                          " \"trees\": [[" +
+                          catTree + "]]}]",
+                      treeOut);
+  check(sameValues(runRows(*hgb, Method::Predict, {1, 0, 2, nan}), {1, 2, 1, 1}),
+        "HistGradientBoosting: a category it never saw goes the missing way");
+  const std::string hashTree =
+      "{\"children_left\": [1, -1, -1], \"children_right\": [2, -1, -1], \"feature\": [0, -2, -2],"
+      " \"threshold\": [0, -2, -2], \"missing_go_to_left\": [0, 0, 0], \"value\": [0, 1, 2],"
+      " \"categories\": [{\"hash_seed\": 12345}, null, null]}";
+  auto hashed =
+      pipeline(1, "[{\"type\": \"DecisionTreeRegressor\", " + flags + ", \"trees\": [" + hashTree + "]}]", treeOut);
+  std::vector<double> expected;
+  for (uint32_t code = 0; code < 6; ++code) {
+    uint32_t h = 12345u ^ code;  // sklearn.tree._utils.mix_uint32
+    h ^= h >> 16;
+    h *= 0x7feb352du;
+    h ^= h >> 15;
+    h *= 0x846ca68bu;
+    h ^= h >> 16;
+    expected.push_back((h & 1u) ? 1 : 2);
+  }
+  check(sameValues(runRows(*hashed, Method::Predict, {0, 1, 2, 3, 4, 5}), expected), "categorical hash split");
+}
+
 void testRunErrors() {
   std::printf("run errors\n");
   auto m = pipeline(2,
@@ -378,7 +535,8 @@ void testErrors() {
   throwsWith([] { load(doc(kHeader, "[{\"name\": \"x\", \"type\": \"text\"}]")); }, "input.features[0].type",
              "bad feature type");
   throwsWith([] { load(doc(kHeader, "[{\"name\": \"plan\", \"type\": \"category\"}]")); },
-             "input feature 'plan' is a category", "category inputs wait for the encoders");
+             "step 0 (LinearRegression) needs numbers, but its column 'plan' holds category strings",
+             "category input straight into an estimator");
   throwsWith([&] { load(doc(kHeader, x, "[]")); }, "'steps' must not be empty", "no steps");
   throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"KMeans\"}]")); }, "step 0 (KMeans) is not supported",
              "unsupported step");
@@ -564,6 +722,7 @@ int main(int argc, char** argv) {
       testValidFiles(first);
       testSteps();
       testTrees();
+      testCategories();
       testRunErrors();
       testErrors();
       if (argc >= 3) testFixtures(argv[2]);

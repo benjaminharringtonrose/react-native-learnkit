@@ -58,9 +58,6 @@ const std::unordered_set<std::string>& knownMethods() {
 // docs/supported-models.md.
 // ---------------------------------------------------------------------------
 
-using TransformerFactory = std::unique_ptr<Transformer> (*)(const Value&, size_t, const std::string&);
-using EstimatorFactory = std::unique_ptr<Estimator> (*)(const Value&, size_t, const std::string&, size_t);
-
 enum class Role { Transformer, Regressor, Classifier, AnomalyDetector };
 
 struct StepKind {
@@ -77,6 +74,9 @@ const std::vector<StepKind>& stepKinds() {
       {"MaxAbsScaler", Role::Transformer, makeMaxAbsScaler, nullptr},
       {"RobustScaler", Role::Transformer, makeRobustScaler, nullptr},
       {"SimpleImputer", Role::Transformer, makeSimpleImputer, nullptr},
+      {"OneHotEncoder", Role::Transformer, makeOneHotEncoder, nullptr},
+      {"OrdinalEncoder", Role::Transformer, makeOrdinalEncoder, nullptr},
+      {"ColumnTransformer", Role::Transformer, makeColumnTransformer, nullptr},
       {"LinearRegression", Role::Regressor, nullptr, makeLinearRegressor},
       {"Ridge", Role::Regressor, nullptr, makeLinearRegressor},
       {"Lasso", Role::Regressor, nullptr, makeLinearRegressor},
@@ -96,6 +96,10 @@ const std::vector<StepKind>& stepKinds() {
       {"HistGradientBoostingClassifier", Role::Classifier, nullptr, makeHistGradientBoostingClassifier},
       {"HistGradientBoostingRegressor", Role::Regressor, nullptr, makeHistGradientBoostingRegressor},
       {"IsolationForest", Role::AnomalyDetector, nullptr, makeIsolationForest},
+      {"GaussianNB", Role::Classifier, nullptr, makeGaussianNB},
+      {"MultinomialNB", Role::Classifier, nullptr, makeDiscreteNB},
+      {"BernoulliNB", Role::Classifier, nullptr, makeDiscreteNB},
+      {"ComplementNB", Role::Classifier, nullptr, makeDiscreteNB},
   };
   return kinds;
 }
@@ -151,14 +155,24 @@ void readInput(const Value& root, Model& m) {
     if (type == "number") {
       feature.type = FeatureType::Number;
     } else if (type == "category") {
-      // Category inputs arrive with the encoders (M3).
-      fail("input feature '" + feature.name +
-           "' is a category, which needs an encoder step that this version of react-native-learnkit doesn't "
-           "support yet; see docs/supported-models.md");
+      feature.type = FeatureType::Category;
+    } else if (type == "unused") {
+      feature.type = FeatureType::Unused;
     } else {
-      fail("'" + path + "type' must be 'number' or 'category' (got '" + type + "')");
+      fail("'" + path + "type' must be 'number', 'category' or 'unused' (got '" + type + "')");
     }
     m.features.push_back(std::move(feature));
+  }
+}
+
+// Refuses string columns reaching a step that takes only numbers.
+void checkKinds(const StepBase& step) {
+  if (step.acceptsStrings()) return;
+  for (size_t j = 0; j < step.inputWidth(); ++j) {
+    if (step.inputKinds()[j] == ColumnKind::String) {
+      fail(step.label() + " needs numbers, but its column '" + step.inputNames()[j] +
+           "' holds category strings; encode it first (OneHotEncoder or OrdinalEncoder)");
+    }
   }
 }
 
@@ -167,8 +181,11 @@ void readSteps(const Value& root, Model& m) {
   const Value& steps = requireArray(root, "steps", "");
   if (steps.size() == 0) fail("'steps' must not be empty");
   std::vector<std::string> names;
-  for (const auto& f : m.features) names.push_back(f.name);
-  size_t width = m.numFeatures();
+  std::vector<ColumnKind> kinds;
+  for (const auto& f : m.features) {
+    names.push_back(f.name);
+    kinds.push_back(f.type == FeatureType::Category ? ColumnKind::String : ColumnKind::Number);
+  }
   for (size_t i = 0; i < steps.size(); ++i) {
     const std::string index = std::to_string(i);
     const std::string path = "steps[" + index + "].";
@@ -184,11 +201,12 @@ void readSteps(const Value& root, Model& m) {
     if (m.estimator) {
       fail("step " + index + " (" + step.type + ") comes after the final estimator (" + m.steps.back().type + ")");
     }
-    m.stepInputNames.push_back(names);
+    StepInput in{json, path, "step " + index + " (" + step.type + ")", names, kinds, m.strings, m.classes.size()};
     if (kind->role == Role::Transformer) {
-      auto t = kind->transformer(json, width, path);
-      names = t->outputNames(names);
-      width = t->outputWidth();
+      auto t = kind->transformer(in);
+      checkKinds(*t);
+      names = t->outputNames();
+      kinds = t->outputKinds();
       m.transformers.push_back(std::move(t));
     } else {
       const Task expected = kind->role == Role::Classifier  ? Task::Classification
@@ -198,12 +216,22 @@ void readSteps(const Value& root, Model& m) {
         fail("step " + index + " (" + step.type + ") is for " + taskName(expected) + " but 'output.task' is " +
              taskName(m.task));
       }
-      m.estimator = kind->estimator(json, width, path, m.classes.size());
+      m.estimator = kind->estimator(in);
+      checkKinds(*m.estimator);
     }
     m.steps.push_back(std::move(step));
   }
   if (!m.estimator && m.task != Task::Transform) {
     fail("'output.task' is " + std::string(taskName(m.task)) + " but the pipeline has no final estimator");
+  }
+  // An unused feature must be one the first step drops.
+  for (size_t j = 0; j < m.numFeatures(); ++j) {
+    if (m.features[j].type != FeatureType::Unused) continue;
+    const bool dropped = !m.transformers.empty() && !m.transformers[0]->usesColumn(j);
+    if (!dropped) {
+      fail("input feature '" + m.features[j].name + "' is marked unused, but step 0 (" + m.steps[0].type +
+           ") reads it");
+    }
   }
 }
 
@@ -276,23 +304,28 @@ bool readNumber(const Value& v, double* out) {
 // Appends the numbers of `v`, a number or nested arrays of numbers (sklearn's
 // output for one row: a scalar, a row, or a matrix such as
 // GradientBoosting.apply's stages x classes).
-void flattenNumbers(const Value& v, const std::string& path, std::vector<double>& out) {
+void flattenNumbers(const Model& m, const Value& v, const std::string& path, std::vector<double>& out) {
   double d = 0;
   if (readNumber(v, &d)) {
     out.push_back(d);
+  } else if (v.isString()) {
+    // A transform output column of category strings; one no step knows
+    // reads as kUnknownString, as it does in an input row.
+    out.push_back(m.strings.find(v.string()));
   } else if (v.type() == Value::Type::NumberArray) {
     for (size_t k = 0; k < v.size(); ++k) out.push_back(v.numberAt(k));
   } else if (v.type() == Value::Type::Array) {
-    for (size_t k = 0; k < v.size(); ++k) flattenNumbers(v.at(k), path + "[" + std::to_string(k) + "]", out);
+    for (size_t k = 0; k < v.size(); ++k) flattenNumbers(m, v.at(k), path + "[" + std::to_string(k) + "]", out);
   } else {
     fail("'" + path + "' must be a number, null or an array of numbers");
   }
 }
 
 // One row of a sample output: `width` numbers in all.
-void readSampleRow(const Value& entry, const std::string& path, size_t width, std::vector<double>& out) {
+void readSampleRow(const Model& m, const Value& entry, const std::string& path, size_t width,
+                   std::vector<double>& out) {
   const size_t before = out.size();
-  flattenNumbers(entry, path, out);
+  flattenNumbers(m, entry, path, out);
   if (out.size() - before != width) {
     fail("'" + path + "' must hold " + std::to_string(width) + " values (got " + std::to_string(out.size() - before) +
          ")");
@@ -315,13 +348,20 @@ void readSample(const Value& root, Model& m) {
     const Value& row = inputs.at(r);
     for (const auto& f : m.features) {
       const Value* v = row.find(f.name);
+      if (f.type == FeatureType::Unused) {
+        s.inputs.push_back(std::nan(""));
+        continue;
+      }
       if (!v) fail("'" + path + "' has no '" + f.name + "'");
       if (v->isNull()) {
         s.inputs.push_back(std::nan(""));
-      } else if (v->type() == Value::Type::Number) {
+      } else if (f.type == FeatureType::Number && v->type() == Value::Type::Number) {
         s.inputs.push_back(v->number());
+      } else if (f.type == FeatureType::Category && v->isString()) {
+        s.inputs.push_back(m.categoryValue(v->string()));
       } else {
-        fail("'" + path + "." + f.name + "' must be a number or null");
+        fail("'" + path + "." + f.name + "' must be " + (f.type == FeatureType::Number ? "a number" : "a string") +
+             " or null");
       }
     }
   }
@@ -359,7 +399,7 @@ void readSample(const Value& root, Model& m) {
         if (out.width != 1) fail("'" + path + "' must hold " + std::to_string(out.width) + " values (got 1)");
         out.values.push_back(values.numberAt(r));
       } else {
-        readSampleRow(values.at(r), path, out.width, out.values);
+        readSampleRow(m, values.at(r), path, out.width, out.values);
       }
     }
     s.outputs.push_back(std::move(out));
@@ -384,7 +424,32 @@ const char* taskName(Task t) {
 }
 
 const char* featureTypeName(FeatureType t) {
-  return t == FeatureType::Category ? "category" : "number";
+  switch (t) {
+    case FeatureType::Number:
+      return "number";
+    case FeatureType::Category:
+      return "category";
+    case FeatureType::Unused:
+      return "unused";
+  }
+  return "number";
+}
+
+bool Model::hasCategories() const {
+  for (const auto& f : features) {
+    if (f.type == FeatureType::Category) return true;
+  }
+  return false;
+}
+
+std::unique_ptr<Transformer> makeTransformer(const std::string& type, const StepInput& in) {
+  const StepKind* kind = findStepKind(type);
+  if (!kind)
+    fail(in.label + " is not supported by this version of react-native-learnkit; see docs/supported-models.md");
+  if (kind->role != Role::Transformer) fail(in.label + " is not a transformer");
+  auto t = kind->transformer(in);
+  checkKinds(*t);
+  return t;
 }
 
 const std::vector<std::string>& supportedSteps() {

@@ -12,7 +12,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.utils.validation import check_is_fitted
 
 from ._format import FORMAT, METHODS, SCHEMA_VERSION
-from ._steps import exporter_for
+from ._steps import exporter_for, input_kinds, is_identity
 from .errors import ExportError, UnsupportedStepError
 
 
@@ -27,23 +27,27 @@ def _steps_of(estimator):
     if isinstance(estimator, Pipeline):
         steps = []
         for _, step in estimator.steps:
-            if step is None or (isinstance(step, str) and step == "passthrough"):
+            if is_identity(step):
                 continue
             steps.extend(_steps_of(step))
         return steps
     return [estimator]
 
 
-def _input_schema(estimator):
+def _input_schema(estimator, first):
     names = getattr(estimator, "feature_names_in_", None)
     if names is None:
         n = getattr(estimator, "n_features_in_", None)
         if n is None:
             raise ExportError("can't tell the model's input columns: it has no n_features_in_")
         names = [f"x{i}" for i in range(n)]
-    # Every column is read as a number until the encoders land (M3); then a
-    # column that feeds an OneHotEncoder or OrdinalEncoder becomes a category.
-    return {"features": [{"name": str(name), "type": "number"} for name in names]}
+    # The first step decides what each column holds: strings for a column an
+    # encoder (or a string imputer) reads first, nothing for one a
+    # ColumnTransformer drops, numbers otherwise.
+    kinds = input_kinds(first) or ["number"] * len(names)
+    if len(kinds) != len(names):
+        raise ExportError(f"the model has {len(names)} input columns but its first step reads {len(kinds)}")
+    return {"features": [{"name": str(name), "type": kind} for name, kind in zip(names, kinds)]}
 
 
 def _task(final):
@@ -72,6 +76,8 @@ def _plain(value):
         value = value.item()
     if isinstance(value, float) and math.isnan(value):
         return None
+    if value is None or type(value).__name__ in ("NAType", "NaTType"):
+        return None  # pandas' missing values
     if isinstance(value, float) and math.isinf(value):
         raise ExportError("can't write an infinite value to a model file")
     if isinstance(value, (str, bool, numbers.Number)) or value is None:
@@ -92,7 +98,12 @@ def _sample(estimator, X, methods, feature_names):
             raise ExportError(f"sample must have {len(feature_names)} columns")
         rows = [dict(zip(feature_names, row)) for row in arr]
     inputs = [{str(k): _plain(v) for k, v in row.items()} for row in rows]
-    outputs = {m: _plain(np.asarray(getattr(estimator, m)(X))) for m in methods}
+    outputs = {}
+    for m in methods:
+        out = getattr(estimator, m)(X)
+        if hasattr(out, "toarray"):  # a sparse transform output
+            out = out.toarray()
+        outputs[m] = _plain(np.asarray(out))
     return {"inputs": inputs, "outputs": outputs}
 
 
@@ -116,7 +127,8 @@ def build_document(estimator, *, sample=None):
         fn = exporter_for(step)
         if fn is None:
             raise UnsupportedStepError(index, step)
-        exported.append(fn(step))
+        doc = fn(step)
+        exported.extend(doc if isinstance(doc, list) else [doc])
 
     final = steps[-1]
     task = _task(final)
@@ -136,7 +148,7 @@ def build_document(estimator, *, sample=None):
         "schema_version": SCHEMA_VERSION,
         "exporter_version": _exporter_version(),
         "sklearn_version": sklearn.__version__,
-        "input": _input_schema(estimator),
+        "input": _input_schema(estimator, steps[0]),
         "steps": exported,
         "output": output,
     }

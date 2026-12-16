@@ -72,6 +72,62 @@ def _float(value, what):
     return None if math.isnan(value) else value
 
 
+def _category_value(value, what):
+    """A category as the file holds it: a string, a number, or None for a
+    missing value (NaN or None)."""
+    if value is None or _is_nan(value):
+        return None
+    if isinstance(value, (str, np.str_)):
+        return str(value)
+    if isinstance(value, (bool, np.bool_)):
+        raise ExportError(f"{what} is a boolean ({value!r}); encode booleans as strings or 0/1")
+    if isinstance(value, (numbers.Real, np.number)):
+        return _float(value, what)
+    raise ExportError(f"{what} must be a string or a number (got {type(value).__name__})")
+
+
+def _column_kind(values, what):
+    """'category' for a column of strings, 'number' for numbers."""
+    kinds = set()
+    for v in values:
+        v = _category_value(v, what)
+        if v is not None:
+            kinds.add("category" if isinstance(v, str) else "number")
+    if len(kinds) > 1:
+        raise ExportError(f"{what} mixes strings and numbers; use one type per column")
+    return kinds.pop() if kinds else "number"
+
+
+# ---------------------------------------------------------------------------
+# Input kinds: what each input column of a step holds. The first step that
+# reads a column decides the type of the input feature ("number",
+# "category", or "unused" for a column a ColumnTransformer drops).
+# ---------------------------------------------------------------------------
+
+
+def input_kinds(step):
+    """The kinds of `step`'s input columns, or None to read them all as numbers."""
+    name = type(step).__name__
+    if name in ("OneHotEncoder", "OrdinalEncoder"):
+        return [_column_kind(c, f"{name}.categories_[{j}]") for j, c in enumerate(step.categories_)]
+    if name == "SimpleImputer":
+        stats = np.asarray(step.statistics_)
+        if stats.dtype != object:
+            return None
+        return [_column_kind([v], f"SimpleImputer.statistics_[{j}]") for j, v in enumerate(stats)]
+    if name == "ColumnTransformer":
+        kinds = ["unused"] * step.n_features_in_
+        for _, steps, columns in _column_transformer_branches(step):
+            inner = input_kinds(steps[0]) if steps else None
+            for k, c in enumerate(columns):
+                kinds[c] = inner[k] if inner else "number"
+        return kinds
+    pre = getattr(step, "_preprocessor", None)
+    if pre is not None:
+        return input_kinds(pre)
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Scalers
 # ---------------------------------------------------------------------------
@@ -141,24 +197,27 @@ def _simple_imputer(step):
         # strategy="constant" on a DataFrame stores numbers with dtype object.
         stats = stats.astype(np.float64)
     if stats.dtype == object or not np.issubdtype(stats.dtype, np.number):
-        raise ExportError(
-            "SimpleImputer on string or object columns isn't supported yet: category inputs arrive with the "
-            "encoders (see docs/supported-models.md)"
-        )
+        # String columns (strategy most_frequent or constant): string
+        # statistics, numbers for any numeric columns alongside them.
+        statistics = [_category_value(v, f"SimpleImputer.statistics_[{j}]") for j, v in enumerate(stats)]
+    else:
+        statistics = _floats(stats, "SimpleImputer.statistics_")
     missing = step.missing_values
-    if _is_nan(missing):
-        missing = None  # NaN, written as null
+    if missing is None or _is_nan(missing):
+        missing = None  # NaN (or None in an object column), written as null
+    elif isinstance(missing, str):
+        pass
     elif isinstance(missing, (numbers.Real, np.number)) and not isinstance(missing, (bool, np.bool_)):
         missing = _float(missing, "SimpleImputer.missing_values")
     else:
-        raise ExportError(f"SimpleImputer missing_values={missing!r} isn't supported: use NaN or a number")
+        raise ExportError(f"SimpleImputer missing_values={missing!r} isn't supported: use NaN, a number or a string")
     indicator = None
     if step.add_indicator:
         indicator = [int(i) for i in step.indicator_.features_]
     return {
         "type": "SimpleImputer",
         "missing_values": missing,
-        "statistics": _floats(stats, "SimpleImputer.statistics_"),
+        "statistics": statistics,
         "keep_empty_features": bool(getattr(step, "keep_empty_features", False)),
         "indicator": indicator,
     }
@@ -244,18 +303,32 @@ def _linear_svc(step):
 # Trees
 # ---------------------------------------------------------------------------
 
-# sklearn's Tree.split_kind values: 0 = numeric split, -1 = leaf. Anything
-# else is a categorical split (scikit-learn 1.10 and later).
-_NUMERIC_SPLIT_KINDS = (0, -1)
+# sklearn's Tree.split_kind values (scikit-learn 1.10 and later).
+_SPLIT_LEAF, _SPLIT_NUMERIC, _SPLIT_BITSET, _SPLIT_HASH = -1, 0, 1, 2
 
 
 def _accepts(step, value):
-    """Whether the fitted step accepts `value` (NaN or inf) in every column.
+    """Whether the fitted step accepts `value` (NaN or inf) in every numeric
+    column (categorical columns get a known category).
 
     Which inputs a tree model takes depends on the model and on the sklearn
     version, so the exporter asks the model itself.
     """
     X = np.full((1, step.n_features_in_), value)
+    pre = getattr(step, "_preprocessor", None)
+    if pre is not None:
+        row = [value] * step.n_features_in_
+        for _, steps, columns in _column_transformer_branches(pre):
+            for k, c in enumerate(columns):
+                if steps:  # the OrdinalEncoder branch
+                    row[c] = steps[0].categories_[k][0]
+        names = getattr(step, "feature_names_in_", None)
+        if names is not None:
+            import pandas as pd
+
+            X = pd.DataFrame([row], columns=names)
+        else:
+            X = np.array([row], dtype=object)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         try:
@@ -282,62 +355,98 @@ def _thresholds(values, name):
     return [("inf" if v > 0 else "-inf") if math.isinf(v) else float(v) for v in values.tolist()]
 
 
-def _tree(tree, values, name, keep_missing=True):
+def _bitset_codes(words):
+    """The category codes in one of sklearn's 8 x uint32 bitsets."""
+    return [w * 32 + b for w, word in enumerate(np.asarray(words, dtype=np.uint32).tolist()) for b in range(32) if word >> b & 1]
+
+
+def _tree(tree, values, name, keep_missing=True, position=None):
     """sklearn's tree_ arrays. `values` is (n_nodes, width); internal nodes'
-    values are written as 0, since only leaves are read."""
-    kinds = getattr(tree, "split_kind", None)
-    if kinds is not None and not np.isin(kinds, _NUMERIC_SPLIT_KINDS).all():
-        raise ExportError(
-            f"{name} has categorical splits, which aren't supported yet: category inputs arrive with the encoders "
-            "(see docs/supported-models.md)"
-        )
+    values are written as 0, since only leaves are read. `position` maps an
+    input column to its place in the internal preprocessor's output."""
     left = np.asarray(tree.children_left)
     leaf = left == -1
     values = np.where(leaf[:, None], np.asarray(values, dtype=np.float64), 0.0)
     missing = np.asarray(getattr(tree, "missing_go_to_left", np.zeros(len(left))), dtype=int)
     if not keep_missing:
         missing = np.zeros_like(missing)
-    return {
+    feature = np.asarray(tree.feature).tolist()
+    if position is not None:
+        feature = [f if f < 0 else position[f] for f in feature]
+    threshold = np.asarray(tree.threshold, dtype=np.float64).copy()
+    doc = {
         "children_left": left.tolist(),
         "children_right": np.asarray(tree.children_right).tolist(),
-        "feature": np.asarray(tree.feature).tolist(),
-        "threshold": _thresholds(tree.threshold, f"{name}.threshold"),
+        "feature": feature,
+        "threshold": None,
         "missing_go_to_left": missing.tolist(),
         "value": _floats(values.reshape(-1), f"{name}.value"),
     }
+    kinds = getattr(tree, "split_kind", None)
+    if kinds is not None and np.isin(kinds, (_SPLIT_BITSET, _SPLIT_HASH)).any():
+        bitsets = tree._left_cat_bitset
+        categories = []
+        for i, kind in enumerate(np.asarray(kinds).tolist()):
+            if kind == _SPLIT_BITSET:
+                categories.append(_bitset_codes(bitsets[i]))
+            elif kind == _SPLIT_HASH:
+                categories.append({"hash_seed": int(bitsets[i][0])})
+            elif kind in (_SPLIT_LEAF, _SPLIT_NUMERIC):
+                categories.append(None)
+            else:
+                raise ExportError(f"{name} node {i} has split kind {kind}, which learnkit-export doesn't know")
+            if kind in (_SPLIT_BITSET, _SPLIT_HASH):
+                threshold[i] = 0.0  # not read for a categorical split
+        doc["categories"] = categories
+    doc["threshold"] = _thresholds(threshold, f"{name}.threshold")
+    return doc
 
 
-def _class_tree(estimator, n_classes, name):
-    return _tree(estimator.tree_, estimator.tree_.value[:, 0, :n_classes], name)
+def _class_tree(estimator, n_classes, name, **kw):
+    return _tree(estimator.tree_, estimator.tree_.value[:, 0, :n_classes], name, **kw)
 
 
 def _value_tree(estimator, name, **kw):
     return _tree(estimator.tree_, estimator.tree_.value[:, 0, :1], name, **kw)
 
 
+def _with_preprocessor(pre_doc, doc):
+    """A model with categorical features: its internal ColumnTransformer, then
+    the model (an exporter may return a list of steps)."""
+    return doc if pre_doc is None else [pre_doc, doc]
+
+
 @register("DecisionTreeClassifier", "RandomForestClassifier", "ExtraTreesClassifier")
 def _forest_classifier(step):
     name = type(step).__name__
     _single_output(step)
+    pre_doc, position = _preprocessor_steps(step)
     trees = getattr(step, "estimators_", [step])
     n = len(step.classes_)
-    return {
-        "type": name,
-        **_input_flags(step),
-        "trees": [_class_tree(t, n, f"{name} tree {i}") for i, t in enumerate(trees)],
-    }
+    return _with_preprocessor(
+        pre_doc,
+        {
+            "type": name,
+            **_input_flags(step),
+            "trees": [_class_tree(t, n, f"{name} tree {i}", position=position) for i, t in enumerate(trees)],
+        },
+    )
 
 
 @register("DecisionTreeRegressor", "RandomForestRegressor", "ExtraTreesRegressor")
 def _forest_regressor(step):
     name = type(step).__name__
     _single_output(step)
+    pre_doc, position = _preprocessor_steps(step)
     trees = getattr(step, "estimators_", [step])
-    return {
-        "type": name,
-        **_input_flags(step),
-        "trees": [_value_tree(t, f"{name} tree {i}") for i, t in enumerate(trees)],
-    }
+    return _with_preprocessor(
+        pre_doc,
+        {
+            "type": name,
+            **_input_flags(step),
+            "trees": [_value_tree(t, f"{name} tree {i}", position=position) for i, t in enumerate(trees)],
+        },
+    )
 
 
 _BOOST_PROBA = {"HalfBinomialLoss": "logistic", "ExponentialLoss": "exponential", "HalfMultinomialLoss": "softmax"}
@@ -381,13 +490,9 @@ def _gradient_boosting(step):
 
 def _hist_tree(predictor, name):
     nodes = predictor.nodes
-    if nodes["is_categorical"].any():
-        raise ExportError(
-            f"{name} has categorical splits, which aren't supported yet: category inputs arrive with the encoders "
-            "(see docs/supported-models.md)"
-        )
     leaf = nodes["is_leaf"].astype(bool)
-    return {
+    categorical = nodes["is_categorical"].astype(bool) & ~leaf
+    doc = {
         "children_left": np.where(leaf, -1, nodes["left"].astype(np.int64)).tolist(),
         "children_right": np.where(leaf, -1, nodes["right"].astype(np.int64)).tolist(),
         "feature": np.where(leaf, -2, nodes["feature_idx"].astype(np.int64)).tolist(),
@@ -395,19 +500,33 @@ def _hist_tree(predictor, name):
         "missing_go_to_left": nodes["missing_go_to_left"].astype(int).tolist(),
         "value": _floats(np.where(leaf, nodes["value"], 0.0), f"{name}.value"),
     }
+    if categorical.any():
+        bitsets = predictor.raw_left_cat_bitsets
+        doc["categories"] = [
+            _bitset_codes(bitsets[node["bitset_idx"]]) if categorical[i] else None for i, node in enumerate(nodes)
+        ]
+        doc["threshold"] = [0.0 if categorical[i] else t for i, t in enumerate(doc["threshold"])]
+    return doc
+
+
+def _known_categories(step):
+    """Per column of the model's input: the category codes it saw in fitting,
+    or None for a numeric column."""
+    remapped = getattr(step, "_is_categorical_remapped", None)
+    if remapped is None:
+        return None
+    known, f_idx_map = step._bin_mapper.make_known_categories_bitsets()
+    return [_bitset_codes(known[f_idx_map[f]]) if is_cat else None for f, is_cat in enumerate(remapped)]
 
 
 @register("HistGradientBoostingClassifier", "HistGradientBoostingRegressor")
 def _hist_gradient_boosting(step):
     name = type(step).__name__
-    if getattr(step, "_preprocessor", None) is not None:
-        raise ExportError(
-            f"{name} with categorical features isn't supported yet: category inputs arrive with the encoders "
-            "(see docs/supported-models.md)"
-        )
+    pre_doc, _ = _preprocessor_steps(step)
     doc = {
         "type": name,
         **_input_flags(step),
+        "known_categories": _known_categories(step),
         "baseline": _floats(np.asarray(step._baseline_prediction).reshape(-1), f"{name} baseline"),
         "trees": [
             [_hist_tree(p, f"{name} iteration {i}") for p in iteration] for i, iteration in enumerate(step._predictors)
@@ -421,7 +540,7 @@ def _hist_gradient_boosting(step):
         if link not in links:
             raise ExportError(f"{name} with loss {step.loss!r} isn't supported")
         doc["link"] = links[link]
-    return doc
+    return _with_preprocessor(pre_doc, doc)
 
 
 @register("IsolationForest")
@@ -445,4 +564,234 @@ def _isolation_forest(step):
         "features": [np.asarray(f).tolist() for f in step.estimators_features_] if subsample else None,
         "denominator": _float(denominator, f"{name} denominator"),
         "offset": _float(step.offset_, f"{name}.offset_"),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Encoders
+# ---------------------------------------------------------------------------
+
+_UNKNOWN_STRING = "\x00learnkit:unknown"
+
+
+def _probe(step, columns):
+    """Runs step.transform on rows built from `columns` (one list of values per
+    input column, padded with its first value) and returns a dense array."""
+    n = max(len(c) for c in columns)
+    cols = [list(c) + [c[0]] * (n - len(c)) for c in columns]
+    names = getattr(step, "feature_names_in_", None)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        if names is not None:
+            import pandas as pd
+
+            X = pd.DataFrame({name: pd.Series(c, dtype=object if _has_strings(c) else None) for name, c in zip(names, cols)})
+        else:
+            X = np.array(cols, dtype=object).T
+            if not any(_has_strings(c) for c in cols):
+                X = X.astype(np.float64)
+        out = step.transform(X)
+    return out.toarray() if sp.issparse(out) else np.asarray(out, dtype=np.float64)
+
+
+def _has_strings(values):
+    return any(isinstance(v, (str, np.str_)) for v in values)
+
+
+def _unknown_value(categories):
+    """A value of the column's type that isn't one of its categories."""
+    if _has_strings(categories):
+        return _UNKNOWN_STRING
+    finite = [float(v) for v in categories if v is not None and not _is_nan(v)]
+    return (max(finite) + 1.0) if finite else 0.0
+
+
+def _categories(step):
+    name = type(step).__name__
+    return [[_category_value(v, f"{name}.categories_[{j}]") for v in cats] for j, cats in enumerate(step.categories_)]
+
+
+def _check_missing_categories(step):
+    for j, cats in enumerate(step.categories_):
+        missing = [v for v in cats if v is None or _is_nan(v)]
+        if len(missing) > 1:
+            raise ExportError(
+                f"{type(step).__name__}.categories_[{j}] has both None and NaN as categories; the app reads both as null"
+            )
+
+
+@register("OneHotEncoder")
+def _one_hot_encoder(step):
+    # Learn what transform does for each category, and for an unknown value,
+    # from transform itself: drop, infrequent categories and handle_unknown
+    # then need no special cases.
+    _check_missing_categories(step)
+    raw = [list(c) for c in step.categories_]
+    widths = [int(w) for w in step._n_features_outs]
+    starts = np.concatenate([[0], np.cumsum(widths)])
+    out = _probe(step, raw)
+
+    def hot(row, j):
+        block = row[starts[j] : starts[j + 1]]
+        ones = np.flatnonzero(block)
+        return int(ones[0]) if len(ones) else None
+
+    columns = [[hot(out[k], j) for k in range(len(raw[j]))] for j in range(len(raw))]
+    unknown_error = step.handle_unknown == "error"
+    unknown = [None] * len(raw)
+    if not unknown_error:
+        probe = _probe(step, [[_unknown_value(c)] for c in raw])
+        unknown = [hot(probe[0], j) for j in range(len(raw))]
+    return {
+        "type": "OneHotEncoder",
+        "categories": _categories(step),
+        "widths": widths,
+        "columns": columns,
+        "unknown": unknown,
+        "unknown_error": unknown_error,
+    }
+
+
+@register("OrdinalEncoder")
+def _ordinal_encoder(step):
+    _check_missing_categories(step)
+    raw = [list(c) for c in step.categories_]
+    out = _probe(step, raw)
+    codes = [[_float(out[k, j], "OrdinalEncoder code") for k in range(len(raw[j]))] for j in range(len(raw))]
+    unknown_error = step.handle_unknown == "error"
+    unknown_value = None
+    if not unknown_error:
+        unknown_value = _float(step.unknown_value, "OrdinalEncoder.unknown_value")
+    return {
+        "type": "OrdinalEncoder",
+        "categories": _categories(step),
+        "codes": codes,
+        "unknown_error": unknown_error,
+        "unknown_value": unknown_value,
+    }
+
+
+# ---------------------------------------------------------------------------
+# ColumnTransformer
+# ---------------------------------------------------------------------------
+
+
+def is_identity(step):
+    """'passthrough', or a FunctionTransformer that only validates its input
+    (func None or check_array, as ColumnTransformer and the tree models'
+    internal preprocessors use)."""
+    if step is None or (isinstance(step, str) and step == "passthrough"):
+        return True
+    if type(step).__name__ != "FunctionTransformer":
+        return False
+    func = step.func
+    func = getattr(func, "func", func)  # functools.partial
+    from sklearn.utils.validation import check_array
+
+    return func is None or func is check_array
+
+
+def flatten(step):
+    """A transformer or Pipeline as a list of steps, without identities."""
+    from sklearn.pipeline import Pipeline
+
+    if isinstance(step, Pipeline):
+        out = []
+        for _, s in step.steps:
+            out.extend(flatten(s))
+        return out
+    return [] if is_identity(step) else [step]
+
+
+def _column_transformer_branches(ct):
+    """(name, steps, input column indices) per transformer that outputs
+    columns, in output order."""
+    branches = []
+    for name, trans, _ in ct.transformers_:
+        if isinstance(trans, str) and trans == "drop":
+            continue
+        columns = [int(c) for c in ct._transformer_to_input_indices[name]]
+        out = ct.output_indices_[name]
+        if not columns or out.stop == out.start:
+            continue
+        branches.append((out.start, name, flatten(trans), columns))
+    branches.sort(key=lambda b: b[0])
+    return [(name, steps, columns) for _, name, steps, columns in branches]
+
+
+@register("ColumnTransformer")
+def _column_transformer(step):
+    transformers = []
+    for name, steps, columns in _column_transformer_branches(step):
+        docs = []
+        for k, inner in enumerate(steps):
+            fn = exporter_for(inner)
+            if fn is None or not hasattr(inner, "transform") or hasattr(inner, "predict"):
+                raise ExportError(
+                    f"ColumnTransformer transformer {name!r} step {k} ({type(inner).__name__}) is not supported by "
+                    f"learnkit-export; supported steps: {', '.join(supported_steps())}"
+                )
+            docs.append(fn(inner))
+        transformers.append({"name": str(name), "columns": columns, "steps": docs})
+    return {"type": "ColumnTransformer", "transformers": transformers}
+
+
+def _preprocessor_steps(step):
+    """The internal ColumnTransformer of a tree model with categorical
+    features (sklearn's `_preprocessor`), and where each input column ends
+    up in its output; or (None, None)."""
+    pre = getattr(step, "_preprocessor", None)
+    if pre is None:
+        return None, None
+    position = {}
+    for name, _, columns in _column_transformer_branches(pre):
+        start = pre.output_indices_[name].start
+        for k, c in enumerate(columns):
+            position[c] = start + k
+    return _column_transformer(pre), position
+
+
+# ---------------------------------------------------------------------------
+# Naive Bayes
+# ---------------------------------------------------------------------------
+
+
+@register("GaussianNB")
+def _gaussian_nb(step):
+    n = len(step.classes_)
+    # Computed as GaussianNB._joint_log_likelihood computes them, per class.
+    log_prior = [float(np.log(step.class_prior_[i])) for i in range(n)]
+    norm = [float(-0.5 * np.sum(np.log(2.0 * np.pi * step.var_[i, :]))) for i in range(n)]
+    return {
+        "type": "GaussianNB",
+        "class_log_prior": _floats(log_prior, "GaussianNB log class_prior_"),
+        "norm": _floats(norm, "GaussianNB normalisation"),
+        "theta": [_floats(r, "GaussianNB.theta_") for r in step.theta_],
+        "var": [_floats(r, "GaussianNB.var_") for r in step.var_],
+    }
+
+
+@register("MultinomialNB", "BernoulliNB", "ComplementNB")
+def _discrete_nb(step):
+    name = type(step).__name__
+    flp = np.asarray(step.feature_log_prob_)
+    binarize = None
+    if name == "BernoulliNB":
+        # As BernoulliNB._joint_log_likelihood computes them.
+        neg_prob = np.log(1 - np.exp(flp))
+        coef = flp - neg_prob
+        intercept = step.class_log_prior_ + neg_prob.sum(axis=1)
+        if step.binarize is not None:
+            binarize = _float(step.binarize, "BernoulliNB.binarize")
+    elif name == "ComplementNB":
+        coef = flp
+        intercept = step.class_log_prior_ if len(step.classes_) == 1 else np.zeros(len(step.classes_))
+    else:
+        coef = flp
+        intercept = step.class_log_prior_
+    return {
+        "type": name,
+        "coef": [_floats(r, f"{name} coefficients") for r in coef],
+        "intercept": _floats(intercept, f"{name} intercept"),
+        "binarize": binarize,
     }

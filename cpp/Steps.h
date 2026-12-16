@@ -12,7 +12,9 @@
 
 #include <cstddef>
 #include <memory>
+#include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace learnkit {
@@ -25,40 +27,114 @@ enum class Method { Predict, PredictProba, DecisionFunction, Transform, ScoreSam
 // scikit-learn's name for `m`, e.g. "predict_proba".
 const char* methodName(Method m);
 // Reads a scikit-learn method name. Returns false for names the runtime
-// doesn't compute (including valid ones from later milestones, like "apply").
+// doesn't compute.
 bool methodFromName(const std::string& name, Method* out);
 
-// A fitted transformer: maps a row of inputWidth() values to outputWidth().
-class Transformer {
- public:
-  virtual ~Transformer() = default;
-  size_t inputWidth() const { return nIn_; }
-  size_t outputWidth() const { return nOut_; }
-  // Whether NaN (a missing value) may reach this step, as in scikit-learn.
-  virtual bool acceptsMissing() const { return true; }
-  // `in` and `out` do not overlap.
-  virtual void transform(const double* in, double* out) const = 0;
-  // Names of the output columns, given the input names (for error messages).
-  virtual std::vector<std::string> outputNames(const std::vector<std::string>& in) const { return in; }
+// What a column holds: numbers, or category strings. A string column holds
+// each value as its id in the model's StringTable (NaN for missing).
+enum class ColumnKind { Number, String };
 
- protected:
-  size_t nIn_ = 0;
-  size_t nOut_ = 0;
+// The category strings a model knows: every string a step was fitted with
+// gets an id, a whole number from 0. A string column holds these ids; an input
+// string no step knows reads as kUnknownString. The table is filled while the
+// model loads and only read after that, so threads may share it.
+constexpr double kUnknownString = -1;
+
+class StringTable {
+ public:
+  double intern(const std::string& s);
+  double find(const std::string& s) const;
+  // The string with id `id` (`id` must come from intern()).
+  const std::string& text(double id) const;
+  size_t size() const { return strings_.size(); }
+
+ private:
+  std::unordered_map<std::string, size_t> ids_;
+  std::vector<std::string> strings_;
 };
 
-// The final estimator of a pipeline.
-class Estimator {
+// A bad input value. The message names the column and the step but not the
+// row: the runtime puts "row R: " in front.
+class ValueError : public std::runtime_error {
  public:
-  virtual ~Estimator() = default;
-  size_t inputWidth() const { return nIn_; }
-  virtual bool isClassifier() const = 0;
-  virtual bool acceptsMissing() const { return false; }
+  using std::runtime_error::runtime_error;
+};
+
+// What a step's factory receives.
+struct StepInput {
+  const Value& json;               // the step's entry in the file
+  std::string path;                // its location for messages about the file, e.g. "steps[1]."
+  std::string label;               // its name for messages about values, e.g. "step 1 (OneHotEncoder)"
+  std::vector<std::string> names;  // the columns it receives
+  std::vector<ColumnKind> kinds;   // what those columns hold
+  StringTable& strings;            // the model's category strings
+  size_t numClasses = 0;           // classifiers: the number of classes
+  size_t width() const { return names.size(); }
+};
+
+// What transformers and estimators share: their input columns and the checks
+// sklearn makes on input values.
+class StepBase {
+ public:
+  explicit StepBase(const StepInput& in) : label_(in.label), names_(in.names), kinds_(in.kinds) {}
+  virtual ~StepBase() = default;
+
+  const std::string& label() const { return label_; }
+  size_t inputWidth() const { return names_.size(); }
+  const std::vector<std::string>& inputNames() const { return names_; }
+  const std::vector<ColumnKind>& inputKinds() const { return kinds_; }
+
+  // Whether NaN (a missing value) may reach this step, as in scikit-learn.
+  virtual bool acceptsMissing() const = 0;
   // Whether infinite values may reach this step (sklearn's
   // ensure_all_finite=False).
   virtual bool acceptsInfinite() const { return false; }
-  // Whether sklearn casts the input to float32 first (the tree models). The
-  // runtime then rounds each value to float32 before compute() sees it.
+  // Whether sklearn casts the input to float32 first (the tree models): values
+  // too large for a float32 count as infinite.
   virtual bool float32Input() const { return false; }
+  // Whether the step takes category string columns (encoders, imputers).
+  virtual bool acceptsStrings() const { return false; }
+
+  // Throws ValueError for a value of row `x` the step doesn't take.
+  void check(const double* x) const;
+
+ private:
+  std::string label_;
+  std::vector<std::string> names_;
+  std::vector<ColumnKind> kinds_;
+};
+
+// A fitted transformer: maps a row of inputWidth() values to outputWidth().
+class Transformer : public StepBase {
+ public:
+  using StepBase::StepBase;
+  size_t outputWidth() const { return outputNames_.size(); }
+  bool acceptsMissing() const override { return true; }
+  // `in` and `out` do not overlap. May throw ValueError.
+  virtual void transform(const double* in, double* out) const = 0;
+  // The output columns: names (for messages) and kinds.
+  const std::vector<std::string>& outputNames() const { return outputNames_; }
+  const std::vector<ColumnKind>& outputKinds() const { return outputKinds_; }
+  // Whether the step reads input column j (false only for columns a
+  // ColumnTransformer drops).
+  virtual bool usesColumn(size_t) const { return true; }
+
+ protected:
+  // For steps whose outputs are their inputs, column for column.
+  void sameOutputs() {
+    outputNames_ = inputNames();
+    outputKinds_ = inputKinds();
+  }
+  std::vector<std::string> outputNames_;
+  std::vector<ColumnKind> outputKinds_;
+};
+
+// The final estimator of a pipeline.
+class Estimator : public StepBase {
+ public:
+  using StepBase::StepBase;
+  virtual bool isClassifier() const = 0;
+  bool acceptsMissing() const override { return false; }
   virtual bool supports(Method m) const = 0;
   // Values per row that `m` writes.
   virtual size_t width(Method m) const = 0;
@@ -69,47 +145,59 @@ class Estimator {
   // max over outputs of |intercept| + sum |coef * x|). Parity tolerances scale
   // with it, since the summation order is all that differs from sklearn.
   virtual double magnitude(const double* x) const = 0;
-
- protected:
-  size_t nIn_ = 0;
+  // Classifiers: the scores whose largest entry predict picks (one score for
+  // a binary decision compared with 0), for telling a near-tie from a wrong
+  // label. Returns false when there are none.
+  virtual bool predictScores(const double* x, std::vector<double>& out) const;
 };
 
-// Factories, one per step kind. Each reads the step's parameters from `json`
-// (one element of "steps"), checks them against `width`, the number of
-// columns the step receives, and throws std::runtime_error naming the field
-// at fault. `path` is the step's location for messages, e.g. "steps[1].".
-// The registry that maps sklearn class names to these is in Model.cpp.
-std::unique_ptr<Transformer> makeStandardScaler(const Value& json, size_t width, const std::string& path);
-std::unique_ptr<Transformer> makeMinMaxScaler(const Value& json, size_t width, const std::string& path);
-std::unique_ptr<Transformer> makeMaxAbsScaler(const Value& json, size_t width, const std::string& path);
-std::unique_ptr<Transformer> makeRobustScaler(const Value& json, size_t width, const std::string& path);
-std::unique_ptr<Transformer> makeSimpleImputer(const Value& json, size_t width, const std::string& path);
+// Factories, one per step kind. Each reads the step's parameters from
+// `in.json`, checks them against the columns it receives, and throws
+// std::runtime_error naming the field at fault. The registry that maps
+// sklearn class names to them is in Model.cpp.
+using TransformerFactory = std::unique_ptr<Transformer> (*)(const StepInput&);
+using EstimatorFactory = std::unique_ptr<Estimator> (*)(const StepInput&);
+
+// Builds the registered transformer `type` (Model.cpp), for steps that hold
+// others (ColumnTransformer). Refuses estimators and string columns the step
+// can't take.
+std::unique_ptr<Transformer> makeTransformer(const std::string& type, const StepInput& in);
+
+std::unique_ptr<Transformer> makeStandardScaler(const StepInput& in);
+std::unique_ptr<Transformer> makeMinMaxScaler(const StepInput& in);
+std::unique_ptr<Transformer> makeMaxAbsScaler(const StepInput& in);
+std::unique_ptr<Transformer> makeRobustScaler(const StepInput& in);
+std::unique_ptr<Transformer> makeSimpleImputer(const StepInput& in);
+
+// Encoders.cpp
+std::unique_ptr<Transformer> makeOneHotEncoder(const StepInput& in);
+std::unique_ptr<Transformer> makeOrdinalEncoder(const StepInput& in);
+std::unique_ptr<Transformer> makeColumnTransformer(const StepInput& in);
 
 // Linear regressors: LinearRegression, Ridge, Lasso, ElasticNet, SGDRegressor.
-std::unique_ptr<Estimator> makeLinearRegressor(const Value& json, size_t width, const std::string& path,
-                                               size_t numClasses);
+std::unique_ptr<Estimator> makeLinearRegressor(const StepInput& in);
 // Linear classifiers: LogisticRegression, SGDClassifier, LinearSVC.
-std::unique_ptr<Estimator> makeLinearClassifier(const Value& json, size_t width, const std::string& path,
-                                                size_t numClasses);
+std::unique_ptr<Estimator> makeLinearClassifier(const StepInput& in);
 
-// Trees (Trees.cpp). Classifier factories take the number of classes; the
-// regressors and IsolationForest are passed 0.
+// Trees (Trees.cpp).
 // DecisionTree*, RandomForest*, ExtraTrees*: the average of the trees.
-std::unique_ptr<Estimator> makeForestClassifier(const Value& json, size_t width, const std::string& path,
-                                                size_t numClasses);
-std::unique_ptr<Estimator> makeForestRegressor(const Value& json, size_t width, const std::string& path,
-                                               size_t numClasses);
+std::unique_ptr<Estimator> makeForestClassifier(const StepInput& in);
+std::unique_ptr<Estimator> makeForestRegressor(const StepInput& in);
 // GradientBoosting*: init + learning_rate * the sum of the stages.
-std::unique_ptr<Estimator> makeGradientBoostingClassifier(const Value& json, size_t width, const std::string& path,
-                                                          size_t numClasses);
-std::unique_ptr<Estimator> makeGradientBoostingRegressor(const Value& json, size_t width, const std::string& path,
-                                                         size_t numClasses);
+std::unique_ptr<Estimator> makeGradientBoostingClassifier(const StepInput& in);
+std::unique_ptr<Estimator> makeGradientBoostingRegressor(const StepInput& in);
 // HistGradientBoosting*: baseline + the sum of the iterations.
-std::unique_ptr<Estimator> makeHistGradientBoostingClassifier(const Value& json, size_t width, const std::string& path,
-                                                              size_t numClasses);
-std::unique_ptr<Estimator> makeHistGradientBoostingRegressor(const Value& json, size_t width, const std::string& path,
-                                                             size_t numClasses);
-std::unique_ptr<Estimator> makeIsolationForest(const Value& json, size_t width, const std::string& path,
-                                               size_t numClasses);
+std::unique_ptr<Estimator> makeHistGradientBoostingClassifier(const StepInput& in);
+std::unique_ptr<Estimator> makeHistGradientBoostingRegressor(const StepInput& in);
+std::unique_ptr<Estimator> makeIsolationForest(const StepInput& in);
+
+// Naive Bayes (NaiveBayes.cpp).
+std::unique_ptr<Estimator> makeGaussianNB(const StepInput& in);
+// MultinomialNB, BernoulliNB, ComplementNB: linear in x.
+std::unique_ptr<Estimator> makeDiscreteNB(const StepInput& in);
+
+// numpy's sum of n contiguous doubles (np.sum's pairwise summation), for
+// results bit-identical to sklearn's.
+double numpySum(const double* a, size_t n);
 
 }  // namespace learnkit

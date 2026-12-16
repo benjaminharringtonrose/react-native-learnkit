@@ -24,6 +24,8 @@ add_executable(jsi_host
   ${LEARNKIT_CPP}/Model.cpp
   ${LEARNKIT_CPP}/Steps.cpp
   ${LEARNKIT_CPP}/Trees.cpp
+  ${LEARNKIT_CPP}/Encoders.cpp
+  ${LEARNKIT_CPP}/NaiveBayes.cpp
   ${LEARNKIT_CPP}/Inference.cpp
   ${LEARNKIT_CPP}/LearnkitJsi.cpp)
 target_include_directories(jsi_host PRIVATE
