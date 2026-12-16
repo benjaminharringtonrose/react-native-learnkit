@@ -63,6 +63,19 @@ Every pull request runs:
 - the example apps: typecheck and bundle, an Android native build, and an iOS build with Swift Package Manager;
 - the Expo example and the benchmark app: typecheck and bundle.
 
+## Releasing
+
+Both packages share one version, written in four places: `package.json`, `kVersion` in `cpp/LearnkitJsi.cpp`, and `__version__` and `version` in the exporter (`python/learnkit_export/__init__.py`, `python/pyproject.toml`). A test checks that they agree.
+
+1. Bump all four and add a section to `CHANGELOG.md`, in a pull request.
+2. After it merges, tag `main` and push the tag: `git tag v0.2.0 && git push origin v0.2.0`.
+3. `.github/workflows/release.yml` checks that the tag matches every version and runs the tests. Then it:
+   - stages react-native-learnkit on npm; a maintainer approves it with 2FA (`npm stage list react-native-learnkit`, then `npm stage approve <stage-id>`);
+   - publishes learnkit-export to PyPI through trusted publishing;
+   - creates the GitHub release.
+
+A tag with a suffix (`v0.2.0-rc.1`) publishes to npm under the `next` dist-tag and skips PyPI.
+
 ## The docs
 
 These pages are the Markdown files in `docs/`, each with `title` and `group` front matter. `npm run docs:build` builds them into one self-contained HTML file, `build/docs/index.html`, and fails on a broken internal link. A link to another page is written as a relative Markdown link, such as `[Loading models](loading-models.md#errors)`, so the files also read on GitHub. Pushes to `main` publish the site to GitHub Pages.

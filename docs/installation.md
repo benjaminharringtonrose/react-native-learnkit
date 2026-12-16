@@ -7,10 +7,6 @@ group: Getting started
 
 There are two packages: **react-native-learnkit** runs models in the app, and **learnkit-export** writes them from Python.
 
-> **Before v0.1.0 is published**, install both from the repository:
-> `npm install github:benjaminharringtonrose/react-native-learnkit` and
-> `pip install "git+https://github.com/benjaminharringtonrose/react-native-learnkit#subdirectory=python"`.
-
 ## Requirements
 
 - React Native 0.87 or later, with the New Architecture (the default since 0.76).

@@ -1,0 +1,112 @@
+name: Release
+
+# Pushing a version tag (v0.1.0) publishes both packages:
+#
+# - react-native-learnkit is staged on npm. It is not public until a
+#   maintainer approves it with 2FA: `npm stage list react-native-learnkit`,
+#   then `npm stage approve <stage-id>`. Needs the NPM_ACCESS_TOKEN secret.
+# - learnkit-export is published to PyPI by trusted publishing (no token):
+#   PyPI's publisher for the project names this repository, this workflow
+#   (release.yml) and the environment "pypi".
+#
+# A prerelease tag (v0.2.0-rc.1) goes to npm under the "next" dist-tag and
+# skips PyPI, whose version scheme differs.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check versions and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches every version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pkg="$(node -p "require('./package.json').version")"
+          cpp="$(sed -nE 's/.*kVersion = "([^"]+)".*/\1/p' cpp/LearnkitJsi.cpp)"
+          py="$(sed -nE 's/^__version__ = "([^"]+)"/\1/p' python/learnkit_export/__init__.py)"
+          toml="$(sed -nE 's/^version = "([^"]+)"/\1/p' python/pyproject.toml)"
+          echo "tag=$tag package.json=$pkg kVersion=$cpp __version__=$py pyproject=$toml"
+          test "$tag" = "$pkg" && test "$tag" = "$cpp"
+          case "$tag" in *-*) ;; *) test "$tag" = "$py" && test "$tag" = "$toml" ;; esac
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run test:cpp
+      - run: pip install -e "python[test]"
+      - run: python -m pytest -q
+        working-directory: python
+
+  npm:
+    name: Stage on npm
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm provenance
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      - run: npm install -g npm@12
+      - name: Stage on npm
+        shell: bash
+        run: |
+          npm stage publish --provenance --access public $( [[ "$GITHUB_REF_NAME" == *-* ]] && echo --tag next ) 2>&1 | tee stage.log
+          {
+            echo "### Staged ${GITHUB_REF_NAME#v} on npm"
+            echo 'Not public until a maintainer approves it with 2FA: `npm stage list react-native-learnkit`, then `npm stage approve <stage-id>`.'
+            echo '```'; cat stage.log; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_ACCESS_TOKEN }}
+
+  pypi:
+    name: Publish to PyPI
+    needs: check
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/learnkit-export/
+    permissions:
+      contents: read
+      id-token: write # trusted publishing
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install build twine
+      - run: python -m build --outdir dist python
+      - run: twine check dist/*
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github:
+    name: GitHub release
+    needs: [npm, pypi]
+    if: ${{ !cancelled() && needs.npm.result == 'success' && (needs.pypi.result == 'success' || needs.pypi.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh release create "$GITHUB_REF_NAME" --generate-notes $( [[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease )
+        env:
+          GH_TOKEN: ${{ github.token }}

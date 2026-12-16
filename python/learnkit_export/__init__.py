@@ -5,7 +5,7 @@ from ._format import FORMAT, SCHEMA_VERSION
 from ._steps import supported_steps
 from .errors import ExportError, UnsupportedStepError
 
-__version__ = "0.0.1"
+__version__ = "0.1.0"
 
 __all__ = [
     "FORMAT",

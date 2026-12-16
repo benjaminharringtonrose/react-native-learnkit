@@ -369,3 +369,16 @@ def test_feature_categories():
     # No encoder: nothing to list.
     imputed = build_document(SimpleImputer(strategy="most_frequent").fit(X[["plan"]]))
     assert "categories" not in imputed["input"]["features"][0]
+
+
+def test_sklearn_version_warning():
+    from learnkit_export._export import _check_sklearn_version
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _check_sklearn_version("1.6.1")
+        _check_sklearn_version("1.10.0")
+        _check_sklearn_version("1.10.0.dev0")
+    for version in ("1.5.2", "1.11.0", "2.0.0"):
+        with pytest.warns(UserWarning, match=f"tested with scikit-learn 1.6 to 1.10, and this is {version}"):
+            _check_sklearn_version(version)
