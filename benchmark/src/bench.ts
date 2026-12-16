@@ -5,8 +5,17 @@
  * other v0.1 targets: JS-thread blocking during async calls and the load
  * time of a 10 MB model.
  */
-import { InferenceSession, Tensor } from 'onnxruntime-react-native';
-import { loadModel, loadModelAsync, type LearnkitModel, type Row } from 'react-native-learnkit';
+import { File, Paths } from 'expo-file-system';
+import type { InferenceSession, Tensor } from 'onnxruntime-react-native';
+import { NativeModules, Platform } from 'react-native';
+import {
+  loadModel,
+  loadModelAsync,
+  loadModelFromFile,
+  loadModelFromFileAsync,
+  type LearnkitModel,
+  type Row,
+} from 'react-native-learnkit';
 
 import bigForestFile from './models/bigForest.lk.json';
 import churnFile from './models/churn.lk.json';
@@ -15,6 +24,20 @@ import { testRows } from './models/rows';
 
 declare const performance: { now(): number };
 const now = () => performance.now();
+
+/**
+ * ONNX Runtime is linked on Android only: on iOS its CocoaPod downloads from
+ * download.onnxruntime.ai, whose TLS certificate doesn't match the host name,
+ * so `pod install` fails (see the README). Without it the ONNX measures are
+ * skipped and the learnkit ones still run.
+ */
+const onnxAvailable = NativeModules.Onnxruntime != null;
+// Required only when linked: importing the package calls its native module's
+// install() at once, which throws where the module is missing.
+type Onnx = typeof import('onnxruntime-react-native');
+declare const require: (id: string) => unknown;
+const onnx: Onnx | null = onnxAvailable ? (require('onnxruntime-react-native') as Onnx) : null;
+const skipped = (name: string): Measure => ({ name, value: 'skipped', note: `ONNX Runtime isn't linked on ${Platform.OS}` });
 
 export type Measure = { name: string; value: string; note?: string };
 export type Section = { title: string; measures: Measure[] };
@@ -73,12 +96,12 @@ function onnxFeeds(rows: ReadonlyArray<Row>): Record<string, Tensor> {
   for (const [c, codes] of Object.entries(CODES)) {
     const x = new BigInt64Array(n);
     for (let i = 0; i < n; i++) x[i] = codes.get((rows[i] as Row)[c] as string) ?? -1n;
-    feeds[c] = new Tensor('int64', x, [n, 1]);
+    feeds[c] = new onnx!.Tensor('int64', x, [n, 1]);
   }
   for (const c of NUMBERS) {
     const x = new Float32Array(n);
     for (let i = 0; i < n; i++) x[i] = (rows[i] as Row)[c] == null ? NaN : ((rows[i] as Row)[c] as number);
-    feeds[c] = new Tensor('float32', x, [n, 1]);
+    feeds[c] = new onnx!.Tensor('float32', x, [n, 1]);
   }
   return feeds;
 }
@@ -107,31 +130,36 @@ export async function runBenchmark(onSection: (s: Section) => void): Promise<Sec
   let t = now();
   const lk: LearnkitModel = await loadModelAsync(churnFile);
   const lkLoad = now() - t;
-  t = now();
-  const bytes = base64ToBytes(churnOnnx.base64);
-  const decode = now() - t;
-  t = now();
-  const ort = await InferenceSession.create(bytes);
-  const ortLoad = now() - t;
+  let ort: InferenceSession | null = null;
+  let ortLoadMeasure = skipped('ONNX Runtime InferenceSession.create');
+  if (onnx) {
+    t = now();
+    const bytes = base64ToBytes(churnOnnx.base64);
+    const decode = now() - t;
+    t = now();
+    ort = await onnx.InferenceSession.create(bytes);
+    ortLoadMeasure = {
+      name: 'ONNX Runtime InferenceSession.create',
+      value: ms(now() - t),
+      note: `plus ${ms(decode)} to decode the bundled bytes`,
+    };
+  }
   add({
     title: 'Load the churn pipeline (1 MB)',
-    measures: [
-      { name: 'learnkit loadModelAsync', value: ms(lkLoad), note: 'imported .lk.json object' },
-      { name: 'ONNX Runtime InferenceSession.create', value: ms(ortLoad), note: `plus ${ms(decode)} to decode the bundled bytes` },
-    ],
+    measures: [{ name: 'learnkit loadModelAsync', value: ms(lkLoad), note: 'imported .lk.json object' }, ortLoadMeasure],
   });
 
   // Parity with scikit-learn on 1000 held-out rows.
   const churnIndex = (lk.classes ?? []).indexOf('churn');
   const lkProba = lk.predictProba(rows);
-  const out = await ort.run(onnxFeeds(rows), FETCH);
-  const ortProba = out.probabilities!.data as Float32Array;
+  const ortProba = ort ? ((await ort.run(onnxFeeds(rows), FETCH)).probabilities!.data as Float32Array) : null;
   const width = (lk.classes ?? []).length;
   let lkMax = 0;
   let ortMax = 0;
   let ortRows = 0;
   testRows.expectedChurn.forEach((want: number, i: number) => {
     lkMax = Math.max(lkMax, Math.abs((lkProba[i] as number[])[churnIndex] as number - want));
+    if (!ortProba) return;
     const d = Math.abs((ortProba[i * width + churnIndex] as number) - want);
     ortMax = Math.max(ortMax, d);
     if (d > 1e-9) ortRows++;
@@ -140,7 +168,9 @@ export async function runBenchmark(onSection: (s: Section) => void): Promise<Sec
     title: `Parity with scikit-learn (${rows.length} rows, churn probability)`,
     measures: [
       { name: 'learnkit, largest difference', value: lkMax.toExponential(1) },
-      { name: 'ONNX Runtime, largest difference', value: ortMax.toExponential(1), note: `${ortRows} rows differ by more than 1e-9 (float32)` },
+      ortProba
+        ? { name: 'ONNX Runtime, largest difference', value: ortMax.toExponential(1), note: `${ortRows} rows differ by more than 1e-9 (float32)` }
+        : skipped('ONNX Runtime, largest difference'),
     ],
   });
 
@@ -151,19 +181,21 @@ export async function runBenchmark(onSection: (s: Section) => void): Promise<Sec
   t = now();
   for (let i = 0; i < N; i++) lk.predictProbaOne(one);
   const lkOne = ((now() - t) * 1000) / N;
-  for (let i = 0; i < 20; i++) await ort.run(onnxFeeds([one]), FETCH);
-  const M = 500;
-  t = now();
-  for (let i = 0; i < M; i++) await ort.run(onnxFeeds([one]), FETCH);
-  const ortOne = ((now() - t) * 1000) / M;
-  add({
-    title: 'One row through the pipeline',
-    measures: [
-      { name: 'learnkit predictProbaOne (sync)', value: us(lkOne) },
+  const oneMeasures: Measure[] = [{ name: 'learnkit predictProbaOne (sync)', value: us(lkOne) }];
+  if (ort) {
+    for (let i = 0; i < 20; i++) await ort.run(onnxFeeds([one]), FETCH);
+    const M = 500;
+    t = now();
+    for (let i = 0; i < M; i++) await ort.run(onnxFeeds([one]), FETCH);
+    const ortOne = ((now() - t) * 1000) / M;
+    oneMeasures.push(
       { name: 'ONNX Runtime session.run (async)', value: us(ortOne), note: 'tensors built per call' },
       { name: 'learnkit is faster by', value: `${(ortOne / lkOne).toFixed(1)}×` },
-    ],
-  });
+    );
+  } else {
+    oneMeasures.push(skipped('ONNX Runtime session.run (async)'));
+  }
+  add({ title: 'One row through the pipeline', measures: oneMeasures });
 
   // A batch of 10,000 row objects.
   const batch = repeat(rows, 10_000);
@@ -171,13 +203,16 @@ export async function runBenchmark(onSection: (s: Section) => void): Promise<Sec
   lk.predictProba(batch);
   const lkBatchSync = now() - t;
   const lkBatchAsync = await withStallMonitor(() => lk.predictProbaAsync(batch));
-  const ortBatch = await withStallMonitor(() => ort.run(onnxFeeds(batch), FETCH));
+  const ortSession = ort;
+  const ortBatch = ortSession ? await withStallMonitor(() => ortSession.run(onnxFeeds(batch), FETCH)) : null;
   add({
     title: '10,000 rows',
     measures: [
       { name: 'learnkit predictProba (sync)', value: ms(lkBatchSync) },
       { name: 'learnkit predictProbaAsync', value: ms(lkBatchAsync.totalMs), note: `JS thread blocked at most ${ms(lkBatchAsync.maxStallMs)}` },
-      { name: 'ONNX Runtime session.run', value: ms(ortBatch.totalMs), note: `JS thread blocked at most ${ms(ortBatch.maxStallMs)}` },
+      ortBatch
+        ? { name: 'ONNX Runtime session.run', value: ms(ortBatch.totalMs), note: `JS thread blocked at most ${ms(ortBatch.maxStallMs)}` }
+        : skipped('ONNX Runtime session.run'),
     ],
   });
 
@@ -211,17 +246,34 @@ export async function runBenchmark(onSection: (s: Section) => void): Promise<Sec
   t = now();
   loadModel(text).dispose();
   const syncText = now() - t;
+  // The same model from a file: native code reads and parses it, so its text
+  // never passes through JS. The file is written first and not timed.
+  const file = new File(Paths.cache, 'bigForest.lk.json');
+  await file.write(text);
+  await loadModelFromFileAsync(file.uri).then((m) => m.dispose()); // warm the file cache, as a model kept on disk is
+  const fromFile = await withStallMonitor(() => loadModelFromFileAsync(file.uri));
+  fromFile.value.dispose();
+  t = now();
+  loadModelFromFile(file.uri).dispose();
+  const syncFile = now() - t;
   add({
     title: `Load a ${(text.length / 1e6).toFixed(1)} MB model (target: under 200 ms)`,
     measures: [
       { name: 'loadModelAsync(string)', value: ms(fromText.totalMs), note: `JS thread blocked at most ${ms(fromText.maxStallMs)}` },
       { name: 'loadModelAsync(imported object)', value: ms(fromObject.totalMs), note: `JS thread blocked at most ${ms(fromObject.maxStallMs)}; JSON.stringify alone takes ${ms(stringify)}` },
       { name: 'loadModel(string), sync', value: ms(syncText) },
+      { name: 'loadModelFromFileAsync(path)', value: ms(fromFile.totalMs), note: `JS thread blocked at most ${ms(fromFile.maxStallMs)}` },
+      { name: 'loadModelFromFile(path), sync', value: ms(syncFile) },
     ],
   });
 
   lk.dispose();
-  await ort.release();
+  await ort?.release();
   console.log(`[learnkit-bench] ${JSON.stringify(sections)}`);
+  // Also kept as a file: a release build on a phone doesn't show console.log.
+  // Fetch it with `xcrun devicectl device copy from --domain-type appDataContainer ...`.
+  await new File(Paths.document, 'learnkit-bench.json').write(
+    JSON.stringify({ platform: Platform.OS, version: Platform.Version, sections }),
+  );
   return sections;
 }

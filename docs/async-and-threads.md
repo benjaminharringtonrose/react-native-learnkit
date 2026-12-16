@@ -9,18 +9,20 @@ React Native runs your JavaScript on one thread, and a sync call that takes 50 m
 
 ## How long things take
 
-Release build on an Android emulator with 4 cores, for the example's churn pipeline (`ColumnTransformer` and a 100-tree random forest):
+Release builds of the [benchmark app](example-apps.md#benchmark), for the example's churn pipeline (`ColumnTransformer` and a 100-tree random forest), median of three runs:
 
-| Work | Time |
-|---|---|
-| One row, `predictProbaOne` | 3.2 µs |
-| 10,000 rows, `predictProba` (sync) | 60 ms |
-| 10,000 rows, `predictProbaAsync` | 26 ms, mostly off the JS thread |
-| 100,000 rows, `predictProbaAsync` | about 200 ms |
-| Load a 1 MB model | 26 ms |
-| Load a 9.9 MB model from a string | 174 ms |
+| Work | Pixel 7 | iPhone 17 |
+|---|---|---|
+| One row, `predictProbaOne` | 7.3 µs | 4.7 µs |
+| 10,000 rows, `predictProba` (sync) | 96 ms | 61 ms |
+| 10,000 rows, `predictProbaAsync` | 61 ms, mostly off the JS thread | 23 ms |
+| 100,000 rows, `predictProbaAsync` | about 320 ms | about 190 ms |
+| Load a 1 MB model (imported) | 53 ms | 32 ms |
+| Load a 9.9 MB model from a file | 97 ms | 30 ms |
 
 A rule of thumb: sync for one row or a few hundred, async for thousands of rows and for models over a few hundred KB.
+
+On an Android phone, an async call on a very large batch still costs frames. The call reads its input on the JS thread first, and on the Pixel 7, reading 100,000 row objects stalls that thread for 40–55 ms. Copying an 800,000-value `Float64Array` stalls it for 30–120 ms. Split batches that large, or score them where a dropped frame doesn't show.
 
 ## Async APIs
 

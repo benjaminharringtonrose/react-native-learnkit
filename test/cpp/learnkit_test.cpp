@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <random>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -123,6 +124,70 @@ void testJson() {
   check(v["a"].type() == Value::Type::NumberArray && v["a"].size() == 3, "numeric arrays are compact");
   check(v["a"].numberAt(2) == -300, "exponent");
   check(v["b"].at(1).isNull() && v["b"].at(2).isNumber(), "mixed array");
+
+  // Numbers read on the fast paths (Clinger, Eisel-Lemire) must have strtod's
+  // bits: random numbers across the digit counts and exponents where they
+  // decide, plus their edges (2^53, 10^22, -0, leading zeros, long fractions,
+  // 19 and 20 digits, halfway cases).
+  {
+    std::vector<std::string> tokens = {"0",
+                                       "-0",
+                                       "0.0",
+                                       "-0.0",
+                                       "9007199254740992",
+                                       "9007199254740993",
+                                       "-9007199254740993",
+                                       "1e22",
+                                       "1e23",
+                                       "1.5e-22",
+                                       "1e-23",
+                                       "0.000000000000000000000000001",
+                                       "123456789012345678",
+                                       "0.1",
+                                       "0.30000000000000004",
+                                       "1.7976931348623157e308",
+                                       "5e-324",
+                                       "1E+2",
+                                       "2.5E-3",
+                                       "100000000000000000000000",
+                                       "0.00000000000000000000000000000000000000000000001"};
+    // Integers exactly halfway between two doubles, (2^53 + odd) × 2^j: ties
+    // round to even.
+    for (int j = 0; j < 11; ++j) {
+      for (uint64_t odd = 1; odd < 200; odd += 2) {
+        const uint64_t v = ((uint64_t{1} << 53) + odd) << j;
+        if (v < 10000000000000000000ULL) tokens.push_back(std::to_string(v));
+      }
+    }
+    std::mt19937_64 rng(42);
+    for (int i = 0; i < 200000; ++i) {
+      const int digits = 1 + static_cast<int>(rng() % 19);
+      std::string m;
+      for (int d = 0; d < digits; ++d) m += static_cast<char>('0' + rng() % 10);
+      while (m.size() > 1 && m[0] == '0') m.erase(0, 1);
+      std::string t = (rng() % 2 ? "-" : "");
+      const size_t point = rng() % (m.size() + 1);
+      if (point == 0 || point == m.size()) {
+        t += m;
+      } else {
+        t += m.substr(0, point) + "." + m.substr(point);
+      }
+      if (rng() % 3 == 0) t += "e" + std::to_string(static_cast<int>(rng() % 61) - 30);
+      tokens.push_back(t);
+    }
+    size_t mismatches = 0;
+    std::string first;
+    for (const std::string& t : tokens) {
+      const std::string doc = "[" + t + "]";
+      const double got = parseJson(doc.data(), doc.size()).numberAt(0);
+      const double want = std::strtod(t.c_str(), nullptr);
+      if (std::memcmp(&got, &want, sizeof got) != 0) {
+        if (!mismatches++) first = t;
+      }
+    }
+    check(mismatches == 0,
+          "numbers read with strtod's bits" + (first.empty() ? "" : " (first mismatch: " + first + ")"));
+  }
   check(std::isnan(v["c"]["d"].number()), "NaN token");
   check(v["e"].string() == "\xc3\xa9", "unicode escape");
   const std::string asString = R"({"n": "5"})";

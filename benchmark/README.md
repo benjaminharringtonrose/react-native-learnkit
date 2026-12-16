@@ -62,54 +62,85 @@ and bundles the app.
 
 ## Results
 
-Android 16 emulator (Pixel 9 image, arm64-v8a, 4 cores, on an Apple-silicon
-Mac), release build, December 2026. The numbers are from one of three runs;
-the other two agree except where a range is given.
+Release builds, December 2026, median of three runs (ranges where runs
+spread):
 
-| Measure | react-native-learnkit | ONNX Runtime |
-|---|---|---|
-| Parity with scikit-learn, 1,000 rows | identical (largest difference 0) | largest difference 0.015; 981 rows off by more than 1e-9 |
-| One row (`predictProbaOne` / `session.run`) | **3.2 µs** | 178 µs |
-| 10,000 rows, async | 26 ms | 22 ms |
-| 10,000 rows, sync | 60 ms | (no sync API) |
-| Load the churn pipeline (1 MB) | 26 ms | 22 ms, plus 30 ms to decode the bundled bytes |
-| Native code, arm64-v8a | under 436 KB (`libappmodules.so`, which also holds the app's codegen glue) | 36.3 MB (`libonnxruntime.so`) |
+- **Pixel 7** (Android 16, Tensor G2): the Android numbers, learnkit and ONNX
+  Runtime.
+- **iPhone 17** (iOS 27.2): learnkit only; ONNX Runtime can't be installed
+  on iOS (see above).
+
+| Measure | learnkit, Pixel 7 | learnkit, iPhone 17 | ONNX Runtime, Pixel 7 |
+|---|---|---|---|
+| Parity with scikit-learn, 1,000 rows | identical | identical | largest difference 0.015; 971 rows off by more than 1e-9 |
+| One row (`predictProbaOne` / `session.run`) | **7.3 µs** | **4.7 µs** | 565 µs |
+| 10,000 rows, async | 61 ms | 23 ms | 43 ms |
+| 10,000 rows, sync | 96 ms | 61 ms | (no sync API) |
+| Load the churn pipeline (1 MB, imported object) | 53 ms | 32 ms | 58 ms, plus 89 ms to decode the bundled bytes |
+| Native code, arm64-v8a | 486 KB (`libappmodules.so`, which also holds the app's own native glue) | | 36.3 MB (`libonnxruntime.so`) |
 
 Load a 9.9 MB model (target: under 200 ms):
 
-| How | Total | Longest JS-thread block |
-|---|---|---|
-| `loadModelAsync(string)` | 174 ms | 28 ms (copying the string out of JS) |
-| `loadModelAsync(imported object)` | 230 ms | 82 ms (`JSON.stringify` alone takes 56 ms) |
-| `loadModel(string)`, sync | 176 ms | the whole call |
+| How | Pixel 7 | iPhone 17 | Longest JS-thread block (Pixel 7) |
+|---|---|---|---|
+| `loadModelFromFileAsync(path)` | **97 ms** (85–98) | **30 ms** | 12 ms (no more than idle) |
+| `loadModelFromFile(path)`, sync | 128 ms (95–131) | 28 ms | the whole call |
+| `loadModelAsync(string)` | 127 ms (126–188) | 47 ms | 49–53 ms (copying the string out of JS) |
+| `loadModel(string)`, sync | 112 ms (108–142) | 46 ms | the whole call |
+| `loadModelAsync(imported object)` | 285 ms (260–316) | 88 ms | 190–213 ms (`JSON.stringify` alone takes about 120 ms) |
 
 JS thread during an async call on 100,000 rows (target: under 16 ms). In
-React Native a `setTimeout(0)` fires on a frame boundary, so with no work
-running the longest gap between ticks is already 17–20 ms: this test can only
-show whether a call costs frames beyond that floor.
+React Native a `setTimeout(0)` fires on a frame boundary, so even with no
+work running the longest gap between ticks is 12 ms (Pixel 7) or 17 ms
+(iPhone): this test shows only whether a call costs frames beyond that.
 
-| Call | Total | Longest gap between ticks |
+| Call | Pixel 7, longest gap | iPhone 17, longest gap |
 |---|---|---|
-| idle (no work) | | 20 ms |
-| `predictProbaAsync`, row objects | 199 ms | 23 ms (22–40 ms over three runs) |
-| `predictAsync`, 75-tree forest, `Float64Array` | 347 ms | 18 ms (18–28 ms) |
+| idle (no work) | 12 ms | 17 ms |
+| `predictProbaAsync`, row objects | 49 ms (42–55) | 19 ms |
+| `predictAsync`, 75-tree forest, `Float64Array` | 82 ms (31–116) | 20 ms |
 
 ### Against the targets
 
-- **One row: met, about 55× faster.** Most of ONNX Runtime's time per call is
-  fixed cost: building tensors and an async round trip.
-- **Batches: close.** Async calls split a large batch over a pool of worker
-  threads (one fewer than the cores, at most 4), which brought 10,000 rows
-  from 60 ms to 26 ms on 4 cores; ONNX Runtime takes 22 ms in float32.
-- **10 MB load: met from a string** (174 ms). Loading from an imported
-  object misses (230 ms), because the object is turned back into a string
-  first. Ship large models as strings or files.
-- **JS-thread blocking: near the floor.** More than 10,000 row objects are
-  read 10,000 at a time, and each chunk's results are shaped as it arrives,
-  so no single step holds the JS thread for long. A sharper measurement
-  needs a physical phone and frame timings.
-- **Native size: met.**
+- **One row: met, about 77× faster than ONNX Runtime** on the Pixel 7. Most
+  of ONNX Runtime's time per call is fixed cost: building tensors and an
+  async round trip.
+- **Batches: behind.** ONNX Runtime's float32 kernels take 43 ms for 10,000
+  rows on the Pixel 7, learnkit's double-precision trees 61 ms.
+- **10 MB load: met on both phones**, from a file (97 ms and 30 ms) or a
+  string. The first Pixel 7 run of v0.2 took about 400 ms: Android's
+  `strtod` spends about 400 ns on each 17-digit number, which is most of a
+  forest's thresholds and leaf values. The JSON parser now reads numbers
+  itself, exactly (Clinger's fast path and the Eisel–Lemire algorithm, as
+  in fast_float), and checks every result against `strtod` in the tests.
+  Loading from an imported object still misses on the Pixel 7, because the
+  object is turned back into a string first. Ship large models as files.
+- **JS-thread blocking: met on the iPhone, missed on the Pixel 7.** The
+  emulator hid this. Reading 100,000 row objects or copying an 800,000-value
+  `Float64Array` on the JS thread costs 30–100 ms on the Pixel 7.
+- **Native size: met** (under 500 KB).
 
-Not measured yet: iOS. The `onnxruntime-c` CocoaPod downloads from
-`download.onnxruntime.ai`, whose TLS certificate doesn't match the host
-name, so `pod install` fails.
+Measured outside the app, a 9.9 MB load takes 68 ms on the Pixel 7's fast
+cores and 355 ms on its slow ones (`taskset`). That gap explains most of
+the spread between runs: Android decides which cores run the work.
+
+An Android 16 emulator (Pixel 9 image, 4 cores, Apple-silicon Mac) gave the
+v0.1 numbers. It ran about twice as fast as the Pixel 7, and showed none of
+the JS-thread stalls.
+
+### iOS without ONNX Runtime
+
+The `onnxruntime-c` CocoaPod downloads from `download.onnxruntime.ai`, whose
+TLS certificate doesn't match the host name (still so in December 2026), so
+`pod install` fails. On iOS the app therefore leaves ONNX Runtime out:
+[`plugins/withOnnxAndroid.js`](plugins/withOnnxAndroid.js) applies the
+package's config plugin for Android only, `package.json` excludes it from
+iOS autolinking, and the app loads it only where its native module exists
+(importing it calls the native module at once). The ONNX measures show as
+"skipped". Run on a phone, a release build doesn't show `console.log`, so the
+app also writes its results to `Documents/learnkit-bench.json`:
+
+```sh
+xcrun devicectl device copy from --device <device> --domain-type appDataContainer \
+  --domain-identifier dev.learnkit.benchmark --source Documents/learnkit-bench.json --destination .
+```
