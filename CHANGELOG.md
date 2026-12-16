@@ -1,0 +1,27 @@
+# Changelog
+
+## 0.1.0
+
+The first release of react-native-learnkit and learnkit-export.
+
+- **Steps:** `StandardScaler`, `MinMaxScaler`, `RobustScaler`,
+  `MaxAbsScaler`, `SimpleImputer`, `OneHotEncoder`, `OrdinalEncoder`,
+  `ColumnTransformer` and `Pipeline`; the linear models
+  (`LinearRegression`, `Ridge`, `Lasso`, `ElasticNet`, `LogisticRegression`,
+  `SGDClassifier`, `SGDRegressor`, `LinearSVC`); decision trees, random
+  forests, extra trees, `GradientBoosting*`, `HistGradientBoosting*` and
+  `IsolationForest`, with categorical features; and `GaussianNB`,
+  `BernoulliNB`, `MultinomialNB` and `ComplementNB`.
+- **Methods:** `predict`, `predictProba`, `decisionFunction`, `transform`,
+  `scoreSamples` and `apply`, sync and async, on row objects (strings for
+  categories, `null` for missing values) or a `Float64Array`; `selfTest()`
+  against the sample exported with the model.
+- **Loading:** `loadModel`, `loadModelAsync` and the `useModel` hook, from an
+  imported `.lk.json`, a string or an `ArrayBuffer`.
+- **Async:** a shared worker pool splits large batches by rows, with results
+  bit-identical to sync calls; large arrays of row objects are read in
+  chunks.
+- **Exporter:** `export` and `build_document` for scikit-learn 1.6 to 1.10,
+  with a warning outside that range.
+- New Architecture only, React Native 0.87 or later; works in Expo
+  development builds.

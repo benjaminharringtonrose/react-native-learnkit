@@ -12,7 +12,7 @@ export(pipeline, "churn.lk.json", sample=X_test[:50])
 
 The exporter refuses any step it can't reproduce exactly and names it, so an
 unsupported pipeline never reaches the app. The file format is specified in
-[docs/model-format.md](../docs/model-format.md).
+[Model file format](https://benjaminharringtonrose.github.io/react-native-learnkit/#model-format).
 
 `sample` embeds input rows and scikit-learn's outputs for them, so the app
 can check the model on the device with `model.selfTest()`.
@@ -27,4 +27,4 @@ Supported: `StandardScaler`, `MinMaxScaler`, `MaxAbsScaler`,
 encoder reads first become `"category"` features (strings in the app);
 columns a leading `ColumnTransformer` drops are left out of the file's
 features. See
-[docs/supported-models.md](../docs/supported-models.md) for the full plan.
+[Supported models](https://benjaminharringtonrose.github.io/react-native-learnkit/#supported-models) for parameters and methods.

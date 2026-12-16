@@ -3,6 +3,8 @@
 import json
 import math
 import numbers
+import re
+import warnings
 
 import numpy as np
 import sklearn
@@ -11,7 +13,7 @@ from sklearn.exceptions import NotFittedError
 from sklearn.pipeline import Pipeline
 from sklearn.utils.validation import check_is_fitted
 
-from ._format import FORMAT, METHODS, SCHEMA_VERSION
+from ._format import FORMAT, METHODS, SCHEMA_VERSION, SKLEARN_TESTED
 from ._steps import exporter_for, input_categories, input_kinds, is_identity
 from .errors import ExportError, UnsupportedStepError
 
@@ -20,6 +22,25 @@ def _exporter_version():
     from . import __version__
 
     return __version__
+
+
+def _check_sklearn_version(version):
+    """Warns when scikit-learn is outside the versions this release is tested
+    with: a new release can change a fitted model's internals."""
+    m = re.match(r"(\d+)\.(\d+)", version)
+    if not m:
+        return
+    minor = (int(m.group(1)), int(m.group(2)))
+    low, high = SKLEARN_TESTED
+    if low <= minor <= high:
+        return
+    warnings.warn(
+        f"learnkit-export {_exporter_version()} is tested with scikit-learn {low[0]}.{low[1]} to "
+        f"{high[0]}.{high[1]}, and this is {version}. Export with a sample and check the model "
+        "with selfTest() in the app before relying on it.",
+        UserWarning,
+        stacklevel=3,
+    )
 
 
 def _steps_of(estimator):
@@ -149,6 +170,7 @@ def build_document(estimator, *, sample=None):
     except NotFittedError as e:
         raise ExportError(f"the model is not fitted: {e}") from e
 
+    _check_sklearn_version(sklearn.__version__)
     steps = _steps_of(estimator)
     if not steps:
         raise ExportError("the pipeline has no steps")
