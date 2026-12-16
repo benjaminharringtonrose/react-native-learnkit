@@ -13,6 +13,7 @@ add_executable(learnkit_test
   ${LEARNKIT_CPP}/JsonValue.cpp
   ${LEARNKIT_CPP}/Model.cpp
   ${LEARNKIT_CPP}/Steps.cpp
+  ${LEARNKIT_CPP}/Trees.cpp
   ${LEARNKIT_CPP}/Inference.cpp)
 target_include_directories(learnkit_test PRIVATE ${LEARNKIT_CPP})
 # No fused multiply-add: the transformers must round exactly as numpy does.

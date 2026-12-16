@@ -1,6 +1,7 @@
 #include "Inference.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <stdexcept>
 #include <string>
@@ -14,37 +15,70 @@ namespace {
   throw std::runtime_error(msg);
 }
 
-// Rejects values the step at `index` can't take, as sklearn's input checks
-// do: infinities anywhere, NaN where the step doesn't accept missing values.
-void checkRow(const Model& m, size_t index, bool acceptsMissing, const double* x, size_t width, size_t row) {
+// The smallest magnitude that rounds to infinity as a float32 (FLT_MAX plus
+// half an ulp; the tie rounds to even, which is infinity).
+constexpr double kFloat32Overflow = 0x1.ffffffp127;
+
+// What a step accepts, as sklearn's input checks decide it.
+struct Accepts {
+  bool missing = false;
+  bool infinite = false;
+  bool float32 = false;  // the step casts to float32, so huge values overflow
+};
+
+// Rejects values the step at `index` can't take: NaN where it doesn't accept
+// missing values, infinities (and values a float32 cast makes infinite)
+// where it doesn't accept them.
+void checkRow(const Model& m, size_t index, Accepts accepts, const double* x, size_t width, size_t row) {
   for (size_t j = 0; j < width; ++j) {
     const double v = x[j];
-    if (std::isfinite(v)) continue;
+    const bool tooLarge = accepts.float32 && std::fabs(v) >= kFloat32Overflow;
+    if (std::isfinite(v) && !tooLarge) continue;
+    if (std::isinf(v) || tooLarge) {
+      if (accepts.infinite) continue;
+      const std::string& column = m.stepInputNames[index][j];
+      const std::string step = "step " + std::to_string(index) + " (" + m.steps[index].type + ")";
+      fail("row " + std::to_string(row) + ": '" + column + "' is " +
+           (std::isinf(v) ? "infinite" : "too large for float32") + "; " + step + " needs finite values");
+    }
     const std::string& column = m.stepInputNames[index][j];
     const std::string step = "step " + std::to_string(index) + " (" + m.steps[index].type + ")";
-    if (std::isinf(v)) {
-      fail("row " + std::to_string(row) + ": '" + column + "' is infinite; " + step + " needs finite values");
-    }
-    if (!acceptsMissing) {
+    if (!accepts.missing) {
       fail("row " + std::to_string(row) + ": '" + column + "' is missing (null or NaN), and " + step +
            " doesn't accept missing values; add a SimpleImputer before it");
     }
   }
 }
 
-// Runs the transformers on one row. Returns the transformed row, which lives
-// in `a` or `b` (or is `x` itself when there are no transformers).
+// The double nearest the float32 that numpy's astype(np.float32) gives.
+double toFloat32(double v) {
+  if (std::isnan(v)) return v;
+  if (std::fabs(v) >= kFloat32Overflow) return v > 0 ? INFINITY : -INFINITY;
+  return static_cast<double>(static_cast<float>(v));
+}
+
+// Runs the transformers on one row and prepares the estimator's input.
+// Returns the row the estimator sees, which lives in `a` or `b` (or is `x`
+// itself when nothing changed it).
 const double* forward(const Model& m, const double* x, size_t row, std::vector<double>& a, std::vector<double>& b) {
   const double* cur = x;
+  auto next = [&] { return (cur == a.data()) ? b.data() : a.data(); };
   for (size_t i = 0; i < m.transformers.size(); ++i) {
     const Transformer& t = *m.transformers[i];
-    checkRow(m, i, t.acceptsMissing(), cur, t.inputWidth(), row);
-    double* out = (cur == a.data()) ? b.data() : a.data();
+    checkRow(m, i, {t.acceptsMissing(), false, false}, cur, t.inputWidth(), row);
+    double* out = next();
     t.transform(cur, out);
     cur = out;
   }
   if (m.estimator) {
-    checkRow(m, m.transformers.size(), m.estimator->acceptsMissing(), cur, m.estimator->inputWidth(), row);
+    const Estimator& e = *m.estimator;
+    const size_t width = e.inputWidth();
+    checkRow(m, m.transformers.size(), {e.acceptsMissing(), e.acceptsInfinite(), e.float32Input()}, cur, width, row);
+    if (e.float32Input()) {
+      double* out = next();
+      for (size_t j = 0; j < width; ++j) out[j] = toFloat32(cur[j]);
+      cur = out;
+    }
   }
   return cur;
 }

@@ -11,9 +11,11 @@ the device, with the same outputs as Python.
 - **Small and safe.** No dependencies, no ONNX Runtime, no pickles: models
   ship as a plain JSON file.
 
-> **Status: M1 (linear path).** Scalers, `SimpleImputer`, `Pipeline` and the
-> linear models run on the device and match scikit-learn. Trees and encoders
-> come next. See [Supported models](docs/supported-models.md).
+> **Status: M2 (trees).** Scalers, `SimpleImputer`, `Pipeline`, the linear
+> models and the tree models (decision trees, random forests, extra trees,
+> gradient boosting, histogram gradient boosting, IsolationForest) run on the
+> device and match scikit-learn. Encoders come next. See
+> [Supported models](docs/supported-models.md).
 
 ## How it works
 

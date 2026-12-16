@@ -392,10 +392,10 @@ class LinearClassifier : public LinearModel {
       case Method::PredictProba:
         proba(x, out);
         return;
-      case Method::Transform:
+      default:
         break;
     }
-    fail("LinearClassifier has no transform");
+    fail(std::string("this classifier has no ") + methodName(m));
   }
 
  private:
@@ -503,12 +503,17 @@ const char* methodName(Method m) {
       return "decision_function";
     case Method::Transform:
       return "transform";
+    case Method::ScoreSamples:
+      return "score_samples";
+    case Method::Apply:
+      return "apply";
   }
   return "unknown";
 }
 
 bool methodFromName(const std::string& name, Method* out) {
-  for (Method m : {Method::Predict, Method::PredictProba, Method::DecisionFunction, Method::Transform}) {
+  for (Method m : {Method::Predict, Method::PredictProba, Method::DecisionFunction, Method::Transform,
+                   Method::ScoreSamples, Method::Apply}) {
     if (name == methodName(m)) {
       *out = m;
       return true;

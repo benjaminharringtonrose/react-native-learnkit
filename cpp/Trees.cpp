@@ -1,0 +1,628 @@
+// Tree models: DecisionTree*, RandomForest*, ExtraTrees*, GradientBoosting*,
+// HistGradientBoosting* and IsolationForest.
+//
+// Every tree is stored as sklearn numbers its nodes (so `apply` reports
+// sklearn's leaf ids), and all the trees of an estimator share one flat node
+// array. The sums run in sklearn's order, one operation at a time, so the
+// outputs are bit-identical to sklearn's except where a libm function (exp,
+// pow) is involved.
+//
+// Core file: C++17.
+#include <cmath>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "JsonValue.h"
+#include "Steps.h"
+
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+
+namespace learnkit {
+
+namespace {
+
+[[noreturn]] void fail(const std::string& msg) {
+  throw std::runtime_error(msg);
+}
+
+const Value& member(const Value& obj, const char* key, const std::string& path) {
+  const Value* v = obj.find(key);
+  if (!v) fail("model file is missing '" + path + key + "'");
+  return *v;
+}
+
+// A number, or null for NaN (the file is strict JSON, which has no NaN).
+bool readNumber(const Value& v, double* out) {
+  if (v.type() == Value::Type::Number) {
+    *out = v.number();
+    return true;
+  }
+  if (v.isNull()) {
+    *out = std::nan("");
+    return true;
+  }
+  return false;
+}
+
+double number(const Value& obj, const char* key, const std::string& path) {
+  double d = 0;
+  if (!readNumber(member(obj, key, path), &d)) fail("'" + path + key + "' must be a number or null");
+  return d;
+}
+
+bool boolean(const Value& obj, const char* key, const std::string& path) {
+  const Value& v = member(obj, key, path);
+  if (v.type() != Value::Type::Bool) fail("'" + path + key + "' must be true or false");
+  return v.number() != 0;
+}
+
+const std::string& string(const Value& obj, const char* key, const std::string& path) {
+  const Value& v = member(obj, key, path);
+  if (!v.isString()) fail("'" + path + key + "' must be a string");
+  return v.string();
+}
+
+// `n` numbers (n = 0: any length).
+std::vector<double> numbers(const Value& obj, const char* key, const std::string& path, size_t n) {
+  const Value& v = member(obj, key, path);
+  if (!v.isArray()) fail("'" + path + key + "' must be an array of numbers");
+  if (n != 0 && v.size() != n) {
+    fail("'" + path + key + "' has " + std::to_string(v.size()) + " values; expected " + std::to_string(n));
+  }
+  std::vector<double> out(v.size());
+  for (size_t i = 0; i < out.size(); ++i) {
+    if (v.type() == Value::Type::NumberArray) {
+      out[i] = v.numberAt(i);
+    } else if (!readNumber(v.at(i), &out[i])) {
+      fail("'" + path + key + "[" + std::to_string(i) + "]' must be a number or null");
+    }
+  }
+  return out;
+}
+
+// `n` whole numbers in [lo, hi].
+std::vector<int64_t> integers(const Value& obj, const char* key, const std::string& path, size_t n, int64_t lo,
+                              int64_t hi) {
+  const std::vector<double> d = numbers(obj, key, path, n);
+  std::vector<int64_t> out(d.size());
+  for (size_t i = 0; i < d.size(); ++i) {
+    if (!(d[i] >= static_cast<double>(lo) && d[i] <= static_cast<double>(hi)) || d[i] != std::floor(d[i])) {
+      fail("'" + path + key + "[" + std::to_string(i) + "]' must be a whole number from " + std::to_string(lo) +
+           " to " + std::to_string(hi));
+    }
+    out[i] = static_cast<int64_t>(d[i]);
+  }
+  return out;
+}
+
+// Split thresholds: numbers, or the strings "inf" and "-inf" (a split that
+// sends every non-missing value one way has an infinite threshold, which
+// strict JSON can't write as a number).
+std::vector<double> thresholds(const Value& obj, const std::string& path, size_t n) {
+  const Value& v = member(obj, "threshold", path);
+  if (!v.isArray() || v.size() != n) {
+    fail("'" + path + "threshold' must be an array of " + std::to_string(n) + " numbers");
+  }
+  std::vector<double> out(n);
+  for (size_t i = 0; i < n; ++i) {
+    if (v.type() == Value::Type::NumberArray) {
+      out[i] = v.numberAt(i);
+      continue;
+    }
+    const Value& e = v.at(i);
+    if (e.type() == Value::Type::Number) {
+      out[i] = e.number();
+    } else if (e.isString() && (e.string() == "inf" || e.string() == "-inf")) {
+      out[i] = e.string() == "inf" ? INFINITY : -INFINITY;
+    } else {
+      fail("'" + path + "threshold[" + std::to_string(i) + "]' must be a number, \"inf\" or \"-inf\"");
+    }
+  }
+  return out;
+}
+
+const Value& array(const Value& obj, const char* key, const std::string& path) {
+  const Value& v = member(obj, key, path);
+  if (v.type() != Value::Type::Array) fail("'" + path + key + "' must be an array of objects");
+  return v;
+}
+
+double expit(double x) {
+  // scipy.special.expit
+  return 1.0 / (1.0 + std::exp(-x));
+}
+
+// sklearn.utils.extmath.softmax, in place.
+void softmax(double* v, size_t n) {
+  double max = v[0];
+  for (size_t k = 1; k < n; ++k) {
+    if (v[k] > max) max = v[k];
+  }
+  double sum = 0;
+  for (size_t k = 0; k < n; ++k) {
+    v[k] -= max;
+    v[k] = std::exp(v[k]);
+    sum += v[k];
+  }
+  for (size_t k = 0; k < n; ++k) v[k] /= sum;
+}
+
+// First index of the largest value (np.argmax).
+size_t argmax(const double* v, size_t n) {
+  size_t best = 0;
+  for (size_t k = 1; k < n; ++k) {
+    if (v[k] > v[best]) best = k;
+  }
+  return best;
+}
+
+// ---------------------------------------------------------------------------
+// Trees
+// ---------------------------------------------------------------------------
+
+struct Node {
+  double threshold = 0;
+  int32_t feature = 0;
+  int32_t left = -1;  // -1 for a leaf; else a node index within the tree
+  int32_t right = -1;
+  bool missingLeft = false;
+};
+
+// The trees of one estimator. A tree in the file is
+// { children_left, children_right, feature, threshold, missing_go_to_left,
+//   value }, sklearn's tree_ arrays; value holds `valueWidth` numbers per
+// node (internal nodes are written as 0 and never read).
+class Trees {
+ public:
+  explicit Trees(size_t valueWidth) : valueWidth_(valueWidth) {}
+
+  // Appends the tree in `json`. Its features index the step's columns
+  // through `featureMap` when given (IsolationForest's column subsets).
+  void add(const Value& json, const std::string& path, size_t width, const std::vector<size_t>* featureMap = nullptr) {
+    if (!json.isObject()) fail("'" + path + "' must be an object");
+    const std::string p = path + ".";
+    const Value& leftJson = member(json, "children_left", p);
+    const size_t n = leftJson.isArray() ? leftJson.size() : 0;
+    if (n == 0) fail("'" + p + "children_left' must be a non-empty array");
+    if (n > static_cast<size_t>(INT32_MAX)) fail("'" + path + "' has too many nodes");
+    const auto maxNode = static_cast<int64_t>(n) - 1;
+    const auto left = integers(json, "children_left", p, n, -1, maxNode);
+    const auto right = integers(json, "children_right", p, n, -1, maxNode);
+    const size_t treeWidth = featureMap ? featureMap->size() : width;
+    const auto feature = integers(json, "feature", p, n, -2, static_cast<int64_t>(treeWidth) - 1);
+    const auto threshold = thresholds(json, p, n);
+    const auto missing = integers(json, "missing_go_to_left", p, n, 0, 1);
+    const auto value = numbers(json, "value", p, n * valueWidth_);
+
+    roots_.push_back(nodes_.size());
+    for (size_t i = 0; i < n; ++i) {
+      Node node;
+      if (left[i] != -1) {
+        // Children come after their parent, as sklearn builds trees, so a
+        // walk always ends at a leaf.
+        const auto self = static_cast<int64_t>(i);
+        if (left[i] <= self || right[i] <= self || feature[i] < 0) {
+          fail("'" + p + "children_left[" + std::to_string(i) + "]': node " + std::to_string(i) +
+               " must split on a feature into two later nodes");
+        }
+        node.left = static_cast<int32_t>(left[i]);
+        node.right = static_cast<int32_t>(right[i]);
+        node.feature = static_cast<int32_t>(featureMap ? (*featureMap)[feature[i]] : feature[i]);
+        node.threshold = threshold[i];
+        node.missingLeft = missing[i] != 0;
+      }
+      nodes_.push_back(node);
+    }
+    values_.insert(values_.end(), value.begin(), value.end());
+  }
+
+  size_t size() const { return roots_.size(); }
+
+  // The leaf (sklearn's node id within tree t) that row x reaches. NaN goes
+  // where missing_go_to_left says; otherwise left when x <= threshold.
+  size_t leaf(size_t t, const double* x) const {
+    const Node* base = &nodes_[roots_[t]];
+    const Node* node = base;
+    while (node->left >= 0) {
+      const double v = x[node->feature];
+      const bool goLeft = std::isnan(v) ? node->missingLeft : v <= node->threshold;
+      node = base + (goLeft ? node->left : node->right);
+    }
+    return static_cast<size_t>(node - base);
+  }
+
+  const double* value(size_t t, size_t leaf) const { return &values_[(roots_[t] + leaf) * valueWidth_]; }
+
+ private:
+  size_t valueWidth_;
+  std::vector<Node> nodes_;
+  std::vector<size_t> roots_;
+  std::vector<double> values_;
+};
+
+// Reads "trees": a list of trees.
+void readTrees(const Value& json, const std::string& path, size_t width, Trees& trees) {
+  const Value& list = array(json, "trees", path);
+  if (list.size() == 0) fail("'" + path + "trees' must not be empty");
+  for (size_t t = 0; t < list.size(); ++t) {
+    trees.add(list.at(t), path + "trees[" + std::to_string(t) + "]", width);
+  }
+}
+
+// Reads "trees": a list of stages, each a list of `k` trees (one per class).
+size_t readStages(const Value& json, const std::string& path, size_t width, size_t k, Trees& trees) {
+  const Value& stages = array(json, "trees", path);
+  if (stages.size() == 0) fail("'" + path + "trees' must not be empty");
+  for (size_t s = 0; s < stages.size(); ++s) {
+    const std::string sp = path + "trees[" + std::to_string(s) + "]";
+    const Value& stage = stages.at(s);
+    if (stage.type() != Value::Type::Array || stage.size() != k) {
+      fail("'" + sp + "' must be an array of " + std::to_string(k) + " trees");
+    }
+    for (size_t j = 0; j < k; ++j) trees.add(stage.at(j), sp + "[" + std::to_string(j) + "]", width);
+  }
+  return stages.size();
+}
+
+// What the tree models share: the input checks sklearn makes, which the
+// exporter records by trying the fitted model ("accepts_missing",
+// "accepts_infinite").
+class TreeModel : public Estimator {
+ public:
+  TreeModel(const Value& json, size_t width, const std::string& path, bool float32) : float32_(float32) {
+    nIn_ = width;
+    missing_ = boolean(json, "accepts_missing", path);
+    infinite_ = boolean(json, "accepts_infinite", path);
+  }
+  bool acceptsMissing() const override { return missing_; }
+  bool acceptsInfinite() const override { return infinite_; }
+  bool float32Input() const override { return float32_; }
+
+ private:
+  bool float32_;
+  bool missing_ = false;
+  bool infinite_ = false;
+};
+
+// ---------------------------------------------------------------------------
+// DecisionTree*, RandomForest*, ExtraTrees*
+// ---------------------------------------------------------------------------
+
+// predict_proba = the mean of the trees' leaf values (each a row of class
+// fractions): summed in tree order, then divided by the number of trees.
+// predict = the class with the largest probability.
+class ForestClassifier : public TreeModel {
+ public:
+  ForestClassifier(const Value& json, size_t width, const std::string& path, size_t numClasses)
+      : TreeModel(json, width, path, true), numClasses_(numClasses), trees_(numClasses) {
+    readTrees(json, path, width, trees_);
+  }
+
+  bool isClassifier() const override { return true; }
+  bool supports(Method m) const override {
+    return m == Method::Predict || m == Method::PredictProba || m == Method::Apply;
+  }
+  size_t width(Method m) const override {
+    if (m == Method::PredictProba) return numClasses_;
+    if (m == Method::Apply) return trees_.size();
+    return 1;
+  }
+
+  void compute(Method m, const double* x, double* out) const override {
+    if (m == Method::Apply) {
+      for (size_t t = 0; t < trees_.size(); ++t) out[t] = static_cast<double>(trees_.leaf(t, x));
+      return;
+    }
+    std::vector<double> scratch;
+    double* proba = out;
+    if (m == Method::Predict) {
+      scratch.resize(numClasses_);
+      proba = scratch.data();
+    }
+    for (size_t k = 0; k < numClasses_; ++k) proba[k] = 0;
+    for (size_t t = 0; t < trees_.size(); ++t) {
+      const double* v = trees_.value(t, trees_.leaf(t, x));
+      for (size_t k = 0; k < numClasses_; ++k) proba[k] += v[k];
+    }
+    const auto n = static_cast<double>(trees_.size());
+    for (size_t k = 0; k < numClasses_; ++k) proba[k] /= n;
+    if (m == Method::Predict) out[0] = static_cast<double>(argmax(proba, numClasses_));
+  }
+
+  double magnitude(const double*) const override { return 1; }
+
+ private:
+  size_t numClasses_;
+  Trees trees_;
+};
+
+// predict = the mean of the trees' leaf values.
+class ForestRegressor : public TreeModel {
+ public:
+  ForestRegressor(const Value& json, size_t width, const std::string& path)
+      : TreeModel(json, width, path, true), trees_(1) {
+    readTrees(json, path, width, trees_);
+  }
+
+  bool isClassifier() const override { return false; }
+  bool supports(Method m) const override { return m == Method::Predict || m == Method::Apply; }
+  size_t width(Method m) const override { return m == Method::Apply ? trees_.size() : 1; }
+
+  void compute(Method m, const double* x, double* out) const override {
+    if (m == Method::Apply) {
+      for (size_t t = 0; t < trees_.size(); ++t) out[t] = static_cast<double>(trees_.leaf(t, x));
+      return;
+    }
+    double sum = 0;
+    for (size_t t = 0; t < trees_.size(); ++t) sum += trees_.value(t, trees_.leaf(t, x))[0];
+    out[0] = sum / static_cast<double>(trees_.size());
+  }
+
+  double magnitude(const double* x) const override {
+    double s = 0;
+    for (size_t t = 0; t < trees_.size(); ++t) s += std::fabs(trees_.value(t, trees_.leaf(t, x))[0]);
+    return s;
+  }
+
+ private:
+  Trees trees_;
+};
+
+// ---------------------------------------------------------------------------
+// Boosting: GradientBoosting* and HistGradientBoosting*
+// ---------------------------------------------------------------------------
+
+enum class BoostProba { None, Logistic, Exponential, Softmax };
+enum class Link { Identity, Log };
+
+// raw_k = start_k, then raw_k += scale * leaf value for each stage in order
+// (GradientBoosting: start = the init estimator's raw prediction, scale =
+// learning_rate; HistGradientBoosting: start = 0 + baseline, the shrinkage is
+// already in the leaf values, so no scale).
+class Boosting : public TreeModel {
+ public:
+  Boosting(const Value& json, size_t width, const std::string& path, size_t numClasses, bool hist)
+      : TreeModel(json, width, path, !hist),
+        hist_(hist),
+        numClasses_(numClasses),
+        k_(numClasses > 2 ? numClasses : 1),
+        trees_(1) {
+    start_ = numbers(json, hist ? "baseline" : "init", path, k_);
+    if (hist) {
+      for (double& s : start_) s = 0.0 + s;  // np.zeros(...) += baseline
+    } else {
+      scale_ = number(json, "learning_rate", path);
+    }
+    stages_ = readStages(json, path, width, k_, trees_);
+    if (numClasses > 0) {
+      const std::string& proba = string(json, "proba", path);
+      if (proba == "logistic" && k_ == 1) {
+        proba_ = BoostProba::Logistic;
+      } else if (proba == "exponential" && k_ == 1) {
+        proba_ = BoostProba::Exponential;
+      } else if (proba == "softmax" && k_ > 1) {
+        proba_ = BoostProba::Softmax;
+      } else {
+        fail("'" + path + "proba' must be logistic or exponential for two classes, softmax for more (got '" + proba +
+             "')");
+      }
+    } else if (hist) {
+      const std::string& link = string(json, "link", path);
+      if (link == "identity") {
+        link_ = Link::Identity;
+      } else if (link == "log") {
+        link_ = Link::Log;
+      } else {
+        fail("'" + path + "link' must be identity or log (got '" + link + "')");
+      }
+    }
+  }
+
+  bool isClassifier() const override { return numClasses_ > 0; }
+
+  bool supports(Method m) const override {
+    if (m == Method::Predict) return true;
+    if (m == Method::Apply) return !hist_;
+    return numClasses_ > 0 && (m == Method::PredictProba || m == Method::DecisionFunction);
+  }
+
+  size_t width(Method m) const override {
+    if (m == Method::PredictProba) return numClasses_;
+    if (m == Method::DecisionFunction) return k_;
+    if (m == Method::Apply) return stages_ * k_;
+    return 1;
+  }
+
+  void compute(Method m, const double* x, double* out) const override {
+    if (m == Method::Apply) {
+      // GradientBoosting.apply: (n_estimators, K) leaf ids per row.
+      for (size_t t = 0; t < trees_.size(); ++t) out[t] = static_cast<double>(trees_.leaf(t, x));
+      return;
+    }
+    std::vector<double> raw(numClasses_ > k_ ? numClasses_ : k_);
+    this->raw(x, raw.data());
+    switch (m) {
+      case Method::DecisionFunction:
+        for (size_t k = 0; k < k_; ++k) out[k] = raw[k];
+        return;
+      case Method::Predict:
+        if (numClasses_ == 0) {
+          out[0] = link_ == Link::Log ? std::exp(raw[0]) : raw[0];
+        } else if (k_ == 1) {
+          // GradientBoosting: raw >= 0; HistGradientBoosting: raw > 0.
+          out[0] = (hist_ ? raw[0] > 0 : raw[0] >= 0) ? 1 : 0;
+        } else {
+          out[0] = static_cast<double>(argmax(raw.data(), k_));
+        }
+        return;
+      case Method::PredictProba:
+        if (proba_ == BoostProba::Softmax) {
+          softmax(raw.data(), k_);
+          for (size_t k = 0; k < k_; ++k) out[k] = raw[k];
+        } else {
+          // HalfBinomialLoss / ExponentialLoss.predict_proba
+          const double p = proba_ == BoostProba::Exponential ? expit(2 * raw[0]) : expit(raw[0]);
+          out[1] = p;
+          out[0] = 1 - out[1];
+        }
+        return;
+      default:
+        break;
+    }
+    fail(std::string("this model has no ") + methodName(m));
+  }
+
+  double magnitude(const double* x) const override {
+    double best = 0;
+    for (size_t k = 0; k < k_; ++k) {
+      double s = std::fabs(start_[k]);
+      for (size_t st = 0; st < stages_; ++st) {
+        const size_t t = st * k_ + k;
+        double v = trees_.value(t, trees_.leaf(t, x))[0];
+        if (!hist_) v = scale_ * v;
+        s += std::fabs(v);
+      }
+      if (s > best) best = s;
+    }
+    return best;
+  }
+
+ private:
+  void raw(const double* x, double* out) const {
+    for (size_t k = 0; k < k_; ++k) out[k] = start_[k];
+    for (size_t st = 0; st < stages_; ++st) {
+      for (size_t k = 0; k < k_; ++k) {
+        const size_t t = st * k_ + k;
+        const double v = trees_.value(t, trees_.leaf(t, x))[0];
+        if (hist_) {
+          out[k] += v;
+        } else {
+          const double scaled = scale_ * v;
+          out[k] += scaled;
+        }
+      }
+    }
+  }
+
+  bool hist_;
+  size_t numClasses_;  // 0 for a regressor
+  size_t k_;           // trees per stage: 1, or one per class beyond two
+  std::vector<double> start_;
+  double scale_ = 1;
+  size_t stages_ = 0;
+  BoostProba proba_ = BoostProba::None;
+  Link link_ = Link::Identity;
+  Trees trees_;
+};
+
+// ---------------------------------------------------------------------------
+// IsolationForest
+// ---------------------------------------------------------------------------
+
+// Each tree's value is its depth term per node, (decision path length +
+// average path length) - 1, as sklearn sums it. score_samples =
+// -2 ** -(sum of depth terms / denominator); decision_function =
+// score_samples - offset; predict = -1 where the decision is below 0, else 1.
+class IsolationForest : public TreeModel {
+ public:
+  IsolationForest(const Value& json, size_t width, const std::string& path)
+      : TreeModel(json, width, path, true), trees_(1) {
+    denominator_ = number(json, "denominator", path);
+    offset_ = number(json, "offset", path);
+    const Value& list = array(json, "trees", path);
+    if (list.size() == 0) fail("'" + path + "trees' must not be empty");
+    const Value& features = member(json, "features", path);
+    if (!features.isNull() && (features.type() != Value::Type::Array || features.size() != list.size())) {
+      fail("'" + path + "features' must be null or one array of column indices per tree");
+    }
+    for (size_t t = 0; t < list.size(); ++t) {
+      const std::string tp = path + "trees[" + std::to_string(t) + "]";
+      if (features.isNull()) {
+        trees_.add(list.at(t), tp, width);
+        continue;
+      }
+      const Value& f = features.at(t);
+      if (!f.isArray() || f.size() == 0) fail("'" + path + "features[" + std::to_string(t) + "]' must not be empty");
+      std::vector<size_t> map(f.size());
+      for (size_t j = 0; j < f.size(); ++j) {
+        const double c = f.numberAt(j);
+        if (c < 0 || c != std::floor(c) || c >= static_cast<double>(width)) {
+          fail("'" + path + "features[" + std::to_string(t) + "][" + std::to_string(j) +
+               "]' must be a column index below " + std::to_string(width));
+        }
+        map[j] = static_cast<size_t>(c);
+      }
+      trees_.add(list.at(t), tp, width, &map);
+    }
+  }
+
+  bool isClassifier() const override { return false; }
+  bool supports(Method m) const override {
+    return m == Method::Predict || m == Method::DecisionFunction || m == Method::ScoreSamples;
+  }
+  size_t width(Method) const override { return 1; }
+
+  void compute(Method m, const double* x, double* out) const override {
+    double depths = 0;
+    for (size_t t = 0; t < trees_.size(); ++t) depths += trees_.value(t, trees_.leaf(t, x))[0];
+    // For a single training sample, sklearn sets the ratio to 1.
+    const double ratio = denominator_ != 0 ? depths / denominator_ : 1.0;
+    const double score = -std::pow(2.0, -ratio);
+    const double decision = score - offset_;
+    if (m == Method::ScoreSamples) {
+      out[0] = score;
+    } else if (m == Method::DecisionFunction) {
+      out[0] = decision;
+    } else {
+      out[0] = decision < 0 ? -1 : 1;
+    }
+  }
+
+  double magnitude(const double*) const override { return 1; }
+
+ private:
+  Trees trees_;
+  double denominator_ = 0;
+  double offset_ = 0;
+};
+
+}  // namespace
+
+std::unique_ptr<Estimator> makeForestClassifier(const Value& json, size_t width, const std::string& path,
+                                                size_t numClasses) {
+  return std::make_unique<ForestClassifier>(json, width, path, numClasses);
+}
+
+std::unique_ptr<Estimator> makeForestRegressor(const Value& json, size_t width, const std::string& path, size_t) {
+  return std::make_unique<ForestRegressor>(json, width, path);
+}
+
+std::unique_ptr<Estimator> makeGradientBoostingClassifier(const Value& json, size_t width, const std::string& path,
+                                                          size_t numClasses) {
+  return std::make_unique<Boosting>(json, width, path, numClasses, false);
+}
+
+std::unique_ptr<Estimator> makeGradientBoostingRegressor(const Value& json, size_t width, const std::string& path,
+                                                         size_t) {
+  return std::make_unique<Boosting>(json, width, path, 0, false);
+}
+
+std::unique_ptr<Estimator> makeHistGradientBoostingClassifier(const Value& json, size_t width, const std::string& path,
+                                                              size_t numClasses) {
+  return std::make_unique<Boosting>(json, width, path, numClasses, true);
+}
+
+std::unique_ptr<Estimator> makeHistGradientBoostingRegressor(const Value& json, size_t width, const std::string& path,
+                                                             size_t) {
+  return std::make_unique<Boosting>(json, width, path, 0, true);
+}
+
+std::unique_ptr<Estimator> makeIsolationForest(const Value& json, size_t width, const std::string& path, size_t) {
+  return std::make_unique<IsolationForest>(json, width, path);
+}
+
+}  // namespace learnkit

@@ -20,7 +20,7 @@ namespace learnkit {
 class Value;
 
 // The scikit-learn methods the runtime computes.
-enum class Method { Predict, PredictProba, DecisionFunction, Transform };
+enum class Method { Predict, PredictProba, DecisionFunction, Transform, ScoreSamples, Apply };
 
 // scikit-learn's name for `m`, e.g. "predict_proba".
 const char* methodName(Method m);
@@ -53,6 +53,12 @@ class Estimator {
   size_t inputWidth() const { return nIn_; }
   virtual bool isClassifier() const = 0;
   virtual bool acceptsMissing() const { return false; }
+  // Whether infinite values may reach this step (sklearn's
+  // ensure_all_finite=False).
+  virtual bool acceptsInfinite() const { return false; }
+  // Whether sklearn casts the input to float32 first (the tree models). The
+  // runtime then rounds each value to float32 before compute() sees it.
+  virtual bool float32Input() const { return false; }
   virtual bool supports(Method m) const = 0;
   // Values per row that `m` writes.
   virtual size_t width(Method m) const = 0;
@@ -85,5 +91,25 @@ std::unique_ptr<Estimator> makeLinearRegressor(const Value& json, size_t width, 
 // Linear classifiers: LogisticRegression, SGDClassifier, LinearSVC.
 std::unique_ptr<Estimator> makeLinearClassifier(const Value& json, size_t width, const std::string& path,
                                                 size_t numClasses);
+
+// Trees (Trees.cpp). Classifier factories take the number of classes; the
+// regressors and IsolationForest are passed 0.
+// DecisionTree*, RandomForest*, ExtraTrees*: the average of the trees.
+std::unique_ptr<Estimator> makeForestClassifier(const Value& json, size_t width, const std::string& path,
+                                                size_t numClasses);
+std::unique_ptr<Estimator> makeForestRegressor(const Value& json, size_t width, const std::string& path,
+                                               size_t numClasses);
+// GradientBoosting*: init + learning_rate * the sum of the stages.
+std::unique_ptr<Estimator> makeGradientBoostingClassifier(const Value& json, size_t width, const std::string& path,
+                                                          size_t numClasses);
+std::unique_ptr<Estimator> makeGradientBoostingRegressor(const Value& json, size_t width, const std::string& path,
+                                                         size_t numClasses);
+// HistGradientBoosting*: baseline + the sum of the iterations.
+std::unique_ptr<Estimator> makeHistGradientBoostingClassifier(const Value& json, size_t width, const std::string& path,
+                                                              size_t numClasses);
+std::unique_ptr<Estimator> makeHistGradientBoostingRegressor(const Value& json, size_t width, const std::string& path,
+                                                             size_t numClasses);
+std::unique_ptr<Estimator> makeIsolationForest(const Value& json, size_t width, const std::string& path,
+                                               size_t numClasses);
 
 }  // namespace learnkit

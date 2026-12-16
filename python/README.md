@@ -17,8 +17,10 @@ unsupported pipeline never reaches the app. The file format is specified in
 `sample` embeds input rows and scikit-learn's outputs for them, so the app
 can check the model on the device with `model.selfTest()`.
 
-Supported in M1: `StandardScaler`, `MinMaxScaler`, `MaxAbsScaler`,
+Supported in M2: `StandardScaler`, `MinMaxScaler`, `MaxAbsScaler`,
 `RobustScaler`, `SimpleImputer` (numeric), `Pipeline`, `LinearRegression`,
 `Ridge`, `Lasso`, `ElasticNet`, `SGDRegressor`, `LogisticRegression`,
-`SGDClassifier` and `LinearSVC`. See
+`SGDClassifier`, `LinearSVC`, `DecisionTree*`, `RandomForest*`,
+`ExtraTrees*`, `GradientBoosting*`, `HistGradientBoosting*` (numeric
+features) and `IsolationForest`. See
 [docs/supported-models.md](../docs/supported-models.md) for the full plan.

@@ -166,6 +166,36 @@ function matrixOf(rows, names) {
   }));
   asyncTests.push(rejects(lk.loadModelAsync('{"format": "learnkit", "schema_version": 9}'),
     /^\[react-native-learnkit\] .*schema_version 9/, 'loadModelAsync rejects with prefix'));
+
+  // Tree models (M2).
+  ['hist_gradient_boosting_multiclass', 'gradient_boosting_binary', 'random_forest_missing', 'isolation_forest']
+    .forEach(function (name) {
+      var text = readText(FIXTURES + '/../fixtures/' + name + '.lk.json');
+      var tm = lk.loadModel(text);
+      var r = tm.selfTest();
+      check(r.passed && r.failureCount === 0, name + ' passes selfTest in Hermes');
+      var rows = JSON.parse(text).sample.inputs;
+      var sync = tm.predict(rows);
+      check(sameBits(tm.predict(matrixOf(rows, tm.featureNames)), sync), name + ': Float64Array, same bits');
+      asyncTests.push(tm.predictAsync(rows).then(function (p) {
+        check(sameBits(p, sync), name + ': predictAsync, same bits');
+      }));
+    });
+  var iso = lk.loadModel(readText(FIXTURES + '/../fixtures/isolation_forest.lk.json'));
+  check(iso.task === 'anomaly_detection' && iso.classes === undefined, 'IsolationForest task');
+  var isoRow = {};
+  iso.featureNames.forEach(function (n) { isoRow[n] = 0; });
+  isoRow[iso.featureNames[0]] = Infinity;
+  check(iso.predict([isoRow]).length === 1, 'IsolationForest takes an infinite value, as sklearn does');
+  var gb = lk.loadModel(readText(FIXTURES + '/../fixtures/gradient_boosting_binary.lk.json'));
+  var gbRow = {};
+  gb.featureNames.forEach(function (n) { gbRow[n] = 0; });
+  gbRow[gb.featureNames[2]] = null;
+  throws(function () { gb.predict([gbRow]); },
+    /row 0: '[^']+' is missing \(null or NaN\), and step 0 \(GradientBoostingClassifier\)/, 'GradientBoosting refuses NaN');
+  gbRow[gb.featureNames[2]] = 1e39;
+  throws(function () { gb.predict([gbRow]); }, /is too large for float32; step 0 \(GradientBoostingClassifier\)/,
+    'float32 overflow');
 })();
 
 // --- TypeScript wrapper ----------------------------------------------------
