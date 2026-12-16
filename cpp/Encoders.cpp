@@ -1,0 +1,379 @@
+// Category encoders (OneHotEncoder, OrdinalEncoder) and ColumnTransformer.
+//
+// An encoder's categories are strings (on a string column, matched by their
+// ids in the model's StringTable) or numbers (on a number column, matched
+// exactly). null in a category list is the missing-value category: NaN
+// matches it. The exporter records what sklearn's transform gives for each
+// category and for an unknown value, so drop, infrequent categories and
+// handle_unknown come down to a lookup.
+//
+// Core file: C++17.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "JsonValue.h"
+#include "Params.h"
+#include "Steps.h"
+
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+
+namespace learnkit {
+
+namespace {
+
+using namespace params;
+
+// "%.17g" without trailing noise for whole numbers.
+std::string formatNumber(double v) {
+  if (std::isnan(v)) return "nan";
+  char buf[32];
+  std::snprintf(buf, sizeof buf, "%.17g", v);
+  return buf;
+}
+
+// One column's categories: value -> index in the category list.
+class CategoryIndex {
+ public:
+  // Reads `v`, the column's category list. Strings need a string column,
+  // numbers a number column.
+  CategoryIndex(const Value& v, const std::string& name, ColumnKind kind, const std::string& column,
+                StringTable& strings) {
+    if (!v.isArray() || v.size() == 0) fail("'" + name + "' must be a non-empty array of categories");
+    size_ = v.size();
+    for (size_t k = 0; k < size_; ++k) {
+      const std::string item = name + "[" + std::to_string(k) + "]";
+      double key = 0;
+      std::string text;
+      if (v.type() == Value::Type::NumberArray) {
+        key = v.numberAt(k);
+        text = formatNumber(key);
+        checkKind(ColumnKind::Number, kind, item, column);
+      } else if (v.at(k).isNull()) {
+        if (nan_ >= 0) fail("'" + item + "' repeats the missing-value category (null)");
+        nan_ = static_cast<int>(k);
+        texts_.push_back("nan");
+        continue;
+      } else if (v.at(k).isString()) {
+        checkKind(ColumnKind::String, kind, item, column);
+        text = v.at(k).string();
+        key = strings.intern(text);
+      } else if (v.at(k).isNumber()) {
+        checkKind(ColumnKind::Number, kind, item, column);
+        key = v.at(k).number();
+        text = formatNumber(key);
+      } else {
+        fail("'" + item + "' must be a string, a number or null");
+      }
+      texts_.push_back(text);
+      entries_.emplace_back(key, static_cast<int>(k));
+    }
+    std::sort(entries_.begin(), entries_.end());
+    for (size_t k = 1; k < entries_.size(); ++k) {
+      if (entries_[k].first == entries_[k - 1].first) {
+        fail("'" + name + "' lists category '" + texts_[static_cast<size_t>(entries_[k].second)] + "' twice");
+      }
+    }
+  }
+
+  size_t size() const { return size_; }
+  const std::string& text(size_t k) const { return texts_[k]; }
+
+  // The index of value `v`, or -1 for a value not in the list.
+  int find(double v) const {
+    if (std::isnan(v)) return nan_;
+    auto it = std::lower_bound(entries_.begin(), entries_.end(), std::make_pair(v, -1));
+    return it != entries_.end() && it->first == v ? it->second : -1;
+  }
+
+ private:
+  static void checkKind(ColumnKind want, ColumnKind kind, const std::string& item, const std::string& column) {
+    if (want == kind) return;
+    fail("'" + item + "' is a " + (want == ColumnKind::String ? "string" : "number") + " but column '" + column +
+         "' holds " + (kind == ColumnKind::String ? "category strings" : "numbers"));
+  }
+
+  size_t size_ = 0;
+  std::vector<std::pair<double, int>> entries_;  // sorted by key
+  std::vector<std::string> texts_;               // per category, for names
+  int nan_ = -1;                                 // index of the null category
+};
+
+// Reads "categories": one list per input column.
+std::vector<CategoryIndex> readCategories(const StepInput& in) {
+  const Value& v = array(in.json, "categories", in.path);
+  if (v.size() != in.width()) {
+    fail("'" + in.path + "categories' has " + std::to_string(v.size()) +
+         " lists but the step receives columns: " + std::to_string(in.width()));
+  }
+  std::vector<CategoryIndex> out;
+  for (size_t j = 0; j < in.width(); ++j) {
+    out.emplace_back(v.at(j), in.path + "categories[" + std::to_string(j) + "]", in.kinds[j], in.names[j], in.strings);
+  }
+  return out;
+}
+
+// Per column, per category: a whole number in [lo, hi], or null (-1).
+std::vector<std::vector<int>> readPerCategory(const StepInput& in, const char* key,
+                                              const std::vector<CategoryIndex>& cats, const std::vector<int>& hi) {
+  const Value& v = array(in.json, key, in.path);
+  if (v.size() != cats.size()) fail("'" + in.path + key + "' must have one list per column");
+  std::vector<std::vector<int>> out(cats.size());
+  for (size_t j = 0; j < cats.size(); ++j) {
+    const std::string name = in.path + key + "[" + std::to_string(j) + "]";
+    const Value& list = v.at(j);
+    if (!list.isArray() || list.size() != cats[j].size()) {
+      fail("'" + name + "' must have one entry per category (" + std::to_string(cats[j].size()) + ")");
+    }
+    for (size_t k = 0; k < list.size(); ++k) {
+      double d = 0;
+      if (list.type() == Value::Type::NumberArray) {
+        d = list.numberAt(k);
+      } else if (!readNumber(list.at(k), &d)) {
+        fail("'" + name + "[" + std::to_string(k) + "]' must be a number or null");
+      }
+      out[j].push_back(
+          std::isnan(d) ? -1 : static_cast<int>(wholeNumber(d, name + "[" + std::to_string(k) + "]", 0, hi[j])));
+    }
+  }
+  return out;
+}
+
+// The error for a category the encoder didn't see in fitting.
+[[noreturn]] void unknownCategory(const StepBase& step, size_t j, double v) {
+  const std::string& column = step.inputNames()[j];
+  std::string what = std::isnan(v) ? "is missing (null or NaN), which" : "has a category";
+  if (!std::isnan(v) && step.inputKinds()[j] == ColumnKind::Number) what += " (" + formatNumber(v) + ")";
+  if (!std::isnan(v)) what += " that";
+  throw ValueError("'" + column + "' " + what + " " + step.label() +
+                   " didn't see in fitting, and its handle_unknown is 'error'");
+}
+
+// ---------------------------------------------------------------------------
+// OneHotEncoder
+// ---------------------------------------------------------------------------
+
+// Column j gets a block of widths[j] output columns. Category k sets column
+// columns[j][k] of the block to 1 (null: the block stays 0, for a dropped
+// category); an unknown value sets column unknown[j] (null: all 0), or is an
+// error when unknown_error is true (handle_unknown="error").
+class OneHotEncoder : public Transformer {
+ public:
+  explicit OneHotEncoder(const StepInput& in) : Transformer(in), cats_(readCategories(in)) {
+    const size_t n = in.width();
+    const std::vector<int64_t> widths = integers(in.json, "widths", in.path, n, 0, 1 << 20);
+    std::vector<int> hi(n);
+    for (size_t j = 0; j < n; ++j) {
+      widths_.push_back(static_cast<size_t>(widths[j]));
+      hi[j] = static_cast<int>(widths[j]) - 1;
+    }
+    columns_ = readPerCategory(in, "columns", cats_, hi);
+    unknownError_ = boolean(in.json, "unknown_error", in.path);
+    const Value& unknown = member(in.json, "unknown", in.path);
+    const std::vector<double> u = numbersOf(unknown, in.path + "unknown", n, "the step receives columns:");
+    for (size_t j = 0; j < n; ++j) {
+      unknown_.push_back(std::isnan(u[j]) ? -1
+                                          : static_cast<int>(wholeNumber(
+                                                u[j], in.path + "unknown[" + std::to_string(j) + "]", 0, hi[j])));
+    }
+    for (size_t j = 0; j < n; ++j) {
+      for (size_t c = 0; c < widths_[j]; ++c) {
+        // Name an output column after the first category that sets it.
+        std::string name = in.names[j] + "_infrequent_sklearn";
+        for (size_t k = 0; k < cats_[j].size(); ++k) {
+          if (columns_[j][k] == static_cast<int>(c)) {
+            name = in.names[j] + "_" + cats_[j].text(k);
+            break;
+          }
+        }
+        outputNames_.push_back(name);
+        outputKinds_.push_back(ColumnKind::Number);
+      }
+    }
+  }
+
+  bool acceptsStrings() const override { return true; }
+
+  void transform(const double* in, double* out) const override {
+    for (size_t j = 0; j < widths_.size(); ++j) {
+      std::fill(out, out + widths_[j], 0.0);
+      const int k = cats_[j].find(in[j]);
+      int c = -1;
+      if (k >= 0) {
+        c = columns_[j][static_cast<size_t>(k)];
+      } else if (unknownError_) {
+        unknownCategory(*this, j, in[j]);
+      } else {
+        c = unknown_[j];
+      }
+      if (c >= 0) out[c] = 1.0;
+      out += widths_[j];
+    }
+  }
+
+ private:
+  std::vector<CategoryIndex> cats_;
+  std::vector<size_t> widths_;
+  std::vector<std::vector<int>> columns_;
+  std::vector<int> unknown_;
+  bool unknownError_ = true;
+};
+
+// ---------------------------------------------------------------------------
+// OrdinalEncoder
+// ---------------------------------------------------------------------------
+
+// Category k of column j becomes codes[j][k] (null: NaN, sklearn's
+// encoded_missing_value for the missing category). An unknown value becomes
+// unknown_value (null: NaN), or is an error when unknown_error is true.
+class OrdinalEncoder : public Transformer {
+ public:
+  explicit OrdinalEncoder(const StepInput& in) : Transformer(in), cats_(readCategories(in)) {
+    const Value& v = array(in.json, "codes", in.path);
+    if (v.size() != cats_.size()) fail("'" + in.path + "codes' must have one list per column");
+    for (size_t j = 0; j < cats_.size(); ++j) {
+      const Value& list = v.at(j);
+      if (!list.isArray() || list.size() != cats_[j].size()) {
+        fail("'" + in.path + "codes[" + std::to_string(j) + "]' must have one entry per category (" +
+             std::to_string(cats_[j].size()) + ")");
+      }
+      codes_.push_back(numberArray(list, in.path + "codes[" + std::to_string(j) + "]"));
+    }
+    unknownError_ = boolean(in.json, "unknown_error", in.path);
+    unknownValue_ = number(in.json, "unknown_value", in.path);
+    outputNames_ = in.names;
+    outputKinds_.assign(in.width(), ColumnKind::Number);
+  }
+
+  bool acceptsStrings() const override { return true; }
+
+  void transform(const double* in, double* out) const override {
+    for (size_t j = 0; j < codes_.size(); ++j) {
+      const int k = cats_[j].find(in[j]);
+      if (k >= 0) {
+        out[j] = codes_[j][static_cast<size_t>(k)];
+      } else if (unknownError_) {
+        unknownCategory(*this, j, in[j]);
+      } else {
+        out[j] = unknownValue_;
+      }
+    }
+  }
+
+ private:
+  std::vector<CategoryIndex> cats_;
+  std::vector<std::vector<double>> codes_;
+  bool unknownError_ = true;
+  double unknownValue_ = 0;
+};
+
+// ---------------------------------------------------------------------------
+// ColumnTransformer
+// ---------------------------------------------------------------------------
+
+// "transformers": in output order, each {name, columns, steps}: the input
+// columns it selects, and the transformers it runs on them in order (none:
+// passthrough). The outputs are put side by side. Input columns no
+// transformer selects are dropped (remainder="drop").
+class ColumnTransformer : public Transformer {
+ public:
+  explicit ColumnTransformer(const StepInput& in) : Transformer(in) {
+    const Value& list = array(in.json, "transformers", in.path);
+    if (list.size() == 0) fail("'" + in.path + "transformers' must not be empty");
+    for (size_t b = 0; b < list.size(); ++b) {
+      const std::string bp = in.path + "transformers[" + std::to_string(b) + "].";
+      const Value& json = list.at(b);
+      if (!json.isObject()) fail("'" + in.path + "transformers[" + std::to_string(b) + "]' must be an object");
+      Branch branch;
+      branch.name = string(json, "name", bp);
+      const std::vector<int64_t> cols = integers(json, "columns", bp, 0, 0, static_cast<int64_t>(in.width()) - 1);
+      if (cols.empty()) fail("'" + bp + "columns' must not be empty");
+      std::vector<std::string> names;
+      std::vector<ColumnKind> kinds;
+      for (int64_t c : cols) {
+        branch.columns.push_back(static_cast<size_t>(c));
+        names.push_back(in.names[static_cast<size_t>(c)]);
+        kinds.push_back(in.kinds[static_cast<size_t>(c)]);
+      }
+      const Value& steps = array(json, "steps", bp);
+      for (size_t k = 0; k < steps.size(); ++k) {
+        const std::string sp = bp + "steps[" + std::to_string(k) + "]";
+        const Value& sj = steps.at(k);
+        if (!sj.isObject()) fail("'" + sp + "' must be an object");
+        const std::string& type = string(sj, "type", sp + ".");
+        StepInput inner{
+            sj,    sp + ".", in.label + ", '" + branch.name + "' step " + std::to_string(k) + " (" + type + ")",
+            names, kinds,    in.strings,
+            0};
+        auto t = makeTransformer(type, inner);
+        names = t->outputNames();
+        kinds = t->outputKinds();
+        branch.maxWidth = std::max(branch.maxWidth, t->outputWidth());
+        branch.steps.push_back(std::move(t));
+      }
+      branch.maxWidth = std::max(branch.maxWidth, branch.columns.size());
+      branch.width = names.size();
+      maxWidth_ = std::max(maxWidth_, branch.maxWidth);
+      for (size_t c = 0; c < names.size(); ++c) {
+        outputNames_.push_back(branch.name + "__" + names[c]);
+        outputKinds_.push_back(kinds[c]);
+      }
+      branches_.push_back(std::move(branch));
+    }
+    if (outputWidth() == 0) fail("'" + in.path + "transformers' output no columns");
+  }
+
+  bool acceptsMissing() const override { return true; }
+  bool acceptsInfinite() const override { return true; }  // the branches check their own inputs
+  bool acceptsStrings() const override { return true; }
+
+  void transform(const double* in, double* out) const override {
+    std::vector<double> a(maxWidth_), b(maxWidth_);
+    for (const Branch& branch : branches_) {
+      for (size_t c = 0; c < branch.columns.size(); ++c) a[c] = in[branch.columns[c]];
+      const double* cur = a.data();
+      for (const auto& t : branch.steps) {
+        t->check(cur);
+        double* next = cur == a.data() ? b.data() : a.data();
+        t->transform(cur, next);
+        cur = next;
+      }
+      std::copy(cur, cur + branch.width, out);
+      out += branch.width;
+    }
+  }
+
+ private:
+  struct Branch {
+    std::string name;
+    std::vector<size_t> columns;
+    std::vector<std::unique_ptr<Transformer>> steps;
+    size_t width = 0;     // output columns
+    size_t maxWidth = 0;  // widest row along the way
+  };
+
+  std::vector<Branch> branches_;
+  size_t maxWidth_ = 0;
+};
+
+}  // namespace
+
+std::unique_ptr<Transformer> makeOneHotEncoder(const StepInput& in) {
+  return std::make_unique<OneHotEncoder>(in);
+}
+
+std::unique_ptr<Transformer> makeOrdinalEncoder(const StepInput& in) {
+  return std::make_unique<OrdinalEncoder>(in);
+}
+
+std::unique_ptr<Transformer> makeColumnTransformer(const StepInput& in) {
+  return std::make_unique<ColumnTransformer>(in);
+}
+
+}  // namespace learnkit

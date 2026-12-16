@@ -1,7 +1,10 @@
 /** What a model predicts, from `output.task` in the model file. */
 export type Task = 'classification' | 'regression' | 'anomaly_detection' | 'transform';
 
-/** How an input column is read: a number, or a category (string or number). */
+/**
+ * How an input column is read: `'number'` (a number or `null`) or
+ * `'category'` (a string or `null`).
+ */
 export type FeatureType = 'number' | 'category';
 
 /** A class label as scikit-learn stores it in `classes_`. */
@@ -33,19 +36,24 @@ export interface LearnkitModelFile {
  */
 export type ModelSource = LearnkitModelFile | string | ArrayBuffer;
 
-/** One input value: a number, or `null` for a missing value. */
-export type FeatureValue = number | null;
+/**
+ * One input value: a number for a `'number'` feature, a string for a
+ * `'category'` feature, or `null` for a missing value.
+ */
+export type FeatureValue = number | string | null;
 
 /**
  * One input row: every feature, by the names in `model.featureNames`. A row
- * without a feature is an error; use `null` for a missing value.
+ * without a feature is an error; use `null` for a missing value. Other keys
+ * are ignored.
  */
 export type Row = Readonly<Record<string, FeatureValue>>;
 
 /**
  * Rows to score: an array of row objects, or a `Float64Array` of
  * `rows * featureNames.length` values in feature order (NaN for missing).
- * A `Float64Array` is read in place, without a copy, by the sync methods.
+ * A `Float64Array` is read in place, without a copy, by the sync methods; it
+ * can't hold strings, so models with category features take row objects.
  */
 export type Rows = ReadonlyArray<Row> | Float64Array;
 

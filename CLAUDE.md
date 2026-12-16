@@ -6,14 +6,14 @@ a thin TypeScript wrapper in `src/` sits on top. Models reach the app as
 `.lk.json` files written by the Python exporter in `python/`. The C++ core has
 no dependencies and must match scikit-learn's outputs.
 
-Status: **M2 (trees)**. Scalers, `SimpleImputer`, `Pipeline`, the linear
-models and the tree models (decision trees, forests, gradient boosting,
-histogram gradient boosting, IsolationForest; numeric splits) run end to end
-(C++, JSI, TS): `predict`, `predictProba`, `decisionFunction` (sync and
-`*Async`, object rows and `Float64Array`) and `selfTest`. `transform`, `apply`
-and `score_samples` are C++-only until M4. Milestones M3 to M5 add encoders,
-the remaining methods, the example app and the release (see
-`docs/supported-models.md`).
+Status: **M3 (categories)**. Scalers, `SimpleImputer`, encoders,
+`ColumnTransformer`, `Pipeline`, the linear models, the tree models
+(including categorical splits) and naive Bayes run end to end (C++, JSI, TS):
+`predict`, `predictProba`, `decisionFunction` (sync and `*Async`, object rows
+and `Float64Array`; string category values only in object rows) and
+`selfTest`. `transform`, `apply` and `score_samples` are C++-only until M4.
+Milestones M4 and M5 add the remaining methods, the example app and the
+release (see `docs/supported-models.md`).
 
 The design comes from the sibling project react-native-forest (XGBoost and
 LightGBM); its patterns for layouts, parity testing and threading apply here.
@@ -25,8 +25,11 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `src/` | TS API: `index.ts` (exports), `load.ts` (lazy install, `loadModel*`), `useModel.ts` (React hook), `LearnkitModel.ts` (wrapper class), `types.ts` (public + native types), `NativeLearnkit.ts` (codegen spec, one method `install()`) |
 | `cpp/JsonValue.*` | JSON DOM parser |
 | `cpp/Model.*` | `learnkit::Model`: reads and validates a `.lk.json` file, builds the pipeline, parses the sample; the step registry (`stepKinds()`) |
-| `cpp/Steps.*` | Step kinds: transformers and final estimators, one row at a time; `Steps.h` declares every factory |
-| `cpp/Trees.cpp` | Tree estimators: flat per-estimator node arrays in sklearn's node numbering |
+| `cpp/Steps.*` | Step interfaces (`StepInput`, `Transformer`, `Estimator`, `StringTable`, `ValueError`), scalers, `SimpleImputer`, linear models; `Steps.h` declares every factory |
+| `cpp/Params.h` | Shared readers for step parameters |
+| `cpp/Trees.cpp` | Tree estimators: flat per-estimator node arrays in sklearn's node numbering, numeric and categorical splits |
+| `cpp/Encoders.cpp` | `OneHotEncoder`, `OrdinalEncoder`, `ColumnTransformer` (nested step chains) |
+| `cpp/NaiveBayes.cpp` | `GaussianNB` and the discrete naive Bayes models |
 | `cpp/Inference.*` | `run()` a method over rows, `selfTest()`, the parity tolerance |
 | `cpp/LearnkitJsi.*` | JSI bindings: `installLearnkit()`, `ModelHostObject`, async via detached threads |
 | `cpp/NativeLearnkitModule.*` | TurboModule shim: `install()` → `installLearnkit(rt, CallInvoker dispatcher)` |
@@ -65,8 +68,8 @@ cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON 
   row at a time so every path (batch, single row, async) gives the same bits.
 - **Repeat sklearn's arithmetic.** Same operations in the same order
   (`x -= mean; x /= scale`), no fused multiply-add: `-ffp-contract=off` in the
-  CMake builds and `#pragma clang fp contract(off)` in `Steps.cpp` and
-  `Trees.cpp`. Trees see float32-rounded input where sklearn casts to float32
+  CMake builds and `#pragma clang fp contract(off)` in every step file.
+  numpy's `np.sum` order is in `numpySum()`. Trees see float32-rounded input where sklearn casts to float32
   (`Estimator::float32Input`, applied in `Inference.cpp`).
 - **The file is strict JSON** so apps can import it: NaN is `null`, infinities
   are refused by the exporter. The C++ reads `null` as NaN in numeric places.
@@ -91,9 +94,16 @@ cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON 
   `cpp/LearnkitJsi.cpp`, and `__version__` / `version` in the exporter
   (`python/learnkit_export/__init__.py`, `python/pyproject.toml`). A test
   checks package.json against the exporter.
+- **Category strings** are ids in the model's `StringTable` (unknown strings
+  are `kUnknownString`). Steps say which column kinds they take
+  (`acceptsStrings()`); the loader refuses string columns anywhere else.
+  The exporter derives encoder tables from sklearn's own `transform`, not
+  from private attributes, wherever it can.
 - **Errors:** C++ throws `std::runtime_error`; the JSI layer prefixes messages
   with `[react-native-learnkit] `. Keep that prefix in user-facing TS errors.
-  Messages name the field, feature or step at fault.
+  Messages name the field, feature or step at fault. A bad input value
+  throws `ValueError` from the step (naming column and step); the runtime
+  adds the row.
 - **Never load pickles.** The exporter reads fitted objects in Python and
   writes plain JSON; the runtime reads only that.
 - **Format:** `.clang-format` (Google, 120 cols). TS is `strict` with

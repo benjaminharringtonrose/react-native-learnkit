@@ -78,21 +78,26 @@ struct Input {
   size_t rows = 0;
 };
 
-// Reads one row object: every feature by name, a number or null (missing).
+// Reads one row object: every feature by name. A number feature takes a
+// number, a category feature a string, either null (missing). Other keys are
+// ignored.
 void readRowObject(jsi::Runtime& rt, const jsi::Object& row, size_t r, const Model& m,
                    const std::vector<jsi::PropNameID>& names, double* out) {
   for (size_t j = 0; j < names.size(); ++j) {
+    const FeatureType type = m.features[j].type;
+    out[j] = std::nan("");
     const jsi::Value v = row.getProperty(rt, names[j]);
-    if (v.isNumber()) {
+    if (v.isNull()) continue;
+    if (type == FeatureType::Number && v.isNumber()) {
       out[j] = v.getNumber();
-    } else if (v.isNull()) {
-      out[j] = std::nan("");
+    } else if (type == FeatureType::Category && v.isString()) {
+      out[j] = m.categoryValue(v.getString(rt).utf8(rt));
     } else if (v.isUndefined()) {
       throwJs(rt, "row " + std::to_string(r) + " has no '" + m.features[j].name + "' (use null for a missing value)");
     } else {
-      const char* got = v.isString() ? "a string" : v.isBool() ? "a boolean" : "an object";
-      throwJs(rt,
-              "row " + std::to_string(r) + ": '" + m.features[j].name + "' must be a number or null (got " + got + ")");
+      const char* got = v.isString() ? "a string" : v.isNumber() ? "a number" : v.isBool() ? "a boolean" : "an object";
+      throwJs(rt, "row " + std::to_string(r) + ": '" + m.features[j].name + "' must be " +
+                      (type == FeatureType::Number ? "a number" : "a string") + " or null (got " + got + ")");
     }
   }
 }
@@ -123,6 +128,14 @@ Input readInput(jsi::Runtime& rt, const Model& m, const jsi::Value& v, bool copy
       return in;
     }
     if (isInstanceOf(rt, obj, "Float64Array")) {
+      if (m.hasCategories()) {
+        for (const auto& f : m.features) {
+          if (f.type == FeatureType::Category) {
+            throwJs(rt, "this model has category features ('" + f.name +
+                            "'), which a Float64Array can't hold; pass an array of row objects");
+          }
+        }
+      }
       const size_t length = static_cast<size_t>(obj.getProperty(rt, "length").asNumber());
       if (length % nf != 0) {
         throwJs(rt, "Float64Array length " + std::to_string(length) + " is not a multiple of the model's " +

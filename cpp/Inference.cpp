@@ -1,7 +1,6 @@
 #include "Inference.h"
 
 #include <algorithm>
-#include <cfloat>
 #include <cmath>
 #include <stdexcept>
 #include <string>
@@ -19,37 +18,6 @@ namespace {
 // half an ulp; the tie rounds to even, which is infinity).
 constexpr double kFloat32Overflow = 0x1.ffffffp127;
 
-// What a step accepts, as sklearn's input checks decide it.
-struct Accepts {
-  bool missing = false;
-  bool infinite = false;
-  bool float32 = false;  // the step casts to float32, so huge values overflow
-};
-
-// Rejects values the step at `index` can't take: NaN where it doesn't accept
-// missing values, infinities (and values a float32 cast makes infinite)
-// where it doesn't accept them.
-void checkRow(const Model& m, size_t index, Accepts accepts, const double* x, size_t width, size_t row) {
-  for (size_t j = 0; j < width; ++j) {
-    const double v = x[j];
-    const bool tooLarge = accepts.float32 && std::fabs(v) >= kFloat32Overflow;
-    if (std::isfinite(v) && !tooLarge) continue;
-    if (std::isinf(v) || tooLarge) {
-      if (accepts.infinite) continue;
-      const std::string& column = m.stepInputNames[index][j];
-      const std::string step = "step " + std::to_string(index) + " (" + m.steps[index].type + ")";
-      fail("row " + std::to_string(row) + ": '" + column + "' is " +
-           (std::isinf(v) ? "infinite" : "too large for float32") + "; " + step + " needs finite values");
-    }
-    const std::string& column = m.stepInputNames[index][j];
-    const std::string step = "step " + std::to_string(index) + " (" + m.steps[index].type + ")";
-    if (!accepts.missing) {
-      fail("row " + std::to_string(row) + ": '" + column + "' is missing (null or NaN), and " + step +
-           " doesn't accept missing values; add a SimpleImputer before it");
-    }
-  }
-}
-
 // The double nearest the float32 that numpy's astype(np.float32) gives.
 double toFloat32(double v) {
   if (std::isnan(v)) return v;
@@ -58,22 +26,19 @@ double toFloat32(double v) {
 }
 
 // Runs the transformers on one row and prepares the estimator's input.
-// Returns the row the estimator sees, which lives in `a` or `b` (or is `x`
-// itself when nothing changed it).
-const double* forward(const Model& m, const double* x, size_t row, std::vector<double>& a, std::vector<double>& b) {
+const double* forwardRow(const Model& m, const double* x, std::vector<double>& a, std::vector<double>& b) {
   const double* cur = x;
   auto next = [&] { return (cur == a.data()) ? b.data() : a.data(); };
-  for (size_t i = 0; i < m.transformers.size(); ++i) {
-    const Transformer& t = *m.transformers[i];
-    checkRow(m, i, {t.acceptsMissing(), false, false}, cur, t.inputWidth(), row);
+  for (const auto& t : m.transformers) {
+    t->check(cur);
     double* out = next();
-    t.transform(cur, out);
+    t->transform(cur, out);
     cur = out;
   }
   if (m.estimator) {
     const Estimator& e = *m.estimator;
     const size_t width = e.inputWidth();
-    checkRow(m, m.transformers.size(), {e.acceptsMissing(), e.acceptsInfinite(), e.float32Input()}, cur, width, row);
+    e.check(cur);
     if (e.float32Input()) {
       double* out = next();
       for (size_t j = 0; j < width; ++j) out[j] = toFloat32(cur[j]);
@@ -81,6 +46,17 @@ const double* forward(const Model& m, const double* x, size_t row, std::vector<d
     }
   }
   return cur;
+}
+
+// forwardRow(), with "row R: " in front of a step's ValueError. Returns the
+// row the estimator sees, which lives in `a` or `b` (or is `x` itself when
+// nothing changed it).
+const double* forward(const Model& m, const double* x, size_t row, std::vector<double>& a, std::vector<double>& b) {
+  try {
+    return forwardRow(m, x, a, b);
+  } catch (const ValueError& e) {
+    fail("row " + std::to_string(row) + ": " + e.what());
+  }
 }
 
 size_t maxWidth(const Model& m) {
@@ -92,9 +68,8 @@ size_t maxWidth(const Model& m) {
 // Whether a classifier's predicted class `actual` and sklearn's `expected`
 // are tied within the tolerance in the decision values of row `z`.
 bool tiedClasses(const Estimator& e, const double* z, size_t expected, size_t actual) {
-  if (!e.supports(Method::DecisionFunction)) return false;
-  std::vector<double> d(e.width(Method::DecisionFunction));
-  e.compute(Method::DecisionFunction, z, d.data());
+  std::vector<double> d;
+  if (!e.predictScores(z, d)) return false;
   const double scale = e.magnitude(z);
   if (d.size() == 1) return closeEnough(0.0, d[0], scale);
   if (expected >= d.size() || actual >= d.size()) return false;

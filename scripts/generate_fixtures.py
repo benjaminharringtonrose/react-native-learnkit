@@ -35,6 +35,7 @@ from sklearn.ensemble import (
     RandomForestClassifier,
     RandomForestRegressor,
 )
+from sklearn.compose import ColumnTransformer, make_column_transformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import (
     ElasticNet,
@@ -45,8 +46,16 @@ from sklearn.linear_model import (
     SGDClassifier,
     SGDRegressor,
 )
+from sklearn.naive_bayes import BernoulliNB, ComplementNB, GaussianNB, MultinomialNB
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import MaxAbsScaler, MinMaxScaler, RobustScaler, StandardScaler
+from sklearn.preprocessing import (
+    MaxAbsScaler,
+    MinMaxScaler,
+    OneHotEncoder,
+    OrdinalEncoder,
+    RobustScaler,
+    StandardScaler,
+)
 from sklearn.svm import LinearSVC
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
@@ -115,6 +124,84 @@ def diabetes_missing():
     return X.mask(rng.random(X.shape) < 0.1), y
 
 
+def churn(n=400, seed=5):
+    """Synthetic subscription data with string categories (and missing ones),
+    a numeric category code, numbers with missing values, and an id column."""
+    rng = np.random.default_rng(seed)
+    plan = rng.choice(["free", "pro", "team", "enterprise"], n, p=[0.45, 0.3, 0.2, 0.05]).astype(object)
+    plan[rng.random(n) < 0.08] = np.nan
+    region = rng.choice(["eu", "us", "apac", "latam", "mena"], n, p=[0.35, 0.35, 0.2, 0.07, 0.03]).astype(object)
+    device = rng.choice(["ios", "android", "web"], n).astype(object)
+    tier = rng.choice([1, 2, 3, 5], n)
+    age = rng.normal(38, 11, n).round(1)
+    spend = rng.gamma(2.0, 20.0, n).round(2)
+    spend[rng.random(n) < 0.1] = np.nan
+    visits = rng.poisson(4, n).astype(float)
+    score = (
+        (plan == "pro") * 1.0
+        + (plan == "team") * 1.5
+        - (region == "apac") * 0.7
+        + (device == "ios") * 0.4
+        + tier * 0.2
+        + (age - 38) / 15
+        - np.nan_to_num(spend, nan=40) / 60
+        + rng.normal(0, 0.6, n)
+    )
+    X = pd.DataFrame(
+        {
+            "user_id": np.arange(1000, 1000 + n),
+            "plan": plan,
+            "region": region,
+            "device": device,
+            "tier": tier,
+            "age": age,
+            "spend": spend,
+            "visits": visits,
+        }
+    )
+    y = pd.Series(np.where(score > 0.9, "churn", "stay"), name="label")
+    return X, y
+
+
+def churn_three():
+    """churn() with three classes."""
+    X, y = churn(seed=6)
+    score = X["age"].to_numpy() + (X["plan"] == "pro") * 10
+    return X, pd.Series(pd.cut(score, 3, labels=["low", "mid", "high"]).astype(str))
+
+
+def churn_regression():
+    X, y = churn(seed=7)
+    target = X["visits"] * 3 + (X["plan"] == "team") * 10 - (X["region"] == "eu") * 4 + X["age"] / 10
+    return X, target
+
+
+def churn_categorical():
+    """churn() with pandas category dtypes, for categorical_features="from_dtype"."""
+    X, y = churn(seed=8)
+    X = X.drop(columns="user_id")
+    for c in ("plan", "region", "device"):
+        X[c] = X[c].astype("category")
+    return X, y
+
+
+def unseen(X):
+    """Rows with categories the model never saw, and missing ones."""
+    rows = X.iloc[:6].copy()
+    rows["plan"] = ["platinum", None, "free", "trial", "pro", None]
+    rows["region"] = ["eu", "antarctica", "moon", "us", None, "apac"]
+    return rows
+
+
+def counts(seed=9):
+    """Word-count-like data for the discrete naive Bayes models."""
+    rng = np.random.default_rng(seed)
+    y = rng.integers(0, 3, 300)
+    rates = np.array([[3, 1, 0.2, 2, 0.5, 1], [0.5, 2, 3, 0.2, 1, 1], [1, 1, 1, 3, 3, 0.1]])
+    X = rng.poisson(rates[y]).astype(float)
+    return pd.DataFrame(X, columns=[f"word_{i}" for i in range(6)]), pd.Series(np.array(["sport", "tech", "food"])[y])
+
+
 def with_nan(X):
     """A few rows of X with NaN in some columns: missing values at predict
     time for a model fitted without any."""
@@ -137,8 +224,13 @@ def sample_rows(model, X, extra=None):
     rows = take(X, np.linspace(0, n - 1, SAMPLE_ROWS).astype(int))
     if extra is not None:
         rows = pd.concat([rows, extra]) if isinstance(rows, pd.DataFrame) else np.vstack([rows, extra])
+    scores = None
     if hasattr(model, "decision_function"):
-        d = np.asarray(model.decision_function(rows))
+        scores = model.decision_function
+    elif hasattr(model, "predict_joint_log_proba"):
+        scores = model.predict_joint_log_proba
+    if scores is not None:
+        d = np.asarray(scores(rows))
         if d.ndim == 1:
             margin = np.abs(d)
         else:
@@ -295,6 +387,156 @@ def fixtures():
         IsolationForest(n_estimators=20, max_features=0.5, contamination=0.1, random_state=0),
         diabetes(),
     )
+
+    # Encoders.
+    def categories(X):
+        return X[["plan", "region", "tier"]]
+
+    def unseen_categories(X):
+        return categories(unseen(X))
+
+    add(
+        "one_hot_encoder",
+        OneHotEncoder(handle_unknown="ignore"),
+        (categories(churn()[0]), None),
+        extra=unseen_categories,
+    )
+    add(
+        "one_hot_encoder_drop_first",
+        OneHotEncoder(drop="first", handle_unknown="ignore"),
+        (categories(churn()[0]), None),
+        extra=unseen_categories,
+    )
+    add("one_hot_encoder_drop_if_binary", OneHotEncoder(drop="if_binary"), (churn()[0][["device", "tier"]], None))
+    add(
+        "one_hot_encoder_infrequent",
+        OneHotEncoder(min_frequency=30, handle_unknown="infrequent_if_exist"),
+        (categories(churn()[0]), None),
+        extra=unseen_categories,
+    )
+    add("one_hot_encoder_strict", OneHotEncoder(), (categories(churn()[0]), None))
+    add(
+        "ordinal_encoder",
+        OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1, encoded_missing_value=-2),
+        (categories(churn()[0]), None),
+        extra=unseen_categories,
+    )
+    add(
+        "ordinal_encoder_infrequent",
+        OrdinalEncoder(max_categories=3, handle_unknown="use_encoded_value", unknown_value=np.nan),
+        (categories(churn()[0]), None),
+        extra=unseen_categories,
+    )
+    add(
+        "simple_imputer_strings",
+        SimpleImputer(strategy="most_frequent"),
+        (churn()[0][["plan", "region"]], None),
+        extra=lambda X: unseen(churn()[0])[["plan", "region"]],
+    )
+
+    # ColumnTransformer pipelines.
+    def churn_columns(scaler=None):
+        return make_column_transformer(
+            (
+                make_pipeline(SimpleImputer(strategy="constant", fill_value="none"), OneHotEncoder(handle_unknown="ignore")),
+                ["plan", "region", "device"],
+            ),
+            (OneHotEncoder(), ["tier"]),
+            (make_pipeline(SimpleImputer(strategy="median"), scaler or StandardScaler()), ["age", "spend", "visits"]),
+        )
+
+    add("column_transformer_logistic", make_pipeline(churn_columns(), LogisticRegression(max_iter=1000)), churn(),
+        extra=unseen)
+    add(
+        "column_transformer_multiclass",
+        make_pipeline(churn_columns(MinMaxScaler()), LogisticRegression(max_iter=1000)),
+        churn_three(),
+        extra=unseen,
+    )
+    add(
+        "column_transformer_ridge",
+        make_pipeline(churn_columns(RobustScaler()), Ridge()),
+        churn_regression(),
+        extra=unseen,
+    )
+    add(
+        "column_transformer_ordinal_forest",
+        make_pipeline(
+            ColumnTransformer(
+                [("cat", OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1), ["plan", "region", "device"])],
+                remainder="passthrough",
+            ),
+            RandomForestClassifier(n_estimators=10, max_depth=6, random_state=0),
+        ),
+        churn(),
+        extra=unseen,
+    )
+    add(
+        "column_transformer_transform",
+        ColumnTransformer(
+            [
+                ("onehot", OneHotEncoder(handle_unknown="ignore", sparse_output=False), ["region"]),
+                ("keep", "passthrough", ["age", "visits"]),
+            ],
+            remainder="drop",
+        ),
+        (churn()[0], None),
+        extra=unseen,
+    )
+    add(
+        "column_transformer_bernoulli_nb",
+        make_pipeline(
+            make_column_transformer(
+                (make_pipeline(SimpleImputer(strategy="most_frequent"), OneHotEncoder(handle_unknown="ignore")),
+                 ["plan", "region", "device", "tier"])
+            ),
+            BernoulliNB(),
+        ),
+        churn(),
+        extra=unseen,
+    )
+
+    add(
+        "column_transformer_numpy_drop",
+        make_pipeline(
+            ColumnTransformer([("scale", StandardScaler(), [0, 3]), ("keep", "passthrough", [4])]),
+            Ridge(),
+        ),
+        numpy_regression(),
+    )
+
+    # Native categorical splits.
+    add(
+        "hist_gradient_boosting_categorical",
+        HistGradientBoostingClassifier(max_iter=20, categorical_features="from_dtype", random_state=0),
+        churn_categorical(),
+        extra=lambda X: unseen(X).astype({"plan": object, "region": object}),
+    )
+    add(
+        "hist_gradient_boosting_categorical_codes",
+        HistGradientBoostingRegressor(max_iter=20, categorical_features=[3], random_state=0),
+        (churn_regression()[0][["age", "spend", "visits", "tier"]].to_numpy(), churn_regression()[1].to_numpy()),
+        extra=lambda X: np.array([[30.0, 10.0, 2.0, 4.0], [50.0, np.nan, 1.0, np.nan], [40.0, 5.0, 3.0, 9.0]]),
+    )
+    if has_param(DecisionTreeClassifier, "categorical_features"):
+        add(
+            "decision_tree_categorical",
+            DecisionTreeClassifier(max_depth=6, categorical_features="from_dtype", random_state=0),
+            churn_categorical(),
+            extra=lambda X: unseen(X).astype({"plan": object, "region": object}),
+        )
+        add(
+            "random_forest_categorical",
+            RandomForestRegressor(n_estimators=5, max_depth=5, categorical_features=["plan", "region", "device"], random_state=0),
+            (churn_categorical()[0], churn_regression()[1]),
+        )
+
+    # Naive Bayes.
+    add("gaussian_nb", GaussianNB(), iris())
+    add("gaussian_nb_binary", GaussianNB(var_smoothing=1e-6), cancer())
+    add("multinomial_nb", MultinomialNB(alpha=0.5), counts())
+    add("bernoulli_nb", BernoulliNB(binarize=1.5), counts())
+    add("complement_nb", ComplementNB(), counts())
 
     # Whole pipelines with missing values.
     add(

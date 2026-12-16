@@ -1,10 +1,12 @@
 #include "Steps.h"
 
+#include <cfloat>
 #include <cmath>
 #include <stdexcept>
 #include <string>
 
 #include "JsonValue.h"
+#include "Params.h"
 
 // The transformers repeat scikit-learn's arithmetic one operation at a time
 // (`x -= mean; x /= scale`, never a fused form), which makes their outputs
@@ -19,75 +21,7 @@ namespace learnkit {
 
 namespace {
 
-[[noreturn]] void fail(const std::string& msg) {
-  throw std::runtime_error(msg);
-}
-
-const Value& member(const Value& obj, const char* key, const std::string& path) {
-  const Value* v = obj.find(key);
-  if (!v) fail("model file is missing '" + path + key + "'");
-  return *v;
-}
-
-// A number, or null for NaN (the file is strict JSON, which has no NaN).
-bool readNumber(const Value& v, double* out) {
-  if (v.type() == Value::Type::Number) {
-    *out = v.number();
-    return true;
-  }
-  if (v.isNull()) {
-    *out = std::nan("");
-    return true;
-  }
-  return false;
-}
-
-double number(const Value& obj, const char* key, const std::string& path) {
-  double d = 0;
-  if (!readNumber(member(obj, key, path), &d)) fail("'" + path + key + "' must be a number or null");
-  return d;
-}
-
-bool boolean(const Value& obj, const char* key, const std::string& path) {
-  const Value& v = member(obj, key, path);
-  if (v.type() != Value::Type::Bool) fail("'" + path + key + "' must be true or false");
-  return v.number() != 0;
-}
-
-const std::string& string(const Value& obj, const char* key, const std::string& path) {
-  const Value& v = member(obj, key, path);
-  if (!v.isString()) fail("'" + path + key + "' must be a string");
-  return v.string();
-}
-
-// An array of `n` numbers; `what` describes n for the message.
-std::vector<double> numbersOf(const Value& v, const std::string& name, size_t n, const char* what) {
-  if (!v.isArray()) fail("'" + name + "' must be an array of numbers");
-  if (v.size() != n) {
-    fail("'" + name + "' has " + std::to_string(v.size()) + " values but " + what + " " + std::to_string(n));
-  }
-  std::vector<double> out(n);
-  for (size_t i = 0; i < n; ++i) {
-    if (v.type() == Value::Type::NumberArray) {
-      out[i] = v.numberAt(i);
-    } else if (!readNumber(v.at(i), &out[i])) {
-      fail("'" + name + "[" + std::to_string(i) + "]' must be a number or null");
-    }
-  }
-  return out;
-}
-
-// One number per input column.
-std::vector<double> columns(const Value& obj, const char* key, const std::string& path, size_t width) {
-  return numbersOf(member(obj, key, path), path + key, width, "the step receives columns:");
-}
-
-// Like columns(), or empty when the value is null (sklearn's None).
-std::vector<double> optionalColumns(const Value& obj, const char* key, const std::string& path, size_t width) {
-  const Value& v = member(obj, key, path);
-  if (v.isNull()) return {};
-  return numbersOf(v, path + key, width, "the step receives columns:");
-}
+using namespace params;
 
 // ---------------------------------------------------------------------------
 // Scalers
@@ -97,14 +31,17 @@ std::vector<double> optionalColumns(const Value& obj, const char* key, const std
 // scale when with_std=False.
 class StandardScaler : public Transformer {
  public:
-  StandardScaler(const Value& json, size_t width, const std::string& path) {
-    nIn_ = nOut_ = width;
+  explicit StandardScaler(const StepInput& in) : Transformer(in) {
+    const Value& json = in.json;
+    const size_t width = in.width();
+    const std::string& path = in.path;
+    sameOutputs();
     mean_ = optionalColumns(json, "mean", path, width);
     scale_ = optionalColumns(json, "scale", path, width);
   }
 
   void transform(const double* in, double* out) const override {
-    for (size_t j = 0; j < nIn_; ++j) {
+    for (size_t j = 0; j < inputWidth(); ++j) {
       double v = in[j];
       if (!mean_.empty()) v -= mean_[j];
       if (!scale_.empty()) v /= scale_[j];
@@ -121,8 +58,11 @@ class StandardScaler : public Transformer {
 // clipped to feature_range when clip=True.
 class MinMaxScaler : public Transformer {
  public:
-  MinMaxScaler(const Value& json, size_t width, const std::string& path) {
-    nIn_ = nOut_ = width;
+  explicit MinMaxScaler(const StepInput& in) : Transformer(in) {
+    const Value& json = in.json;
+    const size_t width = in.width();
+    const std::string& path = in.path;
+    sameOutputs();
     scale_ = columns(json, "scale", path, width);
     min_ = columns(json, "min", path, width);
     const Value& clip = member(json, "clip", path);
@@ -136,7 +76,7 @@ class MinMaxScaler : public Transformer {
   }
 
   void transform(const double* in, double* out) const override {
-    for (size_t j = 0; j < nIn_; ++j) {
+    for (size_t j = 0; j < inputWidth(); ++j) {
       double v = in[j];
       v *= scale_[j];
       v += min_[j];
@@ -163,14 +103,17 @@ class MinMaxScaler : public Transformer {
 // (sklearn 1.9 and later).
 class MaxAbsScaler : public Transformer {
  public:
-  MaxAbsScaler(const Value& json, size_t width, const std::string& path) {
-    nIn_ = nOut_ = width;
+  explicit MaxAbsScaler(const StepInput& in) : Transformer(in) {
+    const Value& json = in.json;
+    const size_t width = in.width();
+    const std::string& path = in.path;
+    sameOutputs();
     scale_ = columns(json, "scale", path, width);
     clip_ = boolean(json, "clip", path);
   }
 
   void transform(const double* in, double* out) const override {
-    for (size_t j = 0; j < nIn_; ++j) {
+    for (size_t j = 0; j < inputWidth(); ++j) {
       double v = in[j];
       v /= scale_[j];
       if (clip_) {
@@ -193,14 +136,17 @@ class MaxAbsScaler : public Transformer {
 // with_centering=False, scale when with_scaling=False.
 class RobustScaler : public Transformer {
  public:
-  RobustScaler(const Value& json, size_t width, const std::string& path) {
-    nIn_ = nOut_ = width;
+  explicit RobustScaler(const StepInput& in) : Transformer(in) {
+    const Value& json = in.json;
+    const size_t width = in.width();
+    const std::string& path = in.path;
+    sameOutputs();
     center_ = optionalColumns(json, "center", path, width);
     scale_ = optionalColumns(json, "scale", path, width);
   }
 
   void transform(const double* in, double* out) const override {
-    for (size_t j = 0; j < nIn_; ++j) {
+    for (size_t j = 0; j < inputWidth(); ++j) {
       double v = in[j];
       if (!center_.empty()) v -= center_[j];
       if (!scale_.empty()) v /= scale_[j];
@@ -214,23 +160,61 @@ class RobustScaler : public Transformer {
 };
 
 // ---------------------------------------------------------------------------
-// SimpleImputer (numeric columns)
+// SimpleImputer
 // ---------------------------------------------------------------------------
 
 // Replaces each missing value with its column's statistic. Like sklearn, it
 // drops columns whose statistic is NaN (no value seen in fit) unless
 // keep_empty_features=True, then appends one 0/1 column per entry of
-// `indicator` (add_indicator=True: indicator_.features_).
+// `indicator` (add_indicator=True: indicator_.features_). String columns
+// (strategy most_frequent or constant) have string statistics; a string
+// missing_values marks missing strings.
 class SimpleImputer : public Transformer {
  public:
-  SimpleImputer(const Value& json, size_t width, const std::string& path) {
-    nIn_ = width;
-    missing_ = number(json, "missing_values", path);
-    missingIsNaN_ = std::isnan(missing_);
-    statistics_ = columns(json, "statistics", path, width);
+  explicit SimpleImputer(const StepInput& in) : Transformer(in) {
+    const Value& json = in.json;
+    const size_t width = in.width();
+    const std::string& path = in.path;
+    const Value& missing = member(json, "missing_values", path);
+    if (missing.isString()) {
+      missing_ = in.strings.intern(missing.string());
+      missingIsNaN_ = false;
+      missingIsString_ = true;
+    } else {
+      missing_ = number(json, "missing_values", path);
+      missingIsNaN_ = std::isnan(missing_);
+    }
+    const Value& stats = member(json, "statistics", path);
+    if (!stats.isArray() || stats.size() != width) {
+      fail("'" + path + "statistics' must be an array of " + std::to_string(width) + " values (one per column)");
+    }
+    statistics_.resize(width);
+    for (size_t j = 0; j < width; ++j) {
+      const std::string name = path + "statistics[" + std::to_string(j) + "]";
+      const bool isString = stats.type() == Value::Type::Array && stats.at(j).isString();
+      if (isString) {
+        if (in.kinds[j] != ColumnKind::String)
+          fail("'" + name + "' is a string but column '" + in.names[j] + "' holds numbers");
+        statistics_[j] = in.strings.intern(stats.at(j).string());
+      } else if (stats.type() == Value::Type::NumberArray) {
+        statistics_[j] = stats.numberAt(j);
+      } else if (!readNumber(stats.at(j), &statistics_[j])) {
+        fail("'" + name + "' must be a number, a string or null");
+      }
+      if (!isString && !std::isnan(statistics_[j]) && in.kinds[j] == ColumnKind::String) {
+        fail("'" + name + "' is a number but column '" + in.names[j] + "' holds category strings");
+      }
+      if (missingIsString_ && in.kinds[j] != ColumnKind::String) {
+        fail("'" + path + "missing_values' is a string but column '" + in.names[j] + "' holds numbers");
+      }
+    }
     const bool keepEmpty = boolean(json, "keep_empty_features", path);
     for (size_t j = 0; j < width; ++j) {
-      if (keepEmpty || !std::isnan(statistics_[j])) keep_.push_back(j);
+      if (keepEmpty || !std::isnan(statistics_[j])) {
+        keep_.push_back(j);
+        outputNames_.push_back(in.names[j]);
+        outputKinds_.push_back(in.kinds[j]);
+      }
     }
     const Value& indicator = member(json, "indicator", path);
     if (!indicator.isNull()) {
@@ -242,14 +226,16 @@ class SimpleImputer : public Transformer {
                std::to_string(width));
         }
         indicator_.push_back(static_cast<size_t>(c));
+        outputNames_.push_back("missingindicator_" + in.names[indicator_.back()]);
+        outputKinds_.push_back(ColumnKind::Number);
       }
     }
-    nOut_ = keep_.size() + indicator_.size();
-    if (nOut_ == 0) fail("'" + path + "statistics' leaves no columns to output");
+    if (outputWidth() == 0) fail("'" + path + "statistics' leaves no columns to output");
   }
 
-  // With a numeric missing_values, sklearn rejects NaN in the input.
+  // With a numeric or string missing_values, sklearn rejects NaN in the input.
   bool acceptsMissing() const override { return missingIsNaN_; }
+  bool acceptsStrings() const override { return true; }
 
   void transform(const double* in, double* out) const override {
     size_t k = 0;
@@ -259,18 +245,12 @@ class SimpleImputer : public Transformer {
     for (size_t j : indicator_) out[k++] = isMissing(in[j]) ? 1.0 : 0.0;
   }
 
-  std::vector<std::string> outputNames(const std::vector<std::string>& in) const override {
-    std::vector<std::string> names;
-    for (size_t j : keep_) names.push_back(in[j]);
-    for (size_t j : indicator_) names.push_back("missingindicator_" + in[j]);
-    return names;
-  }
-
  private:
   bool isMissing(double v) const { return missingIsNaN_ ? std::isnan(v) : v == missing_; }
 
   double missing_ = 0;
   bool missingIsNaN_ = true;
+  bool missingIsString_ = false;
   std::vector<double> statistics_;
   std::vector<size_t> keep_;
   std::vector<size_t> indicator_;
@@ -285,12 +265,14 @@ class SimpleImputer : public Transformer {
 // within a tolerance scaled by magnitude(), not bit for bit.
 class LinearModel : public Estimator {
  public:
+  using Estimator::Estimator;
+
   double magnitude(const double* x) const override {
     double best = 0;
     for (size_t k = 0; k < nOut_; ++k) {
-      const double* w = &coef_[k * nIn_];
+      const double* w = &coef_[k * inputWidth()];
       double s = std::fabs(intercept_[k]);
-      for (size_t j = 0; j < nIn_; ++j) s += std::fabs(w[j] * x[j]);
+      for (size_t j = 0; j < inputWidth(); ++j) s += std::fabs(w[j] * x[j]);
       if (s > best) best = s;
     }
     return best;
@@ -298,9 +280,9 @@ class LinearModel : public Estimator {
 
  protected:
   double decision(size_t k, const double* x) const {
-    const double* w = &coef_[k * nIn_];
+    const double* w = &coef_[k * inputWidth()];
     double s = 0;
-    for (size_t j = 0; j < nIn_; ++j) s += x[j] * w[j];
+    for (size_t j = 0; j < inputWidth(); ++j) s += x[j] * w[j];
     return s + intercept_[k];
   }
 
@@ -312,8 +294,10 @@ class LinearModel : public Estimator {
 // "coef": [n_features], "intercept": number.
 class LinearRegressor : public LinearModel {
  public:
-  LinearRegressor(const Value& json, size_t width, const std::string& path) {
-    nIn_ = width;
+  explicit LinearRegressor(const StepInput& in) : LinearModel(in) {
+    const Value& json = in.json;
+    const size_t width = in.width();
+    const std::string& path = in.path;
     nOut_ = 1;
     coef_ = columns(json, "coef", path, width);
     intercept_ = {number(json, "intercept", path)};
@@ -338,8 +322,11 @@ double expit(double x) {
 // per class otherwise (argmax, first on ties).
 class LinearClassifier : public LinearModel {
  public:
-  LinearClassifier(const Value& json, size_t width, const std::string& path, size_t numClasses) {
-    nIn_ = width;
+  explicit LinearClassifier(const StepInput& in) : LinearModel(in) {
+    const Value& json = in.json;
+    const size_t width = in.width();
+    const std::string& path = in.path;
+    const size_t numClasses = in.numClasses;
     numClasses_ = numClasses;
     nOut_ = numClasses == 2 ? 1 : numClasses;
     const Value& coef = member(json, "coef", path);
@@ -522,33 +509,103 @@ bool methodFromName(const std::string& name, Method* out) {
   return false;
 }
 
-std::unique_ptr<Transformer> makeStandardScaler(const Value& json, size_t width, const std::string& path) {
-  return std::make_unique<StandardScaler>(json, width, path);
+double StringTable::intern(const std::string& s) {
+  auto it = ids_.find(s);
+  if (it != ids_.end()) return static_cast<double>(it->second);
+  ids_.emplace(s, strings_.size());
+  strings_.push_back(s);
+  return static_cast<double>(strings_.size() - 1);
 }
 
-std::unique_ptr<Transformer> makeMinMaxScaler(const Value& json, size_t width, const std::string& path) {
-  return std::make_unique<MinMaxScaler>(json, width, path);
+double StringTable::find(const std::string& s) const {
+  auto it = ids_.find(s);
+  return it == ids_.end() ? kUnknownString : static_cast<double>(it->second);
 }
 
-std::unique_ptr<Transformer> makeMaxAbsScaler(const Value& json, size_t width, const std::string& path) {
-  return std::make_unique<MaxAbsScaler>(json, width, path);
+const std::string& StringTable::text(double id) const {
+  return strings_.at(static_cast<size_t>(id));
 }
 
-std::unique_ptr<Transformer> makeRobustScaler(const Value& json, size_t width, const std::string& path) {
-  return std::make_unique<RobustScaler>(json, width, path);
+namespace {
+// The smallest magnitude that rounds to infinity as a float32 (FLT_MAX plus
+// half an ulp; the tie rounds to even, which is infinity).
+constexpr double kFloat32Overflow = 0x1.ffffffp127;
+}  // namespace
+
+void StepBase::check(const double* x) const {
+  for (size_t j = 0; j < names_.size(); ++j) {
+    const double v = x[j];
+    const bool tooLarge = float32Input() && std::fabs(v) >= kFloat32Overflow;
+    if (std::isfinite(v) && !tooLarge) continue;
+    if (std::isnan(v)) {
+      if (acceptsMissing()) continue;
+      throw ValueError("'" + names_[j] + "' is missing (null or NaN), and " + label_ +
+                       " doesn't accept missing values; add a SimpleImputer before it");
+    }
+    if (acceptsInfinite()) continue;
+    throw ValueError("'" + names_[j] + "' is " + (std::isinf(v) ? "infinite" : "too large for float32") + "; " +
+                     label_ + " needs finite values");
+  }
 }
 
-std::unique_ptr<Transformer> makeSimpleImputer(const Value& json, size_t width, const std::string& path) {
-  return std::make_unique<SimpleImputer>(json, width, path);
+bool Estimator::predictScores(const double* x, std::vector<double>& out) const {
+  if (!isClassifier() || !supports(Method::DecisionFunction)) return false;
+  out.resize(width(Method::DecisionFunction));
+  compute(Method::DecisionFunction, x, out.data());
+  return true;
 }
 
-std::unique_ptr<Estimator> makeLinearRegressor(const Value& json, size_t width, const std::string& path, size_t) {
-  return std::make_unique<LinearRegressor>(json, width, path);
+// numpy's pairwise_sum (numpy/_core/src/umath/loops_utils.h.src) for a
+// contiguous array: eight running sums for blocks up to 128 values, halves
+// above that.
+double numpySum(const double* a, size_t n) {
+  if (n < 8) {
+    double res = 0.;
+    for (size_t i = 0; i < n; ++i) res += a[i];
+    return res;
+  }
+  if (n <= 128) {
+    double r[8];
+    for (size_t k = 0; k < 8; ++k) r[k] = a[k];
+    size_t i = 8;
+    for (; i < n - (n % 8); i += 8) {
+      for (size_t k = 0; k < 8; ++k) r[k] += a[i + k];
+    }
+    double res = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
+    for (; i < n; ++i) res += a[i];
+    return res;
+  }
+  size_t n2 = n / 2;
+  n2 -= n2 % 8;
+  return numpySum(a, n2) + numpySum(a + n2, n - n2);
 }
 
-std::unique_ptr<Estimator> makeLinearClassifier(const Value& json, size_t width, const std::string& path,
-                                                size_t numClasses) {
-  return std::make_unique<LinearClassifier>(json, width, path, numClasses);
+std::unique_ptr<Transformer> makeStandardScaler(const StepInput& in) {
+  return std::make_unique<StandardScaler>(in);
+}
+
+std::unique_ptr<Transformer> makeMinMaxScaler(const StepInput& in) {
+  return std::make_unique<MinMaxScaler>(in);
+}
+
+std::unique_ptr<Transformer> makeMaxAbsScaler(const StepInput& in) {
+  return std::make_unique<MaxAbsScaler>(in);
+}
+
+std::unique_ptr<Transformer> makeRobustScaler(const StepInput& in) {
+  return std::make_unique<RobustScaler>(in);
+}
+
+std::unique_ptr<Transformer> makeSimpleImputer(const StepInput& in) {
+  return std::make_unique<SimpleImputer>(in);
+}
+
+std::unique_ptr<Estimator> makeLinearRegressor(const StepInput& in) {
+  return std::make_unique<LinearRegressor>(in);
+}
+
+std::unique_ptr<Estimator> makeLinearClassifier(const StepInput& in) {
+  return std::make_unique<LinearClassifier>(in);
 }
 
 }  // namespace learnkit

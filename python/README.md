@@ -17,10 +17,14 @@ unsupported pipeline never reaches the app. The file format is specified in
 `sample` embeds input rows and scikit-learn's outputs for them, so the app
 can check the model on the device with `model.selfTest()`.
 
-Supported in M2: `StandardScaler`, `MinMaxScaler`, `MaxAbsScaler`,
-`RobustScaler`, `SimpleImputer` (numeric), `Pipeline`, `LinearRegression`,
-`Ridge`, `Lasso`, `ElasticNet`, `SGDRegressor`, `LogisticRegression`,
-`SGDClassifier`, `LinearSVC`, `DecisionTree*`, `RandomForest*`,
-`ExtraTrees*`, `GradientBoosting*`, `HistGradientBoosting*` (numeric
-features) and `IsolationForest`. See
+Supported in M3: `StandardScaler`, `MinMaxScaler`, `MaxAbsScaler`,
+`RobustScaler`, `SimpleImputer`, `OneHotEncoder`, `OrdinalEncoder`,
+`ColumnTransformer`, `Pipeline`, `LinearRegression`, `Ridge`, `Lasso`,
+`ElasticNet`, `SGDRegressor`, `LogisticRegression`, `SGDClassifier`,
+`LinearSVC`, `DecisionTree*`, `RandomForest*`, `ExtraTrees*`,
+`GradientBoosting*`, `HistGradientBoosting*`, `IsolationForest`,
+`GaussianNB`, `MultinomialNB`, `BernoulliNB` and `ComplementNB`. Columns an
+encoder reads first become `"category"` features (strings in the app);
+columns a leading `ColumnTransformer` drops are left out of the file's
+features. See
 [docs/supported-models.md](../docs/supported-models.md) for the full plan.

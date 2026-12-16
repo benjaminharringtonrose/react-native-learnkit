@@ -151,11 +151,11 @@ def test_refuses_multi_output_regression():
         build_document(model)
 
 
-def test_refuses_string_imputation():
-    X = pd.DataFrame({"plan": ["pro", None, "basic"]})
-    model = SimpleImputer(strategy="most_frequent").fit(X)
-    with pytest.raises(ExportError, match="string or object columns"):
-        build_document(model)
+def test_string_imputation():
+    X = pd.DataFrame({"plan": ["pro", None, "basic", "pro"], "n": [1.0, 2.0, None, 4.0]}).astype({"n": object})
+    doc = build_document(SimpleImputer(strategy="most_frequent").fit(X))
+    assert doc["steps"][0]["statistics"] == ["pro", 1.0]
+    assert [f["type"] for f in doc["input"]["features"]] == ["category", "number"]
 
 
 def test_runtime_reads_what_the_exporter_writes(tmp_path):
@@ -216,14 +216,20 @@ def test_internal_node_values_are_zero():
         assert (left == -1) == any(v != 0 for v in values)
 
 
-def test_refuses_categorical_hist_gradient_boosting():
+def test_categorical_hist_gradient_boosting():
     from sklearn.ensemble import HistGradientBoostingClassifier
 
-    X = pd.DataFrame({"a": [0, 1, 2, 0, 1, 2] * 10, "b": np.arange(60.0)})
+    X = pd.DataFrame({"b": np.arange(60.0), "a": [0, 1, 2, 0, 1, 2] * 10})
     y = (X["a"] == 1).astype(int)
-    model = HistGradientBoostingClassifier(categorical_features=[0], max_iter=2).fit(X, y)
-    with pytest.raises(ExportError, match="categorical"):
-        build_document(model)
+    model = HistGradientBoostingClassifier(categorical_features=[1], max_iter=2).fit(X, y)
+    doc = build_document(model)
+    (hgb,) = doc["steps"]
+    ct = hgb["preprocessor"]
+    # The internal preprocessor puts the categorical column first.
+    assert ct["type"] == "ColumnTransformer" and [t["columns"] for t in ct["transformers"]] == [[1], [0]]
+    assert ct["transformers"][0]["steps"][0]["type"] == "OrdinalEncoder" and ct["transformers"][1]["steps"] == []
+    assert hgb["known_categories"] == [[0, 1, 2], None]
+    assert any(c is not None for t in hgb["trees"] for tree in t for c in tree.get("categories", []))
 
 
 def test_refuses_custom_gradient_boosting_init():
@@ -252,3 +258,97 @@ def test_hist_gradient_boosting_links():
         kw = {"quantile": 0.5} if loss == "quantile" else {}
         model = HistGradientBoostingRegressor(loss=loss, max_iter=2, **kw).fit(X, y + 1)
         assert build_document(model)["steps"][0]["link"] == link
+
+
+# --- Categories --------------------------------------------------------------
+
+
+def churn_frame():
+    X = pd.DataFrame(
+        {
+            "id": range(12),
+            "plan": ["free", "pro", "team", None] * 3,
+            "tier": [1, 2, 3] * 4,
+            "age": np.linspace(20, 60, 12),
+        }
+    )
+    return X, pd.Series(["stay", "churn"] * 6)
+
+
+def test_column_transformer_feature_types_and_branches():
+    from sklearn.compose import make_column_transformer
+    from sklearn.preprocessing import OneHotEncoder
+
+    X, y = churn_frame()
+    ct = make_column_transformer(
+        (OneHotEncoder(handle_unknown="ignore"), ["plan", "tier"]), (StandardScaler(), ["age"]), remainder="drop"
+    )
+    doc = build_document(make_pipeline(ct, LogisticRegression()).fit(X, y), sample=X.head(3))
+    # "id", which the ColumnTransformer drops, is left out; the columns renumbered.
+    features = [(f["name"], f["type"]) for f in doc["input"]["features"]]
+    assert features == [("plan", "category"), ("tier", "number"), ("age", "number")]
+    branches = doc["steps"][0]["transformers"]
+    assert [(b["name"], b["columns"]) for b in branches] == [("onehotencoder", [0, 1]), ("standardscaler", [2])]
+    assert sorted(doc["sample"]["inputs"][0]) == ["age", "plan", "tier"]
+    ohe = branches[0]["steps"][0]
+    assert ohe["categories"] == [["free", "pro", "team", None], [1.0, 2.0, 3.0]]
+    assert ohe["columns"] == [[0, 1, 2, 3], [0, 1, 2]] and ohe["unknown"] == [None, None]
+    assert ohe["unknown_error"] is False
+
+
+def test_one_hot_drop_and_infrequent_come_from_transform():
+    from sklearn.preprocessing import OneHotEncoder
+
+    X = pd.DataFrame({"c": ["a"] * 10 + ["b"] * 10 + ["c", "d"]})
+    drop = build_document(OneHotEncoder(drop="first").fit(X))["steps"][0]
+    assert drop["widths"] == [3] and drop["columns"] == [[None, 0, 1, 2]] and drop["unknown_error"] is True
+    rare = build_document(OneHotEncoder(min_frequency=5, handle_unknown="infrequent_if_exist").fit(X))["steps"][0]
+    assert rare["widths"] == [3] and rare["columns"] == [[0, 1, 2, 2]] and rare["unknown"] == [2]
+
+
+def test_ordinal_encoder_codes():
+    from sklearn.preprocessing import OrdinalEncoder
+
+    X = pd.DataFrame({"c": ["b", "a", None, "a"]})
+    enc = OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1, encoded_missing_value=-2).fit(X)
+    step = build_document(enc)["steps"][0]
+    assert step["categories"] == [["a", "b", None]] and step["codes"] == [[0.0, 1.0, -2.0]]
+    assert step["unknown_value"] == -1.0 and step["unknown_error"] is False
+
+
+def test_refuses_boolean_categories():
+    from sklearn.preprocessing import OneHotEncoder
+
+    X = pd.DataFrame({"flag": np.array([True, False, True], dtype=object)})
+    with pytest.raises(ExportError, match="boolean"):
+        build_document(OneHotEncoder().fit(X))
+
+
+def test_unsupported_step_inside_column_transformer():
+    from sklearn.compose import make_column_transformer
+    from sklearn.decomposition import PCA
+
+    X, y = churn_frame()
+    ct = make_column_transformer((PCA(n_components=1), ["age", "tier"]))
+    with pytest.raises(ExportError, match="ColumnTransformer transformer 'pca' step 0 \\(PCA\\) is not supported"):
+        build_document(make_pipeline(ct, LogisticRegression()).fit(X, y))
+
+
+def test_identity_function_transformer_is_skipped():
+    from sklearn.preprocessing import FunctionTransformer
+
+    X, y = iris_frame()
+    doc = build_document(make_pipeline(FunctionTransformer(), LogisticRegression(max_iter=500)).fit(X, y))
+    assert [s["type"] for s in doc["steps"]] == ["LogisticRegression"]
+
+
+def test_naive_bayes_documents():
+    from sklearn.naive_bayes import BernoulliNB, ComplementNB, GaussianNB
+
+    X, y = iris_frame()
+    g = build_document(GaussianNB().fit(X, y))["steps"][0]
+    assert len(g["theta"]) == 3 and len(g["norm"]) == 3
+    b = build_document(BernoulliNB(binarize=3.0).fit(X, y))["steps"][0]
+    assert b["binarize"] == 3.0 and len(b["coef"]) == 3
+    c = build_document(ComplementNB().fit(X, y))["steps"][0]
+    assert c["intercept"] == [0.0, 0.0, 0.0]
