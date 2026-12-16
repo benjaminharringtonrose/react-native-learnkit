@@ -1,0 +1,89 @@
+---
+title: Predicting
+group: Guides
+---
+
+# Predicting
+
+Each scikit-learn method the model has is a camel-cased method in JavaScript: `predict`, `predictProba`, `decisionFunction`, `transform`, `scoreSamples` and `apply`. Each takes rows in one of two shapes, and has an `*Async` form (see [Async and threads](async-and-threads.md)).
+
+## Input shapes
+
+**Row objects** are the usual shape. Each row has every feature by its name in `model.featureNames`. Numbers go to number features, strings to category features, and `null` is a missing value. Keys that aren't features are ignored, so you can pass a larger object as it is.
+
+```ts
+const rows = [
+  { plan: 'pro', device: 'ios', tenure_months: 14, monthly_spend: 29.5, support_tickets: 0 },
+  { plan: 'free', device: 'web', tenure_months: 2, monthly_spend: null, support_tickets: 3 },
+];
+model.predict(rows); // ['stay', 'churn']
+```
+
+A row without one of the features is an error: `row 1 has no 'monthly_spend' (use null for a missing value)`. A missing value has to be explicit, because a typo in a key name would otherwise score silently as missing.
+
+**A `Float64Array`** holds `rows × featureNames.length` numbers in feature order, with `NaN` for missing. It is the fast path for large numeric batches: the sync methods read it in place without a copy, and results come back as a flat `Float64Array`. It can't hold strings, so models with category features take row objects only.
+
+```ts
+const matrix = new Float64Array(n * model.featureNames.length); // fill row by row
+const probs = model.predictProba(matrix); // n * classes.length values, row-major
+```
+
+## One row
+
+`predictOne`, `predictProbaOne` and `transformOne` take a single row object and skip the array:
+
+```ts
+model.predictOne(row);      // 'stay'
+model.predictProbaOne(row); // [0.31, 0.69]
+```
+
+A row takes a few microseconds, so these are fine to call on every keystroke or slider move.
+
+## Outputs
+
+| Method | Row objects give | A `Float64Array` gives |
+|---|---|---|
+| `predict` | a label per row (from `classes`), or a number for a regressor; `1` / `-1` for `IsolationForest` | the same, as an array |
+| `predictProba` | an array per row, one probability per class in the order of `classes` | `rows × classes.length` values |
+| `decisionFunction` | a number per row for a binary classifier or an `IsolationForest`; an array per row (one per class) otherwise | `rows × width` values |
+| `transform` | an array per row: numbers, and strings (or `null`) in string columns | `rows × width` values |
+| `scoreSamples` | a number per row | `rows` values |
+| `apply` | an array per row: the leaf index in each tree | `rows × trees` values |
+
+The shapes follow scikit-learn's. Calling a method the model doesn't have throws, naming the methods it does have: `this model has no predict_proba (it supports: predict, decision_function)`.
+
+## `transform`
+
+As in scikit-learn, `transform` belongs to a pipeline that ends in a transformer, such as a preprocessing `ColumnTransformer` exported on its own. Its output names are in `featureNamesOut` and their kinds in `featureTypesOut`. A column of strings (from a `SimpleImputer` on a category column, or a passthrough) keeps its strings, and a string the model never saw passes through as itself.
+
+```ts
+const prep = loadModel(churnFeaturesFile);
+prep.featureNamesOut;   // ['category__plan_enterprise', ..., 'number__support_tickets']
+prep.transformOne(row); // [0, 0, 1, 0, 0, 1, 0, -0.62, 0.04, 1.3]
+```
+
+To see what a full model's estimator receives, export its preprocessing separately, as the [example app](example-apps.md) does.
+
+## Model information
+
+| Property | |
+|---|---|
+| `task` | `'classification'`, `'regression'`, `'anomaly_detection'` or `'transform'` |
+| `classes` | class labels, for classifiers |
+| `featureNames`, `featureTypes` | the input columns, and `'number'` or `'category'` for each |
+| `featureCategories` | the strings each category feature knows, by name: handy for pickers |
+| `featureNamesOut`, `featureTypesOut` | `transform` output columns |
+| `steps` | the pipeline's step types, for example `['ColumnTransformer', 'RandomForestClassifier']` |
+| `methods` | the scikit-learn methods the model has |
+| `sklearnVersion`, `exporterVersion` | what the file was written with |
+| `hasSample` | whether `selfTest()` can run |
+
+## Errors
+
+Input errors throw (or reject, for async calls) with the row, the feature and, for values a step can't take, the step:
+
+- `row 0: 'plan' must be a string or null (got a number)`
+- `row 3: 'tenure_months' is missing (null or NaN), and step 1 (LinearRegression) doesn't accept missing values; add a SimpleImputer before it`
+- `row 0: 'amount' is infinite; step 0 (StandardScaler) needs finite values`
+
+Which steps take missing values is on [Categories and missing values](categories-and-missing.md).

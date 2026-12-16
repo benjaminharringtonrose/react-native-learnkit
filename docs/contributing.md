@@ -1,0 +1,79 @@
+---
+title: Testing and contributing
+group: Internals
+---
+
+# Testing and contributing
+
+## Repository layout
+
+| Path | What |
+|---|---|
+| `src/` | the TypeScript API: loaders, `useModel`, `LearnkitModel` |
+| `cpp/` | the C++ core (C++17, no dependencies) and the JSI bindings |
+| `ios/` | the iOS module provider |
+| `python/` | `learnkit-export` |
+| `docs/` | these pages; `scripts/build-docs.mjs` builds the site |
+| `test/cpp/` | C++ core tests |
+| `test/jsi/` | a Hermes host that runs `jsi_test.js` against the bindings and the built TypeScript |
+| `test/format/` | hand-written model files for format tests |
+| `test/fixtures/` | parity fixtures from `scripts/generate_fixtures.py` |
+| `example/`, `example-expo/`, `benchmark/` | the [example apps](example-apps.md) |
+
+## Running the tests
+
+```sh
+npm install
+npm run test:cpp      # C++ core and parity fixtures: needs cmake and a C++17 compiler; seconds
+npm run test:jsi      # JSI bindings in Hermes: needs ninja and CMake 3.21+; builds Hermes on first run
+pip install -e "python[test]"
+npm run test:python   # the exporter; run test:cpp first so its cross-checks run
+npm run typecheck
+```
+
+The C++ tests also run under the sanitizers:
+
+```sh
+cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON   # ASan + UBSan
+cmake -S test/cpp -B build/tsan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_TSAN=ON       # TSan
+cmake --build build/asan -j && ./build/asan/learnkit_test test/format test/fixtures
+```
+
+`LEARNKIT_SANITIZE=ON scripts/test-jsi.sh` runs the JSI tests with ASan and UBSan.
+
+## Fixtures
+
+`scripts/generate_fixtures.py` fits small models that cover each step's parameters and edge cases, and exports each with a sample. The C++ tests check every fixture three ways:
+
+- `selfTest()` passes;
+- every method gives the same bits for the whole sample as for each row alone;
+- the same bits again with the batch split over four threads.
+
+Transforms must equal scikit-learn's output exactly.
+
+Never edit a fixture by hand; change the generator and run `python scripts/generate_fixtures.py`. The output is deterministic.
+
+## Continuous integration
+
+Every pull request runs:
+
+- the C++ tests, in release and under ASan + UBSan and TSan, and the TypeScript build;
+- the JSI tests in Hermes;
+- the exporter tests against scikit-learn 1.6, 1.7, 1.8, 1.9 and 1.10, each regenerating the fixtures and running the C++ runtime on them;
+- the example apps: typecheck and bundle, an Android native build, and an iOS build with Swift Package Manager;
+- the Expo example and the benchmark app: typecheck and bundle.
+
+## The docs
+
+These pages are the Markdown files in `docs/`, each with `title` and `group` front matter. `npm run docs:build` builds them into one self-contained HTML file, `build/docs/index.html`, and fails on a broken internal link. A link to another page is written as a relative Markdown link, such as `[Loading models](loading-models.md#errors)`, so the files also read on GitHub. Pushes to `main` publish the site to GitHub Pages.
+
+## Adding a step
+
+A new scikit-learn class touches both sides of the format:
+
+1. **The exporter:** an export function in `python/learnkit_export/_steps.py`, registered in its step table.
+2. **The runtime:** a factory in `cpp/` registered in `stepKinds()` in `cpp/Model.cpp`. A test checks that the two registries agree.
+3. **The spec:** its parameters and formula in [Model file format](model-format.md#steps), and a row in [Supported models](supported-models.md).
+4. **Fixtures:** cases in `scripts/generate_fixtures.py` covering its parameters, then regenerate.
+
+Repeat scikit-learn's arithmetic in the same order, and add `#pragma clang fp contract(off)` to a new step file. A new `.cpp` file goes into `cpp/CMakeLists.txt`, `test/cpp/CMakeLists.txt` and `test/jsi/CMakeLists.txt`.

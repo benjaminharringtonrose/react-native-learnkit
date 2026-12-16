@@ -5,14 +5,15 @@ group: Reference
 
 # Supported models
 
-**Status: M4 (React Native API).** Every component in the table runs on the
-device and matches scikit-learn on every parity fixture. Exporting anything else raises `UnsupportedStepError` naming the
-step, and loading a file with an unknown step fails with
-`step N (...) is not supported`.
+Every component in the table runs on the device and matches scikit-learn on
+every parity fixture, for models fitted with scikit-learn 1.6 to 1.10.
+Exporting anything else raises `UnsupportedStepError` naming the step, and
+loading a file with an unknown step fails with `step N (...) is not
+supported`.
 
-The table is the plan for v0.1, by milestone. A row moves to "supported" when
-the runtime runs it and the parity fixtures for it pass. Parameters and
-formulas for each step are in [Model file format](model-format.md#steps).
+A row is "supported" when the runtime runs it and its parity fixtures pass.
+Parameters and formulas for each step are in
+[Model file format](model-format.md#steps).
 
 | Component | Methods | Milestone | Status |
 | --- | --- | --- | --- |

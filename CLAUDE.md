@@ -6,14 +6,15 @@ a thin TypeScript wrapper in `src/` sits on top. Models reach the app as
 `.lk.json` files written by the Python exporter in `python/`. The C++ core has
 no dependencies and must match scikit-learn's outputs.
 
-Status: **M4 (React Native API)**. Scalers, `SimpleImputer`, encoders,
+Status: **M5 (release)**. Scalers, `SimpleImputer`, encoders,
 `ColumnTransformer`, `Pipeline`, the linear models, the tree models
 (including categorical splits), naive Bayes and `IsolationForest` run end to
 end (C++, JSI, TS): `predict`, `predictProba`, `decisionFunction`,
 `transform`, `scoreSamples`, `apply` (sync and `*Async`, object rows and
 `Float64Array`; string category values only in object rows) and `selfTest`.
 The example apps run on iOS, Android and an Expo development build. M5 is the
-release: docs site, the ONNX Runtime benchmark, npm and PyPI.
+release: the ONNX Runtime benchmark (done) and docs site are in; publishing
+to npm and PyPI is next.
 
 The design comes from the sibling project react-native-forest (XGBoost and
 LightGBM); its patterns for layouts, parity testing and threading apply here.
@@ -43,7 +44,7 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `test/jsi/` | Hermes host (`jsi_host.cpp`) running `jsi_test.js` against the bindings and `lib/commonjs` |
 | `test/format/` | Hand-written format test files (not generated) |
 | `test/fixtures/` | Parity fixtures from `scripts/generate_fixtures.py` (sklearn 1.10); never hand-edit, regenerate |
-| `docs/` | `model-format.md` (the file spec), `supported-models.md` |
+| `docs/` | The documentation site's pages (front matter `title`, `group`), including `model-format.md` (the file spec) and `supported-models.md`; `docs/site/` holds its CSS and JS. `npm run docs:build` (`scripts/build-docs.mjs`) builds `build/docs/index.html` and fails on broken links; `.github/workflows/docs.yml` publishes it to GitHub Pages from `main` |
 
 ## Commands
 
@@ -55,6 +56,7 @@ python scripts/generate_fixtures.py  # rewrite test/fixtures after changing a st
 npm test             # all three
 npm run typecheck    # tsc --noEmit
 npm run build        # lib/module, lib/commonjs, lib/typescript
+npm run docs:build   # build/docs/index.html
 
 # Sanitizers (CI runs this)
 cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON && cmake --build build/asan -j && ./build/asan/learnkit_test test/format test/fixtures
