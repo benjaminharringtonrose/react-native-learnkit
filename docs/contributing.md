@@ -39,7 +39,7 @@ cmake -S test/cpp -B build/tsan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_TSAN=ON     
 cmake --build build/asan -j && ./build/asan/learnkit_test test/format test/fixtures
 ```
 
-`LEARNKIT_SANITIZE=ON scripts/test-jsi.sh` runs the JSI tests with ASan and UBSan.
+`LEARNKIT_SANITIZE=ON scripts/test-jsi.sh` runs the JSI tests with ASan and UBSan, and `LEARNKIT_TSAN=ON scripts/test-jsi.sh` with TSan; the JSI tests call one model from a second runtime on another thread, as a worklet library does.
 
 ## Fixtures
 

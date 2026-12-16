@@ -44,3 +44,10 @@ if(LEARNKIT_SANITIZE)
   target_compile_options(jsi_host PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
   target_link_options(jsi_host PRIVATE -fsanitize=address,undefined)
 endif()
+# Thread sanitizer for the learnkit code (Hermes itself is not instrumented):
+# the worklet tests call one model from two runtimes on two threads.
+option(LEARNKIT_TSAN "Build with the thread sanitizer" OFF)
+if(LEARNKIT_TSAN)
+  target_compile_options(jsi_host PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
+  target_link_options(jsi_host PRIVATE -fsanitize=thread)
+endif()

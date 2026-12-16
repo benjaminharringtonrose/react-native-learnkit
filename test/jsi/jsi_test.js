@@ -413,6 +413,61 @@ function matrixOf(rows, names) {
   }));
 })();
 
+// --- Worklets --------------------------------------------------------------
+// runInWorklet does what react-native-worklets does with a captured host
+// object: another runtime on another thread wraps the same C++ object.
+(function () {
+  var lk = globalThis.__learnkit;
+  function inWorklet(model, source) {
+    return new Promise(function (resolve, reject) {
+      runInWorklet(model, source, function (result, error) {
+        if (error !== null) reject(new Error(error)); else resolve(result);
+      });
+    });
+  }
+
+  var m = lk.loadModel(classifierText);
+  var rowsJson = JSON.stringify(sampleRows);
+  var mainProba = Array.from(m.predictProba(sampleRows));
+
+  asyncTests.push(inWorklet(m, 'return JSON.stringify(Array.from(model.predictProba(' + rowsJson + ')));')
+    .then(function (r) {
+      check(sameBits(JSON.parse(r), mainProba), 'a worklet runtime gets the same bits as the JS runtime');
+    }, function (e) { check(false, 'worklet predictProba threw: ' + e.message); }));
+
+  // Both runtimes use the model at once.
+  var loop = 'var last; for (var i = 0; i < 2000; i++) last = model.predictProba(' + rowsJson + ');' +
+    ' return JSON.stringify(Array.from(last));';
+  asyncTests.push(inWorklet(m, loop).then(function (r) {
+    check(sameBits(JSON.parse(r), mainProba), 'concurrent worklet calls give the same bits');
+  }, function (e) { check(false, 'concurrent worklet calls threw: ' + e.message); }));
+  for (var i = 0; i < 2000; i++) m.predictProba(sampleRows);
+
+  // The async methods resolve on the JS runtime, so a worklet can't use them.
+  asyncTests.push(inWorklet(m, 'try { model.predictAsync(' + rowsJson + '); return "no error"; }' +
+    ' catch (e) { return e.message; }').then(function (r) {
+    check(/^\[react-native-learnkit\] predictAsync is not available in a worklet; call predict/.test(r),
+      'predictAsync in a worklet throws a clear error (got: ' + r + ')');
+  }, function (e) { check(false, 'worklet predictAsync check threw: ' + e.message); }));
+  asyncTests.push(inWorklet(m, 'return JSON.stringify([typeof model.predict, typeof model.predictAsync,' +
+    ' Object.keys(model).indexOf("predictAsync")]);').then(function (r) {
+    check(r === '["function","function",-1]', 'a worklet lists no async methods (got: ' + r + ')');
+  }));
+
+  // Disposed on the JS thread while a worklet is using it: each worklet call
+  // either completes or throws "disposed", and nothing crashes.
+  var d = lk.loadModel(classifierText);
+  asyncTests.push(inWorklet(d, 'var ok = 0, gone = 0;' +
+    ' for (var i = 0; i < 20000; i++) { try { model.predictProba(' + rowsJson + '); ok++; }' +
+    ' catch (e) { if (/disposed/.test(e.message)) { gone++; } else { throw e; } } }' +
+    ' return JSON.stringify([ok, gone]);').then(function (r) {
+    var c = JSON.parse(r);
+    check(c[0] + c[1] === 20000 && c[1] > 0, 'dispose during worklet calls: ' + c[0] + ' ran, ' + c[1] + ' saw dispose');
+  }, function (e) { check(false, 'dispose during worklet calls threw: ' + e.message); }));
+  for (var j = 0; j < 200; j++) d.predictProba(sampleRows);
+  d.dispose();
+})();
+
 Promise.all(asyncTests).then(
   function () {
     print(checks + ' checks, ' + failures + ' failures');

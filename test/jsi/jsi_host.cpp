@@ -22,6 +22,8 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include "LearnkitJsi.h"
 
@@ -132,6 +134,48 @@ int main(int argc, char** argv) {
                       std::copy(bytes.begin(), bytes.end(), buf.data(rt));
                       return jsi::Value(std::move(ab));
                     }));
+  // runInWorklet(model, source, done): what react-native-worklets does with a
+  // host object captured by a worklet. A new thread with its own Hermes
+  // runtime wraps the same C++ host object as the global `model`, then runs
+  // `source` as a function body; done(result, error) is called back here on
+  // the JS thread with the returned string or the error message.
+  auto workletThreads = std::make_shared<std::vector<std::thread>>();
+  g.setProperty(
+      rt, "runInWorklet",
+      jsi::Function::createFromHostFunction(
+          rt, jsi::PropNameID::forAscii(rt, "runInWorklet"), 3,
+          [queue, workletThreads](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t n) {
+            if (n < 3) throw jsi::JSError(rt, "runInWorklet(model, source, done)");
+            std::shared_ptr<jsi::HostObject> host = args[0].asObject(rt).getHostObject(rt);
+            std::string source = args[1].asString(rt).utf8(rt);
+            auto done = std::make_shared<jsi::Function>(args[2].asObject(rt).asFunction(rt));
+            workletThreads->emplace_back([queue, host, source, done]() {
+              std::string result, error;
+              try {
+                std::unique_ptr<facebook::hermes::HermesRuntime> worklet = facebook::hermes::makeHermesRuntime();
+                jsi::Runtime& wrt = *worklet;
+                wrt.global().setProperty(wrt, "model", jsi::Object::createFromHostObject(wrt, host));
+                const std::string src = "(function () {\n" + source + "\n})";
+                jsi::Function body =
+                    wrt.evaluateJavaScript(std::make_shared<OwnedBuffer>(src), "worklet").asObject(wrt).asFunction(wrt);
+                result = body.call(wrt).toString(wrt).utf8(wrt);
+              } catch (const jsi::JSError& e) {
+                error = e.getMessage();
+              } catch (const std::exception& e) {
+                error = e.what();
+              }
+              {
+                std::lock_guard<std::mutex> lock(queue->mu);
+                queue->items.push_back([done, result, error](jsi::Runtime& rt) {
+                  done->call(rt,
+                             error.empty() ? jsi::Value(jsi::String::createFromUtf8(rt, result)) : jsi::Value::null(),
+                             error.empty() ? jsi::Value::null() : jsi::Value(jsi::String::createFromUtf8(rt, error)));
+                });
+              }
+              queue->cv.notify_one();
+            });
+            return jsi::Value::undefined();
+          }));
   g.setProperty(rt, "evalModule",
                 jsi::Function::createFromHostFunction(
                     rt, jsi::PropNameID::forAscii(rt, "evalModule"), 2,
@@ -182,6 +226,7 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "error: %s\n", e.what());
     exitCode = 1;
   }
+  for (std::thread& t : *workletThreads) t.join();
   // Queued work may hold JS values: free it while the runtime is alive.
   {
     std::lock_guard<std::mutex> lock(queue->mu);
