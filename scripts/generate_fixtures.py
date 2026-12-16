@@ -24,6 +24,17 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from sklearn.datasets import load_breast_cancer, load_diabetes, load_iris
+from sklearn.ensemble import (
+    ExtraTreesClassifier,
+    ExtraTreesRegressor,
+    GradientBoostingClassifier,
+    GradientBoostingRegressor,
+    HistGradientBoostingClassifier,
+    HistGradientBoostingRegressor,
+    IsolationForest,
+    RandomForestClassifier,
+    RandomForestRegressor,
+)
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import (
     ElasticNet,
@@ -37,6 +48,7 @@ from sklearn.linear_model import (
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MaxAbsScaler, MinMaxScaler, RobustScaler, StandardScaler
 from sklearn.svm import LinearSVC
+from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from learnkit_export import export
 
@@ -95,6 +107,22 @@ def numpy_regression():
     X = rng.normal(size=(300, 5)) * [1, 10, 100, 0.1, 1000]
     y = X @ [0.5, -0.2, 0.03, 4.0, 0.001] + rng.normal(size=300)
     return X, y
+
+
+def diabetes_missing():
+    X, y = diabetes()
+    rng = np.random.default_rng(4)
+    return X.mask(rng.random(X.shape) < 0.1), y
+
+
+def with_nan(X):
+    """A few rows of X with NaN in some columns: missing values at predict
+    time for a model fitted without any."""
+    rows = X.iloc[:6].copy()
+    for i in range(len(rows)):
+        rows.iloc[i, i % rows.shape[1]] = np.nan
+        rows.iloc[i, (3 * i + 1) % rows.shape[1]] = np.nan
+    return rows
 
 
 def take(X, rows):
@@ -168,7 +196,7 @@ def fixtures():
     add("logistic_binary", make_pipeline(StandardScaler(), LogisticRegression()), cancer())
     add("logistic_multinomial", LogisticRegression(max_iter=1000), iris())
     add("logistic_string_labels", make_pipeline(MaxAbsScaler(), LogisticRegression()), iris_named())
-    add("logistic_liblinear", make_pipeline(StandardScaler(), LogisticRegression(solver="liblinear")), cancer())
+    add("logistic_liblinear", make_pipeline(StandardScaler(), LogisticRegression(solver="liblinear", random_state=0)), cancer())
     if has_param(LogisticRegression, "multi_class"):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -192,12 +220,80 @@ def fixtures():
         iris(),
     )
     add("sgd_hinge", make_pipeline(StandardScaler(), SGDClassifier(random_state=0)), iris_named())
-    add("linear_svc_binary", make_pipeline(StandardScaler(), LinearSVC()), cancer())
-    add("linear_svc_multiclass", make_pipeline(StandardScaler(), LinearSVC()), iris())
+    add("linear_svc_binary", make_pipeline(StandardScaler(), LinearSVC(random_state=0)), cancer())
+    add("linear_svc_multiclass", make_pipeline(StandardScaler(), LinearSVC(random_state=0)), iris())
     add(
         "linear_svc_crammer_singer",
-        make_pipeline(StandardScaler(), LinearSVC(multi_class="crammer_singer")),
+        make_pipeline(StandardScaler(), LinearSVC(multi_class="crammer_singer", random_state=0)),
         iris(),
+    )
+
+    # Decision trees, random forests and extra trees.
+    add("decision_tree_classifier", DecisionTreeClassifier(max_depth=5, random_state=0), iris(), extra=with_nan)
+    add("decision_tree_regressor", DecisionTreeRegressor(max_depth=6, random_state=0), diabetes(), extra=with_nan)
+    add("decision_tree_missing", DecisionTreeClassifier(max_depth=6, random_state=0), with_missing())
+    add(
+        "random_forest_classifier",
+        RandomForestClassifier(n_estimators=10, max_depth=6, random_state=0),
+        cancer(),
+        extra=with_nan,
+    )
+    add(
+        "random_forest_string_labels",
+        RandomForestClassifier(n_estimators=5, max_depth=4, random_state=0),
+        iris_named(),
+    )
+    add(
+        "random_forest_regressor",
+        RandomForestRegressor(n_estimators=10, max_depth=6, random_state=0),
+        diabetes(),
+        extra=with_nan,
+    )
+    add(
+        "random_forest_missing",
+        RandomForestRegressor(n_estimators=5, max_depth=5, random_state=0),
+        diabetes_missing(),
+    )
+    add("extra_trees_classifier", ExtraTreesClassifier(n_estimators=10, max_depth=6, random_state=0), iris())
+    add("extra_trees_regressor", ExtraTreesRegressor(n_estimators=10, max_depth=6, random_state=0), diabetes())
+
+    # Gradient boosting.
+    add("gradient_boosting_binary", GradientBoostingClassifier(n_estimators=20, random_state=0), cancer())
+    add("gradient_boosting_multiclass", GradientBoostingClassifier(n_estimators=20, random_state=0), iris_named())
+    add(
+        "gradient_boosting_exponential",
+        GradientBoostingClassifier(loss="exponential", n_estimators=20, random_state=0),
+        cancer(),
+    )
+    add("gradient_boosting_regressor", GradientBoostingRegressor(n_estimators=30, random_state=0), diabetes())
+    add(
+        "gradient_boosting_huber_zero_init",
+        GradientBoostingRegressor(loss="huber", init="zero", n_estimators=30, subsample=0.8, random_state=0),
+        diabetes(),
+    )
+
+    # Histogram gradient boosting.
+    add("hist_gradient_boosting_binary", HistGradientBoostingClassifier(max_iter=20, random_state=0), with_missing())
+    add(
+        "hist_gradient_boosting_multiclass",
+        HistGradientBoostingClassifier(max_iter=20, random_state=0),
+        iris_named(),
+        extra=with_nan,
+    )
+    add("hist_gradient_boosting_regressor", HistGradientBoostingRegressor(max_iter=30, random_state=0), diabetes_missing())
+    add(
+        "hist_gradient_boosting_poisson",
+        HistGradientBoostingRegressor(loss="poisson", max_iter=30, random_state=0),
+        diabetes(),
+        extra=with_nan,
+    )
+
+    # IsolationForest.
+    add("isolation_forest", IsolationForest(n_estimators=20, random_state=0), cancer(), extra=with_nan)
+    add(
+        "isolation_forest_subsampled",
+        IsolationForest(n_estimators=20, max_features=0.5, contamination=0.1, random_state=0),
+        diabetes(),
     )
 
     # Whole pipelines with missing values.
@@ -205,6 +301,16 @@ def fixtures():
         "pipeline_impute_scale_logistic",
         make_pipeline(SimpleImputer(add_indicator=True), StandardScaler(), LogisticRegression(max_iter=1000)),
         with_missing(),
+    )
+    add(
+        "pipeline_impute_gradient_boosting",
+        make_pipeline(SimpleImputer(strategy="median"), GradientBoostingClassifier(n_estimators=10, random_state=0)),
+        with_missing(),
+    )
+    add(
+        "pipeline_scale_isolation_forest",
+        make_pipeline(StandardScaler(), IsolationForest(n_estimators=10, random_state=0)),
+        diabetes(),
     )
     add(
         "pipeline_nested",
@@ -224,7 +330,7 @@ def generate(out_dir):
         # imputer's warning about the empty column, are expected here.
         warnings.simplefilter("ignore")
         for name, model, (X, y), extra in fixtures():
-            model.fit(X, y)
+            model.fit(X, None if isinstance(model, IsolationForest) else y)
             rows = sample_rows(model, X, extra(X) if extra else None)
             export(model, out_dir / f"{name}.lk.json", sample=rows)
             names.append(name)

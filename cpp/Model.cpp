@@ -61,7 +61,7 @@ const std::unordered_set<std::string>& knownMethods() {
 using TransformerFactory = std::unique_ptr<Transformer> (*)(const Value&, size_t, const std::string&);
 using EstimatorFactory = std::unique_ptr<Estimator> (*)(const Value&, size_t, const std::string&, size_t);
 
-enum class Role { Transformer, Regressor, Classifier };
+enum class Role { Transformer, Regressor, Classifier, AnomalyDetector };
 
 struct StepKind {
   const char* type;
@@ -85,6 +85,17 @@ const std::vector<StepKind>& stepKinds() {
       {"LogisticRegression", Role::Classifier, nullptr, makeLinearClassifier},
       {"SGDClassifier", Role::Classifier, nullptr, makeLinearClassifier},
       {"LinearSVC", Role::Classifier, nullptr, makeLinearClassifier},
+      {"DecisionTreeClassifier", Role::Classifier, nullptr, makeForestClassifier},
+      {"DecisionTreeRegressor", Role::Regressor, nullptr, makeForestRegressor},
+      {"RandomForestClassifier", Role::Classifier, nullptr, makeForestClassifier},
+      {"RandomForestRegressor", Role::Regressor, nullptr, makeForestRegressor},
+      {"ExtraTreesClassifier", Role::Classifier, nullptr, makeForestClassifier},
+      {"ExtraTreesRegressor", Role::Regressor, nullptr, makeForestRegressor},
+      {"GradientBoostingClassifier", Role::Classifier, nullptr, makeGradientBoostingClassifier},
+      {"GradientBoostingRegressor", Role::Regressor, nullptr, makeGradientBoostingRegressor},
+      {"HistGradientBoostingClassifier", Role::Classifier, nullptr, makeHistGradientBoostingClassifier},
+      {"HistGradientBoostingRegressor", Role::Regressor, nullptr, makeHistGradientBoostingRegressor},
+      {"IsolationForest", Role::AnomalyDetector, nullptr, makeIsolationForest},
   };
   return kinds;
 }
@@ -180,10 +191,12 @@ void readSteps(const Value& root, Model& m) {
       width = t->outputWidth();
       m.transformers.push_back(std::move(t));
     } else {
-      const bool classifier = kind->role == Role::Classifier;
-      if (classifier != (m.task == Task::Classification)) {
-        fail("step " + index + " (" + step.type + ") is a " + (classifier ? "classifier" : "regressor") +
-             " but 'output.task' is " + taskName(m.task));
+      const Task expected = kind->role == Role::Classifier  ? Task::Classification
+                            : kind->role == Role::Regressor ? Task::Regression
+                                                            : Task::AnomalyDetection;
+      if (m.task != expected) {
+        fail("step " + index + " (" + step.type + ") is for " + taskName(expected) + " but 'output.task' is " +
+             taskName(m.task));
       }
       m.estimator = kind->estimator(json, width, path, m.classes.size());
     }
@@ -260,25 +273,29 @@ bool readNumber(const Value& v, double* out) {
   return false;
 }
 
-// One row of a sample output: `width` numbers, or a bare number when width is
-// 1 and sklearn returns a 1-D array (predict, binary decision_function).
-void readSampleRow(const Value& entry, const std::string& path, size_t width, bool flat, std::vector<double>& out) {
+// Appends the numbers of `v`, a number or nested arrays of numbers (sklearn's
+// output for one row: a scalar, a row, or a matrix such as
+// GradientBoosting.apply's stages x classes).
+void flattenNumbers(const Value& v, const std::string& path, std::vector<double>& out) {
   double d = 0;
-  if (flat) {
-    if (!readNumber(entry, &d)) fail("'" + path + "' must be a number or null");
+  if (readNumber(v, &d)) {
     out.push_back(d);
-    return;
+  } else if (v.type() == Value::Type::NumberArray) {
+    for (size_t k = 0; k < v.size(); ++k) out.push_back(v.numberAt(k));
+  } else if (v.type() == Value::Type::Array) {
+    for (size_t k = 0; k < v.size(); ++k) flattenNumbers(v.at(k), path + "[" + std::to_string(k) + "]", out);
+  } else {
+    fail("'" + path + "' must be a number, null or an array of numbers");
   }
-  if (!entry.isArray() || entry.size() != width) {
-    fail("'" + path + "' must be an array of " + std::to_string(width) + " numbers");
-  }
-  for (size_t k = 0; k < width; ++k) {
-    if (entry.type() == Value::Type::NumberArray) {
-      d = entry.numberAt(k);
-    } else if (!readNumber(entry.at(k), &d)) {
-      fail("'" + path + "[" + std::to_string(k) + "]' must be a number or null");
-    }
-    out.push_back(d);
+}
+
+// One row of a sample output: `width` numbers in all.
+void readSampleRow(const Value& entry, const std::string& path, size_t width, std::vector<double>& out) {
+  const size_t before = out.size();
+  flattenNumbers(entry, path, out);
+  if (out.size() - before != width) {
+    fail("'" + path + "' must hold " + std::to_string(width) + " values (got " + std::to_string(out.size() - before) +
+         ")");
   }
 }
 
@@ -323,7 +340,6 @@ void readSample(const Value& root, Model& m) {
     methodFromName(name, &out.method);  // checkMethods() already accepted it
     out.width = outputWidth(m, out.method);
     out.values.reserve(rows * out.width);
-    const bool flat = out.method == Method::Predict || (out.method == Method::DecisionFunction && out.width == 1);
     for (size_t r = 0; r < rows; ++r) {
       const std::string path = "sample.outputs." + name + "[" + std::to_string(r) + "]";
       if (out.method == Method::Predict && m.task == Task::Classification) {
@@ -340,10 +356,10 @@ void readSample(const Value& root, Model& m) {
         if (index < 0) fail("'" + path + "' is not one of 'output.classes'");
         out.values.push_back(index);
       } else if (values.type() == Value::Type::NumberArray) {
-        if (!flat) fail("'" + path + "' must be an array of " + std::to_string(out.width) + " numbers");
+        if (out.width != 1) fail("'" + path + "' must hold " + std::to_string(out.width) + " values (got 1)");
         out.values.push_back(values.numberAt(r));
       } else {
-        readSampleRow(values.at(r), path, out.width, flat, out.values);
+        readSampleRow(values.at(r), path, out.width, out.values);
       }
     }
     s.outputs.push_back(std::move(out));

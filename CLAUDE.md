@@ -6,11 +6,13 @@ a thin TypeScript wrapper in `src/` sits on top. Models reach the app as
 `.lk.json` files written by the Python exporter in `python/`. The C++ core has
 no dependencies and must match scikit-learn's outputs.
 
-Status: **M1 (linear path)**. Scalers, `SimpleImputer`, `Pipeline` and the
-linear models run end to end (C++, JSI, TS): `predict`, `predictProba`,
-`decisionFunction` (sync and `*Async`, object rows and `Float64Array`) and
-`selfTest`. `transform` is C++-only until M4. Milestones M2 to M5 add trees,
-encoders, the remaining methods, the example app and the release (see
+Status: **M2 (trees)**. Scalers, `SimpleImputer`, `Pipeline`, the linear
+models and the tree models (decision trees, forests, gradient boosting,
+histogram gradient boosting, IsolationForest; numeric splits) run end to end
+(C++, JSI, TS): `predict`, `predictProba`, `decisionFunction` (sync and
+`*Async`, object rows and `Float64Array`) and `selfTest`. `transform`, `apply`
+and `score_samples` are C++-only until M4. Milestones M3 to M5 add encoders,
+the remaining methods, the example app and the release (see
 `docs/supported-models.md`).
 
 The design comes from the sibling project react-native-forest (XGBoost and
@@ -23,7 +25,8 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `src/` | TS API: `index.ts` (exports), `load.ts` (lazy install, `loadModel*`), `useModel.ts` (React hook), `LearnkitModel.ts` (wrapper class), `types.ts` (public + native types), `NativeLearnkit.ts` (codegen spec, one method `install()`) |
 | `cpp/JsonValue.*` | JSON DOM parser |
 | `cpp/Model.*` | `learnkit::Model`: reads and validates a `.lk.json` file, builds the pipeline, parses the sample; the step registry (`stepKinds()`) |
-| `cpp/Steps.*` | Step kinds: transformers and final estimators, one row at a time |
+| `cpp/Steps.*` | Step kinds: transformers and final estimators, one row at a time; `Steps.h` declares every factory |
+| `cpp/Trees.cpp` | Tree estimators: flat per-estimator node arrays in sklearn's node numbering |
 | `cpp/Inference.*` | `run()` a method over rows, `selfTest()`, the parity tolerance |
 | `cpp/LearnkitJsi.*` | JSI bindings: `installLearnkit()`, `ModelHostObject`, async via detached threads |
 | `cpp/NativeLearnkitModule.*` | TurboModule shim: `install()` → `installLearnkit(rt, CallInvoker dispatcher)` |
@@ -62,7 +65,9 @@ cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON 
   row at a time so every path (batch, single row, async) gives the same bits.
 - **Repeat sklearn's arithmetic.** Same operations in the same order
   (`x -= mean; x /= scale`), no fused multiply-add: `-ffp-contract=off` in the
-  CMake builds and `#pragma clang fp contract(off)` in `Steps.cpp`.
+  CMake builds and `#pragma clang fp contract(off)` in `Steps.cpp` and
+  `Trees.cpp`. Trees see float32-rounded input where sklearn casts to float32
+  (`Estimator::float32Input`, applied in `Inference.cpp`).
 - **The file is strict JSON** so apps can import it: NaN is `null`, infinities
   are refused by the exporter. The C++ reads `null` as NaN in numeric places.
 - **The format has two sides.** A change to the file format touches

@@ -180,3 +180,75 @@ def test_pandas_categories_are_plain_strings():
     model = LogisticRegression().fit(X, y)
     doc = build_document(model)
     assert doc["output"]["classes"] == ["no", "yes"]
+
+
+# --- Trees -----------------------------------------------------------------
+
+
+def test_tree_input_flags_follow_sklearn():
+    from sklearn.ensemble import GradientBoostingRegressor, HistGradientBoostingRegressor
+
+    X, y = iris_frame()
+    gb = build_document(GradientBoostingRegressor(n_estimators=2).fit(X, y))["steps"][0]
+    hgb = build_document(HistGradientBoostingRegressor(max_iter=2).fit(X, y))["steps"][0]
+    assert (gb["accepts_missing"], gb["accepts_infinite"]) == (False, False)
+    assert (hgb["accepts_missing"], hgb["accepts_infinite"]) == (True, True)
+
+
+def test_infinite_thresholds_are_strings():
+    from sklearn.tree import DecisionTreeRegressor
+
+    X = np.array([[0.0], [np.nan], [1.0], [np.nan]] * 5)
+    y = np.array([0.0, 5.0, 0.0, 5.0] * 5)
+    doc = build_document(DecisionTreeRegressor().fit(X, y))
+    assert "inf" in doc["steps"][0]["trees"][0]["threshold"]
+    json.dumps(doc, allow_nan=False)
+
+
+def test_internal_node_values_are_zero():
+    from sklearn.tree import DecisionTreeClassifier
+
+    X, y = iris_frame()
+    tree = build_document(DecisionTreeClassifier(max_depth=2).fit(X, y))["steps"][0]["trees"][0]
+    width = 3
+    for node, left in enumerate(tree["children_left"]):
+        values = tree["value"][node * width : (node + 1) * width]
+        assert (left == -1) == any(v != 0 for v in values)
+
+
+def test_refuses_categorical_hist_gradient_boosting():
+    from sklearn.ensemble import HistGradientBoostingClassifier
+
+    X = pd.DataFrame({"a": [0, 1, 2, 0, 1, 2] * 10, "b": np.arange(60.0)})
+    y = (X["a"] == 1).astype(int)
+    model = HistGradientBoostingClassifier(categorical_features=[0], max_iter=2).fit(X, y)
+    with pytest.raises(ExportError, match="categorical"):
+        build_document(model)
+
+
+def test_refuses_custom_gradient_boosting_init():
+    from sklearn.ensemble import GradientBoostingRegressor
+
+    X, y = iris_frame()
+    with pytest.raises(ExportError, match="init=LinearRegression"):
+        build_document(GradientBoostingRegressor(init=LinearRegression(), n_estimators=2).fit(X, y))
+
+
+def test_refuses_multi_output_forests():
+    from sklearn.ensemble import RandomForestRegressor
+
+    X, y = iris_frame()
+    model = RandomForestRegressor(n_estimators=2).fit(X, np.c_[y, y])
+    with pytest.raises(ExportError, match="multi-output"):
+        build_document(model)
+
+
+
+def test_hist_gradient_boosting_links():
+    from sklearn.ensemble import HistGradientBoostingRegressor
+
+    X, y = iris_frame()
+    for loss, link in [("squared_error", "identity"), ("quantile", "identity"), ("poisson", "log"), ("gamma", "log")]:
+        kw = {"quantile": 0.5} if loss == "quantile" else {}
+        model = HistGradientBoostingRegressor(loss=loss, max_iter=2, **kw).fit(X, y + 1)
+        assert build_document(model)["steps"][0]["link"] == link

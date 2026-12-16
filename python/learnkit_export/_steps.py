@@ -10,6 +10,7 @@ cpp/Model.cpp); the two must list the same names.
 
 import math
 import numbers
+import warnings
 
 import numpy as np
 import scipy.sparse as sp
@@ -237,3 +238,211 @@ def _sgd_classifier(step):
 @register("LinearSVC")
 def _linear_svc(step):
     return _classifier(step, None)
+
+
+# ---------------------------------------------------------------------------
+# Trees
+# ---------------------------------------------------------------------------
+
+# sklearn's Tree.split_kind values: 0 = numeric split, -1 = leaf. Anything
+# else is a categorical split (scikit-learn 1.10 and later).
+_NUMERIC_SPLIT_KINDS = (0, -1)
+
+
+def _accepts(step, value):
+    """Whether the fitted step accepts `value` (NaN or inf) in every column.
+
+    Which inputs a tree model takes depends on the model and on the sklearn
+    version, so the exporter asks the model itself.
+    """
+    X = np.full((1, step.n_features_in_), value)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        try:
+            step.predict(X)
+        except ValueError:
+            return False
+    return True
+
+
+def _input_flags(step):
+    return {"accepts_missing": _accepts(step, np.nan), "accepts_infinite": _accepts(step, np.inf)}
+
+
+def _single_output(step):
+    if getattr(step, "n_outputs_", 1) != 1:
+        raise ExportError(f"{type(step).__name__} was fitted on {step.n_outputs_} targets; multi-output isn't supported")
+
+
+def _thresholds(values, name):
+    """Split thresholds; an infinite one is written as "inf" or "-inf"."""
+    values = np.asarray(values, dtype=np.float64)
+    if np.isnan(values).any():
+        raise ExportError(f"{name} has NaN thresholds")
+    return [("inf" if v > 0 else "-inf") if math.isinf(v) else float(v) for v in values.tolist()]
+
+
+def _tree(tree, values, name, keep_missing=True):
+    """sklearn's tree_ arrays. `values` is (n_nodes, width); internal nodes'
+    values are written as 0, since only leaves are read."""
+    kinds = getattr(tree, "split_kind", None)
+    if kinds is not None and not np.isin(kinds, _NUMERIC_SPLIT_KINDS).all():
+        raise ExportError(
+            f"{name} has categorical splits, which aren't supported yet: category inputs arrive with the encoders "
+            "(see docs/supported-models.md)"
+        )
+    left = np.asarray(tree.children_left)
+    leaf = left == -1
+    values = np.where(leaf[:, None], np.asarray(values, dtype=np.float64), 0.0)
+    missing = np.asarray(getattr(tree, "missing_go_to_left", np.zeros(len(left))), dtype=int)
+    if not keep_missing:
+        missing = np.zeros_like(missing)
+    return {
+        "children_left": left.tolist(),
+        "children_right": np.asarray(tree.children_right).tolist(),
+        "feature": np.asarray(tree.feature).tolist(),
+        "threshold": _thresholds(tree.threshold, f"{name}.threshold"),
+        "missing_go_to_left": missing.tolist(),
+        "value": _floats(values.reshape(-1), f"{name}.value"),
+    }
+
+
+def _class_tree(estimator, n_classes, name):
+    return _tree(estimator.tree_, estimator.tree_.value[:, 0, :n_classes], name)
+
+
+def _value_tree(estimator, name, **kw):
+    return _tree(estimator.tree_, estimator.tree_.value[:, 0, :1], name, **kw)
+
+
+@register("DecisionTreeClassifier", "RandomForestClassifier", "ExtraTreesClassifier")
+def _forest_classifier(step):
+    name = type(step).__name__
+    _single_output(step)
+    trees = getattr(step, "estimators_", [step])
+    n = len(step.classes_)
+    return {
+        "type": name,
+        **_input_flags(step),
+        "trees": [_class_tree(t, n, f"{name} tree {i}") for i, t in enumerate(trees)],
+    }
+
+
+@register("DecisionTreeRegressor", "RandomForestRegressor", "ExtraTreesRegressor")
+def _forest_regressor(step):
+    name = type(step).__name__
+    _single_output(step)
+    trees = getattr(step, "estimators_", [step])
+    return {
+        "type": name,
+        **_input_flags(step),
+        "trees": [_value_tree(t, f"{name} tree {i}") for i, t in enumerate(trees)],
+    }
+
+
+_BOOST_PROBA = {"HalfBinomialLoss": "logistic", "ExponentialLoss": "exponential", "HalfMultinomialLoss": "softmax"}
+
+
+def _boost_proba(step):
+    loss = type(step._loss).__name__
+    if loss not in _BOOST_PROBA:
+        raise ExportError(f"{type(step).__name__} with loss {loss} isn't supported")
+    return _BOOST_PROBA[loss]
+
+
+@register("GradientBoostingClassifier", "GradientBoostingRegressor")
+def _gradient_boosting(step):
+    from sklearn.dummy import DummyClassifier, DummyRegressor
+
+    name = type(step).__name__
+    if not (isinstance(step.init_, str) and step.init_ == "zero") and type(step.init_) not in (
+        DummyClassifier,
+        DummyRegressor,
+    ):
+        raise ExportError(f"{name} with init={type(step.init_).__name__} isn't supported: use the default or 'zero'")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        init = step._raw_predict_init(np.zeros((1, step.n_features_in_), dtype=np.float32))[0]
+    doc = {
+        "type": name,
+        **_input_flags(step),
+        "init": _floats(init, f"{name} init"),
+        "learning_rate": _float(step.learning_rate, f"{name}.learning_rate"),
+        # The stages traverse with `x <= threshold` only (NaN goes right).
+        "trees": [
+            [_value_tree(t, f"{name} stage {s}", keep_missing=False) for t in stage]
+            for s, stage in enumerate(step.estimators_)
+        ],
+    }
+    if hasattr(step, "classes_"):
+        doc["proba"] = _boost_proba(step)
+    return doc
+
+
+def _hist_tree(predictor, name):
+    nodes = predictor.nodes
+    if nodes["is_categorical"].any():
+        raise ExportError(
+            f"{name} has categorical splits, which aren't supported yet: category inputs arrive with the encoders "
+            "(see docs/supported-models.md)"
+        )
+    leaf = nodes["is_leaf"].astype(bool)
+    return {
+        "children_left": np.where(leaf, -1, nodes["left"].astype(np.int64)).tolist(),
+        "children_right": np.where(leaf, -1, nodes["right"].astype(np.int64)).tolist(),
+        "feature": np.where(leaf, -2, nodes["feature_idx"].astype(np.int64)).tolist(),
+        "threshold": _thresholds(np.where(leaf, -2.0, nodes["num_threshold"]), f"{name}.num_threshold"),
+        "missing_go_to_left": nodes["missing_go_to_left"].astype(int).tolist(),
+        "value": _floats(np.where(leaf, nodes["value"], 0.0), f"{name}.value"),
+    }
+
+
+@register("HistGradientBoostingClassifier", "HistGradientBoostingRegressor")
+def _hist_gradient_boosting(step):
+    name = type(step).__name__
+    if getattr(step, "_preprocessor", None) is not None:
+        raise ExportError(
+            f"{name} with categorical features isn't supported yet: category inputs arrive with the encoders "
+            "(see docs/supported-models.md)"
+        )
+    doc = {
+        "type": name,
+        **_input_flags(step),
+        "baseline": _floats(np.asarray(step._baseline_prediction).reshape(-1), f"{name} baseline"),
+        "trees": [
+            [_hist_tree(p, f"{name} iteration {i}") for p in iteration] for i, iteration in enumerate(step._predictors)
+        ],
+    }
+    if hasattr(step, "classes_"):
+        doc["proba"] = _boost_proba(step)
+    else:
+        links = {"IdentityLink": "identity", "LogLink": "log"}
+        link = type(step._loss.link).__name__
+        if link not in links:
+            raise ExportError(f"{name} with loss {step.loss!r} isn't supported")
+        doc["link"] = links[link]
+    return doc
+
+
+@register("IsolationForest")
+def _isolation_forest(step):
+    from sklearn.ensemble._iforest import _average_path_length
+
+    name = "IsolationForest"
+    trees = []
+    for i, (tree, paths, averages) in enumerate(
+        zip(step.estimators_, step._decision_path_lengths, step._average_path_length_per_tree)
+    ):
+        # The depth term sklearn adds per tree, computed as it computes it.
+        depth = (np.asarray(paths, dtype=np.float64) + np.asarray(averages, dtype=np.float64)) - 1.0
+        trees.append(_tree(tree.tree_, depth[:, None], f"{name} tree {i}"))
+    subsample = step._max_features != step.n_features_in_
+    denominator = len(step.estimators_) * _average_path_length([step._max_samples])
+    return {
+        "type": name,
+        **_input_flags(step),
+        "trees": trees,
+        "features": [np.asarray(f).tolist() for f in step.estimators_features_] if subsample else None,
+        "denominator": _float(denominator, f"{name} denominator"),
+        "offset": _float(step.offset_, f"{name}.offset_"),
+    }
