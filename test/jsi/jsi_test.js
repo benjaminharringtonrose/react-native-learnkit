@@ -38,9 +38,39 @@ function same(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+// Element-wise identity (Object.is: NaN equals NaN, 0 differs from -0).
+function sameBits(a, b) {
+  if (a.length !== b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (!Object.is(a[i], b[i])) return false;
+  }
+  return true;
+}
+
+function flatten(rows) {
+  var out = [];
+  rows.forEach(function (r) { Array.isArray(r) ? out.push.apply(out, r) : out.push(r); });
+  return out;
+}
+
 var asyncTests = [];
 var regressionText = readText(FIXTURES + '/regression_minimal.lk.json');
 var classifierText = readText(FIXTURES + '/classifier_with_sample.lk.json');
+var classifierDoc = JSON.parse(classifierText);
+var sampleRows = classifierDoc.sample.inputs;
+var expected = classifierDoc.sample.outputs;
+// Generated parity fixtures (scripts/generate_fixtures.py).
+var multinomialText = readText(FIXTURES + '/../fixtures/logistic_multinomial.lk.json');
+var pipelineText = readText(FIXTURES + '/../fixtures/pipeline_impute_scale_logistic.lk.json');
+
+// The sample rows as a Float64Array in feature order (NaN for null).
+function matrixOf(rows, names) {
+  var m = new Float64Array(rows.length * names.length);
+  rows.forEach(function (row, r) {
+    names.forEach(function (n, j) { m[r * names.length + j] = row[n] === null ? NaN : row[n]; });
+  });
+  return m;
+}
 
 // --- Raw bindings -----------------------------------------------------------
 (function () {
@@ -54,13 +84,70 @@ var classifierText = readText(FIXTURES + '/classifier_with_sample.lk.json');
   var m = lk.loadModel(classifierText);
   check(m.task === 'classification', 'task');
   check(same(m.classes, ['stay', 'churn']), 'classes');
-  check(same(m.featureNames, ['tenure_months', 'plan', 'monthly_spend']), 'featureNames');
-  check(same(m.featureTypes, ['number', 'category', 'number']), 'featureTypes');
-  check(same(m.methods, ['predict', 'predict_proba']), 'methods');
-  check(same(m.steps, []), 'steps');
+  check(same(m.featureNames, ['tenure_months', 'monthly_spend', 'support_calls']), 'featureNames');
+  check(same(m.featureTypes, ['number', 'number', 'number']), 'featureTypes');
+  check(same(m.methods, ['predict', 'predict_proba', 'decision_function']), 'methods');
+  check(same(m.steps, ['SimpleImputer', 'LogisticRegression']), 'steps');
+  check(lk.supportedSteps.indexOf('LogisticRegression') >= 0, 'supportedSteps lists the linear models');
   check(m.hasSample === true && m.sklearnVersion === '1.10.0', 'sample, sklearnVersion');
-  check(Object.keys(m).indexOf('featureNames') >= 0 && Object.keys(m).indexOf('dispose') >= 0,
-    'getPropertyNames lists properties');
+  var keys = Object.keys(m);
+  ['featureNames', 'dispose', 'predict', 'predictProba', 'decisionFunction', 'predictAsync', 'selfTest',
+    'selfTestAsync'].forEach(function (k) { check(keys.indexOf(k) >= 0, 'getPropertyNames lists ' + k); });
+
+  // Methods on row objects and on a Float64Array.
+  var matrix = matrixOf(sampleRows, m.featureNames);
+  var idx = m.predict(sampleRows);
+  check(idx instanceof Float64Array && same(Array.from(idx), [1, 1, 0]), 'predict gives class indices');
+  check(sameBits(m.predictProba(sampleRows), flatten(expected.predict_proba)), 'predictProba matches the sample');
+  check(sameBits(m.decisionFunction(sampleRows), expected.decision_function), 'decisionFunction matches the sample');
+  check(sameBits(m.predictProba(matrix), m.predictProba(sampleRows)), 'Float64Array and row objects: same bits');
+  check(sameBits(m.predictProba(matrix.subarray(3)), m.predictProba([sampleRows[1], sampleRows[2]])),
+    'Float64Array view with a byteOffset');
+  check(m.predict([]).length === 0 && m.predict(new Float64Array(0)).length === 0, 'no rows');
+  var st = m.selfTest();
+  check(st.passed === true && st.rows === 3 && st.values === 12 && st.failureCount === 0, 'selfTest');
+  check(same(st.methods, ['predict', 'predict_proba', 'decision_function']), 'selfTest methods');
+
+  throws(function () { m.predict([{ tenure_months: 1, monthly_spend: 2 }]); },
+    /^\[react-native-learnkit\] row 0 has no 'support_calls' \(use null for a missing value\)/, 'missing key');
+  throws(function () { m.predict([{ tenure_months: '1', monthly_spend: 2, support_calls: 0 }]); },
+    /'tenure_months' must be a number or null \(got a string\)/, 'string value');
+  throws(function () { m.predict(new Float64Array(4)); }, /length 4 is not a multiple of the model's 3 features/,
+    'Float64Array length');
+  throws(function () { m.predict(new Float32Array(3)); }, /use a Float64Array/, 'Float32Array');
+  throws(function () { m.predict({ tenure_months: 1 }); }, /input must be an array of row objects or a Float64Array/,
+    'single object');
+  throws(function () { m.predict([[1, 2, 3]]); }, /row 0 must be an object keyed by feature name/, 'array row');
+  throws(function () { m.predict(); }, /predict requires an input/, 'no input');
+
+  var reg = lk.loadModel(regressionText);
+  check(sameBits(reg.predict([{ tenure_months: 18, monthly_spend: 60 }]), [2.25]), 'regression predict');
+  throws(function () { reg.predictProba([]); }, /this model has no predict_proba \(it supports: predict\)/,
+    'unsupported method');
+  throws(function () { reg.predict([{ tenure_months: null, monthly_spend: 1 }]); },
+    /row 0: 'tenure_months' is missing \(null or NaN\), and step 1 \(LinearRegression\)/, 'missing value');
+  throws(function () { reg.selfTest(); }, /has no parity sample/, 'selfTest without a sample');
+
+  var multi = lk.loadModel(multinomialText);
+  var multiSt = multi.selfTest();
+  check(multiSt.passed && multiSt.rows > 30, 'generated fixture passes selfTest in Hermes');
+  var multiRows = JSON.parse(multinomialText).sample.inputs;
+  asyncTests.push(multi.predictProbaAsync(multiRows).then(function (p) {
+    check(sameBits(p, multi.predictProba(multiRows)), 'predictProbaAsync: same bits as sync');
+  }));
+  asyncTests.push(multi.decisionFunctionAsync(matrixOf(multiRows, multi.featureNames)).then(function (d) {
+    check(sameBits(d, multi.decisionFunction(multiRows)), 'decisionFunctionAsync on a Float64Array');
+  }));
+  asyncTests.push(m.predictAsync(sampleRows).then(function (p) {
+    check(same(Array.from(p), [1, 1, 0]), 'predictAsync');
+  }));
+  asyncTests.push(lk.loadModel(pipelineText).selfTestAsync().then(function (r) {
+    check(r.passed, 'selfTestAsync');
+  }));
+  asyncTests.push(rejects(m.predictAsync([{}]), /^\[react-native-learnkit\] row 0 has no/,
+    'predictAsync rejects bad input instead of throwing'));
+  asyncTests.push(rejects(reg.selfTestAsync(), /has no parity sample/, 'selfTestAsync rejects'));
+  asyncTests.push(rejects(lk.loadModelAsync(42), /must be a string or an ArrayBuffer/, 'loadModelAsync rejects bad source'));
   throws(function () { m.task = 'x'; }, /^\[react-native-learnkit\] model is read-only/, 'read-only');
 
   var r = lk.loadModel(readBytes(FIXTURES + '/regression_minimal.lk.json'));
@@ -107,6 +194,40 @@ var classifierText = readText(FIXTURES + '/classifier_with_sample.lk.json');
   check(model instanceof api.LearnkitModel, 'LearnkitModel');
   check(same(model.classes, ['stay', 'churn']), 'object source');
   check(same(api.loadModel(regressionText).featureNames, ['tenure_months', 'monthly_spend']), 'string source');
+
+  check(same(model.predict(sampleRows), expected.predict), 'predict gives labels');
+  check(model.predictOne(sampleRows[2]) === 'stay', 'predictOne');
+  var proba = model.predictProba(sampleRows);
+  check(Array.isArray(proba) && proba.length === 3 && sameBits(flatten(proba), flatten(expected.predict_proba)),
+    'predictProba gives an array per row');
+  check(sameBits(model.predictProbaOne(sampleRows[0]), expected.predict_proba[0]), 'predictProbaOne');
+  var probaMatrix = model.predictProba(matrixOf(sampleRows, model.featureNames));
+  check(probaMatrix instanceof Float64Array && sameBits(probaMatrix, flatten(proba)), 'Float64Array in, Float64Array out');
+  var decision = model.decisionFunction(sampleRows);
+  check(sameBits(decision, expected.decision_function) && typeof decision[0] === 'number',
+    'binary decisionFunction: one number per row');
+  check(same(model.predict([]), []) && same(model.predictProba([]), []), 'no rows');
+  check(model.selfTest().passed, 'wrapper selfTest');
+
+  var multiModel = api.loadModel(multinomialText);
+  var multiInputs = JSON.parse(multinomialText).sample.inputs;
+  var multiDecision = multiModel.decisionFunction(multiInputs);
+  check(Array.isArray(multiDecision[0]) && multiDecision[0].length === 3, 'multiclass decisionFunction: array per row');
+  check(same(multiModel.predict(multiInputs), JSON.parse(multinomialText).sample.outputs.predict),
+    'numeric labels');
+  check(sameBits(api.loadModel(regressionText).predict([{ tenure_months: 18, monthly_spend: 60 }]), [2.25]),
+    'regression predict gives numbers');
+
+  asyncTests.push(model.predictAsync(sampleRows).then(function (labels) {
+    check(same(labels, expected.predict), 'wrapper predictAsync');
+  }));
+  asyncTests.push(model.predictProbaAsync(sampleRows).then(function (p) {
+    check(sameBits(flatten(p), flatten(proba)), 'wrapper predictProbaAsync: same bits as sync');
+  }));
+  asyncTests.push(multiModel.decisionFunctionAsync(multiInputs).then(function (d) {
+    check(sameBits(flatten(d), flatten(multiDecision)), 'wrapper decisionFunctionAsync');
+  }));
+  asyncTests.push(model.selfTestAsync().then(function (r) { check(r.passed, 'wrapper selfTestAsync'); }));
   check(api.loadModel(readBytes(FIXTURES + '/regression_minimal.lk.json')).task === 'regression',
     'ArrayBuffer source');
   throws(function () { api.loadModel(7); }, /^\[react-native-learnkit\] model source must be/, 'bad source');

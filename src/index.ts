@@ -6,9 +6,16 @@ export { useModel } from './useModel';
 export type { UseModelResult } from './useModel';
 export type {
   ClassLabel,
+  DecisionValues,
   FeatureType,
+  FeatureValue,
   LearnkitModelFile,
   ModelSource,
+  Prediction,
+  Row,
+  Rows,
+  SelfTestFailure,
+  SelfTestResult,
   SklearnMethod,
   Task,
 } from './types';

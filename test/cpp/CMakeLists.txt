@@ -11,9 +11,12 @@ set(LEARNKIT_CPP ${CMAKE_CURRENT_SOURCE_DIR}/../../cpp)
 add_executable(learnkit_test
   learnkit_test.cpp
   ${LEARNKIT_CPP}/JsonValue.cpp
-  ${LEARNKIT_CPP}/Model.cpp)
+  ${LEARNKIT_CPP}/Model.cpp
+  ${LEARNKIT_CPP}/Steps.cpp
+  ${LEARNKIT_CPP}/Inference.cpp)
 target_include_directories(learnkit_test PRIVATE ${LEARNKIT_CPP})
-target_compile_options(learnkit_test PRIVATE -Wall -Wextra -Wpedantic)
+# No fused multiply-add: the transformers must round exactly as numpy does.
+target_compile_options(learnkit_test PRIVATE -Wall -Wextra -Wpedantic -ffp-contract=off)
 
 option(LEARNKIT_SANITIZE "Build with address + undefined behaviour sanitizers" OFF)
 if(LEARNKIT_SANITIZE)

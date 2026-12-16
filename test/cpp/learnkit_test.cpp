@@ -1,17 +1,29 @@
-// Tests for the C++ core: the JSON parser and the model file loader.
+// Tests for the C++ core: the JSON parser, the model file loader, the steps
+// and the parity fixtures.
 //
-//   ./learnkit_test test/format
+//   ./learnkit_test test/format test/fixtures   # everything
+//   ./learnkit_test --fixtures <dir>            # only the fixtures in <dir>
+//   ./learnkit_test --load <file.lk.json>...    # only load the files
 //
-// From M1 on this also runs every parity fixture in test/fixtures against the
-// outputs scikit-learn recorded for it.
+// Each fixture in test/fixtures (written by scripts/generate_fixtures.py)
+// embeds the outputs scikit-learn gave for its sample rows; the runtime must
+// reproduce them (selfTest) and give bit-identical results whether rows are
+// run one at a time or as a batch.
+#include <dirent.h>
+
+#include <algorithm>
+#include <clocale>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <functional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
+#include "Inference.h"
 #include "JsonValue.h"
 #include "Model.h"
 
@@ -57,13 +69,46 @@ void throwsWith(const std::function<void()>& fn, const std::string& needle, cons
 // A valid document with one part swapped out, for the error tests.
 std::string doc(const std::string& header = "\"format\": \"learnkit\", \"schema_version\": 1",
                 const std::string& features = "[{\"name\": \"x\", \"type\": \"number\"}]",
-                const std::string& steps = "[]",
+                const std::string& steps = "[{\"type\": \"LinearRegression\", \"coef\": [2], \"intercept\": 1}]",
                 const std::string& output = "{\"task\": \"regression\", \"methods\": [\"predict\"]}",
                 const std::string& extra = "") {
   return "{" + header +
          ", \"exporter_version\": \"0.0.1\", \"sklearn_version\": \"1.10.0\", \"input\": {\"features\": " + features +
          "}, \"steps\": " + steps + ", \"output\": " + output + extra + "}";
 }
+
+const std::string kHeader = "\"format\": \"learnkit\", \"schema_version\": 1";
+
+// A model of one or more steps over features x0..x{n-1}.
+std::shared_ptr<Model> pipeline(size_t numFeatures, const std::string& steps, const std::string& output) {
+  std::string features = "[";
+  for (size_t i = 0; i < numFeatures; ++i) {
+    features += std::string(i ? ", " : "") + "{\"name\": \"x" + std::to_string(i) + "\", \"type\": \"number\"}";
+  }
+  return load(doc(kHeader, features + "]", steps, output));
+}
+
+std::vector<double> runRows(const Model& m, Method method, const std::vector<double>& X) {
+  const size_t rows = X.size() / m.numFeatures();
+  std::vector<double> out(rows * outputWidth(m, method));
+  run(m, method, X.data(), rows, out.data());
+  return out;
+}
+
+bool sameBits(const std::vector<double>& a, const std::vector<double>& b) {
+  return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(double)) == 0);
+}
+
+bool sameValues(const std::vector<double>& a, const std::vector<double>& b) {
+  if (a.size() != b.size()) return false;
+  for (size_t i = 0; i < a.size(); ++i) {
+    if (!(a[i] == b[i] || (std::isnan(a[i]) && std::isnan(b[i])))) return false;
+  }
+  return true;
+}
+
+const double nan = std::nan("");
+const std::string kTransform = "{\"task\": \"transform\", \"methods\": [\"transform\"]}";
 
 void testJson() {
   std::printf("json\n");
@@ -79,6 +124,18 @@ void testJson() {
              "strings are not numbers");
   const std::string bad = R"({"a": [1, 2})";
   throwsWith([&] { parseJson(bad.data(), bad.size()); }, "", "malformed JSON throws");
+
+  // A locale with a decimal comma must not change how numbers read.
+  const char* previous = std::setlocale(LC_NUMERIC, nullptr);
+  const std::string saved = previous ? previous : "C";
+  for (const char* name : {"de_DE.UTF-8", "de_DE", "fr_FR.UTF-8"}) {
+    if (!std::setlocale(LC_NUMERIC, name)) continue;
+    const std::string decimal = R"([0.5, 1.25e2])";
+    Value d = parseJson(decimal.data(), decimal.size());
+    check(d.numberAt(0) == 0.5 && d.numberAt(1) == 125, std::string("decimal point under ") + name);
+    break;
+  }
+  std::setlocale(LC_NUMERIC, saved.c_str());
 }
 
 void testValidFiles(const std::string& dir) {
@@ -90,22 +147,125 @@ void testValidFiles(const std::string& dir) {
   check(reg->numFeatures() == 2 && reg->features[1].name == "monthly_spend", "features");
   check(reg->classes.empty() && !reg->hasSample, "no classes, no sample");
   check(reg->methods.size() == 1 && reg->methods[0] == "predict", "methods");
+  check(reg->steps.size() == 2 && reg->steps[0].type == "StandardScaler", "steps");
+  // (18 - 12) / 6 * 0.5 + (60 - 40) / 20 * -1.25 + 3
+  check(sameValues(runRows(*reg, Method::Predict, {18, 60}), {2.25}), "scaler + linear regression");
 
   auto clf = load(readFile(dir + "/classifier_with_sample.lk.json"));
   check(clf->task == Task::Classification, "classification task");
   check(clf->classes.size() == 2 && !clf->classes[0].isNumber && clf->classes[1].text == "churn", "string classes");
-  check(clf->features[1].type == FeatureType::Category, "category feature");
-  check(clf->hasSample, "sample");
+  check(clf->hasSample && clf->sample.rows == 3 && clf->sample.outputs.size() == 3, "sample");
+  check(std::isnan(clf->sample.inputs[1]), "null sample input reads as NaN");
+  const SelfTestResult st = selfTest(*clf);
+  check(st.passed && st.rows == 3 && st.values == 3 + 6 + 3, "hand-computed sample passes selfTest");
 
-  auto numeric =
-      load(doc("\"format\": \"learnkit\", \"schema_version\": 1", "[{\"name\": \"x\", \"type\": \"number\"}]", "[]",
-               "{\"task\": \"classification\", \"classes\": [0, 1, 2], \"methods\": [\"predict\"]}"));
+  auto numeric = load(doc(kHeader, "[{\"name\": \"x\", \"type\": \"number\"}]",
+                          "[{\"type\": \"LogisticRegression\", \"coef\": [[1], [2], [3]], \"intercept\": [0, 0, 0]}]",
+                          "{\"task\": \"classification\", \"classes\": [0, 1, 2], \"methods\": [\"predict\"]}"));
   check(numeric->classes.size() == 3 && numeric->classes[2].isNumber && numeric->classes[2].number == 2,
         "numeric classes");
+  check(!supports(*numeric, Method::PredictProba), "no proba kind, no predict_proba");
+}
+
+// Each step against values worked out by hand from sklearn's formulas.
+void testSteps() {
+  std::printf("steps\n");
+  auto standard = pipeline(2, "[{\"type\": \"StandardScaler\", \"mean\": [1, -2], \"scale\": [2, 4]}]", kTransform);
+  check(sameValues(runRows(*standard, Method::Transform, {5, 2, nan, -2}), {2, 1, nan, 0}),
+        "StandardScaler, NaN passes through");
+  auto noMean = pipeline(1, "[{\"type\": \"StandardScaler\", \"mean\": null, \"scale\": [4]}]", kTransform);
+  check(sameValues(runRows(*noMean, Method::Transform, {2}), {0.5}), "StandardScaler with_mean=False");
+
+  auto minMax =
+      pipeline(1, "[{\"type\": \"MinMaxScaler\", \"scale\": [0.5], \"min\": [-1], \"clip\": [-1, 1]}]", kTransform);
+  check(sameValues(runRows(*minMax, Method::Transform, {2, 10, -4, nan}), {0, 1, -1, nan}), "MinMaxScaler with clip");
+  auto maxAbs = pipeline(1, "[{\"type\": \"MaxAbsScaler\", \"scale\": [4], \"clip\": true}]", kTransform);
+  check(sameValues(runRows(*maxAbs, Method::Transform, {2, -8, 9}), {0.5, -1, 1}), "MaxAbsScaler with clip");
+  auto robust = pipeline(2, "[{\"type\": \"RobustScaler\", \"center\": null, \"scale\": [2, 10]}]", kTransform);
+  check(sameValues(runRows(*robust, Method::Transform, {3, 5}), {1.5, 0.5}), "RobustScaler without centering");
+
+  auto imputer = pipeline(3,
+                          "[{\"type\": \"SimpleImputer\", \"missing_values\": null, \"statistics\": [1, null, 3],"
+                          " \"keep_empty_features\": false, \"indicator\": [0, 1]}]",
+                          kTransform);
+  check(outputWidth(*imputer, Method::Transform) == 4, "imputer drops the empty column, adds indicators");
+  check(sameValues(runRows(*imputer, Method::Transform, {nan, 5, nan, 7, nan, 8}), {1, 3, 1, 0, 7, 8, 0, 1}),
+        "SimpleImputer fills, drops and indicates");
+  auto keep = pipeline(2,
+                       "[{\"type\": \"SimpleImputer\", \"missing_values\": null, \"statistics\": [0, 2],"
+                       " \"keep_empty_features\": true, \"indicator\": null}]",
+                       kTransform);
+  check(sameValues(runRows(*keep, Method::Transform, {nan, nan}), {0, 2}), "keep_empty_features");
+  auto sentinel = pipeline(1,
+                           "[{\"type\": \"SimpleImputer\", \"missing_values\": -1, \"statistics\": [9],"
+                           " \"keep_empty_features\": false, \"indicator\": null}]",
+                           kTransform);
+  check(sameValues(runRows(*sentinel, Method::Transform, {-1, 4}), {9, 4}), "numeric missing_values");
+  throwsWith([&] { runRows(*sentinel, Method::Transform, {nan}); }, "doesn't accept missing values",
+             "numeric missing_values rejects NaN");
+
+  const std::string binary =
+      "{\"task\": \"classification\", \"classes\": [\"no\", \"yes\"], \"methods\": "
+      "[\"predict\", \"predict_proba\", \"decision_function\"]}";
+  auto logistic = pipeline(2,
+                           "[{\"type\": \"LogisticRegression\", \"coef\": [[1, -1]], \"intercept\": [0.5], \"proba\": "
+                           "\"logistic\"}]",
+                           binary);
+  check(sameValues(runRows(*logistic, Method::DecisionFunction, {2, 1, 0, 3}), {1.5, -2.5}), "binary decision");
+  check(sameValues(runRows(*logistic, Method::Predict, {2, 1, 0, 3}), {1, 0}), "binary predict");
+  const auto p = runRows(*logistic, Method::PredictProba, {0, 0.5});
+  check(p.size() == 2 && p[0] == 0.5 && p[1] == 0.5, "expit(0) = 0.5");
+
+  auto multinomialBinary = pipeline(1,
+                                    "[{\"type\": \"LogisticRegression\", \"coef\": [[1]], \"intercept\": [0], "
+                                    "\"proba\": \"softmax\"}]",
+                                    binary);
+  const auto mb = runRows(*multinomialBinary, Method::PredictProba, {1});
+  check(std::fabs(mb[1] - 1 / (1 + std::exp(-2.0))) < 1e-15, "softmax of [-d, d] for a binary multinomial model");
+
+  const std::string three =
+      "{\"task\": \"classification\", \"classes\": [\"a\", \"b\", \"c\"], \"methods\": "
+      "[\"predict\", \"predict_proba\", \"decision_function\"]}";
+  auto softmax = pipeline(1,
+                          "[{\"type\": \"LogisticRegression\", \"coef\": [[1], [0], [-1]], \"intercept\": [0, 0, 0],"
+                          " \"proba\": \"softmax\"}]",
+                          three);
+  const auto sm = runRows(*softmax, Method::PredictProba, {0});
+  check(sm.size() == 3 && sm[0] == sm[1] && sm[1] == sm[2] && std::fabs(sm[0] - 1.0 / 3) < 1e-16,
+        "softmax of equal scores is uniform");
+  check(sameValues(runRows(*softmax, Method::Predict, {2, -2}), {0, 2}), "multiclass argmax");
+
+  auto huber = pipeline(1,
+                        "[{\"type\": \"SGDClassifier\", \"coef\": [[1], [0], [-1]], \"intercept\": [-5, -5, -5],"
+                        " \"proba\": \"modified_huber\"}]",
+                        three);
+  check(sameValues(runRows(*huber, Method::PredictProba, {0}), {1.0 / 3, 1.0 / 3, 1.0 / 3}),
+        "modified_huber: all-zero row becomes uniform");
+  auto svc = pipeline(1, "[{\"type\": \"LinearSVC\", \"coef\": [[1], [0], [-1]], \"intercept\": [0, 0, 0]}]",
+                      "{\"task\": \"classification\", \"classes\": [1, 2, 3], \"methods\": [\"predict\"]}");
+  check(sameValues(runRows(*svc, Method::Predict, {0}), {0}), "argmax takes the first of tied classes");
+  check(!supports(*svc, Method::PredictProba) && supports(*svc, Method::DecisionFunction), "LinearSVC methods");
+}
+
+void testRunErrors() {
+  std::printf("run errors\n");
+  auto m = pipeline(2,
+                    "[{\"type\": \"StandardScaler\", \"mean\": [0, 0], \"scale\": [1, 1]},"
+                    " {\"type\": \"Ridge\", \"coef\": [1, 1], \"intercept\": 0}]",
+                    "{\"task\": \"regression\", \"methods\": [\"predict\"]}");
+  throwsWith([&] { runRows(*m, Method::Predict, {1, 2, 3, nan}); },
+             "row 1: 'x1' is missing (null or NaN), and step 1 (Ridge) doesn't accept missing values",
+             "NaN reaching a linear model names row, feature and step");
+  throwsWith([&] { runRows(*m, Method::Predict, {INFINITY, 0}); }, "row 0: 'x0' is infinite; step 0 (StandardScaler)",
+             "infinity");
+  throwsWith([&] { runRows(*m, Method::PredictProba, {1, 2}); },
+             "this model has no predict_proba (it supports: predict)", "unsupported method");
 }
 
 void testErrors() {
   std::printf("errors\n");
+  const std::string x = "[{\"name\": \"x\", \"type\": \"number\"}]";
+  const std::string lr = "[{\"type\": \"LinearRegression\", \"coef\": [2], \"intercept\": 1}]";
   throwsWith([] { load(""); }, "empty", "empty file");
   throwsWith([] { load("[1, 2]"); }, "JSON object", "not an object");
   throwsWith([] { load(doc("\"format\": \"onnx\", \"schema_version\": 1")); }, "not a learnkit model file",
@@ -115,54 +275,161 @@ void testErrors() {
   throwsWith([] { load(doc("\"format\": \"learnkit\", \"schema_version\": 1.5")); }, "positive integer",
              "fractional schema");
   throwsWith([] { load(doc("\"format\": \"learnkit\"")); }, "missing 'schema_version'", "missing schema");
-  throwsWith([] { load(doc("\"format\": \"learnkit\", \"schema_version\": 1", "[]")); }, "must not be empty",
-             "no features");
+  throwsWith([] { load(doc(kHeader, "[]")); }, "must not be empty", "no features");
   throwsWith(
-      [] {
-        load(doc("\"format\": \"learnkit\", \"schema_version\": 1",
-                 "[{\"name\": \"x\", \"type\": \"number\"}, {\"name\": \"x\", \"type\": \"number\"}]"));
-      },
+      [] { load(doc(kHeader, "[{\"name\": \"x\", \"type\": \"number\"}, {\"name\": \"x\", \"type\": \"number\"}]")); },
       "duplicate feature name 'x'", "duplicate feature");
+  throwsWith([] { load(doc(kHeader, "[{\"name\": \"x\", \"type\": \"text\"}]")); }, "input.features[0].type",
+             "bad feature type");
+  throwsWith([] { load(doc(kHeader, "[{\"name\": \"plan\", \"type\": \"category\"}]")); },
+             "input feature 'plan' is a category", "category inputs wait for the encoders");
+  throwsWith([&] { load(doc(kHeader, x, "[]")); }, "'steps' must not be empty", "no steps");
+  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"KMeans\"}]")); }, "step 0 (KMeans) is not supported",
+             "unsupported step");
+  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"StandardScaler\", \"mean\": [0, 1], \"scale\": null}]")); },
+             "'steps[0].mean' has 2 values but the step receives columns: 1", "parameter width");
+  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"StandardScaler\", \"scale\": null}]")); },
+             "missing 'steps[0].mean'", "missing parameter");
+  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"LinearRegression\", \"coef\": [\"2\"], \"intercept\": 1}]")); },
+             "'steps[0].coef[0]' must be a number", "string parameter");
   throwsWith(
-      [] { load(doc("\"format\": \"learnkit\", \"schema_version\": 1", "[{\"name\": \"x\", \"type\": \"text\"}]")); },
-      "input.features[0].type", "bad feature type");
-  throwsWith(
-      [] {
-        load(doc("\"format\": \"learnkit\", \"schema_version\": 1", "[{\"name\": \"x\", \"type\": \"number\"}]",
-                 "[{\"type\": \"StandardScaler\"}]"));
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"LinearRegression\", \"coef\": [2], \"intercept\": 1}, {\"type\": \"StandardScaler\", "
+                 "\"mean\": null, \"scale\": null}]"));
       },
-      "step 0 (StandardScaler) is not supported", "unsupported step");
+      "step 1 (StandardScaler) comes after the final estimator (LinearRegression)", "step after estimator");
   throwsWith(
-      [] {
-        load(doc("\"format\": \"learnkit\", \"schema_version\": 1", "[{\"name\": \"x\", \"type\": \"number\"}]", "[]",
-                 "{\"task\": \"classification\", \"classes\": [\"a\"], \"methods\": [\"predict\"]}"));
+      [&] { load(doc(kHeader, x, "[{\"type\": \"LogisticRegression\", \"coef\": [[1]], \"intercept\": [0]}]")); },
+      "step 0 (LogisticRegression) is a classifier but 'output.task' is regression", "task mismatch");
+  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"StandardScaler\", \"mean\": null, \"scale\": null}]")); },
+             "'output.task' is regression but the pipeline has no final estimator", "no estimator");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x, "[{\"type\": \"LogisticRegression\", \"coef\": [[1], [2]], \"intercept\": [0, 0]}]",
+                 "{\"task\": \"classification\", \"classes\": [0, 1], \"methods\": [\"predict\"]}"));
+      },
+      "'steps[0].coef' must be an array of 1 rows for 2 classes", "binary coef rows");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"LogisticRegression\", \"coef\": [[1]], \"intercept\": [0], "
+                 "\"proba\": \"probit\"}]",
+                 "{\"task\": \"classification\", \"classes\": [0, 1], \"methods\": [\"predict\"]}"));
+      },
+      "'steps[0].proba' must be logistic, softmax or modified_huber", "bad proba kind");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x, "[{\"type\": \"LinearSVC\", \"coef\": [[1]], \"intercept\": [0]}]",
+                 "{\"task\": \"classification\", \"classes\": [0, 1], \"methods\": [\"predict_proba\"]}"));
+      },
+      "lists 'predict_proba', which this version of react-native-learnkit can't compute", "undeclared method");
+  throwsWith([&] { load(doc(kHeader, x, lr, "{\"task\": \"regression\", \"methods\": [\"apply\"]}")); },
+             "lists 'apply'", "method from a later milestone");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x, lr, "{\"task\": \"classification\", \"classes\": [\"a\"], \"methods\": [\"predict\"]}"));
       },
       "at least two classes", "one class");
   throwsWith(
-      [] {
-        load(doc("\"format\": \"learnkit\", \"schema_version\": 1", "[{\"name\": \"x\", \"type\": \"number\"}]", "[]",
-                 "{\"task\": \"regression\", \"classes\": [1, 2], \"methods\": [\"predict\"]}"));
-      },
+      [&] { load(doc(kHeader, x, lr, "{\"task\": \"regression\", \"classes\": [1, 2], \"methods\": [\"predict\"]}")); },
       "only allowed when output.task is classification", "classes on a regressor");
+  throwsWith([&] { load(doc(kHeader, x, lr, "{\"task\": \"regression\", \"methods\": [\"fit\"]}")); },
+             "unknown method 'fit'", "unknown method");
+  throwsWith([&] { load(doc(kHeader, x, lr, "{\"task\": \"clustering\", \"methods\": [\"predict\"]}")); },
+             "'output.task' must be one of", "unknown task");
+
+  const std::string regression = "{\"task\": \"regression\", \"methods\": [\"predict\"]}";
   throwsWith(
-      [] {
-        load(doc("\"format\": \"learnkit\", \"schema_version\": 1", "[{\"name\": \"x\", \"type\": \"number\"}]", "[]",
-                 "{\"task\": \"regression\", \"methods\": [\"fit\"]}"));
-      },
-      "unknown method 'fit'", "unknown method");
-  throwsWith(
-      [] {
-        load(doc("\"format\": \"learnkit\", \"schema_version\": 1", "[{\"name\": \"x\", \"type\": \"number\"}]", "[]",
-                 "{\"task\": \"clustering\", \"methods\": [\"predict\"]}"));
-      },
-      "'output.task' must be one of", "unknown task");
-  throwsWith(
-      [] {
-        load(doc("\"format\": \"learnkit\", \"schema_version\": 1", "[{\"name\": \"x\", \"type\": \"number\"}]", "[]",
-                 "{\"task\": \"regression\", \"methods\": [\"predict\"]}",
+      [&] {
+        load(doc(kHeader, x, lr, regression,
                  ", \"sample\": {\"inputs\": [{\"x\": 1}], \"outputs\": {\"predict\": [1, 2]}}"));
       },
       "one entry per sample input", "sample length");
+  throwsWith(
+      [&] { load(doc(kHeader, x, lr, regression, ", \"sample\": {\"inputs\": [{\"y\": 1}], \"outputs\": {}}")); },
+      "'sample.inputs[0]' has no 'x'", "sample row without a feature");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x, lr, regression,
+                 ", \"sample\": {\"inputs\": [{\"x\": 1}], \"outputs\": {\"decision_function\": [1]}}"));
+      },
+      "'sample.outputs.decision_function' is not one of 'output.methods'", "sample method not declared");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x, "[{\"type\": \"LogisticRegression\", \"coef\": [[1]], \"intercept\": [0]}]",
+                 "{\"task\": \"classification\", \"classes\": [\"a\", \"b\"], \"methods\": [\"predict\"]}",
+                 ", \"sample\": {\"inputs\": [{\"x\": 1}], \"outputs\": {\"predict\": [\"c\"]}}"));
+      },
+      "'sample.outputs.predict[0]' is not one of 'output.classes'", "sample label not a class");
+  throwsWith([&] { selfTest(*load(doc())); }, "has no parity sample", "selfTest without a sample");
+}
+
+// ---------------------------------------------------------------------------
+// Parity fixtures
+// ---------------------------------------------------------------------------
+
+std::vector<std::string> fixtureFiles(const std::string& dir) {
+  std::vector<std::string> files;
+  DIR* d = opendir(dir.c_str());
+  if (!d) throw std::runtime_error("cannot open " + dir);
+  while (dirent* e = readdir(d)) {
+    const std::string name = e->d_name;
+    const std::string ext = ".lk.json";
+    if (name.size() > ext.size() && name.compare(name.size() - ext.size(), ext.size(), ext) == 0) {
+      files.push_back(dir + "/" + name);
+    }
+  }
+  closedir(d);
+  std::sort(files.begin(), files.end());
+  return files;
+}
+
+// Checks one fixture: selfTest passes, and every method gives the same bits
+// for the whole sample as a batch as for each row on its own. Transforms
+// must match sklearn exactly, not just within tolerance.
+void checkFixture(const std::string& path) {
+  const std::string name = path.substr(path.find_last_of('/') + 1);
+  std::shared_ptr<Model> m;
+  try {
+    m = load(readFile(path));
+  } catch (const std::exception& e) {
+    check(false, name + ": " + e.what());
+    return;
+  }
+  check(m->hasSample && m->sample.rows > 0, name + ": has a sample");
+  if (!m->hasSample) return;
+  const SelfTestResult st = selfTest(*m);
+  check(st.passed, name + ": selfTest (" + std::to_string(st.failureCount) + " of " + std::to_string(st.values) +
+                       " values differ)");
+  for (const auto& f : st.failures) {
+    std::printf("    %s row %zu col %zu: expected %.17g, got %.17g\n", f.method.c_str(), f.row, f.column, f.expected,
+                f.actual);
+  }
+  check(st.methods.size() == m->methods.size(), name + ": sample covers every method");
+
+  const size_t nf = m->numFeatures();
+  const Sample& s = m->sample;
+  for (const SampleOutput& o : s.outputs) {
+    const std::vector<double> batch = runRows(*m, o.method, s.inputs);
+    std::vector<double> single;
+    for (size_t r = 0; r < s.rows; ++r) {
+      std::vector<double> row(s.inputs.begin() + r * nf, s.inputs.begin() + (r + 1) * nf);
+      std::vector<double> out = runRows(*m, o.method, row);
+      single.insert(single.end(), out.begin(), out.end());
+    }
+    check(sameBits(batch, single), name + ": " + methodName(o.method) + " batch and single rows are bit-identical");
+    if (o.method == Method::Transform) {
+      check(sameValues(batch, o.values), name + ": transform is bit-identical to sklearn");
+    }
+  }
+}
+
+void testFixtures(const std::string& dir) {
+  const auto files = fixtureFiles(dir);
+  std::printf("fixtures (%zu in %s)\n", files.size(), dir.c_str());
+  check(!files.empty(), "fixtures found in " + dir);
+  for (const auto& f : files) checkFixture(f);
 }
 
 }  // namespace
@@ -186,14 +453,24 @@ int loadOnly(int argc, char** argv) {
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: learnkit_test <test/format dir> | --load <file.lk.json>...\n");
+    std::fprintf(stderr,
+                 "usage: learnkit_test <test/format dir> [<fixtures dir>] | --fixtures <dir> | --load <file>...\n");
     return 2;
   }
-  if (std::string(argv[1]) == "--load") return loadOnly(argc, argv);
+  const std::string first = argv[1];
+  if (first == "--load") return loadOnly(argc, argv);
   try {
-    testJson();
-    testValidFiles(argv[1]);
-    testErrors();
+    if (first == "--fixtures") {
+      if (argc < 3) throw std::runtime_error("--fixtures needs a directory");
+      testFixtures(argv[2]);
+    } else {
+      testJson();
+      testValidFiles(first);
+      testSteps();
+      testRunErrors();
+      testErrors();
+      if (argc >= 3) testFixtures(argv[2]);
+    }
   } catch (const std::exception& e) {
     std::printf("  FAIL: uncaught exception: %s\n", e.what());
     ++failures;

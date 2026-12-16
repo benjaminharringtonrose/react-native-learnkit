@@ -9,7 +9,7 @@ description = "Export fitted scikit-learn models and pipelines for react-native-
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
-dependencies = ["scikit-learn>=1.6", "numpy"]
+dependencies = ["scikit-learn>=1.6", "numpy", "scipy"]
 
 [project.optional-dependencies]
 test = ["pytest", "pandas"]

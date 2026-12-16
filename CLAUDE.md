@@ -6,10 +6,12 @@ a thin TypeScript wrapper in `src/` sits on top. Models reach the app as
 `.lk.json` files written by the Python exporter in `python/`. The C++ core has
 no dependencies and must match scikit-learn's outputs.
 
-Status: **M0 scaffold**. The format, loader, bindings, TS API and exporter
-exist; no estimators are registered yet (`supportedSteps()` is empty).
-Milestones M1 to M5 add linear models, trees, encoders, predict methods, the
-example app and the release (see `docs/supported-models.md`).
+Status: **M1 (linear path)**. Scalers, `SimpleImputer`, `Pipeline` and the
+linear models run end to end (C++, JSI, TS): `predict`, `predictProba`,
+`decisionFunction` (sync and `*Async`, object rows and `Float64Array`) and
+`selfTest`. `transform` is C++-only until M4. Milestones M2 to M5 add trees,
+encoders, the remaining methods, the example app and the release (see
+`docs/supported-models.md`).
 
 The design comes from the sibling project react-native-forest (XGBoost and
 LightGBM); its patterns for layouts, parity testing and threading apply here.
@@ -20,7 +22,9 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 |---|---|
 | `src/` | TS API: `index.ts` (exports), `load.ts` (lazy install, `loadModel*`), `useModel.ts` (React hook), `LearnkitModel.ts` (wrapper class), `types.ts` (public + native types), `NativeLearnkit.ts` (codegen spec, one method `install()`) |
 | `cpp/JsonValue.*` | JSON DOM parser |
-| `cpp/Model.*` | `learnkit::Model`: reads and validates a `.lk.json` file; registry of supported steps |
+| `cpp/Model.*` | `learnkit::Model`: reads and validates a `.lk.json` file, builds the pipeline, parses the sample; the step registry (`stepKinds()`) |
+| `cpp/Steps.*` | Step kinds: transformers and final estimators, one row at a time |
+| `cpp/Inference.*` | `run()` a method over rows, `selfTest()`, the parity tolerance |
 | `cpp/LearnkitJsi.*` | JSI bindings: `installLearnkit()`, `ModelHostObject`, async via detached threads |
 | `cpp/NativeLearnkitModule.*` | TurboModule shim: `install()` → `installLearnkit(rt, CallInvoker dispatcher)` |
 | `ios/LearnkitModuleProvider.*` | iOS module provider (wired by `codegenConfig.ios.modulesProvider`) |
@@ -29,20 +33,22 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `test/cpp/` | Core tests (`learnkit_test <dir>`, or `--load <files>`) |
 | `test/jsi/` | Hermes host (`jsi_host.cpp`) running `jsi_test.js` against the bindings and `lib/commonjs` |
 | `test/format/` | Hand-written format test files (not generated) |
+| `test/fixtures/` | Parity fixtures from `scripts/generate_fixtures.py` (sklearn 1.10); never hand-edit, regenerate |
 | `docs/` | `model-format.md` (the file spec), `supported-models.md` |
 
 ## Commands
 
 ```sh
-npm run test:cpp     # C++ core (cmake + a C++17 compiler; seconds)
+npm run test:cpp     # C++ core + parity fixtures (cmake + a C++17 compiler; seconds)
 npm run test:jsi     # needs npm install, ninja, CMake >= 3.21; builds Hermes into .hermes/ on first run (slow)
-npm run test:python  # exporter; needs pip install -e "python[test]"; run test:cpp first so the cross-check runs
+npm run test:python  # exporter; needs pip install -e "python[test]"; run test:cpp first so the cross-checks run
+python scripts/generate_fixtures.py  # rewrite test/fixtures after changing a step or the generator
 npm test             # all three
 npm run typecheck    # tsc --noEmit
 npm run build        # lib/module, lib/commonjs, lib/typescript
 
 # Sanitizers (CI runs this)
-cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON && cmake --build build/asan -j && ./build/asan/learnkit_test test/format
+cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON && cmake --build build/asan -j && ./build/asan/learnkit_test test/format test/fixtures
 ```
 
 ## Rules that are easy to break
@@ -50,15 +56,23 @@ cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON 
 - **React Native first.** New Architecture only. API choices start from the
   app: plain-object rows keyed by feature name, imported `.lk.json` objects as
   sources, sync for small work and `*Async` for anything heavy.
-- **Parity is the product.** Outputs must match scikit-learn; from M1 every
-  supported step gets parity fixtures generated from Python.
+- **Parity is the product.** Outputs must match scikit-learn within the rule in
+  `docs/model-format.md` ("Parity"); transforms bit-identical. Every supported
+  step gets parity fixtures in `scripts/generate_fixtures.py`. Steps work one
+  row at a time so every path (batch, single row, async) gives the same bits.
+- **Repeat sklearn's arithmetic.** Same operations in the same order
+  (`x -= mean; x /= scale`), no fused multiply-add: `-ffp-contract=off` in the
+  CMake builds and `#pragma clang fp contract(off)` in `Steps.cpp`.
+- **The file is strict JSON** so apps can import it: NaN is `null`, infinities
+  are refused by the exporter. The C++ reads `null` as NaN in numeric places.
 - **The format has two sides.** A change to the file format touches
   `cpp/Model.*`, `python/learnkit_export/`, and `docs/model-format.md`.
   `schema_version` lives in `kSchemaVersion` (`cpp/Model.h`) and
   `SCHEMA_VERSION` (`_format.py`); a test checks they agree.
-- **A new step kind is registered twice:** `supportedSteps()` in
-  `cpp/Model.cpp` and `_steps.py` in the exporter. Update
-  `docs/supported-models.md` too.
+- **A new step kind is registered twice:** `stepKinds()` in `cpp/Model.cpp`
+  and `_steps.py` in the exporter (a test checks they match). Document its
+  parameters in `docs/model-format.md`, list it in `docs/supported-models.md`,
+  and add fixtures.
 - **Keep the core C++17.** `test/cpp` builds `JsonValue`/`Model` as C++17.
   Only `LearnkitJsi.cpp` and `NativeLearnkitModule.cpp` may use C++20.
 - **New `.cpp` files** must be added to `cpp/CMakeLists.txt` (Android),

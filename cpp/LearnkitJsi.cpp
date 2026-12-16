@@ -1,11 +1,14 @@
 #include "LearnkitJsi.h"
 
+#include <cmath>
+#include <cstring>
 #include <exception>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#include "Inference.h"
 #include "Model.h"
 
 namespace learnkit {
@@ -59,6 +62,157 @@ jsi::Array stringArray(jsi::Runtime& rt, const std::vector<std::string>& items) 
 }
 
 // ---------------------------------------------------------------------------
+// Prediction input and output
+// ---------------------------------------------------------------------------
+
+bool isInstanceOf(jsi::Runtime& rt, const jsi::Object& obj, const char* ctor) {
+  jsi::Value c = rt.global().getProperty(rt, ctor);
+  return c.isObject() && c.asObject(rt).isFunction(rt) && obj.instanceOf(rt, c.asObject(rt).asFunction(rt));
+}
+
+// Rows to run: either read in place from a Float64Array (`data` points into
+// its buffer) or converted into `owned`.
+struct Input {
+  std::vector<double> owned;
+  const double* data = nullptr;
+  size_t rows = 0;
+};
+
+// Reads one row object: every feature by name, a number or null (missing).
+void readRowObject(jsi::Runtime& rt, const jsi::Object& row, size_t r, const Model& m,
+                   const std::vector<jsi::PropNameID>& names, double* out) {
+  for (size_t j = 0; j < names.size(); ++j) {
+    const jsi::Value v = row.getProperty(rt, names[j]);
+    if (v.isNumber()) {
+      out[j] = v.getNumber();
+    } else if (v.isNull()) {
+      out[j] = std::nan("");
+    } else if (v.isUndefined()) {
+      throwJs(rt, "row " + std::to_string(r) + " has no '" + m.features[j].name + "' (use null for a missing value)");
+    } else {
+      const char* got = v.isString() ? "a string" : v.isBool() ? "a boolean" : "an object";
+      throwJs(rt,
+              "row " + std::to_string(r) + ": '" + m.features[j].name + "' must be a number or null (got " + got + ")");
+    }
+  }
+}
+
+// Reads prediction input: an array of row objects keyed by feature name, or a
+// Float64Array of rows * numFeatures values in feature order (NaN = missing).
+// A Float64Array is read in place unless `copy` is set.
+Input readInput(jsi::Runtime& rt, const Model& m, const jsi::Value& v, bool copy) {
+  const size_t nf = m.numFeatures();
+  Input in;
+  if (v.isObject()) {
+    jsi::Object obj = v.asObject(rt);
+    if (obj.isArray(rt)) {
+      jsi::Array arr = obj.asArray(rt);
+      in.rows = arr.size(rt);
+      in.owned.resize(in.rows * nf);
+      std::vector<jsi::PropNameID> names;
+      names.reserve(nf);
+      for (const auto& f : m.features) names.push_back(jsi::PropNameID::forUtf8(rt, f.name));
+      for (size_t r = 0; r < in.rows; ++r) {
+        jsi::Value row = arr.getValueAtIndex(rt, r);
+        if (!row.isObject() || row.asObject(rt).isArray(rt)) {
+          throwJs(rt, "row " + std::to_string(r) + " must be an object keyed by feature name");
+        }
+        readRowObject(rt, row.asObject(rt), r, m, names, &in.owned[r * nf]);
+      }
+      in.data = in.owned.data();
+      return in;
+    }
+    if (isInstanceOf(rt, obj, "Float64Array")) {
+      const size_t length = static_cast<size_t>(obj.getProperty(rt, "length").asNumber());
+      if (length % nf != 0) {
+        throwJs(rt, "Float64Array length " + std::to_string(length) + " is not a multiple of the model's " +
+                        std::to_string(nf) + " features");
+      }
+      in.rows = length / nf;
+      if (length == 0) return in;
+      const size_t offset = static_cast<size_t>(obj.getProperty(rt, "byteOffset").asNumber());
+      jsi::ArrayBuffer buffer = obj.getProperty(rt, "buffer").asObject(rt).getArrayBuffer(rt);
+      if (offset + length * sizeof(double) > buffer.size(rt))
+        throwJs(rt, "Float64Array is out of bounds of its buffer");
+      const auto* p = reinterpret_cast<const double*>(buffer.data(rt) + offset);
+      if (copy) {
+        in.owned.assign(p, p + length);
+        in.data = in.owned.data();
+      } else {
+        in.data = p;
+      }
+      return in;
+    }
+    if (isInstanceOf(rt, obj, "Float32Array")) {
+      throwJs(rt,
+              "use a Float64Array: scikit-learn computes in the precision of its input, so float32 rows would "
+              "not match it");
+    }
+  }
+  throwJs(rt, "input must be an array of row objects or a Float64Array");
+}
+
+jsi::Object makeFloat64Array(jsi::Runtime& rt, size_t n, double*& data) {
+  jsi::Function ctor = rt.global().getPropertyAsFunction(rt, "Float64Array");
+  jsi::Object arr = ctor.callAsConstructor(rt, static_cast<double>(n)).asObject(rt);
+  data = nullptr;
+  if (n > 0) {
+    jsi::ArrayBuffer buf = arr.getProperty(rt, "buffer").asObject(rt).getArrayBuffer(rt);
+    data = reinterpret_cast<double*>(buf.data(rt));
+  }
+  return arr;
+}
+
+jsi::Value labelValue(jsi::Runtime& rt, const Label& c) {
+  if (c.isNumber) return jsi::Value(c.number);
+  return jsi::String::createFromUtf8(rt, c.text);
+}
+
+// A classifier's predict reports class indices; selfTest shows the labels.
+jsi::Value selfTestValue(jsi::Runtime& rt, const Model& m, const SelfTestFailure& f, double v) {
+  if (f.method == "predict" && m.task == Task::Classification) {
+    const auto i = static_cast<size_t>(v);
+    if (i < m.classes.size()) return labelValue(rt, m.classes[i]);
+  }
+  return jsi::Value(v);
+}
+
+jsi::Object selfTestObject(jsi::Runtime& rt, const Model& m, const SelfTestResult& r) {
+  jsi::Object o(rt);
+  o.setProperty(rt, "passed", r.passed);
+  o.setProperty(rt, "rows", static_cast<double>(r.rows));
+  o.setProperty(rt, "values", static_cast<double>(r.values));
+  o.setProperty(rt, "methods", stringArray(rt, r.methods));
+  o.setProperty(rt, "failureCount", static_cast<double>(r.failureCount));
+  jsi::Array failures(rt, r.failures.size());
+  for (size_t i = 0; i < r.failures.size(); ++i) {
+    const SelfTestFailure& f = r.failures[i];
+    jsi::Object fo(rt);
+    fo.setProperty(rt, "method", jsi::String::createFromUtf8(rt, f.method));
+    fo.setProperty(rt, "row", static_cast<double>(f.row));
+    fo.setProperty(rt, "column", static_cast<double>(f.column));
+    fo.setProperty(rt, "expected", selfTestValue(rt, m, f, f.expected));
+    fo.setProperty(rt, "actual", selfTestValue(rt, m, f, f.actual));
+    failures.setValueAtIndex(rt, i, fo);
+  }
+  o.setProperty(rt, "failures", failures);
+  return o;
+}
+
+// The JS method names, and the core method each runs.
+struct MethodBinding {
+  const char* name;
+  const char* asyncName;
+  Method method;
+};
+
+constexpr MethodBinding kMethods[] = {
+    {"predict", "predictAsync", Method::Predict},
+    {"predictProba", "predictProbaAsync", Method::PredictProba},
+    {"decisionFunction", "decisionFunctionAsync", Method::DecisionFunction},
+};
+
+// ---------------------------------------------------------------------------
 // Promises and background work
 // ---------------------------------------------------------------------------
 
@@ -78,6 +232,23 @@ jsi::Value makePromise(jsi::Runtime& rt, std::function<void(jsi::Runtime&, std::
                        return jsi::Value::undefined();
                      });
   return promiseCtor.callAsConstructor(rt, executor);
+}
+
+// A promise already rejected with `error`: async methods report bad input by
+// rejecting, never by throwing.
+jsi::Value rejectedPromise(jsi::Runtime& rt, const jsi::Value& error) {
+  jsi::Object promise = rt.global().getPropertyAsObject(rt, "Promise");
+  return promise.getPropertyAsFunction(rt, "reject").callWithThis(rt, promise, error);
+}
+
+// Runs `body` (which starts async work and returns its promise), turning a
+// JS error thrown before the work starts into a rejected promise.
+jsi::Value rejectOnThrow(jsi::Runtime& rt, const std::function<jsi::Value()>& body) {
+  try {
+    return body();
+  } catch (const jsi::JSError& e) {
+    return rejectedPromise(rt, jsi::Value(rt, e.value()));
+  }
 }
 
 void rejectWith(jsi::Runtime& rt, const std::shared_ptr<Deferred>& d, const std::string& msg) {
@@ -125,7 +296,8 @@ void runInBackground(JsDispatcher dispatcher, std::shared_ptr<Deferred> deferred
 
 class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_this<ModelHostObject> {
  public:
-  explicit ModelHostObject(std::shared_ptr<Model> model) : model_(std::move(model)) {}
+  ModelHostObject(std::shared_ptr<Model> model, JsDispatcher dispatcher)
+      : model_(std::move(model)), dispatcher_(std::move(dispatcher)) {}
 
   jsi::Value get(jsi::Runtime& rt, const jsi::PropNameID& prop) override {
     const std::string name = prop.utf8(rt);
@@ -135,6 +307,44 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
       return fn(rt, "dispose", 0, [self](jsi::Runtime&, const jsi::Value&, const jsi::Value*, size_t) {
         self->model_.reset();
         return jsi::Value::undefined();
+      });
+    }
+    auto self = shared_from_this();
+    for (const MethodBinding& b : kMethods) {
+      const Method method = b.method;
+      if (name == b.name) {
+        return fn(rt, b.name, 1, [self, method](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t n) {
+          return self->runSync(rt, method, args, n);
+        });
+      }
+      if (name == b.asyncName && dispatcher_) {
+        return fn(rt, b.asyncName, 1,
+                  [self, method](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t n) {
+                    return self->runAsync(rt, method, args, n);
+                  });
+      }
+    }
+    if (name == "selfTest") {
+      return fn(rt, "selfTest", 0, [self](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+        std::shared_ptr<Model> m = self->requireModel(rt);
+        try {
+          return jsi::Value(selfTestObject(rt, *m, selfTest(*m)));
+        } catch (const std::exception& e) {
+          throwJs(rt, e.what());
+        }
+      });
+    }
+    if (name == "selfTestAsync" && dispatcher_) {
+      return fn(rt, "selfTestAsync", 0, [self](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+        return rejectOnThrow(rt, [&] {
+          std::shared_ptr<Model> m = self->requireModel(rt);
+          JsDispatcher dispatcher = self->dispatcher_;
+          return makePromise(rt, [m, dispatcher](jsi::Runtime&, std::shared_ptr<Deferred> d) {
+            runInBackground<SelfTestResult>(
+                dispatcher, std::move(d), [m]() { return selfTest(*m); },
+                [m](jsi::Runtime& rt, SelfTestResult& r) { return jsi::Value(selfTestObject(rt, *m, r)); });
+          });
+        });
       });
     }
 
@@ -183,18 +393,84 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
   std::vector<jsi::PropNameID> getPropertyNames(jsi::Runtime& rt) override {
     std::vector<jsi::PropNameID> names;
     for (const char* n : {"schemaVersion", "exporterVersion", "sklearnVersion", "task", "classes", "featureNames",
-                          "featureTypes", "steps", "methods", "hasSample", "isDisposed", "dispose"}) {
+                          "featureTypes", "steps", "methods", "hasSample", "isDisposed", "dispose", "selfTest"}) {
       names.push_back(jsi::PropNameID::forAscii(rt, n));
     }
+    for (const MethodBinding& b : kMethods) {
+      names.push_back(jsi::PropNameID::forAscii(rt, b.name));
+      if (dispatcher_) names.push_back(jsi::PropNameID::forAscii(rt, b.asyncName));
+    }
+    if (dispatcher_) names.push_back(jsi::PropNameID::forAscii(rt, "selfTestAsync"));
     return names;
   }
 
  private:
   std::shared_ptr<Model> model_;
+  JsDispatcher dispatcher_;
+
+  std::shared_ptr<Model> requireModel(jsi::Runtime& rt) {
+    if (!model_) throwJs(rt, "model has been disposed");
+    return model_;
+  }
+
+  static void checkMethod(jsi::Runtime& rt, const Model& m, Method method) {
+    if (!supports(m, method)) {
+      std::string list;
+      for (const auto& name : m.methods) list += (list.empty() ? "" : ", ") + name;
+      throwJs(rt, std::string("this model has no ") + methodName(method) + " (it supports: " + list + ")");
+    }
+  }
+
+  // Runs on the JS thread. The output array is created before the input is
+  // resolved, so a Float64Array input can be read in place.
+  jsi::Value runSync(jsi::Runtime& rt, Method method, const jsi::Value* args, size_t count) {
+    std::shared_ptr<Model> m = requireModel(rt);
+    checkMethod(rt, *m, method);
+    if (count < 1) throwJs(rt, std::string(methodName(method)) + " requires an input");
+    Input in = readInput(rt, *m, args[0], false);
+    double* out = nullptr;
+    jsi::Object result = makeFloat64Array(rt, in.rows * outputWidth(*m, method), out);
+    if (in.data != in.owned.data()) in = readInput(rt, *m, args[0], false);  // the allocation may move buffers
+    try {
+      if (in.rows > 0) run(*m, method, in.data, in.rows, out);
+    } catch (const std::exception& e) {
+      throwJs(rt, e.what());
+    }
+    return result;
+  }
+
+  // Copies the input on the JS thread, computes on a background thread and
+  // resolves on the JS thread.
+  jsi::Value runAsync(jsi::Runtime& rt, Method method, const jsi::Value* args, size_t count) {
+    return rejectOnThrow(rt, [&] { return startAsync(rt, method, args, count); });
+  }
+
+  jsi::Value startAsync(jsi::Runtime& rt, Method method, const jsi::Value* args, size_t count) {
+    std::shared_ptr<Model> m = requireModel(rt);
+    checkMethod(rt, *m, method);
+    if (count < 1) throwJs(rt, std::string(methodName(method)) + " requires an input");
+    auto in = std::make_shared<Input>(readInput(rt, *m, args[0], true));
+    JsDispatcher dispatcher = dispatcher_;
+    return makePromise(rt, [m, method, in, dispatcher](jsi::Runtime&, std::shared_ptr<Deferred> d) {
+      runInBackground<std::vector<double>>(
+          dispatcher, std::move(d),
+          [m, method, in]() {
+            std::vector<double> out(in->rows * outputWidth(*m, method));
+            if (in->rows > 0) run(*m, method, in->data, in->rows, out.data());
+            return out;
+          },
+          [](jsi::Runtime& rt, std::vector<double>& out) -> jsi::Value {
+            double* p = nullptr;
+            jsi::Object arr = makeFloat64Array(rt, out.size(), p);
+            if (!out.empty()) std::memcpy(p, out.data(), out.size() * sizeof(double));
+            return arr;
+          });
+    });
+  }
 };
 
-jsi::Value wrapModel(jsi::Runtime& rt, std::shared_ptr<Model> m) {
-  return jsi::Object::createFromHostObject(rt, std::make_shared<ModelHostObject>(std::move(m)));
+jsi::Value wrapModel(jsi::Runtime& rt, std::shared_ptr<Model> m, const JsDispatcher& dispatcher) {
+  return jsi::Object::createFromHostObject(rt, std::make_shared<ModelHostObject>(std::move(m), dispatcher));
 }
 
 }  // namespace
@@ -208,30 +484,35 @@ void installLearnkit(jsi::Runtime& rt, JsDispatcher dispatcher) {
     api.setProperty(rt, "supportedSteps", stringArray(rt, steps));
   }
 
-  api.setProperty(rt, "loadModel",
-                  fn(rt, "loadModel", 1, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-                    if (count < 1) throwJs(rt, "loadModel() requires a model source");
-                    const std::string text = readModelSource(rt, args[0]);
-                    std::shared_ptr<Model> m;
-                    try {
-                      m = loadModel(text.data(), text.size());
-                    } catch (const std::exception& e) {
-                      throwJs(rt, e.what());
-                    }
-                    return wrapModel(rt, std::move(m));
-                  }));
+  api.setProperty(
+      rt, "loadModel",
+      fn(rt, "loadModel", 1, [dispatcher](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+        if (count < 1) throwJs(rt, "loadModel() requires a model source");
+        const std::string text = readModelSource(rt, args[0]);
+        std::shared_ptr<Model> m;
+        try {
+          m = loadModel(text.data(), text.size());
+        } catch (const std::exception& e) {
+          throwJs(rt, e.what());
+        }
+        return wrapModel(rt, std::move(m), dispatcher);
+      }));
 
   if (dispatcher) {
     api.setProperty(rt, "loadModelAsync",
                     fn(rt, "loadModelAsync", 1,
                        [dispatcher](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-                         if (count < 1) throwJs(rt, "loadModelAsync() requires a model source");
-                         // Copied on the JS thread: the JS value can't be touched off it.
-                         auto text = std::make_shared<std::string>(readModelSource(rt, args[0]));
-                         return makePromise(rt, [dispatcher, text](jsi::Runtime&, std::shared_ptr<Deferred> d) {
-                           runInBackground<std::shared_ptr<Model>>(
-                               dispatcher, std::move(d), [text]() { return loadModel(text->data(), text->size()); },
-                               [](jsi::Runtime& rt, std::shared_ptr<Model>& m) { return wrapModel(rt, m); });
+                         return rejectOnThrow(rt, [&] {
+                           if (count < 1) throwJs(rt, "loadModelAsync() requires a model source");
+                           // Copied on the JS thread: the JS value can't be touched off it.
+                           auto text = std::make_shared<std::string>(readModelSource(rt, args[0]));
+                           return makePromise(rt, [dispatcher, text](jsi::Runtime&, std::shared_ptr<Deferred> d) {
+                             runInBackground<std::shared_ptr<Model>>(
+                                 dispatcher, std::move(d), [text]() { return loadModel(text->data(), text->size()); },
+                                 [dispatcher](jsi::Runtime& rt, std::shared_ptr<Model>& m) {
+                                   return wrapModel(rt, m, dispatcher);
+                                 });
+                           });
                          });
                        }));
   }

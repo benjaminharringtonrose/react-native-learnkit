@@ -1,5 +1,6 @@
 #include "JsonValue.h"
 
+#include <clocale>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -187,6 +188,14 @@ class JsonParser {
     char buf[65];
     std::memcpy(buf, start, len);
     buf[len] = '\0';
+    // strtod reads the decimal point of the C locale; if the app has set
+    // another one (e.g. ','), swap it in so "0.5" still reads as 0.5.
+    const char* point = std::localeconv()->decimal_point;
+    if (point && point[0] != '.' && point[0] != '\0' && point[1] == '\0') {
+      for (size_t i = 0; i < len; ++i) {
+        if (buf[i] == '.') buf[i] = point[0];
+      }
+    }
     char* endp = nullptr;
     double d = std::strtod(buf, &endp);
     if (endp != buf + len) fail("invalid number");

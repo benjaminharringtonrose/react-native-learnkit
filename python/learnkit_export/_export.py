@@ -23,8 +23,14 @@ def _exporter_version():
 
 
 def _steps_of(estimator):
+    """The pipeline's steps in order, with nested pipelines flattened."""
     if isinstance(estimator, Pipeline):
-        return [step for _, step in estimator.steps if step not in (None, "passthrough")]
+        steps = []
+        for _, step in estimator.steps:
+            if step is None or (isinstance(step, str) and step == "passthrough"):
+                continue
+            steps.extend(_steps_of(step))
+        return steps
     return [estimator]
 
 
@@ -53,7 +59,11 @@ def _task(final):
 
 
 def _plain(value):
-    """numpy scalars and arrays -> JSON-friendly Python values."""
+    """numpy scalars and arrays -> JSON-friendly Python values.
+
+    The file is strict JSON, so an app can import it: NaN is written as null
+    (docs/model-format.md, "Numbers"), and infinities are refused.
+    """
     if isinstance(value, np.ndarray):
         return [_plain(v) for v in value.tolist()]
     if isinstance(value, (list, tuple)):
@@ -62,6 +72,8 @@ def _plain(value):
         value = value.item()
     if isinstance(value, float) and math.isnan(value):
         return None
+    if isinstance(value, float) and math.isinf(value):
+        raise ExportError("can't write an infinite value to a model file")
     if isinstance(value, (str, bool, numbers.Number)) or value is None:
         return value
     raise ExportError(f"can't write a value of type {type(value).__name__} to a model file")
@@ -111,7 +123,13 @@ def build_document(estimator, *, sample=None):
     methods = [m for m in METHODS if hasattr(estimator, m)]
     output = {"task": task, "methods": methods}
     if task == "classification":
-        output["classes"] = _plain(final.classes_)
+        classes = _plain(final.classes_)
+        if any(isinstance(c, bool) or not isinstance(c, (str, numbers.Number)) for c in classes):
+            raise ExportError(
+                f"{type(final).__name__}.classes_ must be strings or numbers (got {classes!r}); "
+                "boolean labels aren't supported: encode them as 0/1 or strings"
+            )
+        output["classes"] = classes
 
     doc = {
         "format": FORMAT,
@@ -142,5 +160,6 @@ def export(estimator, path=None, *, sample=None):
         with open(path, "w", encoding="utf-8") as f:
             # Python's float repr is the shortest string that reads back to
             # the same double, so the runtime sees exactly the fitted values.
-            json.dump(doc, f, separators=(",", ":"), allow_nan=True)
+            # allow_nan=False keeps the file strict JSON (NaN is null).
+            json.dump(doc, f, separators=(",", ":"), allow_nan=False)
     return doc
