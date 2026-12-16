@@ -258,6 +258,31 @@ function matrixOf(rows, names) {
   check(same(model.classes, ['stay', 'churn']), 'object source');
   check(same(api.loadModel(regressionText).featureNames, ['tenure_months', 'monthly_spend']), 'string source');
 
+  // Files: read and parsed in native code.
+  var regPath = FIXTURES + '/regression_minimal.lk.json';
+  var fromFile = api.loadModelFromFile(regPath);
+  var fromText = api.loadModel(regressionText);
+  var regRows = [{ tenure_months: 14, monthly_spend: 29.5 }, { tenure_months: 2, monthly_spend: 80 }];
+  check(fromFile instanceof api.LearnkitModel && sameBits(fromFile.predict(regRows), fromText.predict(regRows)),
+    'loadModelFromFile gives the same model as loadModel');
+  check(same(api.loadModelFromFile('file://' + regPath.split('/').map(encodeURIComponent).join('/')).featureNames,
+    fromText.featureNames), 'loadModelFromFile takes a percent-encoded file:// URI');
+  throws(function () { api.loadModelFromFile(FIXTURES + '/no-such-model.lk.json'); },
+    /^\[react-native-learnkit\] cannot open model file '.*no-such-model\.lk\.json': No such file or directory$/,
+    'a missing file names the file');
+  throws(function () { api.loadModelFromFile('content://com.android.providers/document/7'); },
+    /^\[react-native-learnkit\] 'content:\/\/com\.android\.providers\/document\/7' is a content: URI, not a file path/,
+    'a content:// URI says to copy the file first');
+  throws(function () { api.loadModelFromFile(42); }, /^\[react-native-learnkit\] loadModelFromFile\(\) requires a file path$/,
+    'loadModelFromFile needs a string');
+  asyncTests.push(api.loadModelFromFileAsync(regPath).then(function (m) {
+    check(sameBits(m.predict(regRows), fromText.predict(regRows)), 'loadModelFromFileAsync');
+  }));
+  asyncTests.push(rejects(api.loadModelFromFileAsync(FIXTURES + '/no-such-model.lk.json'),
+    /^\[react-native-learnkit\] cannot open model file/, 'loadModelFromFileAsync rejects for a missing file'));
+  asyncTests.push(rejects(api.loadModelFromFileAsync(FIXTURES),
+    /^\[react-native-learnkit\] (cannot read model file|model file) '/, 'loadModelFromFileAsync rejects for a directory'));
+
   check(same(model.predict(sampleRows), expected.predict), 'predict gives labels');
   check(model.predictOne(sampleRows[2]) === 'stay', 'predictOne');
   var churnDoc = JSON.parse(readText(FIXTURES + '/../fixtures/column_transformer_logistic.lk.json'));

@@ -168,4 +168,8 @@ export interface NativeLearnkit {
   loadModel(source: string | ArrayBuffer): NativeLearnkitModel;
   /** Absent only outside React Native (no JS-thread dispatcher). */
   loadModelAsync?(source: string | ArrayBuffer): Promise<NativeLearnkitModel>;
+  /** Reads and parses the file at a path or `file://` URI in native code. */
+  loadModelFromFile(path: string): NativeLearnkitModel;
+  /** Absent only outside React Native (no JS-thread dispatcher). */
+  loadModelFromFileAsync?(path: string): Promise<NativeLearnkitModel>;
 }

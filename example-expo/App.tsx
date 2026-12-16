@@ -1,15 +1,22 @@
 /**
  * react-native-learnkit in an Expo development build: useModel on a
- * ColumnTransformer pipeline, and selfTest() on every parity fixture in the
- * repository, run once on launch.
+ * ColumnTransformer pipeline, selfTest() on every parity fixture in the
+ * repository, and loading from files (an asset, a written file), run once on
+ * launch.
  */
+import { Asset } from 'expo-asset';
+import { Directory, File, Paths } from 'expo-file-system';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   loadModelAsync,
+  loadModelFromFile,
+  loadModelFromFileAsync,
   nativeVersion,
   useModel,
+  useModelFromFile,
+  type LearnkitModel,
   type ModelSource,
 } from 'react-native-learnkit';
 
@@ -18,6 +25,7 @@ import churnFile from '../test/fixtures/column_transformer_logistic.lk.json';
 // Metro's require.context, which React Native's types don't declare.
 type RequireContext = { keys(): string[]; (key: string): unknown };
 declare const require: {
+  (id: string): number;
   context(dir: string, deep: boolean, filter: RegExp): RequireContext;
 };
 const fixtures = require.context('../test/fixtures', false, /\.lk\.json$/);
@@ -43,12 +51,76 @@ async function checkParity(): Promise<Parity> {
   return result;
 }
 
+type FileChecks = { results: { name: string; ok: boolean; detail: string }[]; writtenUri: string | null };
+
+const sampleRow = { plan: 'basic', region: 'us', device: 'web', tier: 1, age: 30, spend: 12.5, visits: 3 };
+
+// loadModelFromFile with the URIs an Expo app has: an asset that expo-asset
+// put on disk, and a file the app wrote (in a folder with a space, so the
+// URI has a percent escape).
+async function checkFiles(): Promise<FileChecks> {
+  const results: FileChecks['results'] = [];
+  let writtenUri: string | null = null;
+  const reference = await loadModelAsync(churnFile);
+  const expected = JSON.stringify(reference.predictProba([sampleRow]));
+  async function attempt(name: string, body: () => Promise<string>) {
+    try {
+      results.push({ name, ok: true, detail: await body() });
+    } catch (e: any) {
+      results.push({ name, ok: false, detail: String(e?.message ?? e) });
+    }
+  }
+  function verify(model: LearnkitModel) {
+    if (!model.selfTest().passed) throw new Error('selfTest failed');
+    if (JSON.stringify(model.predictProba([sampleRow])) !== expected) throw new Error('predictions differ');
+  }
+
+  await attempt('asset (expo-asset localUri)', async () => {
+    const [asset] = await Asset.loadAsync(require('./assets/models/churn.lkmodel'));
+    if (!asset.localUri) throw new Error('asset has no localUri');
+    const model = await loadModelFromFileAsync(asset.localUri);
+    verify(model);
+    model.dispose();
+    return asset.localUri;
+  });
+  await attempt('written file (expo-file-system, sync load)', async () => {
+    const dir = new Directory(Paths.cache, 'learnkit models');
+    dir.create({ idempotent: true, intermediates: true });
+    const file = new File(dir, 'churn.lk.json');
+    await file.write(JSON.stringify(churnFile));
+    const model = loadModelFromFile(file.uri);
+    verify(model);
+    model.dispose();
+    writtenUri = file.uri;
+    return file.uri;
+  });
+  await attempt('content:// is refused', async () => {
+    try {
+      loadModelFromFile('content://com.android.providers.downloads.documents/document/7');
+    } catch (e: any) {
+      if (String(e?.message).includes('is a content: URI, not a file path')) return String(e.message);
+      throw e;
+    }
+    throw new Error('loaded a content:// URI');
+  });
+  reference.dispose();
+  const passed = results.filter(r => r.ok).length;
+  console.log(`[learnkit-expo] files: ${passed}/${results.length} passed`);
+  for (const r of results) if (!r.ok) console.log(`[learnkit-expo] file check failed: ${r.name}: ${r.detail}`);
+  return { results, writtenUri };
+}
+
 export default function App() {
   const { model, error } = useModel(churnFile);
   const [parity, setParity] = useState<Parity | null>(null);
+  const [files, setFiles] = useState<FileChecks | null>(null);
+  const fromFile = useModelFromFile(files?.writtenUri ?? null);
 
   useEffect(() => {
-    checkParity().then(setParity);
+    checkParity()
+      .then(setParity)
+      .then(checkFiles)
+      .then(setFiles);
   }, []);
 
   const row = {
@@ -86,6 +158,25 @@ export default function App() {
           </>
         ) : (
           <Text>loading…</Text>
+        )}
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>Loading from files</Text>
+        {files ? (
+          <>
+            {files.results.map(r => (
+              <Text key={r.name} style={r.ok ? styles.good : styles.bad}>
+                {r.ok ? '✓' : '✗'} {r.name}: {r.detail}
+              </Text>
+            ))}
+            <Text>
+              useModelFromFile:{' '}
+              {fromFile.error ? fromFile.error.message : fromFile.model ? fromFile.model.steps.join(' → ') : 'loading…'}
+            </Text>
+          </>
+        ) : (
+          <Text>waiting for the parity check…</Text>
         )}
       </View>
 

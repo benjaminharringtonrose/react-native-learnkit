@@ -25,6 +25,15 @@ function loadModelAsync(source: ModelSource): Promise<LearnkitModel>;
 
 Like `loadModel`, but parses on a background thread. An imported object is first turned back into text on the JS thread; see [Loading models](loading-models.md#bundling-a-model-with-the-app).
 
+### `loadModelFromFile(path)`, `loadModelFromFileAsync(path)`
+
+```ts
+function loadModelFromFile(path: string): LearnkitModel;
+function loadModelFromFileAsync(path: string): Promise<LearnkitModel>;
+```
+
+Reads and parses the model file at `path` in native code (the async form on a background thread), so the file's text never passes through JavaScript. `path` is a plain path or a `file://` URI; other URIs, such as Android `content://` ones, are refused. See [Paths and URIs](loading-models.md#paths-and-uris).
+
 ### `useModel(source)`
 
 ```ts
@@ -36,6 +45,18 @@ function useModel(source: ModelSource | null | undefined): {
 ```
 
 A React hook that loads `source` with `loadModelAsync`. It disposes the model when the component unmounts or `source` changes. `null` or `undefined` loads nothing. Pass a stable `source`: a new object on every render reloads the model every render.
+
+### `useModelFromFile(path)`
+
+```ts
+function useModelFromFile(path: string | null | undefined): {
+  model: LearnkitModel | undefined;
+  error: Error | undefined;
+  loading: boolean;
+};
+```
+
+`useModel` for a file: loads `path` with `loadModelFromFileAsync`, reloads when it changes, disposes the model on change and on unmount. `null` or `undefined` loads nothing.
 
 ### `nativeVersion()`, `supportedSteps()`
 

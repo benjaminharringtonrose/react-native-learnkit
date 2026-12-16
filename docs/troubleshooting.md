@@ -26,6 +26,9 @@ Every error from the library starts with `[react-native-learnkit]` and names wha
 | `model file has schema_version N but this runtime reads up to M` | the file is newer than the library; upgrade react-native-learnkit |
 | `step N (...) is not supported by this version of react-native-learnkit` | the file uses a step this version doesn't know; upgrade, or export without it |
 | a message naming a field, for example `'steps[1].coef'` | the file was edited or truncated; export it again |
+| `cannot open model file '…': No such file or directory` | the path is wrong, or the download hasn't finished; check the path you pass to `loadModelFromFile` |
+| `'content://…' is a content: URI, not a file path` | copy the file to the app's cache or documents directory first, and pass that file's path |
+| `model file '…': …` | the file opened, but its contents are wrong: the rest of the message says what; often a partial download or an HTML error page saved as the model |
 
 ## Predicting
 

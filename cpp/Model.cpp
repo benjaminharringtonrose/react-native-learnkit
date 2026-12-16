@@ -1,7 +1,10 @@
 #include "Model.h"
 
+#include <cctype>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -502,6 +505,80 @@ std::shared_ptr<Model> loadModel(const char* data, size_t size) {
   checkMethods(*m);
   readSample(root, *m);
   return m;
+}
+
+namespace {
+
+int hexDigit(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+// The scheme of a URI ("content" in "content://..."), or "" for a path.
+std::string schemeOf(const std::string& s) {
+  size_t i = 0;
+  while (i < s.size() &&
+         (std::isalnum(static_cast<unsigned char>(s[i])) || s[i] == '+' || s[i] == '-' || s[i] == '.')) {
+    ++i;
+  }
+  if (i == 0 || i >= s.size() || s[i] != ':' || !std::isalpha(static_cast<unsigned char>(s[0]))) return "";
+  return s.substr(0, i);
+}
+
+}  // namespace
+
+std::string modelFilePath(const std::string& pathOrUri) {
+  if (pathOrUri.empty()) fail("model file path is empty");
+  const std::string scheme = schemeOf(pathOrUri);
+  if (scheme.empty()) return pathOrUri;
+  std::string lower = scheme;
+  for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  if (lower != "file") {
+    fail("'" + pathOrUri + "' is a " + scheme +
+         ": URI, not a file path; copy or download it to a file first (for example into the app's cache directory) "
+         "and pass that file's path");
+  }
+  std::string rest = pathOrUri.substr(scheme.size() + 1);
+  if (rest.compare(0, 2, "//") == 0) {
+    rest.erase(0, 2);
+    if (rest.compare(0, 9, "localhost") == 0) rest.erase(0, 9);  // file://localhost/path
+  }
+  if (rest.empty() || rest[0] != '/') fail("'" + pathOrUri + "' is not a file URI with an absolute path");
+  std::string path;
+  for (size_t i = 0; i < rest.size(); ++i) {
+    if (rest[i] != '%') {
+      path += rest[i];
+      continue;
+    }
+    const int hi = i + 2 < rest.size() ? hexDigit(rest[i + 1]) : -1;
+    const int lo = hi >= 0 ? hexDigit(rest[i + 2]) : -1;
+    if (lo < 0) fail("'" + pathOrUri + "' has an invalid percent escape");
+    if (hi == 0 && lo == 0) fail("'" + pathOrUri + "' contains %00");
+    path += static_cast<char>(hi * 16 + lo);
+    i += 2;
+  }
+  return path;
+}
+
+std::shared_ptr<Model> loadModelFile(const std::string& pathOrUri) {
+  const std::string path = modelFilePath(pathOrUri);
+  std::FILE* f = std::fopen(path.c_str(), "rb");
+  if (!f) fail("cannot open model file '" + path + "': " + std::strerror(errno));
+  std::string text;
+  char buffer[1 << 16];
+  size_t n = 0;
+  while ((n = std::fread(buffer, 1, sizeof buffer, f)) > 0) text.append(buffer, n);
+  const bool readError = std::ferror(f) != 0;
+  const int err = errno;
+  std::fclose(f);
+  if (readError) fail("cannot read model file '" + path + "': " + std::strerror(err));
+  try {
+    return loadModel(text.data(), text.size());
+  } catch (const std::exception& e) {
+    fail("model file '" + path + "': " + e.what());
+  }
 }
 
 }  // namespace learnkit
