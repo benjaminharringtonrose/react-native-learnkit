@@ -7,6 +7,8 @@
 #include <limits>
 #include <stdexcept>
 
+#include "Pow5Table.h"
+
 namespace learnkit {
 
 // ---------------------------------------------------------------------------
@@ -104,7 +106,12 @@ void pushArrayElement(Value& arr, Value&& v) {
 
 class JsonParser {
  public:
-  JsonParser(const char* data, size_t size) : p_(data), end_(data + size) {}
+  JsonParser(const char* data, size_t size) : p_(data), end_(data + size) {
+    // strtod reads the decimal point of the C locale; if the app has set
+    // another one (e.g. ','), it is swapped in so "0.5" still reads as 0.5.
+    const char* point = std::localeconv()->decimal_point;
+    if (point && point[0] != '.' && point[0] != '\0' && point[1] == '\0') decimalPoint_ = point[0];
+  }
 
   Value parseDocument() {
     // Skip UTF-8 BOM.
@@ -121,6 +128,7 @@ class JsonParser {
  private:
   const char* p_;
   const char* end_;
+  char decimalPoint_ = '.';
 
   [[noreturn]] void fail(const char* msg) { throw std::runtime_error(std::string("JSON parse error: ") + msg); }
 
@@ -185,21 +193,150 @@ class JsonParser {
     }
     size_t len = static_cast<size_t>(p_ - start);
     if (len == 0 || len > 64) fail("invalid number");
+    double fast;
+    if (exactNumber(start, len, &fast)) return fast;
     char buf[65];
     std::memcpy(buf, start, len);
     buf[len] = '\0';
-    // strtod reads the decimal point of the C locale; if the app has set
-    // another one (e.g. ','), swap it in so "0.5" still reads as 0.5.
-    const char* point = std::localeconv()->decimal_point;
-    if (point && point[0] != '.' && point[0] != '\0' && point[1] == '\0') {
+    if (decimalPoint_ != '.') {
       for (size_t i = 0; i < len; ++i) {
-        if (buf[i] == '.') buf[i] = point[0];
+        if (buf[i] == '.') buf[i] = decimalPoint_;
       }
     }
     char* endp = nullptr;
     double d = std::strtod(buf, &endp);
     if (endp != buf + len) fail("invalid number");
     return d;
+  }
+
+  // Reads a number in strict JSON form with at most 19 significant digits,
+  // giving the double strtod would, bit for bit; returns false to leave the
+  // token to strtod. Android's strtod takes about 400 ns on a 17-digit number
+  // (most of the thresholds and leaf values Python writes), which made it most
+  // of a large model's load time there.
+  //
+  // - Digits that fit in 2^53 with a power of ten of at most 22 (Clinger's
+  //   fast path): both are exact doubles, so one multiply or divide rounds
+  //   once. Node indices and short decimals.
+  // - Otherwise the Eisel-Lemire algorithm (as in fast_float): the digits
+  //   times a 128-bit power of five, rounded once; the rare products too
+  //   close to a rounding boundary to decide go to strtod.
+  static bool exactNumber(const char* s, size_t len, double* out) {
+    static constexpr double kPow10[] = {1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
+                                        1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
+    const char* p = s;
+    const char* end = s + len;
+    const bool negative = *p == '-';
+    if (negative) ++p;
+    if (p == end || *p < '0' || *p > '9') return false;
+    if (*p == '0' && p + 1 < end && p[1] >= '0' && p[1] <= '9') return false;  // a leading zero
+    uint64_t digits = 0;
+    int count = 0;  // significant digits read into `digits`
+    int scale = 0;  // the power of ten applied to `digits`
+    auto take = [&](char c) {
+      if (digits == 0 && c == '0') return true;  // leading zeros carry no digits
+      if (++count > 19) return false;            // 19 digits fit in 64 bits
+      digits = digits * 10 + static_cast<uint64_t>(c - '0');
+      return true;
+    };
+    while (p < end && *p >= '0' && *p <= '9') {
+      if (!take(*p++)) return false;
+    }
+    if (p < end && *p == '.') {
+      ++p;
+      if (p == end || *p < '0' || *p > '9') return false;
+      while (p < end && *p >= '0' && *p <= '9') {
+        if (!take(*p++)) return false;
+        --scale;
+      }
+    }
+    if (p < end && (*p == 'e' || *p == 'E')) {
+      ++p;
+      bool negativeExponent = false;
+      if (p < end && (*p == '+' || *p == '-')) negativeExponent = *p++ == '-';
+      if (p == end || *p < '0' || *p > '9') return false;
+      int exponent = 0;
+      while (p < end && *p >= '0' && *p <= '9') {
+        if (exponent > 1000) return false;
+        exponent = exponent * 10 + (*p++ - '0');
+      }
+      scale += negativeExponent ? -exponent : exponent;
+    }
+    if (p != end) return false;
+    double value = 0;
+    if (digits == 0) {
+      value = 0;
+    } else if (digits <= (uint64_t{1} << 53) && scale >= -22 && scale <= 22) {
+      value = static_cast<double>(digits);
+      value = scale < 0 ? value / kPow10[-scale] : value * kPow10[scale];
+    } else if (!eiselLemire(digits, scale, &value)) {
+      return false;
+    }
+    *out = negative ? -value : value;
+    return true;
+  }
+
+  // digits × 10^q as the nearest double (ties to even), for digits > 0;
+  // false when the product is too close to a rounding boundary to decide
+  // with 128 bits, or q is outside the table. Lemire, "Number Parsing at a
+  // Gigabyte per Second" (2021), as in fast_double_parser.
+  // a × b as {high, low} 64-bit halves.
+  static void multiply(uint64_t a, uint64_t b, uint64_t* high, uint64_t* low) {
+#ifdef __SIZEOF_INT128__
+    __extension__ typedef unsigned __int128 uint128;  // not ISO C++: quiet -Wpedantic
+    const uint128 product = static_cast<uint128>(a) * b;
+    *high = static_cast<uint64_t>(product >> 64);
+    *low = static_cast<uint64_t>(product);
+#else  // 32-bit targets (armeabi-v7a, x86): four 32 × 32 products
+    const uint64_t aLo = a & 0xFFFFFFFF, aHi = a >> 32, bLo = b & 0xFFFFFFFF, bHi = b >> 32;
+    const uint64_t ll = aLo * bLo, lh = aLo * bHi, hl = aHi * bLo, hh = aHi * bHi;
+    const uint64_t middle = (ll >> 32) + (lh & 0xFFFFFFFF) + (hl & 0xFFFFFFFF);
+    *low = (middle << 32) | (ll & 0xFFFFFFFF);
+    *high = hh + (lh >> 32) + (hl >> 32) + (middle >> 32);
+#endif
+  }
+
+  static bool eiselLemire(uint64_t digits, int q, double* out) {
+    using detail::kPow5;
+    using detail::kPow5Max;
+    using detail::kPow5Min;
+    if (q < kPow5Min || q > kPow5Max) return false;
+    const uint64_t* pow5 = kPow5[q - kPow5Min];
+    int lz = 0;
+    while (!(digits & (uint64_t{1} << 63))) {
+      digits <<= 1;
+      ++lz;
+    }
+    uint64_t upper, lower;
+    multiply(digits, pow5[0], &upper, &lower);
+    if ((upper & 0x1FF) == 0x1FF && lower + digits < lower) {
+      // Too close to call with 64 bits of 5^q: bring in the next 64.
+      uint64_t secondHigh, secondLow;
+      multiply(digits, pow5[1], &secondHigh, &secondLow);
+      const uint64_t middle = lower + secondHigh;
+      if (middle < lower) ++upper;
+      if (middle + 1 == 0 && (upper & 0x1FF) == 0x1FF && secondLow + digits < secondLow) return false;
+      lower = middle;
+    }
+    const uint64_t upperBit = upper >> 63;
+    uint64_t mantissa = upper >> (upperBit + 9);
+    lz += static_cast<int>(1 ^ upperBit);
+    // Exactly halfway between two doubles, maybe: leave ties to strtod.
+    if (lower == 0 && (upper & 0x1FF) == 0 && (mantissa & 3) == 1) return false;
+    mantissa += mantissa & 1;
+    mantissa >>= 1;
+    if (mantissa >= (uint64_t{1} << 53)) {
+      mantissa = uint64_t{1} << 52;
+      --lz;
+    }
+    mantissa &= ~(uint64_t{1} << 52);
+    // floor(q × log2(10)) + 63, the binary exponent of the product's top bit.
+    const int64_t power = ((int64_t{152170 + 65536} * q) >> 16) + 63;
+    const int64_t exponent = power + 1024 - lz;
+    if (exponent < 1 || exponent > 2046) return false;  // subnormal or overflow
+    const uint64_t bits = mantissa | (static_cast<uint64_t>(exponent) << 52);
+    std::memcpy(out, &bits, sizeof bits);
+    return true;
   }
 
   static void appendUtf8(std::string& out, uint32_t cp) {
@@ -302,7 +439,14 @@ class JsonParser {
       return arr;
     }
     while (true) {
-      pushArrayElement(arr, parseValue(depth + 1));
+      skipWs();
+      // A number in an all-number array goes straight into the compact
+      // vector, without building a Value for it (most of a model file).
+      if (arr.type() == Value::Type::NumberArray && p_ < end_ && (*p_ == '-' || (*p_ >= '0' && *p_ <= '9'))) {
+        arr.mutableNumbers().push_back(parseNumber());
+      } else {
+        pushArrayElement(arr, parseValue(depth + 1));
+      }
       skipWs();
       if (p_ >= end_) fail("unterminated array");
       if (*p_ == ',') {

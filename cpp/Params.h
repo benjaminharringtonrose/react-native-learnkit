@@ -115,7 +115,13 @@ inline std::vector<int64_t> integers(const Value& obj, const char* key, const st
   const std::vector<double> d = numbers(obj, key, path, n);
   std::vector<int64_t> out(d.size());
   for (size_t i = 0; i < d.size(); ++i) {
-    out[i] = wholeNumber(d[i], path + key + "[" + std::to_string(i) + "]", lo, hi);
+    // The name is built only for the message: most files have none to show.
+    const double x = d[i];
+    if (x >= static_cast<double>(lo) && x <= static_cast<double>(hi) && x == std::floor(x)) {
+      out[i] = static_cast<int64_t>(x);
+    } else {
+      out[i] = wholeNumber(x, path + key + "[" + std::to_string(i) + "]", lo, hi);
+    }
   }
   return out;
 }
