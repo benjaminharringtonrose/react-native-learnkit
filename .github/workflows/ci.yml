@@ -25,6 +25,11 @@ jobs:
           cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON
           cmake --build build/asan -j
           ./build/asan/learnkit_test test/format test/fixtures
+      - name: C++ tests (TSan)
+        run: |
+          cmake -S test/cpp -B build/tsan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_TSAN=ON
+          cmake --build build/tsan -j
+          ./build/tsan/learnkit_test test/format test/fixtures
 
   jsi:
     name: JSI bindings in Hermes
@@ -182,4 +187,33 @@ jobs:
         working-directory: example-expo
       - name: Bundle for Android and iOS
         working-directory: example-expo
+        run: npx expo export --platform android --platform ios --output-dir build/export
+
+  benchmark:
+    name: Benchmark app (models, typecheck, bundle)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            benchmark/package-lock.json
+      - run: pip install -e python -r benchmark/scripts/requirements.txt
+      - name: Build the models
+        working-directory: benchmark
+        run: python scripts/build_models.py
+      - run: npm ci
+      - run: npm run build
+      - run: npm ci
+        working-directory: benchmark
+      - run: npm run typecheck
+        working-directory: benchmark
+      - name: Bundle for Android and iOS
+        working-directory: benchmark
         run: npx expo export --platform android --platform ios --output-dir build/export

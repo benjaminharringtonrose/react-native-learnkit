@@ -365,6 +365,52 @@ function matrixOf(rows, names) {
   throws(function () { ct.transform([]); }, /this model has no transform \(it supports: predict/, 'transform on a classifier');
   throws(function () { ct.apply([]); }, /this model has no apply/, 'apply where sklearn has none');
   asyncTests.push(rejects(api.loadModelAsync('nope'), /^\[react-native-learnkit\] /, 'wrapper loadModelAsync rejects'));
+
+  // Large batches: row objects are read 10,000 at a time, the work is split
+  // over threads, and the results are the sync call's bits.
+  function repeatRows(rows, n) {
+    var out = new Array(n);
+    for (var i = 0; i < n; i++) out[i] = rows[i % rows.length];
+    return out;
+  }
+  var ctRows = repeatRows(JSON.parse(readText(fixtureDir + 'column_transformer_logistic.lk.json')).sample.inputs, 25003);
+  var ctSync = ct.predictProba(ctRows);
+  asyncTests.push(ct.predictProbaAsync(ctRows).then(function (p) {
+    check(p.length === 25003 && sameBits(flatten(p), flatten(ctSync)), 'predictProbaAsync on 25,003 row objects (3 chunks)');
+  }));
+  asyncTests.push(ct.predictAsync(ctRows).then(function (p) {
+    check(same(p, ct.predict(ctRows)), 'predictAsync labels across chunks');
+  }));
+  var badRows = ctRows.slice();
+  badRows[23456] = {};
+  badRows[15000] = {};
+  asyncTests.push(rejects(ct.predictProbaAsync(badRows), /^\[react-native-learnkit\] row 15000 has no '/,
+    'a chunked call rejects with the first bad row, numbered in the whole array'));
+  badRows[7] = {};
+  asyncTests.push(rejects(ct.predictProbaAsync(badRows), /^\[react-native-learnkit\] row 7 has no '/,
+    'the first chunk\'s error wins'));
+
+  // Unseen strings pass through transform; their indices are per chunk.
+  var imputerRows = repeatRows([{ plan: 'free', region: null }, { plan: null, region: 'eu' }], 25000);
+  imputerRows[3] = { plan: 'unseen-a', region: 'eu' };
+  imputerRows[15000] = { plan: 'unseen-b', region: 'unseen-c' };
+  imputerRows[24000] = { plan: 'unseen-a', region: null };
+  var imputed = imputer.transform(imputerRows);
+  asyncTests.push(imputer.transformAsync(imputerRows).then(function (t) {
+    check(same(t, imputed) && t[15000][0] === 'unseen-b' && t[15000][1] === 'unseen-c' && t[24000][0] === 'unseen-a',
+      'transformAsync joins string columns across chunks');
+  }));
+
+  // A Float64Array is split over threads: same bits as sync.
+  var rf = api.loadModel(JSON.parse(readText(fixtureDir + 'random_forest_classifier.lk.json')));
+  var rfRows = repeatRows(JSON.parse(readText(fixtureDir + 'random_forest_classifier.lk.json')).sample.inputs, 9001);
+  var rfMatrix = new Float64Array(flatten(rfRows.map(function (r) {
+    return rf.featureNames.map(function (n) { return r[n] === null ? NaN : r[n]; });
+  })));
+  var rfSync = rf.predictProba(rfMatrix);
+  asyncTests.push(rf.predictProbaAsync(rfMatrix).then(function (p) {
+    check(sameBits(p, rfSync), 'predictProbaAsync on 9,001 rows over threads is bit-identical');
+  }));
 })();
 
 Promise.all(asyncTests).then(

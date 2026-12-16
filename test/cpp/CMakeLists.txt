@@ -18,6 +18,9 @@ add_executable(learnkit_test
   ${LEARNKIT_CPP}/NaiveBayes.cpp
   ${LEARNKIT_CPP}/Inference.cpp)
 target_include_directories(learnkit_test PRIVATE ${LEARNKIT_CPP})
+# runParallel() starts threads.
+find_package(Threads REQUIRED)
+target_link_libraries(learnkit_test PRIVATE Threads::Threads)
 # No fused multiply-add: the transformers must round exactly as numpy does.
 target_compile_options(learnkit_test PRIVATE -Wall -Wextra -Wpedantic -ffp-contract=off)
 
@@ -25,4 +28,11 @@ option(LEARNKIT_SANITIZE "Build with address + undefined behaviour sanitizers" O
 if(LEARNKIT_SANITIZE)
   target_compile_options(learnkit_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
   target_link_options(learnkit_test PRIVATE -fsanitize=address,undefined)
+endif()
+
+# Data races in runParallel(). Can't be combined with LEARNKIT_SANITIZE.
+option(LEARNKIT_TSAN "Build with the thread sanitizer" OFF)
+if(LEARNKIT_TSAN)
+  target_compile_options(learnkit_test PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
+  target_link_options(learnkit_test PRIVATE -fsanitize=thread)
 endif()

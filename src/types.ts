@@ -79,6 +79,9 @@ export type TransformValue = number | string | null;
  * Native `transform` output when some output columns hold category strings:
  * in those columns, `values` holds an index into `strings` (NaN for missing).
  */
+/** @internal The native methods that have an `*Async` form taking rows. */
+export type AsyncMethod = 'predict' | 'predictProba' | 'decisionFunction' | 'transform' | 'scoreSamples' | 'apply';
+
 export interface NativeTransformOutput {
   readonly values: Float64Array;
   readonly strings: string[];

@@ -86,6 +86,21 @@ int main(int argc, char** argv) {
                                               std::fflush(stdout);
                                               return jsi::Value::undefined();
                                             }));
+  // setTimeout(fn): runs fn from the event loop below, after work already
+  // queued (the delay is ignored). The wrapper yields with it between chunks.
+  g.setProperty(rt, "setTimeout",
+                jsi::Function::createFromHostFunction(
+                    rt, jsi::PropNameID::forAscii(rt, "setTimeout"), 1,
+                    [queue](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t n) {
+                      if (n < 1 || !args[0].isObject()) throw jsi::JSError(rt, "setTimeout needs a function");
+                      auto fn = std::make_shared<jsi::Function>(args[0].asObject(rt).asFunction(rt));
+                      {
+                        std::lock_guard<std::mutex> lock(queue->mu);
+                        queue->items.push_back([fn](jsi::Runtime& rt) { fn->call(rt); });
+                      }
+                      queue->cv.notify_one();
+                      return jsi::Value::undefined();
+                    }));
   // performance.now(), as React Native provides it.
   {
     jsi::Object performance(rt);
@@ -166,6 +181,11 @@ int main(int argc, char** argv) {
   } catch (const std::exception& e) {
     std::fprintf(stderr, "error: %s\n", e.what());
     exitCode = 1;
+  }
+  // Queued work may hold JS values: free it while the runtime is alive.
+  {
+    std::lock_guard<std::mutex> lock(queue->mu);
+    queue->items.clear();
   }
   return exitCode;
 }

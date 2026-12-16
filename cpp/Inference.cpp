@@ -2,8 +2,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <condition_variable>
+#include <deque>
+#include <exception>
+#include <mutex>
 #include <stdexcept>
 #include <string>
+#include <system_error>
+#include <thread>
 #include <vector>
 
 namespace learnkit {
@@ -89,7 +95,9 @@ size_t outputWidth(const Model& m, Method method) {
   return m.estimator->width(method);
 }
 
-void run(const Model& m, Method method, const double* X, size_t rows, double* out) {
+namespace {
+
+void checkSupported(const Model& m, Method method) {
   if (!supports(m, method)) {
     fail(std::string("this model has no ") + methodName(method) + " (it supports: " + [&] {
       std::string list;
@@ -97,11 +105,16 @@ void run(const Model& m, Method method, const double* X, size_t rows, double* ou
       return list;
     }() + ")");
   }
+}
+
+// Computes rows [begin, end) of X into the same rows of out; errors name
+// the row by its index in the whole batch.
+void runRows(const Model& m, Method method, const double* X, size_t begin, size_t end, double* out) {
   const size_t nf = m.numFeatures();
   const size_t width = outputWidth(m, method);
   std::vector<double> a(maxWidth(m));
   std::vector<double> b(a.size());
-  for (size_t r = 0; r < rows; ++r) {
+  for (size_t r = begin; r < end; ++r) {
     const double* z = forward(m, X + r * nf, r, a, b);
     double* o = out + r * width;
     if (method == Method::Transform) {
@@ -109,6 +122,101 @@ void run(const Model& m, Method method, const double* X, size_t rows, double* ou
     } else {
       m.estimator->compute(method, z, o);
     }
+  }
+}
+
+}  // namespace
+
+void run(const Model& m, Method method, const double* X, size_t rows, double* out) {
+  checkSupported(m, method);
+  runRows(m, method, X, 0, rows, out);
+}
+
+struct WorkerPool::Shared {
+  std::mutex mu;
+  std::condition_variable wake;
+  std::deque<std::function<void()>> tasks;
+  bool stop = false;
+};
+
+WorkerPool::WorkerPool(size_t threads) : shared_(std::make_shared<Shared>()) {
+  for (size_t i = 0; i < threads; ++i) {
+    try {
+      workers_.emplace_back([s = shared_] {
+        std::unique_lock<std::mutex> lock(s->mu);
+        while (true) {
+          s->wake.wait(lock, [&] { return s->stop || !s->tasks.empty(); });
+          if (s->tasks.empty()) return;  // stopping
+          std::function<void()> task = std::move(s->tasks.front());
+          s->tasks.pop_front();
+          lock.unlock();
+          task();
+          lock.lock();
+        }
+      });
+    } catch (const std::system_error&) {
+      break;  // run with the workers there are
+    }
+  }
+}
+
+WorkerPool::~WorkerPool() {
+  {
+    std::lock_guard<std::mutex> lock(shared_->mu);
+    shared_->stop = true;
+  }
+  shared_->wake.notify_all();
+  for (auto& w : workers_) w.join();
+}
+
+void WorkerPool::run(size_t tasks, const std::function<void(size_t)>& fn) {
+  if (workers_.empty()) {
+    for (size_t i = 0; i < tasks; ++i) fn(i);
+    return;
+  }
+  struct Batch {
+    std::mutex mu;
+    std::condition_variable done;
+    size_t left;
+  };
+  auto batch = std::make_shared<Batch>();
+  batch->left = tasks;
+  {
+    std::lock_guard<std::mutex> lock(shared_->mu);
+    for (size_t i = 0; i < tasks; ++i) {
+      shared_->tasks.emplace_back([batch, &fn, i] {
+        fn(i);
+        std::lock_guard<std::mutex> l(batch->mu);
+        if (--batch->left == 0) batch->done.notify_all();
+      });
+    }
+  }
+  shared_->wake.notify_all();
+  std::unique_lock<std::mutex> lock(batch->mu);
+  batch->done.wait(lock, [&] { return batch->left == 0; });
+}
+
+size_t threadsFor(size_t rows, size_t threads) {
+  return std::max<size_t>(1, std::min(threads, rows / kMinRowsPerThread));
+}
+
+void runParallel(const Model& m, Method method, const double* X, size_t rows, double* out, WorkerPool& pool) {
+  checkSupported(m, method);
+  const size_t n = threadsFor(rows, std::max<size_t>(1, pool.size()));
+  // Range i is [bounds[i], bounds[i + 1]).
+  std::vector<size_t> bounds(n + 1);
+  for (size_t i = 0; i <= n; ++i) bounds[i] = rows * i / n;
+  std::vector<std::exception_ptr> errors(n);
+  pool.run(n, [&](size_t i) {
+    try {
+      runRows(m, method, X, bounds[i], bounds[i + 1], out);
+    } catch (...) {
+      errors[i] = std::current_exception();
+    }
+  });
+  // The lowest range's error is the first failing row's, as in run().
+  for (const auto& e : errors) {
+    if (e) std::rethrow_exception(e);
   }
 }
 
