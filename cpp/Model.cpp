@@ -1,6 +1,7 @@
 #include "Model.h"
 
 #include <cmath>
+#include <cstdio>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -129,11 +130,14 @@ void readHeader(const Value& root, Model& m) {
       version.number() < 1) {
     fail("'schema_version' must be a positive integer");
   }
-  m.schemaVersion = static_cast<int>(version.number());
-  if (m.schemaVersion > kSchemaVersion) {
-    fail("model file has schema_version " + std::to_string(m.schemaVersion) + " but this runtime reads up to " +
+  // Compared as a double: a version past int's range can't be converted.
+  if (version.number() > kSchemaVersion) {
+    char text[32];
+    std::snprintf(text, sizeof text, "%.17g", version.number());
+    fail("model file has schema_version " + std::string(text) + " but this runtime reads up to " +
          std::to_string(kSchemaVersion) + "; upgrade react-native-learnkit or export with an older learnkit-export");
   }
+  m.schemaVersion = static_cast<int>(version.number());
   m.exporterVersion = requireString(root, "exporter_version", "");
   m.sklearnVersion = requireString(root, "sklearn_version", "");
 }

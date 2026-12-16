@@ -405,6 +405,25 @@ void testCategories() {
              "row 0: 'plan' is missing (null or NaN), which step 0 (OneHotEncoder) didn't see in fitting",
              "a missing value the encoder didn't see");
 
+  // A block wider than its categories use would let a few bytes claim a
+  // million output columns.
+  throwsWith(
+      [&] {
+        withFeatures({{"plan", "category"}},
+                     "[{\"type\": \"OneHotEncoder\", \"categories\": [[\"free\", \"pro\"]], \"widths\": [1048576],"
+                     " \"columns\": [[0, 1]], \"unknown\": [null], \"unknown_error\": false}]",
+                     kTransform);
+      },
+      "'steps[0].widths[0]' is 1048576 but column 2 of the block is set by no category and not by unknown values",
+      "a one-hot block wider than its categories");
+  auto infrequentUnknown = withFeatures({{"plan", "category"}},
+                                        "[{\"type\": \"OneHotEncoder\", \"categories\": [[\"free\", \"pro\"]],"
+                                        " \"widths\": [3], \"columns\": [[0, 1]], \"unknown\": [2],"
+                                        " \"unknown_error\": false}]",
+                                        kTransform);
+  check(infrequentUnknown->transformers[0]->outputNames().size() == 3,
+        "a one-hot column set only by unknown values is allowed");
+
   auto ordinal = withFeatures({{"plan", "category"}},
                               "[{\"type\": \"OrdinalEncoder\", \"categories\": [[\"a\", \"b\", null]],"
                               " \"codes\": [[0, 1, null]], \"unknown_error\": false, \"unknown_value\": -1}]",
@@ -607,6 +626,8 @@ void testErrors() {
              "newer schema");
   throwsWith([] { load(doc("\"format\": \"learnkit\", \"schema_version\": 1.5")); }, "positive integer",
              "fractional schema");
+  throwsWith([] { load(doc("\"format\": \"learnkit\", \"schema_version\": 4294967295")); },
+             "schema_version 4294967295 but this runtime reads up to", "a schema version past int's range");
   throwsWith([] { load(doc("\"format\": \"learnkit\"")); }, "missing 'schema_version'", "missing schema");
   throwsWith([] { load(doc(kHeader, "[]")); }, "must not be empty", "no features");
   throwsWith(

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- The loader refuses a `schema_version` too large for an integer (it was
+  undefined behaviour) and a `OneHotEncoder` block wider than its categories
+  use (a few bytes could claim a million output columns).
+- The loader is fuzzed in CI: `test/fuzz`, under ASan and UBSan with
+  allocations capped at 64 MB.
+
 ## 0.1.1
 
 - A model passed into a worklet (react-native-worklets, as used by

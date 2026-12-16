@@ -130,7 +130,7 @@ lookup.
 
 | `type` | Parameters | Transform |
 | --- | --- | --- |
-| `OneHotEncoder` | `categories`, `widths` (output columns per input column), `columns` (per column, per category: the output column it sets to 1 within the column's block, or `null` for none, as for a dropped category), `unknown` (per column: the output column an unknown value sets, or `null` for none), `unknown_error` (`handle_unknown="error"`) | Each column becomes a block of `widths[j]` zeros; a category sets `columns[j][k]` to 1. An unknown value sets `unknown[j]`, or is an error when `unknown_error` |
+| `OneHotEncoder` | `categories`, `widths` (output columns per input column), `columns` (per column, per category: the output column it sets to 1 within the column's block, or `null` for none, as for a dropped category), `unknown` (per column: the output column an unknown value sets, or `null` for none), `unknown_error` (`handle_unknown="error"`) | Each column becomes a block of `widths[j]` zeros; a category sets `columns[j][k]` to 1. An unknown value sets `unknown[j]`, or is an error when `unknown_error`. Every column of a block is set by some category or by `unknown[j]`, as in scikit-learn; a wider block is refused |
 | `OrdinalEncoder` | `categories`, `codes` (per column, per category: its output, `null` for NaN, as `encoded_missing_value=np.nan` gives for the missing category), `unknown_error`, `unknown_value` (a number or `null`) | Category `k` becomes `codes[j][k]`; an unknown value becomes `unknown_value`, or is an error when `unknown_error` |
 
 A missing value (`null`) is the missing category when the list has one, and

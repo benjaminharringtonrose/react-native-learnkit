@@ -31,6 +31,38 @@ jobs:
           cmake --build build/tsan -j
           ./build/tsan/learnkit_test test/format test/fixtures
 
+  fuzz:
+    name: Fuzz the model loader
+    runs-on: ubuntu-latest
+    env:
+      # A file that drives a huge allocation is a failure, not just slow.
+      ASAN_OPTIONS: max_allocation_size_mb=64:allocator_may_return_null=0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Mutations of the test models (fixed seed, then a new one)
+        run: |
+          cmake -S test/fuzz -B build/fuzz
+          cmake --build build/fuzz -j
+          ./build/fuzz/learnkit_fuzz_standalone --mutate 100000 --seed 1 test/format/*.lk.json test/fixtures/*.lk.json
+          ./build/fuzz/learnkit_fuzz_standalone --mutate 100000 test/format/*.lk.json test/fixtures/*.lk.json
+      - name: libFuzzer, coverage-guided (3 minutes)
+        run: |
+          cmake -S test/fuzz -B build/libfuzzer -DLEARNKIT_LIBFUZZER=ON -DCMAKE_CXX_COMPILER=clang++
+          cmake --build build/libfuzzer -j
+          mkdir -p corpus && cp test/format/*.lk.json test/fixtures/*.lk.json corpus/
+          ./build/libfuzzer/learnkit_fuzz -max_total_time=180 -rss_limit_mb=2048 -malloc_limit_mb=64 -timeout=10 corpus/
+      - name: Keep the input that failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crash
+          path: |
+            fuzz-crash.lk.json
+            crash-*
+            timeout-*
+            oom-*
+          if-no-files-found: ignore
+
   jsi:
     name: JSI bindings in Hermes
     runs-on: ubuntu-latest

@@ -41,6 +41,18 @@ cmake --build build/asan -j && ./build/asan/learnkit_test test/format test/fixtu
 
 `LEARNKIT_SANITIZE=ON scripts/test-jsi.sh` runs the JSI tests with ASan and UBSan, and `LEARNKIT_TSAN=ON scripts/test-jsi.sh` with TSan; the JSI tests call one model from a second runtime on another thread, as a worklet library does.
 
+## Fuzzing
+
+A model can come from a download or a damaged cache, so the loader must refuse any bad file with an error, and a file it accepts must be safe to predict with. `test/fuzz/fuzz_load.cpp` checks both: it loads the input and runs every method the model claims. It runs under ASan and UBSan, with allocations capped at 64 MB.
+
+```sh
+cmake -S test/fuzz -B build/fuzz && cmake --build build/fuzz -j
+ASAN_OPTIONS=max_allocation_size_mb=64:allocator_may_return_null=0 \
+  ./build/fuzz/learnkit_fuzz_standalone --mutate 100000 test/format/*.lk.json test/fixtures/*.lk.json
+```
+
+The standalone driver mutates the test models in ways aimed at the format: edge-value numbers, emptied, shortened or repeated arrays, swapped strings. It prints its seed, and leaves a failing input in `fuzz-crash.lk.json`. Pass `--seed` to repeat a run. CI runs it, then three minutes of coverage-guided libFuzzer (`-DLEARNKIT_LIBFUZZER=ON`, which needs a clang with libFuzzer; Apple's has none).
+
 ## Fixtures
 
 `scripts/generate_fixtures.py` fits small models that cover each step's parameters and edge cases, and exports each with a sample. The C++ tests check every fixture three ways:
@@ -89,4 +101,4 @@ A new scikit-learn class touches both sides of the format:
 3. **The spec:** its parameters and formula in [Model file format](model-format.md#steps), and a row in [Supported models](supported-models.md).
 4. **Fixtures:** cases in `scripts/generate_fixtures.py` covering its parameters, then regenerate.
 
-Repeat the scikit-learn arithmetic in the same order, and add `#pragma clang fp contract(off)` to a new step file. A new `.cpp` file goes into `cpp/CMakeLists.txt`, `test/cpp/CMakeLists.txt` and `test/jsi/CMakeLists.txt`.
+Repeat the scikit-learn arithmetic in the same order, and add `#pragma clang fp contract(off)` to a new step file. A new `.cpp` file goes into `cpp/CMakeLists.txt`, `test/cpp/CMakeLists.txt`, `test/jsi/CMakeLists.txt` and `test/fuzz/CMakeLists.txt`.

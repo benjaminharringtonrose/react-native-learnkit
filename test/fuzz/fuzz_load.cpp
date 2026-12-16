@@ -1,0 +1,71 @@
+// Fuzz target: a model file from anywhere (a download, a damaged cache) must
+// either fail to load with an error or load into a model that is safe to run.
+// So this loads the bytes and, when they load, runs every method the model
+// claims on a few rows, and the self-test when there is a sample.
+//
+// Built with libFuzzer in CI (-fsanitize=fuzzer), or with standalone_main.cpp,
+// which replays files and applies JSON-aware mutations (see that file).
+// Run under ASan with allocator limits so that a file driving a huge
+// allocation is a failure, not just slow: see test/fuzz/CMakeLists.txt.
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <limits>
+#include <vector>
+
+#include "Inference.h"
+#include "Model.h"
+
+namespace {
+
+using learnkit::Method;
+
+// Rows that reach the edges of every step: zeros (the first fitted category),
+// missing everywhere, and extreme or unknown values.
+std::vector<double> rowsFor(const learnkit::Model& m, size_t* rows) {
+  const size_t n = m.numFeatures();
+  *rows = 3;
+  std::vector<double> X(3 * n);
+  for (size_t j = 0; j < n; ++j) {
+    const bool category = m.features[j].type == learnkit::FeatureType::Category;
+    X[j] = 0;
+    X[n + j] = std::numeric_limits<double>::quiet_NaN();
+    X[2 * n + j] = category ? learnkit::kUnknownString : (j % 2 ? 1e300 : -1e300);
+  }
+  return X;
+}
+
+}  // namespace
+
+extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
+  std::shared_ptr<learnkit::Model> m;
+  try {
+    m = learnkit::loadModel(reinterpret_cast<const char*>(data), size);
+  } catch (const std::exception&) {
+    return 0;  // refused, with a message: the expected outcome for most inputs
+  }
+  size_t rows = 0;
+  const std::vector<double> X = rowsFor(*m, &rows);
+  for (Method method : {Method::Predict, Method::PredictProba, Method::DecisionFunction, Method::Transform,
+                        Method::ScoreSamples, Method::Apply}) {
+    if (!learnkit::supports(*m, method)) continue;
+    std::vector<double> out(rows * learnkit::outputWidth(*m, method));
+    for (size_t r = 0; r < rows; ++r) {
+      try {
+        learnkit::run(*m, method, X.data() + r * m->numFeatures(), 1,
+                      out.data() + r * learnkit::outputWidth(*m, method));
+      } catch (const std::exception&) {
+        // A value the model refuses (an infinity, a missing value a step
+        // can't take): an error for that row, which is fine.
+      }
+    }
+  }
+  if (m->hasSample) {
+    try {
+      learnkit::selfTest(*m);
+    } catch (const std::exception&) {
+    }
+  }
+  return 0;
+}
