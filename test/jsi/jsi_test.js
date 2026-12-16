@@ -454,18 +454,24 @@ function matrixOf(rows, names) {
     check(r === '["function","function",-1]', 'a worklet lists no async methods (got: ' + r + ')');
   }));
 
-  // Disposed on the JS thread while a worklet is using it: each worklet call
-  // either completes or throws "disposed", and nothing crashes.
+  // Disposed on the JS thread while a worklet is using it: the worklet's
+  // calls complete until it sees "disposed", and nothing crashes. It starts
+  // once the worklets above are done; the JS thread keeps calling for 100 ms
+  // so the two overlap, and the check requires calls on both sides.
   var d = lk.loadModel(classifierText);
-  asyncTests.push(inWorklet(d, 'var ok = 0, gone = 0;' +
-    ' for (var i = 0; i < 20000; i++) { try { model.predictProba(' + rowsJson + '); ok++; }' +
-    ' catch (e) { if (/disposed/.test(e.message)) { gone++; } else { throw e; } } }' +
-    ' return JSON.stringify([ok, gone]);').then(function (r) {
+  asyncTests.push(Promise.all(asyncTests.slice()).then(function () {
+    var worklet = inWorklet(d, 'var ok = 0;' +
+      ' for (var i = 0; i < 10000000; i++) { try { model.predictProba(' + rowsJson + '); ok++; }' +
+      ' catch (e) { if (/disposed/.test(e.message)) return JSON.stringify([ok, true]); throw e; } }' +
+      ' return JSON.stringify([ok, false]);');
+    var until = performance.now() + 100;
+    while (performance.now() < until) d.predictProba(sampleRows);
+    d.dispose();
+    return worklet;
+  }).then(function (r) {
     var c = JSON.parse(r);
-    check(c[0] + c[1] === 20000 && c[1] > 0, 'dispose during worklet calls: ' + c[0] + ' ran, ' + c[1] + ' saw dispose');
+    check(c[0] > 0 && c[1] === true, 'dispose during worklet calls: ' + c[0] + ' ran first, then it saw dispose');
   }, function (e) { check(false, 'dispose during worklet calls threw: ' + e.message); }));
-  for (var j = 0; j < 200; j++) d.predictProba(sampleRows);
-  d.dispose();
 })();
 
 Promise.all(asyncTests).then(

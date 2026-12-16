@@ -139,18 +139,22 @@ int main(int argc, char** argv) {
   // runtime wraps the same C++ host object as the global `model`, then runs
   // `source` as a function body; done(result, error) is called back here on
   // the JS thread with the returned string or the error message.
+  // Worklets run one at a time (each still alongside the JS thread): Hermes
+  // isn't built with TSan, and two runtimes starting at once trip it on Linux.
   auto workletThreads = std::make_shared<std::vector<std::thread>>();
+  auto workletMutex = std::make_shared<std::mutex>();
   g.setProperty(
       rt, "runInWorklet",
       jsi::Function::createFromHostFunction(
           rt, jsi::PropNameID::forAscii(rt, "runInWorklet"), 3,
-          [queue, workletThreads](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t n) {
+          [queue, workletThreads, workletMutex](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t n) {
             if (n < 3) throw jsi::JSError(rt, "runInWorklet(model, source, done)");
             std::shared_ptr<jsi::HostObject> host = args[0].asObject(rt).getHostObject(rt);
             std::string source = args[1].asString(rt).utf8(rt);
             auto done = std::make_shared<jsi::Function>(args[2].asObject(rt).asFunction(rt));
-            workletThreads->emplace_back([queue, host, source, done]() {
+            workletThreads->emplace_back([queue, host, source, done, workletMutex]() {
               std::string result, error;
+              std::unique_lock<std::mutex> one(*workletMutex);
               try {
                 std::unique_ptr<facebook::hermes::HermesRuntime> worklet = facebook::hermes::makeHermesRuntime();
                 jsi::Runtime& wrt = *worklet;
@@ -164,6 +168,7 @@ int main(int argc, char** argv) {
               } catch (const std::exception& e) {
                 error = e.what();
               }
+              one.unlock();
               {
                 std::lock_guard<std::mutex> lock(queue->mu);
                 queue->items.push_back([done, result, error](jsi::Runtime& rt) {
