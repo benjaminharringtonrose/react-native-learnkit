@@ -1,5 +1,6 @@
 # The benchmark's models (scripts/build_models.py), with the exporter from
 # ../python installed alongside: pip install -e ../python -r scripts/requirements.txt
 scikit-learn~=1.10.0
+pandas~=3.1
 skl2onnx==1.21.0
 onnxruntime==1.32.0

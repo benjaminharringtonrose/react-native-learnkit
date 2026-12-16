@@ -330,7 +330,7 @@ export class LearnkitModel {
 
     const settled: Promise<{ value?: T; error?: unknown }>[] = [];
     for (let first = 0; first < input.length; first += ROW_CHUNK) {
-      if (first > 0) await new Promise((resolve) => setTimeout(resolve, 0));
+      if (first > 0) await new Promise<void>((resolve) => setTimeout(() => resolve(), 0));
       // Through a function: Hermes doesn't give a loop's `let` a binding per
       // iteration, so a closure here would see a later chunk's offset.
       settled.push(settle(call(input.slice(first, first + ROW_CHUNK)), first));
