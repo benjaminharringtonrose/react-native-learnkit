@@ -1,6 +1,6 @@
 # react-native-learnkit
 
-Run fitted **scikit-learn** models and pipelines inside React Native apps, on
+Run fitted scikit-learn models and pipelines inside React Native apps, on
 the device, with the same outputs as Python.
 
 - **React Native first.** A pure C++ TurboModule over JSI, for the New
@@ -110,3 +110,8 @@ The model file format is specified in [docs/model-format.md](docs/model-format.m
 ## License
 
 MIT
+
+## Trademarks
+
+react-native-learnkit is not officially associated with scikit-learn.
+scikit-learn is a trademark operated under exclusive trademark licence granted to PROBABL in the US and other countries.

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <exception>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -20,7 +21,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 // Keep in step with package.json "version"; the release workflow checks both.
-constexpr const char* kVersion = "0.1.0";
+constexpr const char* kVersion = "0.1.1";
 constexpr const char* kErrorPrefix = "[react-native-learnkit] ";
 
 // ---------------------------------------------------------------------------
@@ -357,22 +358,34 @@ void runInBackground(JsDispatcher dispatcher, std::shared_ptr<Deferred> deferred
 // Model host object
 // ---------------------------------------------------------------------------
 
+// A model can be used from other JS runtimes on other threads: a worklet
+// library (react-native-worklets) that captures this host object wraps the
+// same C++ object in its own runtime. The sync methods and properties work
+// there. The async methods resolve through the dispatcher on the runtime the
+// model was loaded in (home_), so other runtimes get a function that throws.
+// model_ is read and cleared under a lock, since dispose() on one thread may
+// race a call on another; a call holds its own reference for its duration.
 class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_this<ModelHostObject> {
  public:
-  ModelHostObject(std::shared_ptr<Model> model, JsDispatcher dispatcher)
-      : model_(std::move(model)), dispatcher_(std::move(dispatcher)) {}
+  ModelHostObject(std::shared_ptr<Model> model, JsDispatcher dispatcher, jsi::Runtime& home)
+      : model_(std::move(model)), dispatcher_(std::move(dispatcher)), home_(&home) {}
 
   jsi::Value get(jsi::Runtime& rt, const jsi::PropNameID& prop) override {
     const std::string name = prop.utf8(rt);
-    if (name == "isDisposed") return jsi::Value(model_ == nullptr);
+    if (name == "isDisposed") return jsi::Value(current() == nullptr);
     if (name == "dispose") {
       auto self = shared_from_this();
       return fn(rt, "dispose", 0, [self](jsi::Runtime&, const jsi::Value&, const jsi::Value*, size_t) {
-        self->model_.reset();
-        return jsi::Value::undefined();
+        std::shared_ptr<Model> released;
+        {
+          std::lock_guard<std::mutex> lock(self->mu_);
+          released.swap(self->model_);
+        }
+        return jsi::Value::undefined();  // released is freed here, outside the lock
       });
     }
     auto self = shared_from_this();
+    const bool home = &rt == home_;
     for (const MethodBinding& b : kMethods) {
       const Method method = b.method;
       if (name == b.name) {
@@ -380,6 +393,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
           return self->runSync(rt, method, args, n);
         });
       }
+      if (name == b.asyncName && dispatcher_ && !home) return notInWorklet(rt, b.asyncName, b.name);
       if (name == b.asyncName && dispatcher_) {
         return fn(rt, b.asyncName, 1,
                   [self, method](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t n) {
@@ -397,6 +411,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
         }
       });
     }
+    if (name == "selfTestAsync" && dispatcher_ && !home) return notInWorklet(rt, "selfTestAsync", "selfTest");
     if (name == "selfTestAsync" && dispatcher_) {
       return fn(rt, "selfTestAsync", 0, [self](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
         return rejectOnThrow(rt, [&] {
@@ -411,7 +426,8 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
       });
     }
 
-    const Model* m = model_.get();
+    const std::shared_ptr<Model> held = current();
+    const Model* m = held.get();
     if (!m) return jsi::Value::undefined();
     if (name == "schemaVersion") return jsi::Value(m->schemaVersion);
     if (name == "exporterVersion") return jsi::String::createFromUtf8(rt, m->exporterVersion);
@@ -479,21 +495,40 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
                           "hasSample", "isDisposed", "dispose", "selfTest"}) {
       names.push_back(jsi::PropNameID::forAscii(rt, n));
     }
+    const bool async = dispatcher_ && &rt == home_;
     for (const MethodBinding& b : kMethods) {
       names.push_back(jsi::PropNameID::forAscii(rt, b.name));
-      if (dispatcher_) names.push_back(jsi::PropNameID::forAscii(rt, b.asyncName));
+      if (async) names.push_back(jsi::PropNameID::forAscii(rt, b.asyncName));
     }
-    if (dispatcher_) names.push_back(jsi::PropNameID::forAscii(rt, "selfTestAsync"));
+    if (async) names.push_back(jsi::PropNameID::forAscii(rt, "selfTestAsync"));
     return names;
   }
 
  private:
-  std::shared_ptr<Model> model_;
+  std::mutex mu_;
+  std::shared_ptr<Model> model_;  // guarded by mu_
   JsDispatcher dispatcher_;
+  // Compared, never dereferenced: a worklet may outlive a reloaded JS runtime.
+  const jsi::Runtime* home_;
+
+  std::shared_ptr<Model> current() {
+    std::lock_guard<std::mutex> lock(mu_);
+    return model_;
+  }
 
   std::shared_ptr<Model> requireModel(jsi::Runtime& rt) {
-    if (!model_) throwJs(rt, "model has been disposed");
-    return model_;
+    std::shared_ptr<Model> m = current();
+    if (!m) throwJs(rt, "model has been disposed");
+    return m;
+  }
+
+  static jsi::Value notInWorklet(jsi::Runtime& rt, const char* asyncName, const char* syncName) {
+    const std::string message =
+        std::string(asyncName) + " is not available in a worklet; call " + syncName + " instead";
+    return fn(rt, asyncName, 1,
+              [message](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
+                throwJs(rt, message);
+              });
   }
 
   static void checkMethod(jsi::Runtime& rt, const Model& m, Method method) {
@@ -554,7 +589,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
 };
 
 jsi::Value wrapModel(jsi::Runtime& rt, std::shared_ptr<Model> m, const JsDispatcher& dispatcher) {
-  return jsi::Object::createFromHostObject(rt, std::make_shared<ModelHostObject>(std::move(m), dispatcher));
+  return jsi::Object::createFromHostObject(rt, std::make_shared<ModelHostObject>(std::move(m), dispatcher, rt));
 }
 
 }  // namespace

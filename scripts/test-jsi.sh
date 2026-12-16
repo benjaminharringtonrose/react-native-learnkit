@@ -3,7 +3,8 @@
 #
 #   scripts/test-jsi.sh               # uses/creates .hermes/ in the repo
 #   HERMES_DIR=/path scripts/test-jsi.sh
-#   LEARNKIT_SANITIZE=ON scripts/test-jsi.sh
+#   LEARNKIT_SANITIZE=ON scripts/test-jsi.sh   # ASan + UBSan
+#   LEARNKIT_TSAN=ON scripts/test-jsi.sh       # TSan
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,6 +23,6 @@ fi
 
 (cd "$ROOT" && npm run build >/dev/null)
 cmake -S "$ROOT/test/jsi" -B "$ROOT/build/jsi" -DHERMES_SRC="$HERMES_DIR/src" -DHERMES_BUILD="$HERMES_DIR/build" \
-  -DLEARNKIT_SANITIZE="${LEARNKIT_SANITIZE:-OFF}"
+  -DLEARNKIT_SANITIZE="${LEARNKIT_SANITIZE:-OFF}" -DLEARNKIT_TSAN="${LEARNKIT_TSAN:-OFF}"
 cmake --build "$ROOT/build/jsi" -j
 "$ROOT/build/jsi/jsi_host" "$ROOT/test/jsi/jsi_test.js" "$ROOT/test/format" "$ROOT/lib/commonjs"

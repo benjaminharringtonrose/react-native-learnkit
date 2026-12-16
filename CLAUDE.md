@@ -61,6 +61,7 @@ npm run docs:build   # build/docs/index.html
 # Sanitizers (CI runs this)
 cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON && cmake --build build/asan -j && ./build/asan/learnkit_test test/format test/fixtures
 cmake -S test/cpp -B build/tsan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_TSAN=ON && cmake --build build/tsan -j && ./build/tsan/learnkit_test test/format test/fixtures
+LEARNKIT_TSAN=ON scripts/test-jsi.sh  # JSI tests under TSan (one model from two runtimes on two threads)
 ```
 
 ## Rules that are easy to break
@@ -98,6 +99,12 @@ cmake -S test/cpp -B build/tsan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_TSAN=ON && c
   Metro, `../cpp` and `../ios` through autolinking). Their Metro configs block
   the root's `node_modules` so there is one React Native. Edits to `../cpp`
   need a native rebuild.
+- **Models can be called from other runtimes.** A worklet library
+  (react-native-worklets) wraps a captured `ModelHostObject` in its own
+  runtime on its own thread. Keep `get()` and the sync methods free of
+  per-runtime state, read `model_` only through `current()` (it is guarded
+  by a mutex), and offer the `*Async` methods only on the home runtime.
+  `runInWorklet` in `test/jsi/jsi_host.cpp` tests this.
 - **Native API changes touch five places:** `cpp/LearnkitJsi.cpp` (including
   `getPropertyNames`), `src/types.ts` (`NativeLearnkitModel` /
   `NativeLearnkit`), `src/LearnkitModel.ts` or `src/load.ts`,

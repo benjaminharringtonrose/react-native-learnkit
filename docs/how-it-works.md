@@ -7,7 +7,7 @@ group: Internals
 
 ## The file
 
-The exporter reads a fitted pipeline in Python and writes each step's fitted parameters to JSON: means and scales, encoder lookup tables, coefficients, and tree nodes in scikit-learn's own numbering. The file is strict JSON, so Metro can import it: missing values are `null`, and infinities appear only as split thresholds, written as strings. Numbers are written with Python's `repr`, the shortest text that reads back to the same double, so the app sees exactly the fitted values. The format is specified in [Model file format](model-format.md).
+The exporter reads a fitted pipeline in Python and writes each step's fitted parameters to JSON: means and scales, encoder lookup tables, coefficients, and tree nodes in the scikit-learn numbering. The file is strict JSON, so Metro can import it: missing values are `null`, and infinities appear only as split thresholds, written as strings. Numbers are written with Python's `repr`, the shortest text that reads back to the same double, so the app sees exactly the fitted values. The format is specified in [Model file format](model-format.md).
 
 ## The TurboModule
 
@@ -26,7 +26,7 @@ The package is a pure C++ TurboModule: there is no Java, Kotlin or Objective-C l
 Each row goes through the steps one at a time, in two scratch buffers:
 
 1. **Reading.** A row object's values are read by feature name. Category strings become ids in the model's string table; a string the model never saw gets a per-call id, so encoders treat it as unknown and `transform` can still return it.
-2. **Transformers.** Each step checks the values it can't take (missing or infinite) and then transforms the row, repeating scikit-learn's arithmetic in the same order. The C++ is built with `-ffp-contract=off`, so the compiler doesn't fuse multiply-adds that numpy doesn't fuse.
+2. **Transformers.** Each step checks the values it can't take (missing or infinite) and then transforms the row, repeating the scikit-learn arithmetic in the same order. The C++ is built with `-ffp-contract=off`, so the compiler doesn't fuse multiply-adds that numpy doesn't fuse.
 3. **The estimator.** Trees see the row rounded to float32, as scikit-learn casts it. Sums follow numpy's pairwise summation where scikit-learn uses `np.sum`.
 
 Because every path processes rows the same way, results are bit-identical whether you pass one row or many, objects or a `Float64Array`, sync or async.

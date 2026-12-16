@@ -22,7 +22,7 @@ Parameters and formulas for each step are in
 | `Pipeline`, including nested pipelines | all | M1 | supported |
 | `LinearRegression`, `Ridge`, `Lasso`, `ElasticNet` (single target) | `predict` | M1 | supported |
 | `LogisticRegression` (binary, multinomial, one-vs-rest) | `predict`, `predict_proba`, `decision_function` | M1 | supported |
-| `SGDClassifier`, `SGDRegressor`, `LinearSVC` | `predict`, `decision_function`, `predict_proba` where sklearn has it | M1 | supported |
+| `SGDClassifier`, `SGDRegressor`, `LinearSVC` | `predict`, `decision_function`, `predict_proba` where scikit-learn has it | M1 | supported |
 | `DecisionTreeClassifier`, `DecisionTreeRegressor`, with categorical features from scikit-learn 1.10 (also in the forests) | `predict`, `predict_proba`, `apply` | M2, M3 | supported |
 | `RandomForestClassifier`, `RandomForestRegressor`, `ExtraTreesClassifier`, `ExtraTreesRegressor` | `predict`, `predict_proba`, `apply` | M2 | supported |
 | `GradientBoostingClassifier`, `GradientBoostingRegressor` (default or `"zero"` init) | `predict`, `predict_proba`, `decision_function`, `apply` | M2 | supported |
@@ -39,8 +39,8 @@ pipeline of transformers only; its output keeps category strings as strings
 (a string the model never saw passes through as itself).
 
 Tree models take missing values and infinities exactly where the fitted
-sklearn model does: `HistGradientBoosting*` and `IsolationForest` take both,
-`DecisionTree*` and the forests take NaN when sklearn's version supports it,
+scikit-learn model does: `HistGradientBoosting*` and `IsolationForest` take both,
+`DecisionTree*` and the forests take NaN when the scikit-learn version supports it,
 `GradientBoosting*` takes neither.
 
 Category features take strings in row objects; a `Float64Array` can't hold

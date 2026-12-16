@@ -50,7 +50,7 @@ A row takes a few microseconds, so these are fine to call on every keystroke or 
 | `scoreSamples` | a number per row | `rows` values |
 | `apply` | an array per row: the leaf index in each tree | `rows × trees` values |
 
-The shapes follow scikit-learn's. Calling a method the model doesn't have throws, naming the methods it does have: `this model has no predict_proba (it supports: predict, decision_function)`.
+The shapes follow scikit-learn. Calling a method the model doesn't have throws, naming the methods it does have: `this model has no predict_proba (it supports: predict, decision_function)`.
 
 ## `transform`
 

@@ -17,7 +17,7 @@ doc = export(pipeline, "churn.lk.json", sample=X_test[:50])
 
 - `estimator`: a fitted estimator, or a `Pipeline` whose steps are all [supported](supported-models.md). Nested pipelines are flattened, and `"passthrough"` steps are dropped.
 - `path`: where to write the file. With `path=None` nothing is written, and you get the document back as a dict.
-- `sample`: optional input rows, a DataFrame or a 2-D array. The file stores them with scikit-learn's output for every method, so the app can check itself with [`selfTest()`](checking-parity.md). 20 to 100 held-out rows is plenty.
+- `sample`: optional input rows, a DataFrame or a 2-D array. The file stores them with the scikit-learn output for every method, so the app can check itself with [`selfTest()`](checking-parity.md). 20 to 100 held-out rows is plenty.
 
 `build_document(estimator, sample=...)` returns the same dict without writing anything.
 

@@ -31,7 +31,7 @@ pipeline = make_pipeline(
 export(pipeline, "churn.lk.json", sample=X_test[:50])
 ```
 
-`X_train` is a pandas DataFrame, so the file records the column names, and `plan` and `device` become string features. `sample` stores 50 rows and scikit-learn's outputs for them, which the app can check against later.
+`X_train` is a pandas DataFrame, so the file records the column names, and `plan` and `device` become string features. `sample` stores 50 rows and the scikit-learn outputs for them, which the app can check against later.
 
 If a step can't be reproduced exactly, `export` raises `UnsupportedStepError` and names it. See [Exporting models](exporting-models.md).
 

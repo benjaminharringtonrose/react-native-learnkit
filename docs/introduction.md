@@ -5,7 +5,7 @@ group: Getting started
 
 # Introduction
 
-react-native-learnkit runs fitted **scikit-learn** models and pipelines inside a React Native app. You export the model in Python to a small JSON file, import the file in the app, and score rows on the device in C++ through JSI. There is no server round trip and no conversion to another format.
+react-native-learnkit runs fitted scikit-learn models and pipelines inside a React Native app. You export the model in Python to a small JSON file, import the file in the app, and score rows on the device in C++ through JSI. There is no server round trip and no conversion to another format.
 
 A lot of the models apps would like to run on the device are tabular: churn and propensity scores, risk and fraud checks, triage, anomaly flags. Many of them are scikit-learn pipelines, where the model itself is the easy part. The scaling, imputing and encoding in front of it is what makes porting by hand error-prone. learnkit runs the whole pipeline, preprocessing included.
 

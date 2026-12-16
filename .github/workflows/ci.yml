@@ -49,6 +49,8 @@ jobs:
           path: .hermes
           key: hermes-${{ runner.os }}-${{ steps.hermes.outputs.tag }}
       - run: scripts/test-jsi.sh
+      - name: JSI tests (TSan; a model called from two runtimes on two threads)
+        run: LEARNKIT_TSAN=ON scripts/test-jsi.sh
 
   exporter:
     name: Exporter (scikit-learn ${{ matrix.sklearn }})
