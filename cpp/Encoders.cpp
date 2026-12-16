@@ -183,16 +183,25 @@ class OneHotEncoder : public Transformer {
                                                 u[j], in.path + "unknown[" + std::to_string(j) + "]", 0, hi[j])));
     }
     for (size_t j = 0; j < n; ++j) {
+      // Each output column is set by a category (several, for an infrequent
+      // group) or by unknown values, as in scikit-learn. So a block is never
+      // wider than what the file's category lists use, and a few bytes can't
+      // claim a million columns.
+      std::vector<int> firstCategory(widths_[j], -1);
+      for (size_t k = 0; k < cats_[j].size(); ++k) {
+        const int c = columns_[j][k];
+        if (c >= 0 && firstCategory[static_cast<size_t>(c)] < 0)
+          firstCategory[static_cast<size_t>(c)] = static_cast<int>(k);
+      }
       for (size_t c = 0; c < widths_[j]; ++c) {
-        // Name an output column after the first category that sets it.
-        std::string name = in.names[j] + "_infrequent_sklearn";
-        for (size_t k = 0; k < cats_[j].size(); ++k) {
-          if (columns_[j][k] == static_cast<int>(c)) {
-            name = in.names[j] + "_" + cats_[j].text(k);
-            break;
-          }
+        if (firstCategory[c] < 0 && unknown_[j] != static_cast<int>(c)) {
+          fail("'" + in.path + "widths[" + std::to_string(j) + "]' is " + std::to_string(widths_[j]) + " but column " +
+               std::to_string(c) + " of the block is set by no category and not by unknown values");
         }
-        outputNames_.push_back(name);
+        // Named after the first category that sets it.
+        outputNames_.push_back(firstCategory[c] < 0
+                                   ? in.names[j] + "_infrequent_sklearn"
+                                   : in.names[j] + "_" + cats_[j].text(static_cast<size_t>(firstCategory[c])));
         outputKinds_.push_back(ColumnKind::Number);
       }
     }

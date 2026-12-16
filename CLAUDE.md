@@ -42,6 +42,7 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `benchmark/` | Expo app comparing the churn pipeline with onnxruntime-react-native, plus the v0.1 targets; `npm run models` writes its models (not committed); results in its README |
 | `test/cpp/` | Core tests (`learnkit_test <dir>`, or `--load <files>`) |
 | `test/jsi/` | Hermes host (`jsi_host.cpp`) running `jsi_test.js` against the bindings and `lib/commonjs` |
+| `test/fuzz/` | Loader fuzzing: `fuzz_load.cpp` (load, then run every claimed method), `standalone_main.cpp` (replay and JSON-aware mutations where libFuzzer is missing); CI runs both |
 | `test/format/` | Hand-written format test files (not generated) |
 | `test/fixtures/` | Parity fixtures from `scripts/generate_fixtures.py` (sklearn 1.10); never hand-edit, regenerate |
 | `docs/` | The documentation site's pages (front matter `title`, `group`), including `model-format.md` (the file spec) and `supported-models.md`; `docs/site/` holds its CSS and JS. `npm run docs:build` (`scripts/build-docs.mjs`) builds `build/docs/index.html` and fails on broken links; `.github/workflows/docs.yml` publishes it to GitHub Pages from `main` |
@@ -62,6 +63,9 @@ npm run docs:build   # build/docs/index.html
 cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON && cmake --build build/asan -j && ./build/asan/learnkit_test test/format test/fixtures
 cmake -S test/cpp -B build/tsan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_TSAN=ON && cmake --build build/tsan -j && ./build/tsan/learnkit_test test/format test/fixtures
 LEARNKIT_TSAN=ON scripts/test-jsi.sh  # JSI tests under TSan (one model from two runtimes on two threads)
+
+# Loader fuzzing (ASan + UBSan; a failing input is left in fuzz-crash.lk.json)
+cmake -S test/fuzz -B build/fuzz && cmake --build build/fuzz -j && ASAN_OPTIONS=max_allocation_size_mb=64:allocator_may_return_null=0 ./build/fuzz/learnkit_fuzz_standalone --mutate 100000 test/format/*.lk.json test/fixtures/*.lk.json
 ```
 
 ## Rules that are easy to break
@@ -93,7 +97,8 @@ LEARNKIT_TSAN=ON scripts/test-jsi.sh  # JSI tests under TSan (one model from two
 - **Keep the core C++17.** `test/cpp` builds `JsonValue`/`Model` as C++17.
   Only `LearnkitJsi.cpp` and `NativeLearnkitModule.cpp` may use C++20.
 - **New `.cpp` files** must be added to `cpp/CMakeLists.txt` (Android),
-  `test/cpp/CMakeLists.txt` and `test/jsi/CMakeLists.txt`. The podspec and
+  `test/cpp/CMakeLists.txt`, `test/jsi/CMakeLists.txt` and
+  `test/fuzz/CMakeLists.txt`. The podspec and
   `Package.swift` pick them up by directory.
 - **Example apps use the library from the repository** (`../src` through
   Metro, `../cpp` and `../ios` through autolinking). Their Metro configs block
@@ -118,6 +123,11 @@ LEARNKIT_TSAN=ON scripts/test-jsi.sh  # JSI tests under TSan (one model from two
   (`acceptsStrings()`); the loader refuses string columns anywhere else.
   The exporter derives encoder tables from sklearn's own `transform`, not
   from private attributes, wherever it can.
+- **Untrusted files.** A model may come from a download. Every number the
+  loader turns into a count, index or size is bounds-checked
+  (`params::wholeNumber`), and anything that sizes an allocation must be
+  backed by arrays present in the file. A file that loads must be safe to
+  run: the fuzzer runs every method on every model it loads.
 - **Errors:** C++ throws `std::runtime_error`; the JSI layer prefixes messages
   with `[react-native-learnkit] `. Keep that prefix in user-facing TS errors.
   Messages name the field, feature or step at fault. A bad input value
