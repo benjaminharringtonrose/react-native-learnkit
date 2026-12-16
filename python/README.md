@@ -14,6 +14,11 @@ The exporter refuses any step it can't reproduce exactly and names it, so an
 unsupported pipeline never reaches the app. The file format is specified in
 [docs/model-format.md](../docs/model-format.md).
 
-Status: M0 scaffold. The format, the checks and the file writer are in place;
-no estimators are registered yet, so every real model is refused. See
-[docs/supported-models.md](../docs/supported-models.md) for the plan.
+`sample` embeds input rows and scikit-learn's outputs for them, so the app
+can check the model on the device with `model.selfTest()`.
+
+Supported in M1: `StandardScaler`, `MinMaxScaler`, `MaxAbsScaler`,
+`RobustScaler`, `SimpleImputer` (numeric), `Pipeline`, `LinearRegression`,
+`Ridge`, `Lasso`, `ElasticNet`, `SGDRegressor`, `LogisticRegression`,
+`SGDClassifier` and `LinearSVC`. See
+[docs/supported-models.md](../docs/supported-models.md) for the full plan.

@@ -33,6 +33,58 @@ export interface LearnkitModelFile {
  */
 export type ModelSource = LearnkitModelFile | string | ArrayBuffer;
 
+/** One input value: a number, or `null` for a missing value. */
+export type FeatureValue = number | null;
+
+/**
+ * One input row: every feature, by the names in `model.featureNames`. A row
+ * without a feature is an error; use `null` for a missing value.
+ */
+export type Row = Readonly<Record<string, FeatureValue>>;
+
+/**
+ * Rows to score: an array of row objects, or a `Float64Array` of
+ * `rows * featureNames.length` values in feature order (NaN for missing).
+ * A `Float64Array` is read in place, without a copy, by the sync methods.
+ */
+export type Rows = ReadonlyArray<Row> | Float64Array;
+
+/** What `predict` returns per row: a class label, or a regression value. */
+export type Prediction = ClassLabel;
+
+/**
+ * `decisionFunction` output for row objects, shaped as scikit-learn shapes
+ * it: one number per row for a binary classifier, one array per row (a
+ * score per class) otherwise.
+ */
+export type DecisionValues = number[] | number[][];
+
+/** A value `selfTest()` found that differs from scikit-learn's output. */
+export interface SelfTestFailure {
+  readonly method: SklearnMethod;
+  readonly row: number;
+  /** Column of the output (the class, for `predict_proba`). */
+  readonly column: number;
+  readonly expected: number | ClassLabel;
+  readonly actual: number | ClassLabel;
+}
+
+/** Result of `selfTest()`: the model run on the parity sample in its file. */
+export interface SelfTestResult {
+  /** Every output matched scikit-learn's within the parity tolerance. */
+  readonly passed: boolean;
+  /** Sample rows run. */
+  readonly rows: number;
+  /** Output values compared. */
+  readonly values: number;
+  /** Methods compared. */
+  readonly methods: SklearnMethod[];
+  /** Values that differ. */
+  readonly failureCount: number;
+  /** The first few values that differ. */
+  readonly failures: SelfTestFailure[];
+}
+
 /** The raw model object created by the native module. */
 export interface NativeLearnkitModel {
   readonly schemaVersion: number;
@@ -48,6 +100,18 @@ export interface NativeLearnkitModel {
   readonly methods: SklearnMethod[];
   readonly hasSample: boolean;
   readonly isDisposed: boolean;
+  /** Class indices into `classes` for a classifier, values for a regressor. */
+  predict(input: Rows): Float64Array;
+  /** Row-major, `classes.length` values per row. */
+  predictProba(input: Rows): Float64Array;
+  /** Row-major: 1 value per row for a binary classifier, else 1 per class. */
+  decisionFunction(input: Rows): Float64Array;
+  selfTest(): SelfTestResult;
+  /** The async methods are absent only outside React Native (no JS-thread dispatcher). */
+  predictAsync?(input: Rows): Promise<Float64Array>;
+  predictProbaAsync?(input: Rows): Promise<Float64Array>;
+  decisionFunctionAsync?(input: Rows): Promise<Float64Array>;
+  selfTestAsync?(): Promise<SelfTestResult>;
   dispose(): void;
 }
 

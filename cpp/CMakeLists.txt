@@ -7,12 +7,14 @@ set(CMAKE_VERBOSE_MAKEFILE on)
 add_library(react-native-learnkit STATIC
   ${CMAKE_CURRENT_LIST_DIR}/JsonValue.cpp
   ${CMAKE_CURRENT_LIST_DIR}/Model.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/Steps.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/Inference.cpp
   ${CMAKE_CURRENT_LIST_DIR}/LearnkitJsi.cpp
   ${CMAKE_CURRENT_LIST_DIR}/NativeLearnkitModule.cpp)
 
 target_include_directories(react-native-learnkit PUBLIC ${CMAKE_CURRENT_LIST_DIR})
 target_compile_features(react-native-learnkit PRIVATE cxx_std_20)
-target_compile_options(react-native-learnkit PRIVATE -O3 -fexceptions -frtti -Wall)
+target_compile_options(react-native-learnkit PRIVATE -O3 -fexceptions -frtti -Wall -ffp-contract=off)
 
 # The app's CMake (ReactNative-application.cmake) provides these prefab targets.
 target_link_libraries(react-native-learnkit

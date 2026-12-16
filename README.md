@@ -11,9 +11,9 @@ the device, with the same outputs as Python.
 - **Small and safe.** No dependencies, no ONNX Runtime, no pickles: models
   ship as a plain JSON file.
 
-> **Status: M0 (scaffold).** The native module, the TypeScript API, the model
-> file format and the exporter are in place and tested, but no estimators are
-> supported yet. See [Supported models](docs/supported-models.md) for the plan.
+> **Status: M1 (linear path).** Scalers, `SimpleImputer`, `Pipeline` and the
+> linear models run on the device and match scikit-learn. Trees and encoders
+> come next. See [Supported models](docs/supported-models.md).
 
 ## How it works
 
@@ -34,14 +34,30 @@ the device, with the same outputs as Python.
 
    const model = loadModel(churnFile);
    model.classes;      // ['stay', 'churn']
-   model.featureNames; // ['tenure_months', 'plan', 'monthly_spend']
+   model.featureNames; // ['tenure_months', 'monthly_spend']
 
    // or, in a component, loaded off the JS thread:
    const { model, error, loading } = useModel(churnFile);
    ```
 
-   Prediction methods (`predict`, `predictProba`, `decisionFunction`, ...)
-   arrive with the first estimators in M1.
+3. Score rows: plain objects keyed by feature name, `null` for a missing
+   value:
+
+   ```ts
+   const [pStay, pChurn] = model.predictProbaOne({ tenure_months: 14, monthly_spend: null });
+   const labels = model.predict(rows);              // ['stay', 'churn', ...]
+   const scores = model.decisionFunction(rows);     // one per row (binary) or one per class
+
+   // Large batches: a Float64Array in feature order (NaN = missing) is read in
+   // place and gives a flat Float64Array back; *Async runs off the JS thread.
+   const probs = await model.predictProbaAsync(matrix); // rows * classes.length values
+
+   // On the device, check the model against the sample exported with it:
+   model.selfTest().passed; // true
+   ```
+
+   Every path (one row or many, objects or `Float64Array`, sync or async)
+   gives bit-identical numbers.
 
 ## Requirements
 

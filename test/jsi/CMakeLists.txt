@@ -22,6 +22,8 @@ add_executable(jsi_host
   jsi_host.cpp
   ${LEARNKIT_CPP}/JsonValue.cpp
   ${LEARNKIT_CPP}/Model.cpp
+  ${LEARNKIT_CPP}/Steps.cpp
+  ${LEARNKIT_CPP}/Inference.cpp
   ${LEARNKIT_CPP}/LearnkitJsi.cpp)
 target_include_directories(jsi_host PRIVATE
   ${LEARNKIT_CPP}
@@ -32,6 +34,7 @@ target_include_directories(jsi_host PRIVATE
 target_link_directories(jsi_host PRIVATE ${HERMES_BUILD}/lib ${HERMES_BUILD}/jsi)
 target_link_libraries(jsi_host PRIVATE hermesvm pthread)
 set_target_properties(jsi_host PROPERTIES BUILD_RPATH ${HERMES_BUILD}/lib)
+target_compile_options(jsi_host PRIVATE -ffp-contract=off)
 
 option(LEARNKIT_SANITIZE "Build with address + undefined behaviour sanitizers" OFF)
 if(LEARNKIT_SANITIZE)

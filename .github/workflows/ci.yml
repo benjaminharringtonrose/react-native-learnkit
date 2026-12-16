@@ -24,7 +24,7 @@ jobs:
         run: |
           cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON
           cmake --build build/asan -j
-          ./build/asan/learnkit_test test/format
+          ./build/asan/learnkit_test test/format test/fixtures
 
   jsi:
     name: JSI bindings in Hermes

@@ -1,13 +1,30 @@
-import type { ClassLabel, FeatureType, NativeLearnkitModel, SklearnMethod, Task } from './types';
+import type {
+  ClassLabel,
+  DecisionValues,
+  FeatureType,
+  NativeLearnkitModel,
+  Prediction,
+  Row,
+  Rows,
+  SelfTestResult,
+  SklearnMethod,
+  Task,
+} from './types';
 
 /**
  * A loaded scikit-learn model or pipeline.
+ *
+ * Methods take rows as an array of objects keyed by feature name, or as a
+ * `Float64Array` in feature order. Row objects give JavaScript arrays back;
+ * a `Float64Array` gives a flat `Float64Array` back (row-major), which is the
+ * fast path for large batches. Every path gives bit-identical numbers.
  *
  * Native memory is freed when the object is garbage-collected; call
  * `dispose()` to free it earlier.
  */
 export class LearnkitModel {
   private readonly native: NativeLearnkitModel;
+  private cachedClasses: ClassLabel[] | undefined;
 
   /** @internal Use `loadModel` or `loadModelAsync`. */
   constructor(native: NativeLearnkitModel) {
@@ -54,13 +71,106 @@ export class LearnkitModel {
     return this.live().exporterVersion;
   }
 
-  /** Whether the file embeds a parity sample for `selfTest()` (from M1). */
+  /** Whether the file embeds a parity sample for `selfTest()`. */
   get hasSample(): boolean {
     return this.live().hasSample;
   }
 
   get isDisposed(): boolean {
     return this.native.isDisposed;
+  }
+
+  // --- predict ---------------------------------------------------------------
+
+  /**
+   * scikit-learn's `predict`: a class label per row for a classifier, a value
+   * per row for a regressor.
+   */
+  predict(input: Rows): Prediction[] {
+    return this.labels(this.live().predict(input));
+  }
+
+  /** `predict` for one row. */
+  predictOne(row: Row): Prediction {
+    return this.predict([row])[0] as Prediction;
+  }
+
+  /** `predict` on a background thread. The input is copied first. */
+  async predictAsync(input: Rows): Promise<Prediction[]> {
+    const native = this.live();
+    return this.labels(native.predictAsync ? await native.predictAsync(input) : native.predict(input));
+  }
+
+  // --- predict_proba ---------------------------------------------------------
+
+  /**
+   * scikit-learn's `predict_proba`: one probability per class, in the order of
+   * `classes`. Row objects give one array per row; a `Float64Array` gives a
+   * flat `Float64Array` of `classes.length` values per row.
+   */
+  predictProba(rows: ReadonlyArray<Row>): number[][];
+  predictProba(matrix: Float64Array): Float64Array;
+  predictProba(input: Rows): number[][] | Float64Array;
+  predictProba(input: Rows): number[][] | Float64Array {
+    return this.shape(input, this.live().predictProba(input), false) as number[][] | Float64Array;
+  }
+
+  /** `predictProba` for one row: one probability per class. */
+  predictProbaOne(row: Row): number[] {
+    return this.predictProba([row])[0] as number[];
+  }
+
+  /** `predictProba` on a background thread. The input is copied first. */
+  predictProbaAsync(rows: ReadonlyArray<Row>): Promise<number[][]>;
+  predictProbaAsync(matrix: Float64Array): Promise<Float64Array>;
+  predictProbaAsync(input: Rows): Promise<number[][] | Float64Array>;
+  async predictProbaAsync(input: Rows): Promise<number[][] | Float64Array> {
+    const native = this.live();
+    const out = native.predictProbaAsync ? await native.predictProbaAsync(input) : native.predictProba(input);
+    return this.shape(input, out, false) as number[][] | Float64Array;
+  }
+
+  // --- decision_function -----------------------------------------------------
+
+  /**
+   * scikit-learn's `decision_function`. Row objects give one score per row for
+   * a binary classifier and an array per row (a score per class) otherwise,
+   * as scikit-learn shapes it; a `Float64Array` gives a flat `Float64Array`.
+   */
+  decisionFunction(rows: ReadonlyArray<Row>): DecisionValues;
+  decisionFunction(matrix: Float64Array): Float64Array;
+  decisionFunction(input: Rows): DecisionValues | Float64Array;
+  decisionFunction(input: Rows): DecisionValues | Float64Array {
+    return this.shape(input, this.live().decisionFunction(input), true);
+  }
+
+  /** `decisionFunction` on a background thread. The input is copied first. */
+  decisionFunctionAsync(rows: ReadonlyArray<Row>): Promise<DecisionValues>;
+  decisionFunctionAsync(matrix: Float64Array): Promise<Float64Array>;
+  decisionFunctionAsync(input: Rows): Promise<DecisionValues | Float64Array>;
+  async decisionFunctionAsync(input: Rows): Promise<DecisionValues | Float64Array> {
+    const native = this.live();
+    const out = native.decisionFunctionAsync
+      ? await native.decisionFunctionAsync(input)
+      : native.decisionFunction(input);
+    return this.shape(input, out, true);
+  }
+
+  // --- self-test -------------------------------------------------------------
+
+  /**
+   * Runs the parity sample embedded in the model file (`export(...,
+   * sample=X)`) and compares every output with scikit-learn's. Throws if the
+   * file has no sample (`hasSample`).
+   */
+  selfTest(): SelfTestResult {
+    return this.live().selfTest();
+  }
+
+  /** `selfTest` on a background thread. */
+  async selfTestAsync(): Promise<SelfTestResult> {
+    const native = this.live();
+    return native.selfTestAsync ? native.selfTestAsync() : native.selfTest();
   }
 
   /** Frees the model's native memory. Using the model afterwards throws. */
@@ -71,5 +181,27 @@ export class LearnkitModel {
   private live(): NativeLearnkitModel {
     if (this.native.isDisposed) throw new Error('[react-native-learnkit] model has been disposed');
     return this.native;
+  }
+
+  // A classifier's native predict gives class indices.
+  private labels(out: Float64Array): Prediction[] {
+    if (this.cachedClasses === undefined) this.cachedClasses = this.native.classes ?? [];
+    const classes = this.cachedClasses;
+    if (classes.length === 0) return Array.from(out);
+    return Array.from(out, (i) => classes[i] as ClassLabel);
+  }
+
+  // Row objects get one array per row (or one number per row when
+  // `flatSingle` and each row has a single value); a Float64Array input gets
+  // the native result as it is.
+  private shape(input: Rows, out: Float64Array, flatSingle: boolean): number[][] | number[] | Float64Array {
+    if (input instanceof Float64Array) return out;
+    const rows = input.length;
+    if (rows === 0) return [];
+    const width = out.length / rows;
+    if (flatSingle && width === 1) return Array.from(out);
+    const result: number[][] = new Array(rows);
+    for (let r = 0; r < rows; r++) result[r] = Array.from(out.subarray(r * width, (r + 1) * width));
+    return result;
   }
 }

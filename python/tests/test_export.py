@@ -1,5 +1,8 @@
 import json
+import math
+import re
 import subprocess
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -7,25 +10,17 @@ import pandas as pd
 import pytest
 import sklearn
 from sklearn.datasets import load_iris
-from sklearn.ensemble import HistGradientBoostingRegressor
-from sklearn.linear_model import LinearRegression, LogisticRegression
+from sklearn.decomposition import PCA
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge, SGDClassifier
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
+from sklearn.svm import LinearSVC
 
 import learnkit_export
 from learnkit_export import ExportError, UnsupportedStepError, build_document, export
-from learnkit_export import _steps
 
 ROOT = Path(__file__).resolve().parents[2]
-
-
-@pytest.fixture
-def toy_registry(monkeypatch):
-    """Registers placeholder exporters so the document shape can be tested
-    before M1 adds real ones. The runtime would reject these files."""
-    monkeypatch.setattr(_steps, "_EXPORTERS", dict(_steps._EXPORTERS))
-    for name in ("LinearRegression", "LogisticRegression", "HistGradientBoostingRegressor"):
-        _steps.register(name)(lambda step: {"type": type(step).__name__})
 
 
 def iris_frame():
@@ -42,9 +37,19 @@ def test_versions_match_the_runtime():
 
 def test_refuses_unsupported_steps_by_name():
     X, y = iris_frame()
-    pipe = make_pipeline(StandardScaler(), LogisticRegression(max_iter=500)).fit(X, y)
-    with pytest.raises(UnsupportedStepError, match=r"step 0 \(StandardScaler\) is not supported"):
+    pipe = make_pipeline(StandardScaler(), PCA(n_components=2), LogisticRegression(max_iter=500)).fit(X, y)
+    with pytest.raises(UnsupportedStepError, match=r"step 1 \(PCA\) is not supported"):
         export(pipe)
+
+
+def test_registry_matches_the_runtime():
+    """The exporter and cpp/Model.cpp register the same step kinds."""
+    model_cpp = (ROOT / "cpp" / "Model.cpp").read_text()
+    runtime = sorted(re.findall(r'\{"(\w+)", Role::', model_cpp))
+    assert runtime == learnkit_export.supported_steps()
+    docs = (ROOT / "docs" / "supported-models.md").read_text()
+    for name in runtime:
+        assert f"`{name}`" in docs, f"{name} is missing from docs/supported-models.md"
 
 
 def test_refuses_unfitted_models():
@@ -52,7 +57,7 @@ def test_refuses_unfitted_models():
         export(LinearRegression())
 
 
-def test_classifier_document(toy_registry, tmp_path):
+def test_classifier_document(tmp_path):
     X, y = iris_frame()
     model = LogisticRegression(max_iter=500).fit(X, y)
     path = tmp_path / "iris.lk.json"
@@ -62,7 +67,10 @@ def test_classifier_document(toy_registry, tmp_path):
     assert doc["schema_version"] == 1
     assert doc["sklearn_version"] == sklearn.__version__
     assert [f["name"] for f in doc["input"]["features"]] == list(X.columns)
-    assert doc["steps"] == [{"type": "LogisticRegression"}]
+    step = doc["steps"][0]
+    assert step["type"] == "LogisticRegression" and step["proba"] == "softmax"
+    np.testing.assert_array_equal(step["coef"], model.coef_)
+    np.testing.assert_array_equal(step["intercept"], model.intercept_)
     assert doc["output"]["task"] == "classification"
     assert doc["output"]["classes"] == [0, 1, 2]
     assert doc["output"]["methods"] == ["predict", "predict_proba", "decision_function"]
@@ -73,37 +81,100 @@ def test_classifier_document(toy_registry, tmp_path):
     assert json.loads(path.read_text()) == doc
 
 
-def test_numpy_input_gets_generated_names(toy_registry):
+def test_numpy_input_gets_generated_names():
     rng = np.random.default_rng(0)
     X = rng.normal(size=(20, 3))
     X[0, 1] = np.nan
-    model = HistGradientBoostingRegressor(max_iter=5).fit(X, rng.normal(size=20))
+    model = make_pipeline(SimpleImputer(), Ridge()).fit(X, rng.normal(size=20))
     doc = build_document(model, sample=X[:2])
     assert [f["name"] for f in doc["input"]["features"]] == ["x0", "x1", "x2"]
     assert doc["output"] == {"task": "regression", "methods": ["predict"]}
-    assert doc["sample"]["inputs"][0]["x1"] is None  # NaN is written as null
+    assert doc["sample"]["inputs"][0]["x1"] is None  # a missing input is written as null
 
 
-def test_runtime_reads_what_the_exporter_writes(toy_registry, tmp_path):
-    """The C++ loader accepts the exporter's header, input, output and sample.
+def test_nan_is_written_as_null(tmp_path):
+    X = pd.DataFrame({"a": [1.0, np.nan, 3.0], "b": [np.nan, np.nan, np.nan]})
+    imputer = SimpleImputer().fit(X)
+    scaler = StandardScaler().fit(X[["a"]])
+    path = tmp_path / "imputer.lk.json"
+    doc = export(imputer, path)
+    assert doc["steps"][0]["missing_values"] is None
+    assert doc["steps"][0]["statistics"][1] is None
+    assert "NaN" not in path.read_text()  # strict JSON, so Metro and JSON.parse read it
+    doc = build_document(scaler, sample=X[["a"]])
+    assert doc["sample"]["inputs"][1]["a"] is None
+    assert doc["sample"]["outputs"]["transform"][1][0] is None
 
-    The steps are emptied because the runtime has no step kinds yet (M0); from
-    M1 on, the parity fixtures cover whole files.
-    """
+
+def test_flattens_nested_pipelines():
+    X, y = iris_frame()
+    inner = make_pipeline(SimpleImputer(), StandardScaler())
+    model = make_pipeline(inner, "passthrough", LogisticRegression(max_iter=500)).fit(X, y)
+    doc = build_document(model)
+    assert [s["type"] for s in doc["steps"]] == ["SimpleImputer", "StandardScaler", "LogisticRegression"]
+
+
+@pytest.mark.parametrize(
+    "model, proba",
+    [
+        (SGDClassifier(loss="log_loss", random_state=0), "logistic"),
+        (SGDClassifier(loss="modified_huber", random_state=0), "modified_huber"),
+        (SGDClassifier(loss="hinge", random_state=0), None),
+        (LinearSVC(), None),
+    ],
+)
+def test_classifier_proba_kinds(model, proba):
+    X, y = iris_frame()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        model.fit(X, y)
+    doc = build_document(model)
+    assert doc["steps"][0].get("proba") == proba
+    assert ("predict_proba" in doc["output"]["methods"]) == (proba is not None)
+    assert len(doc["steps"][0]["coef"]) == 3
+
+
+def test_binary_classifier_has_one_coef_row():
+    X, y = iris_frame()
+    model = LinearSVC().fit(X, y == 2)
+    with pytest.raises(ExportError, match="boolean labels"):
+        build_document(model)
+    model = LinearSVC().fit(X, (y == 2).astype(int))
+    step = build_document(model)["steps"][0]
+    assert len(step["coef"]) == 1 and len(step["intercept"]) == 1
+
+
+def test_refuses_multi_output_regression():
+    X, y = iris_frame()
+    model = LinearRegression().fit(X, np.c_[y, y * 2])
+    with pytest.raises(ExportError, match="multi-output regression"):
+        build_document(model)
+
+
+def test_refuses_string_imputation():
+    X = pd.DataFrame({"plan": ["pro", None, "basic"]})
+    model = SimpleImputer(strategy="most_frequent").fit(X)
+    with pytest.raises(ExportError, match="string or object columns"):
+        build_document(model)
+
+
+def test_runtime_reads_what_the_exporter_writes(tmp_path):
+    """The C++ loader accepts the exporter's files and reproduces the sample."""
     binary = ROOT / "build" / "test" / "learnkit_test"
     if not binary.exists():
         pytest.skip("run `npm run test:cpp` first to build the C++ tests")
     X, y = iris_frame()
-    for name, model in [("clf", LogisticRegression(max_iter=500).fit(X, y)), ("reg", LinearRegression().fit(X, y))]:
-        doc = build_document(model, sample=X.iloc[:2])
-        doc["steps"] = []
-        export_path = tmp_path / f"{name}.lk.json"
-        export_path.write_text(json.dumps(doc))
-        result = subprocess.run([str(binary), "--load", str(export_path)], capture_output=True, text=True)
-        assert result.returncode == 0, result.stdout + result.stderr
+    models = {
+        "clf": make_pipeline(StandardScaler(), LogisticRegression(max_iter=500)).fit(X, y),
+        "reg": LinearRegression().fit(X, y),
+    }
+    for name, model in models.items():
+        export(model, tmp_path / f"{name}.lk.json", sample=X.iloc[::10])
+    result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_pandas_categories_are_plain_strings(toy_registry):
+def test_pandas_categories_are_plain_strings():
     X = pd.DataFrame({"a": [1.0, 2.0, 3.0, 4.0], "b": [0.5, 0.1, 0.2, 0.9]})
     y = np.array(["no", "yes", "no", "yes"])
     model = LogisticRegression().fit(X, y)

@@ -4,10 +4,9 @@
 // side of that spec: loadModel() checks every field it reads and throws
 // std::runtime_error with a message that names the offending field.
 //
-// M0 status: the loader reads and validates the header, the input schema, the
-// output description and the list of steps. No step kinds are registered yet,
-// so a file with any step is refused with an "unsupported step" error. M1 adds
-// the first transformers and estimators, and the predict methods.
+// A loaded model holds its pipeline as runtime steps (Steps.h); Inference.h
+// runs them. The step kinds the runtime knows are registered in Model.cpp
+// (supportedSteps()).
 //
 // Core files are C++17 (test/cpp builds them that way); only the JSI layer may
 // use C++20.
@@ -17,6 +16,8 @@
 #include <memory>
 #include <string>
 #include <vector>
+
+#include "Steps.h"
 
 namespace learnkit {
 
@@ -40,10 +41,26 @@ struct Label {
   std::string text;
 };
 
-// One pipeline step, as written by the exporter. M1 adds the fitted
-// parameters; for now only the sklearn class name is kept.
+// One pipeline step as listed in the file. The runnable form is in
+// Model::transformers and Model::estimator.
 struct Step {
   std::string type;
+};
+
+// The parity sample embedded by the exporter: input rows as a row-major
+// matrix (NaN for null) and, per method, the outputs scikit-learn gave for
+// them, flattened row-major. A classifier's predict output holds class
+// indices into Model::classes.
+struct SampleOutput {
+  Method method = Method::Predict;
+  size_t width = 0;
+  std::vector<double> values;
+};
+
+struct Sample {
+  size_t rows = 0;
+  std::vector<double> inputs;
+  std::vector<SampleOutput> outputs;
 };
 
 struct Model {
@@ -58,6 +75,15 @@ struct Model {
   std::vector<Label> classes;        // classification only
   std::vector<std::string> methods;  // sklearn method names, e.g. "predict_proba"
   bool hasSample = false;            // a parity sample is embedded
+  Sample sample;
+
+  // The pipeline: transformers in order, then the final estimator (null for a
+  // pipeline of transformers only, whose task is "transform").
+  std::vector<std::unique_ptr<Transformer>> transformers;
+  std::unique_ptr<Estimator> estimator;
+  // Names of the columns entering step i (transformers, then the estimator),
+  // for error messages.
+  std::vector<std::vector<std::string>> stepInputNames;
 
   size_t numFeatures() const { return features.size(); }
 };
@@ -68,7 +94,7 @@ const char* featureTypeName(FeatureType t);
 // Parses and validates a .lk.json document. Throws std::runtime_error.
 std::shared_ptr<Model> loadModel(const char* data, size_t size);
 
-// The step kinds this runtime can run (sklearn class names). Empty in M0.
+// The step kinds this runtime can run (sklearn class names).
 const std::vector<std::string>& supportedSteps();
 
 }  // namespace learnkit

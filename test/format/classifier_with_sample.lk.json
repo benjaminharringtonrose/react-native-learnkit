@@ -5,25 +5,62 @@
   "sklearn_version": "1.10.0",
   "input": {
     "features": [
-      { "name": "tenure_months", "type": "number" },
-      { "name": "plan", "type": "category" },
-      { "name": "monthly_spend", "type": "number" }
+      {
+        "name": "tenure_months",
+        "type": "number"
+      },
+      {
+        "name": "monthly_spend",
+        "type": "number"
+      },
+      {
+        "name": "support_calls",
+        "type": "number"
+      }
     ]
   },
-  "steps": [],
+  "steps": [
+    {
+      "type": "SimpleImputer",
+      "missing_values": null,
+      "statistics": [12.0, 40.0, 1.0],
+      "keep_empty_features": false,
+      "indicator": [1]
+    },
+    {
+      "type": "LogisticRegression",
+      "coef": [[-0.2, 0.03, 0.4, 0.8]],
+      "intercept": [1.0],
+      "proba": "logistic"
+    }
+  ],
   "output": {
     "task": "classification",
     "classes": ["stay", "churn"],
-    "methods": ["predict", "predict_proba"]
+    "methods": ["predict", "predict_proba", "decision_function"]
   },
   "sample": {
     "inputs": [
-      { "tenure_months": 14, "plan": "pro", "monthly_spend": null },
-      { "tenure_months": 2, "plan": "basic", "monthly_spend": 9.5 }
+      {
+        "tenure_months": 14,
+        "monthly_spend": null,
+        "support_calls": 2
+      },
+      {
+        "tenure_months": 2,
+        "monthly_spend": 9.5,
+        "support_calls": 0
+      },
+      {
+        "tenure_months": 30,
+        "monthly_spend": 55.25,
+        "support_calls": null
+      }
     ],
     "outputs": {
-      "predict": ["stay", "churn"],
-      "predict_proba": [[0.8, 0.2], [0.3, 0.7]]
+      "predict": ["churn", "churn", "stay"],
+      "predict_proba": [[0.2689414213699951, 0.7310585786300049], [0.2921427285755186, 0.7078572714244814], [0.9499078180860101, 0.05009218191398984]],
+      "decision_function": [0.9999999999999998, 0.885, -2.9425000000000003]
     }
   }
 }
