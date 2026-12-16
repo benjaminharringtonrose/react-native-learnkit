@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "learnkit-export"
+version = "0.0.1"
+description = "Export fitted scikit-learn models and pipelines for react-native-learnkit."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = ["scikit-learn>=1.6", "numpy"]
+
+[project.optional-dependencies]
+test = ["pytest", "pandas"]
+
+[project.urls]
+Homepage = "https://github.com/benjaminharringtonrose/react-native-learnkit"
+
+[tool.setuptools]
+packages = ["learnkit_export"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,29 @@
+{
+  "format": "learnkit",
+  "schema_version": 1,
+  "exporter_version": "0.0.1",
+  "sklearn_version": "1.10.0",
+  "input": {
+    "features": [
+      { "name": "tenure_months", "type": "number" },
+      { "name": "plan", "type": "category" },
+      { "name": "monthly_spend", "type": "number" }
+    ]
+  },
+  "steps": [],
+  "output": {
+    "task": "classification",
+    "classes": ["stay", "churn"],
+    "methods": ["predict", "predict_proba"]
+  },
+  "sample": {
+    "inputs": [
+      { "tenure_months": 14, "plan": "pro", "monthly_spend": null },
+      { "tenure_months": 2, "plan": "basic", "monthly_spend": 9.5 }
+    ],
+    "outputs": {
+      "predict": ["stay", "churn"],
+      "predict_proba": [[0.8, 0.2], [0.3, 0.7]]
+    }
+  }
+}

@@ -1,0 +1,146 @@
+"""Turns a fitted estimator or Pipeline into a .lk.json document."""
+
+import json
+import math
+import numbers
+
+import numpy as np
+import sklearn
+from sklearn.base import is_classifier, is_outlier_detector, is_regressor
+from sklearn.exceptions import NotFittedError
+from sklearn.pipeline import Pipeline
+from sklearn.utils.validation import check_is_fitted
+
+from ._format import FORMAT, METHODS, SCHEMA_VERSION
+from ._steps import exporter_for
+from .errors import ExportError, UnsupportedStepError
+
+
+def _exporter_version():
+    from . import __version__
+
+    return __version__
+
+
+def _steps_of(estimator):
+    if isinstance(estimator, Pipeline):
+        return [step for _, step in estimator.steps if step not in (None, "passthrough")]
+    return [estimator]
+
+
+def _input_schema(estimator):
+    names = getattr(estimator, "feature_names_in_", None)
+    if names is None:
+        n = getattr(estimator, "n_features_in_", None)
+        if n is None:
+            raise ExportError("can't tell the model's input columns: it has no n_features_in_")
+        names = [f"x{i}" for i in range(n)]
+    # Every column is read as a number until the encoders land (M3); then a
+    # column that feeds an OneHotEncoder or OrdinalEncoder becomes a category.
+    return {"features": [{"name": str(name), "type": "number"} for name in names]}
+
+
+def _task(final):
+    if is_classifier(final):
+        return "classification"
+    if is_regressor(final):
+        return "regression"
+    if is_outlier_detector(final):
+        return "anomaly_detection"
+    if hasattr(final, "transform"):
+        return "transform"
+    raise ExportError(f"{type(final).__name__} is not a classifier, regressor, outlier detector or transformer")
+
+
+def _plain(value):
+    """numpy scalars and arrays -> JSON-friendly Python values."""
+    if isinstance(value, np.ndarray):
+        return [_plain(v) for v in value.tolist()]
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    if isinstance(value, np.generic):
+        value = value.item()
+    if isinstance(value, float) and math.isnan(value):
+        return None
+    if isinstance(value, (str, bool, numbers.Number)) or value is None:
+        return value
+    raise ExportError(f"can't write a value of type {type(value).__name__} to a model file")
+
+
+def _sample(estimator, X, methods, feature_names):
+    try:
+        import pandas as pd
+    except ImportError:  # pragma: no cover - pandas is optional
+        pd = None
+    if pd is not None and isinstance(X, pd.DataFrame):
+        rows = X.to_dict(orient="records")
+    else:
+        arr = np.asarray(X, dtype=object)
+        if arr.ndim != 2 or arr.shape[1] != len(feature_names):
+            raise ExportError(f"sample must have {len(feature_names)} columns")
+        rows = [dict(zip(feature_names, row)) for row in arr]
+    inputs = [{str(k): _plain(v) for k, v in row.items()} for row in rows]
+    outputs = {m: _plain(np.asarray(getattr(estimator, m)(X))) for m in methods}
+    return {"inputs": inputs, "outputs": outputs}
+
+
+def build_document(estimator, *, sample=None):
+    """Returns the .lk.json document for a fitted estimator or Pipeline, as a dict.
+
+    Raises UnsupportedStepError naming the first step the runtime can't run,
+    and ExportError for anything else that would stop the app from
+    reproducing the model.
+    """
+    try:
+        check_is_fitted(estimator)
+    except NotFittedError as e:
+        raise ExportError(f"the model is not fitted: {e}") from e
+
+    steps = _steps_of(estimator)
+    if not steps:
+        raise ExportError("the pipeline has no steps")
+    exported = []
+    for index, step in enumerate(steps):
+        fn = exporter_for(step)
+        if fn is None:
+            raise UnsupportedStepError(index, step)
+        exported.append(fn(step))
+
+    final = steps[-1]
+    task = _task(final)
+    methods = [m for m in METHODS if hasattr(estimator, m)]
+    output = {"task": task, "methods": methods}
+    if task == "classification":
+        output["classes"] = _plain(final.classes_)
+
+    doc = {
+        "format": FORMAT,
+        "schema_version": SCHEMA_VERSION,
+        "exporter_version": _exporter_version(),
+        "sklearn_version": sklearn.__version__,
+        "input": _input_schema(estimator),
+        "steps": exported,
+        "output": output,
+    }
+    if sample is not None:
+        names = [f["name"] for f in doc["input"]["features"]]
+        doc["sample"] = _sample(estimator, sample, methods, names)
+    return doc
+
+
+def export(estimator, path=None, *, sample=None):
+    """Writes a fitted estimator or Pipeline to `path` as .lk.json.
+
+    `sample` is optional input rows (a DataFrame or 2-D array). Their inputs
+    and scikit-learn's outputs are embedded so the app can check, on the
+    device, that it reproduces them (`model.selfTest()`).
+
+    Returns the document as a dict; with `path=None` nothing is written.
+    """
+    doc = build_document(estimator, sample=sample)
+    if path is not None:
+        with open(path, "w", encoding="utf-8") as f:
+            # Python's float repr is the shortest string that reads back to
+            # the same double, so the runtime sees exactly the fitted values.
+            json.dump(doc, f, separators=(",", ":"), allow_nan=True)
+    return doc

@@ -1,0 +1,11 @@
+node_modules/
+lib/
+build/
+*.tgz
+.DS_Store
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.venv/
+dist/
+.hermes/

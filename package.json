@@ -1,0 +1,73 @@
+{
+  "name": "react-native-learnkit",
+  "version": "0.0.1",
+  "description": "Run scikit-learn models and pipelines in React Native, on the device, over JSI.",
+  "main": "lib/commonjs/index.js",
+  "module": "lib/module/index.js",
+  "types": "lib/typescript/index.d.ts",
+  "react-native": "src/index.ts",
+  "source": "src/index.ts",
+  "files": [
+    "src",
+    "lib",
+    "cpp",
+    "ios",
+    "react-native-learnkit.podspec",
+    "Package.swift",
+    "react-native.config.js",
+    "!**/__tests__",
+    "!**/.*"
+  ],
+  "scripts": {
+    "build": "rm -rf lib && tsc -p tsconfig.build.json --declaration --declarationDir lib/typescript && tsc -p tsconfig.build.json --module node16 --moduleResolution node16 --outDir lib/commonjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run test:cpp && npm run test:jsi && npm run test:python",
+    "test:cpp": "cmake -S test/cpp -B build/test -DCMAKE_BUILD_TYPE=Release && cmake --build build/test -j && ./build/test/learnkit_test test/format",
+    "test:jsi": "scripts/test-jsi.sh",
+    "test:python": "cd python && python -m pytest -q",
+    "prepare": "npm run build"
+  },
+  "keywords": [
+    "react-native",
+    "scikit-learn",
+    "sklearn",
+    "machine-learning",
+    "tabular",
+    "on-device",
+    "jsi",
+    "turbomodule",
+    "inference"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/benjaminharringtonrose/react-native-learnkit.git"
+  },
+  "license": "MIT",
+  "peerDependencies": {
+    "react": "*",
+    "react-native": ">=0.87.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.1.1",
+    "react": "19.3.0",
+    "react-native": "0.89.0",
+    "typescript": "^5.6.0"
+  },
+  "swiftpmConfig": {
+    "name": "ReactNativeLearnkit"
+  },
+  "codegenConfig": {
+    "name": "RNLearnkitSpec",
+    "type": "modules",
+    "jsSrcsDir": "src",
+    "ios": {
+      "modulesProvider": {
+        "Learnkit": "LearnkitModuleProvider"
+      }
+    }
+  },
+  "bugs": {
+    "url": "https://github.com/benjaminharringtonrose/react-native-learnkit/issues"
+  }
+}

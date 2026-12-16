@@ -1,0 +1,81 @@
+# react-native-learnkit
+
+Runs fitted scikit-learn models and pipelines in React Native over JSI. A pure
+C++ TurboModule (no Java/Kotlin/Obj-C logic) installs `globalThis.__learnkit`;
+a thin TypeScript wrapper in `src/` sits on top. Models reach the app as
+`.lk.json` files written by the Python exporter in `python/`. The C++ core has
+no dependencies and must match scikit-learn's outputs.
+
+Status: **M0 scaffold**. The format, loader, bindings, TS API and exporter
+exist; no estimators are registered yet (`supportedSteps()` is empty).
+Milestones M1 to M5 add linear models, trees, encoders, predict methods, the
+example app and the release (see `docs/supported-models.md`).
+
+The design comes from the sibling project react-native-forest (XGBoost and
+LightGBM); its patterns for layouts, parity testing and threading apply here.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/` | TS API: `index.ts` (exports), `load.ts` (lazy install, `loadModel*`), `useModel.ts` (React hook), `LearnkitModel.ts` (wrapper class), `types.ts` (public + native types), `NativeLearnkit.ts` (codegen spec, one method `install()`) |
+| `cpp/JsonValue.*` | JSON DOM parser |
+| `cpp/Model.*` | `learnkit::Model`: reads and validates a `.lk.json` file; registry of supported steps |
+| `cpp/LearnkitJsi.*` | JSI bindings: `installLearnkit()`, `ModelHostObject`, async via detached threads |
+| `cpp/NativeLearnkitModule.*` | TurboModule shim: `install()` → `installLearnkit(rt, CallInvoker dispatcher)` |
+| `ios/LearnkitModuleProvider.*` | iOS module provider (wired by `codegenConfig.ios.modulesProvider`) |
+| `react-native.config.js` | Android autolinking of `cpp/CMakeLists.txt` as a pure C++ module |
+| `python/learnkit_export/` | Exporter: `build_document`/`export`, step registry in `_steps.py`, constants in `_format.py` |
+| `test/cpp/` | Core tests (`learnkit_test <dir>`, or `--load <files>`) |
+| `test/jsi/` | Hermes host (`jsi_host.cpp`) running `jsi_test.js` against the bindings and `lib/commonjs` |
+| `test/format/` | Hand-written format test files (not generated) |
+| `docs/` | `model-format.md` (the file spec), `supported-models.md` |
+
+## Commands
+
+```sh
+npm run test:cpp     # C++ core (cmake + a C++17 compiler; seconds)
+npm run test:jsi     # needs npm install, ninja, CMake >= 3.21; builds Hermes into .hermes/ on first run (slow)
+npm run test:python  # exporter; needs pip install -e "python[test]"; run test:cpp first so the cross-check runs
+npm test             # all three
+npm run typecheck    # tsc --noEmit
+npm run build        # lib/module, lib/commonjs, lib/typescript
+
+# Sanitizers (CI runs this)
+cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON && cmake --build build/asan -j && ./build/asan/learnkit_test test/format
+```
+
+## Rules that are easy to break
+
+- **React Native first.** New Architecture only. API choices start from the
+  app: plain-object rows keyed by feature name, imported `.lk.json` objects as
+  sources, sync for small work and `*Async` for anything heavy.
+- **Parity is the product.** Outputs must match scikit-learn; from M1 every
+  supported step gets parity fixtures generated from Python.
+- **The format has two sides.** A change to the file format touches
+  `cpp/Model.*`, `python/learnkit_export/`, and `docs/model-format.md`.
+  `schema_version` lives in `kSchemaVersion` (`cpp/Model.h`) and
+  `SCHEMA_VERSION` (`_format.py`); a test checks they agree.
+- **A new step kind is registered twice:** `supportedSteps()` in
+  `cpp/Model.cpp` and `_steps.py` in the exporter. Update
+  `docs/supported-models.md` too.
+- **Keep the core C++17.** `test/cpp` builds `JsonValue`/`Model` as C++17.
+  Only `LearnkitJsi.cpp` and `NativeLearnkitModule.cpp` may use C++20.
+- **New `.cpp` files** must be added to `cpp/CMakeLists.txt` (Android),
+  `test/cpp/CMakeLists.txt` and `test/jsi/CMakeLists.txt`. The podspec and
+  `Package.swift` pick them up by directory.
+- **Native API changes touch five places:** `cpp/LearnkitJsi.cpp` (including
+  `getPropertyNames`), `src/types.ts` (`NativeLearnkitModel` /
+  `NativeLearnkit`), `src/LearnkitModel.ts` or `src/load.ts`,
+  `test/jsi/jsi_test.js`, and the docs.
+- **Version is duplicated:** `package.json` `version`, `kVersion` in
+  `cpp/LearnkitJsi.cpp`, and `__version__` / `version` in the exporter
+  (`python/learnkit_export/__init__.py`, `python/pyproject.toml`). A test
+  checks package.json against the exporter.
+- **Errors:** C++ throws `std::runtime_error`; the JSI layer prefixes messages
+  with `[react-native-learnkit] `. Keep that prefix in user-facing TS errors.
+  Messages name the field, feature or step at fault.
+- **Never load pickles.** The exporter reads fitted objects in Python and
+  writes plain JSON; the runtime reads only that.
+- **Format:** `.clang-format` (Google, 120 cols). TS is `strict` with
+  `noUnusedLocals`/`noUnusedParameters`.

@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  core:
+    name: C++ core + TypeScript
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - name: C++ tests (release)
+        run: npm run test:cpp
+      - name: C++ tests (ASan + UBSan)
+        run: |
+          cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON
+          cmake --build build/asan -j
+          ./build/asan/learnkit_test test/format
+
+  jsi:
+    name: JSI bindings in Hermes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - run: npm ci
+      - id: hermes
+        run: echo "tag=$(cat node_modules/react-native/sdks/.hermesv1version)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: .hermes
+          key: hermes-${{ runner.os }}-${{ steps.hermes.outputs.tag }}
+      - run: scripts/test-jsi.sh
+
+  exporter:
+    name: Exporter (scikit-learn ${{ matrix.sklearn }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sklearn: ["1.6", "1.7", "1.8", "1.9", "1.10"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the C++ tests (the exporter tests load files with them)
+        run: |
+          cmake -S test/cpp -B build/test -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/test -j
+      - run: pip install "scikit-learn~=${{ matrix.sklearn }}.0" -e "python[test]"
+      - run: python -m pytest -q
+        working-directory: python

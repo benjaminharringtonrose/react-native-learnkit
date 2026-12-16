@@ -1,0 +1,14 @@
+{
+  "format": "learnkit",
+  "schema_version": 1,
+  "exporter_version": "0.0.1",
+  "sklearn_version": "1.10.0",
+  "input": {
+    "features": [
+      { "name": "tenure_months", "type": "number" },
+      { "name": "monthly_spend", "type": "number" }
+    ]
+  },
+  "steps": [],
+  "output": { "task": "regression", "methods": ["predict"] }
+}
