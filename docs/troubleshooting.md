@@ -37,7 +37,7 @@ Every error from the library starts with `[react-native-learnkit]` and names wha
 | `row N: 'x' is missing (null or NaN), and step K (...) doesn't accept missing values` | add a `SimpleImputer` to the pipeline, or fill the value in the app |
 | `row N: 'x' has a category that step K (OneHotEncoder) didn't see in fitting, and its handle_unknown is 'error'` | the encoder was fitted with `handle_unknown="error"`; see [Strings the model never saw](categories-and-missing.md#strings-the-model-never-saw) |
 | `this model has category features ('x'), which a Float64Array can't hold` | pass row objects |
-| `this model has no predict_proba (it supports: ...)` | scikit-learn's model doesn't have that method either; for example `LinearSVC` has no `predict_proba` |
+| `this model has no predict_proba (it supports: ...)` | the scikit-learn model doesn't have that method either; for example `LinearSVC` has no `predict_proba` |
 | `model has been disposed` | the model was disposed, possibly by `useModel` when its component unmounted |
 
 ## Predictions don't match Python

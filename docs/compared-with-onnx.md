@@ -17,17 +17,17 @@ The usual way to run a scikit-learn model in a mobile app is to convert it to ON
 | Load the 1 MB pipeline | 26 ms | 22 ms (+30 ms to decode the bundled bytes) |
 | Native code, arm64 | under 436 KB | 36.3 MB |
 | String category inputs | yes | no (see [Setup](#setup)) |
-| Models | scikit-learn's [supported steps](supported-models.md) | anything that converts to ONNX, including neural networks |
+| Models | the [supported steps](supported-models.md) | anything that converts to ONNX, including neural networks |
 
 ## Choosing
 
-**react-native-learnkit** fits when the model is a scikit-learn pipeline on tabular data and you want scikit-learn's exact answers: scoring single rows as the user types, small binaries, and rows that are plain objects with strings and gaps.
+**react-native-learnkit** fits when the model is a scikit-learn pipeline on tabular data and you want exactly the answers scikit-learn gives: scoring single rows as the user types, small binaries, and rows that are plain objects with strings and gaps.
 
 **ONNX Runtime** fits when you also run neural networks, need a step learnkit doesn't support, or score very large batches where its multithreaded float32 kernels pull ahead.
 
 ## Accuracy
 
-skl2onnx converts this pipeline in float32 only: ONNX Runtime has no float64 `Imputer`. Its probabilities differ from scikit-learn's by up to 0.015, and 981 of 1,000 rows differ by more than 1e-9. That is enough to flip a prediction close to a threshold. learnkit computes in double precision in scikit-learn's own order of operations, and matched every row exactly.
+skl2onnx converts this pipeline in float32 only: ONNX Runtime has no float64 `Imputer`. Its probabilities differ from the scikit-learn probabilities by up to 0.015, and 981 of 1,000 rows differ by more than 1e-9. That is enough to flip a prediction close to a threshold. learnkit computes in double precision in the scikit-learn order of operations, and matched every row exactly.
 
 ## Speed
 

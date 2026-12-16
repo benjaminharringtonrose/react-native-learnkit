@@ -1,9 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.1.1
 
 - The minimum React Native version is now 0.88, the oldest version CI
   tests (Expo SDK 58). 0.1.0 declared 0.87 without testing it.
+- The README, the docs and both package pages follow the scikit-learn brand
+  guidelines: the name is used only to say what the library works with, and
+  each carries a notice that the project is not officially associated with
+  scikit-learn.
 
 ## 0.1.0
 

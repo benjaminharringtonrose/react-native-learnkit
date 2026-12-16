@@ -157,8 +157,8 @@ for (const p of pages) {
 const hero = `
 <section class="hero">
   <div class="hero-text">
-    <h1>scikit-learn pipelines, running inside your React Native app</h1>
-    <p class="lede">Export a fitted model or <code>Pipeline</code> in Python, import the file in your app, and score rows on the device in C++ over JSI. Preprocessing comes along, and the numbers match scikit-learn's.</p>
+    <h1>Your fitted pipelines, running inside your React Native app</h1>
+    <p class="lede">Export a fitted scikit-learn model or <code>Pipeline</code> in Python, import the file in your app, and score rows on the device in C++ over JSI. Preprocessing comes along, and the numbers match scikit-learn.</p>
     <div class="cta">
       <a class="btn primary" href="#quick-start">Quick start</a>
       <a class="btn" href="#api-reference">API reference</a>
@@ -191,7 +191,7 @@ const hero = `
   </figure>
 </section>
 <div class="facts">
-  <div><b>Identical</b><span>to scikit-learn's <code>predict_proba</code> on 1,000 held-out rows of the example pipeline; ONNX Runtime was off by up to 0.015</span></div>
+  <div><b>Identical</b><span>to the scikit-learn <code>predict_proba</code> on 1,000 held-out rows of the example pipeline; ONNX Runtime was off by up to 0.015</span></div>
   <div><b>3.2 µs</b><span>for one row through a <code>ColumnTransformer</code> and a 100-tree forest, about 55× faster than onnxruntime-react-native</span></div>
   <div><b>0</b><span>runtime dependencies: a C++ core under 436 KB per Android ABI, against ONNX Runtime's 36 MB</span></div>
 </div>`;
@@ -267,7 +267,7 @@ ${css}
 ${articles}
   </main>
 </div>
-<footer class="foot">react-native-learnkit ${esc(pkg.version)} · MIT licence · <a href="${repoUrl}" target="_blank" rel="noopener">Source on GitHub</a></footer>
+<footer class="foot">react-native-learnkit ${esc(pkg.version)} · MIT licence · <a href="${repoUrl}" target="_blank" rel="noopener">Source on GitHub</a><br>react-native-learnkit is not officially associated with scikit-learn. scikit-learn is a trademark operated under exclusive trademark licence granted to PROBABL in the US and other countries.</footer>
 <script>
 {
 const INDEX = ${JSON.stringify(index).replace(/</g, '\\u003c')};

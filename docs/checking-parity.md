@@ -5,11 +5,11 @@ group: Guides
 
 # Checking parity
 
-The point of running a scikit-learn model on the device is to get scikit-learn's answers. learnkit checks that in two places: in CI against every supported step, and on your device against your own model.
+The point of running a scikit-learn model on the device is to get the same answers as scikit-learn. learnkit checks that in two places: in CI against every supported step, and on your device against your own model.
 
 ## `selfTest()`
 
-Export with a `sample` and the file carries those rows with scikit-learn's output for every method. `selfTest()` runs them through the model on the device and compares:
+Export with a `sample` and the file carries those rows with the scikit-learn output for every method. `selfTest()` runs them through the model on the device and compares:
 
 ```ts
 const result = model.selfTest(); // or: await model.selfTestAsync()
@@ -34,7 +34,7 @@ It takes about as long as predicting the sample's rows, so it is fine to run in 
 
 ## The parity rule
 
-Transforms (scalers, imputers, encoders, `ColumnTransformer`) are **bit-identical** to scikit-learn's: the C++ repeats the same operations in the same order, with no fused multiply-add.
+Transforms (scalers, imputers, encoders, `ColumnTransformer`) are **bit-identical** to scikit-learn: the C++ repeats the same operations in the same order, with no fused multiply-add.
 
 Estimator outputs match within a tolerance:
 
@@ -42,7 +42,7 @@ Estimator outputs match within a tolerance:
 |expected − actual| ≤ 1e-9 · max(|expected|, |actual|) + 1e-12 · scale
 ```
 
-`scale` is the size of the terms the estimator adds up for the row: `|intercept| + Σ|coef · x|` for a linear model, the sum of the sizes of the leaf values reached for a boosted model or a forest regressor, and 1 for probabilities averaged from trees. Some of scikit-learn's arithmetic goes through BLAS or SIMD code whose summation order varies by machine, so the last bits can differ between two Python installs, let alone between Python and a phone. For a classifier's `predict`, a different class counts as a failure unless the two classes' decision values are tied within the same tolerance.
+`scale` is the size of the terms the estimator adds up for the row: `|intercept| + Σ|coef · x|` for a linear model, the sum of the sizes of the leaf values reached for a boosted model or a forest regressor, and 1 for probabilities averaged from trees. Some of the scikit-learn arithmetic goes through BLAS or SIMD code whose summation order varies by machine, so the last bits can differ between two Python installs, let alone between Python and a phone. For a classifier's `predict`, a different class counts as a failure unless the two classes' decision values are tied within the same tolerance.
 
 The rule in full, with how each estimator defines `scale`, is in [Model file format](model-format.md#parity).
 

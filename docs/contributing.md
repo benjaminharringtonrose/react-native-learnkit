@@ -49,7 +49,7 @@ cmake --build build/asan -j && ./build/asan/learnkit_test test/format test/fixtu
 - every method gives the same bits for the whole sample as for each row alone;
 - the same bits again with the batch split over four threads.
 
-Transforms must equal scikit-learn's output exactly.
+Transforms must equal the scikit-learn output exactly.
 
 Never edit a fixture by hand; change the generator and run `python scripts/generate_fixtures.py`. The output is deterministic.
 
@@ -89,4 +89,4 @@ A new scikit-learn class touches both sides of the format:
 3. **The spec:** its parameters and formula in [Model file format](model-format.md#steps), and a row in [Supported models](supported-models.md).
 4. **Fixtures:** cases in `scripts/generate_fixtures.py` covering its parameters, then regenerate.
 
-Repeat scikit-learn's arithmetic in the same order, and add `#pragma clang fp contract(off)` to a new step file. A new `.cpp` file goes into `cpp/CMakeLists.txt`, `test/cpp/CMakeLists.txt` and `test/jsi/CMakeLists.txt`.
+Repeat the scikit-learn arithmetic in the same order, and add `#pragma clang fp contract(off)` to a new step file. A new `.cpp` file goes into `cpp/CMakeLists.txt`, `test/cpp/CMakeLists.txt` and `test/jsi/CMakeLists.txt`.
