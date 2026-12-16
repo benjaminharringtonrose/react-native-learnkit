@@ -11,7 +11,10 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
+#include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "Model.h"
@@ -31,6 +34,42 @@ size_t outputWidth(const Model& model, Method m);
 // naming the row and feature, on an infinite value or a missing value that
 // reaches a step that doesn't accept one.
 void run(const Model& model, Method m, const double* X, size_t rows, double* out);
+
+// A fixed set of worker threads shared by every async call, so that however
+// many calls run at once, at most size() threads compute.
+class WorkerPool {
+ public:
+  // Starts up to `threads` workers (fewer if the system refuses some).
+  explicit WorkerPool(size_t threads);
+  ~WorkerPool();
+  WorkerPool(const WorkerPool&) = delete;
+  WorkerPool& operator=(const WorkerPool&) = delete;
+
+  size_t size() const { return workers_.size(); }
+
+  // Runs fn(0) ... fn(tasks - 1) on the workers and waits for all of them.
+  // fn must not throw. Runs on the calling thread when the pool has no
+  // workers.
+  void run(size_t tasks, const std::function<void(size_t)>& fn);
+
+ private:
+  struct Shared;
+  std::shared_ptr<Shared> shared_;
+  std::vector<std::thread> workers_;
+};
+
+// Fewest rows worth a range of their own in runParallel().
+constexpr size_t kMinRowsPerThread = 1000;
+
+// Ranges runParallel() splits `rows` rows into: at most `threads`, and at
+// least kMinRowsPerThread rows each (so 1 below 2 * kMinRowsPerThread).
+size_t threadsFor(size_t rows, size_t threads);
+
+// run(), with the rows split into contiguous ranges computed on `pool`. Each
+// row is computed by the same code as in run(), so the output is
+// bit-identical, and an error is the one run() would throw: the first failing
+// row's. The model is only read.
+void runParallel(const Model& model, Method m, const double* X, size_t rows, double* out, WorkerPool& pool);
 
 // Parity tolerances (docs/model-format.md, "Parity"): a value matches when
 // |expected - actual| <= kRelTol * max(|expected|, |actual|) + kAbsTol * scale,

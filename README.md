@@ -66,7 +66,14 @@ the device, with the same outputs as Python.
    ```
 
    Every path (one row or many, objects or `Float64Array`, sync or async)
-   gives bit-identical numbers.
+   gives bit-identical numbers. Async calls split a large batch over a pool
+   of worker threads (one fewer than the cores, at most 4). More than 10,000
+   row objects are read 10,000 at a time with the event loop running in
+   between, so don't change them until the promise settles.
+
+   Ship a large model (more than about 1 MB) as a string or file rather than
+   an imported `.lk.json`: an imported object is turned back into a string
+   before loading, which costs JS-thread time.
 
 ## Example apps
 
@@ -76,6 +83,8 @@ the device, with the same outputs as Python.
   parity check that runs `selfTest()` on every fixture in the repository.
 - [`example-expo/`](example-expo): the same parity check in an Expo SDK 58
   development build (CocoaPods on iOS).
+- [`benchmark/`](benchmark): the same pipeline through react-native-learnkit
+  and onnxruntime-react-native, with results.
 
 ## Requirements
 

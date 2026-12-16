@@ -1,4 +1,5 @@
 import type {
+  AsyncMethod,
   ClassLabel,
   DecisionValues,
   FeatureType,
@@ -24,6 +25,32 @@ import type {
  * Native memory is freed when the object is garbage-collected; call
  * `dispose()` to free it earlier.
  */
+/**
+ * Rows of objects an async call reads at a time. Reading 10,000 rows takes
+ * a few milliseconds of the JS thread, under a frame.
+ */
+const ROW_CHUNK = 10_000;
+
+/** Moves "row N" in a native error by `offset`, for a chunk of a larger array. */
+function offsetRowError(error: unknown, offset: number): unknown {
+  if (offset === 0 || !(error instanceof Error)) return error;
+  const message = error.message.replace(/^(\[react-native-learnkit\] row )(\d+)/, (_, head: string, n: string) =>
+    head + String(Number(n) + offset),
+  );
+  if (message === error.message) return error;
+  const moved = new Error(message);
+  moved.stack = error.stack;
+  return moved;
+}
+
+/** A chunk's result, or its error with rows numbered from `first`. */
+function settle<T>(promise: Promise<T>, first: number): Promise<{ value?: T; error?: unknown }> {
+  return promise.then(
+    (value) => ({ value }),
+    (error) => ({ error: offsetRowError(error, first) }),
+  );
+}
+
 export class LearnkitModel {
   private readonly native: NativeLearnkitModel;
   private cachedClasses: ClassLabel[] | undefined;
@@ -122,10 +149,9 @@ export class LearnkitModel {
     return this.predict([row])[0] as Prediction;
   }
 
-  /** `predict` on a background thread. The input is copied first. */
+  /** `predict` off the JS thread; see "Async calls" above. */
   async predictAsync(input: Rows): Promise<Prediction[]> {
-    const native = this.live();
-    return this.labels(native.predictAsync ? await native.predictAsync(input) : native.predict(input));
+    return this.runAsync('predict', input, (_, out) => this.labels(out as Float64Array));
   }
 
   // --- predict_proba ---------------------------------------------------------
@@ -147,14 +173,14 @@ export class LearnkitModel {
     return this.predictProba([row])[0] as number[];
   }
 
-  /** `predictProba` on a background thread. The input is copied first. */
+  /** `predictProba` off the JS thread; see "Async calls" above. */
   predictProbaAsync(rows: ReadonlyArray<Row>): Promise<number[][]>;
   predictProbaAsync(matrix: Float64Array): Promise<Float64Array>;
   predictProbaAsync(input: Rows): Promise<number[][] | Float64Array>;
   async predictProbaAsync(input: Rows): Promise<number[][] | Float64Array> {
-    const native = this.live();
-    const out = native.predictProbaAsync ? await native.predictProbaAsync(input) : native.predictProba(input);
-    return this.shape(input, out, false) as number[][] | Float64Array;
+    return this.runAsync('predictProba', input, (part, out) => this.shape(part, out as Float64Array, false)) as Promise<
+      number[][] | Float64Array
+    >;
   }
 
   // --- decision_function -----------------------------------------------------
@@ -171,16 +197,12 @@ export class LearnkitModel {
     return this.shape(input, this.live().decisionFunction(input), true);
   }
 
-  /** `decisionFunction` on a background thread. The input is copied first. */
+  /** `decisionFunction` off the JS thread; see "Async calls" above. */
   decisionFunctionAsync(rows: ReadonlyArray<Row>): Promise<DecisionValues>;
   decisionFunctionAsync(matrix: Float64Array): Promise<Float64Array>;
   decisionFunctionAsync(input: Rows): Promise<DecisionValues | Float64Array>;
   async decisionFunctionAsync(input: Rows): Promise<DecisionValues | Float64Array> {
-    const native = this.live();
-    const out = native.decisionFunctionAsync
-      ? await native.decisionFunctionAsync(input)
-      : native.decisionFunction(input);
-    return this.shape(input, out, true);
+    return this.runAsync('decisionFunction', input, (part, out) => this.shape(part, out as Float64Array, true));
   }
 
   // --- transform -------------------------------------------------------------
@@ -204,13 +226,12 @@ export class LearnkitModel {
     return this.transform([row])[0] as TransformValue[];
   }
 
-  /** `transform` on a background thread. The input is copied first. */
+  /** `transform` off the JS thread; see "Async calls" above. */
   transformAsync(rows: ReadonlyArray<Row>): Promise<TransformValue[][]>;
   transformAsync(matrix: Float64Array): Promise<Float64Array>;
   transformAsync(input: Rows): Promise<TransformValue[][] | Float64Array>;
   async transformAsync(input: Rows): Promise<TransformValue[][] | Float64Array> {
-    const native = this.live();
-    return this.transformed(input, native.transformAsync ? await native.transformAsync(input) : native.transform(input));
+    return this.runAsync('transform', input, (part, out) => this.transformed(part, out));
   }
 
   // --- score_samples ---------------------------------------------------------
@@ -228,14 +249,14 @@ export class LearnkitModel {
     return input instanceof Float64Array ? out : Array.from(out);
   }
 
-  /** `scoreSamples` on a background thread. The input is copied first. */
+  /** `scoreSamples` off the JS thread; see "Async calls" above. */
   scoreSamplesAsync(rows: ReadonlyArray<Row>): Promise<number[]>;
   scoreSamplesAsync(matrix: Float64Array): Promise<Float64Array>;
   scoreSamplesAsync(input: Rows): Promise<number[] | Float64Array>;
   async scoreSamplesAsync(input: Rows): Promise<number[] | Float64Array> {
-    const native = this.live();
-    const out = native.scoreSamplesAsync ? await native.scoreSamplesAsync(input) : native.scoreSamples(input);
-    return input instanceof Float64Array ? out : Array.from(out);
+    return this.runAsync('scoreSamples', input, (part, out) =>
+      part instanceof Float64Array ? (out as Float64Array) : Array.from(out as Float64Array),
+    );
   }
 
   // --- apply -----------------------------------------------------------------
@@ -254,14 +275,14 @@ export class LearnkitModel {
     return this.shape(input, this.live().apply(input), false) as number[][] | Float64Array;
   }
 
-  /** `apply` on a background thread. The input is copied first. */
+  /** `apply` off the JS thread; see "Async calls" above. */
   applyAsync(rows: ReadonlyArray<Row>): Promise<number[][]>;
   applyAsync(matrix: Float64Array): Promise<Float64Array>;
   applyAsync(input: Rows): Promise<number[][] | Float64Array>;
   async applyAsync(input: Rows): Promise<number[][] | Float64Array> {
-    const native = this.live();
-    const out = native.applyAsync ? await native.applyAsync(input) : native.apply(input);
-    return this.shape(input, out, false) as number[][] | Float64Array;
+    return this.runAsync('apply', input, (part, out) => this.shape(part, out as Float64Array, false)) as Promise<
+      number[][] | Float64Array
+    >;
   }
 
   // --- self-test -------------------------------------------------------------
@@ -284,6 +305,44 @@ export class LearnkitModel {
   /** Frees the model's native memory. Using the model afterwards throws. */
   dispose(): void {
     this.native.dispose();
+  }
+
+  /**
+   * Runs a native async method and shapes its output with `finish`. Row
+   * objects can only be read on the JS thread, so a large array of them goes
+   * in chunks of ROW_CHUNK rows, yielding to the event loop between chunks;
+   * each chunk computes while the next is read, and is shaped when it
+   * arrives. The chunks' results are joined in order, and an error names its
+   * row by its index in the whole array.
+   */
+  private async runAsync<T extends ArrayLike<unknown>>(
+    method: AsyncMethod,
+    input: Rows,
+    finish: (part: Rows, out: Float64Array | NativeTransformOutput) => T,
+  ): Promise<T> {
+    const call = (part: Rows): Promise<T> => {
+      const native = this.live();
+      const fn = native[`${method}Async`];
+      const out = fn ? fn.call(native, part) : Promise.resolve(native[method](part));
+      return out.then((o: Float64Array | NativeTransformOutput) => finish(part, o));
+    };
+    if (input instanceof Float64Array || input.length <= ROW_CHUNK) return call(input);
+
+    const settled: Promise<{ value?: T; error?: unknown }>[] = [];
+    for (let first = 0; first < input.length; first += ROW_CHUNK) {
+      if (first > 0) await new Promise<void>((resolve) => setTimeout(() => resolve(), 0));
+      // Through a function: Hermes doesn't give a loop's `let` a binding per
+      // iteration, so a closure here would see a later chunk's offset.
+      settled.push(settle(call(input.slice(first, first + ROW_CHUNK)), first));
+    }
+    const parts: T[] = [];
+    for (const p of settled) {
+      const { value, error } = await p;
+      if (error !== undefined) throw error;
+      parts.push(value as T);
+    }
+    // Row objects give arrays: concat joins them one level deep.
+    return ([] as unknown[]).concat(...(parts as unknown as unknown[][])) as unknown as T;
   }
 
   private live(): NativeLearnkitModel {

@@ -21,6 +21,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "Inference.h"
@@ -556,6 +557,42 @@ void testRunErrors() {
              "infinity");
   throwsWith([&] { runRows(*m, Method::PredictProba, {1, 2}); },
              "this model has no predict_proba (it supports: predict)", "unsupported method");
+
+  // Split over threads: the error is still the first failing row's.
+  check(threadsFor(0, 4) == 1 && threadsFor(1999, 4) == 1 && threadsFor(2000, 4) == 2 && threadsFor(100000, 4) == 4 &&
+            threadsFor(100000, 0) == 1,
+        "threadsFor");
+  WorkerPool pool(4);
+  WorkerPool none(0);
+  check(pool.size() == 4 && none.size() == 0, "WorkerPool size");
+  const size_t rows = 4 * kMinRowsPerThread;
+  std::vector<double> X(rows * 2, 1.0);
+  X[2500 * 2 + 1] = nan;   // in the third range
+  X[3500 * 2] = INFINITY;  // in the fourth
+  std::vector<double> out(rows);
+  throwsWith([&] { runParallel(*m, Method::Predict, X.data(), rows, out.data(), pool); }, "row 2500: 'x1' is missing",
+             "runParallel throws the first failing row's error");
+  X[2500 * 2 + 1] = 1.0;
+  throwsWith([&] { runParallel(*m, Method::Predict, X.data(), rows, out.data(), pool); }, "row 3500: 'x0' is infinite",
+             "runParallel names the row by its index in the batch");
+  throwsWith([&] { runParallel(*m, Method::PredictProba, X.data(), rows, out.data(), none); },
+             "this model has no predict_proba", "runParallel: unsupported method");
+
+  // Calls from several threads at once share the pool's workers.
+  X[3500 * 2] = 2.0;
+  std::vector<double> want(rows);
+  run(*m, Method::Predict, X.data(), rows, want.data());
+  std::vector<std::vector<double>> got(6, std::vector<double>(rows));
+  std::vector<std::thread> callers;
+  for (size_t c = 0; c < got.size(); ++c) {
+    callers.emplace_back([&, c] { runParallel(*m, Method::Predict, X.data(), rows, got[c].data(), pool); });
+  }
+  for (auto& t : callers) t.join();
+  bool same = true;
+  for (const auto& g : got) same = same && sameBits(g, want);
+  check(same, "concurrent runParallel calls on one pool are bit-identical");
+  runParallel(*m, Method::Predict, X.data(), rows, out.data(), none);
+  check(sameBits(out, want), "a pool with no workers runs on the calling thread");
 }
 
 void testErrors() {
@@ -682,6 +719,11 @@ std::vector<std::string> fixtureFiles(const std::string& dir) {
   return files;
 }
 
+WorkerPool& fixturePool() {
+  static WorkerPool pool(4);
+  return pool;
+}
+
 // Checks one fixture: selfTest passes, and every method gives the same bits
 // for the whole sample as a batch as for each row on its own. Transforms
 // must match sklearn exactly, not just within tolerance.
@@ -719,6 +761,19 @@ void checkFixture(const std::string& path) {
     if (o.method == Method::Transform) {
       check(sameValues(batch, o.values), name + ": transform is bit-identical to sklearn");
     }
+
+    // The sample repeated into a batch big enough for 4 threads: the same
+    // bits as one thread.
+    const size_t rows = 4 * kMinRowsPerThread + 7;
+    std::vector<double> X(rows * nf);
+    for (size_t r = 0; r < rows; ++r) {
+      std::copy_n(s.inputs.begin() + (r % s.rows) * nf, nf, X.begin() + r * nf);
+    }
+    const size_t width = outputWidth(*m, o.method);
+    std::vector<double> one(rows * width), four(rows * width);
+    run(*m, o.method, X.data(), rows, one.data());
+    runParallel(*m, o.method, X.data(), rows, four.data(), fixturePool());
+    check(sameBits(one, four), name + ": " + methodName(o.method) + " over 4 threads is bit-identical");
   }
 }
 

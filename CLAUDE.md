@@ -30,14 +30,15 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `cpp/Trees.cpp` | Tree estimators: flat per-estimator node arrays in sklearn's node numbering, numeric and categorical splits |
 | `cpp/Encoders.cpp` | `OneHotEncoder`, `OrdinalEncoder`, `ColumnTransformer` (nested step chains) |
 | `cpp/NaiveBayes.cpp` | `GaussianNB` and the discrete naive Bayes models |
-| `cpp/Inference.*` | `run()` a method over rows, `selfTest()`, the parity tolerance |
-| `cpp/LearnkitJsi.*` | JSI bindings: `installLearnkit()`, `ModelHostObject`, async via detached threads |
+| `cpp/Inference.*` | `run()` a method over rows, `runParallel()` over a `WorkerPool`, `selfTest()`, the parity tolerance |
+| `cpp/LearnkitJsi.*` | JSI bindings: `installLearnkit()`, `ModelHostObject`, async calls computed on the shared `WorkerPool` |
 | `cpp/NativeLearnkitModule.*` | TurboModule shim: `install()` → `installLearnkit(rt, CallInvoker dispatcher)` |
 | `ios/LearnkitModuleProvider.*` | iOS module provider (wired by `codegenConfig.ios.modulesProvider`) |
 | `react-native.config.js` | Android autolinking of `cpp/CMakeLists.txt` as a pure C++ module |
 | `python/learnkit_export/` | Exporter: `build_document`/`export`, step registry in `_steps.py`, constants in `_format.py` |
 | `example/` | React Native 0.89 app (SPM on iOS); `scripts/train_models.py` writes its models; `learnkitexample://parity` (Android) or launch argument `-LearnkitParity YES` (iOS) runs `selfTest()` on every fixture |
 | `example-expo/` | Expo SDK 58 development build (CocoaPods); runs the parity check on launch; native folders come from `expo prebuild` and aren't committed |
+| `benchmark/` | Expo app comparing the churn pipeline with onnxruntime-react-native, plus the v0.1 targets; `npm run models` writes its models (not committed); results in its README |
 | `test/cpp/` | Core tests (`learnkit_test <dir>`, or `--load <files>`) |
 | `test/jsi/` | Hermes host (`jsi_host.cpp`) running `jsi_test.js` against the bindings and `lib/commonjs` |
 | `test/format/` | Hand-written format test files (not generated) |
@@ -57,6 +58,7 @@ npm run build        # lib/module, lib/commonjs, lib/typescript
 
 # Sanitizers (CI runs this)
 cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON && cmake --build build/asan -j && ./build/asan/learnkit_test test/format test/fixtures
+cmake -S test/cpp -B build/tsan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_TSAN=ON && cmake --build build/tsan -j && ./build/tsan/learnkit_test test/format test/fixtures
 ```
 
 ## Rules that are easy to break
@@ -71,8 +73,10 @@ cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON 
 - **Repeat sklearn's arithmetic.** Same operations in the same order
   (`x -= mean; x /= scale`), no fused multiply-add: `-ffp-contract=off` in the
   CMake builds and `#pragma clang fp contract(off)` in every step file.
-  numpy's `np.sum` order is in `numpySum()`. Trees see float32-rounded input where sklearn casts to float32
-  (`Estimator::float32Input`, applied in `Inference.cpp`).
+  numpy's `np.sum` order is in `numpySum()`. Trees see float32-rounded input
+  where sklearn casts to float32 (`Estimator::float32Input`, applied in
+  `Inference.cpp`). Batches split over threads (`runParallel`) by rows,
+  never inside a row, so the bits don't change.
 - **The file is strict JSON** so apps can import it: NaN is `null`, infinities
   are refused by the exporter. The C++ reads `null` as NaN in numeric places.
 - **The format has two sides.** A change to the file format touches

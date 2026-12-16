@@ -1,5 +1,6 @@
 #include "LearnkitJsi.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <exception>
@@ -309,6 +310,14 @@ void rejectWith(jsi::Runtime& rt, const std::shared_ptr<Deferred>& d, const std:
   d->reject.asObject(rt).asFunction(rt).call(rt, makeError(rt, msg));
 }
 
+// The workers every async call computes on: one fewer than the cores (so
+// the JS and UI threads keep one), at most 4. Never destroyed, so no call
+// can outlive it at exit.
+WorkerPool& workerPool() {
+  static WorkerPool* pool = new WorkerPool(std::clamp<size_t>(std::thread::hardware_concurrency(), 2, 5) - 1);
+  return *pool;
+}
+
 // Runs `work` on a detached thread, then `finish` on the JS thread through the
 // dispatcher. Nothing that touches jsi:: runs off the JS thread.
 template <typename Result>
@@ -513,8 +522,9 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
     return methodResult(rt, *m, method, *in.strings, std::move(result), out, in.rows);
   }
 
-  // Copies the input on the JS thread, computes on a background thread and
-  // resolves on the JS thread.
+  // Copies the input on the JS thread, computes on the worker pool (a large
+  // batch is split over its workers; see runParallel) and resolves on the
+  // JS thread.
   jsi::Value runAsync(jsi::Runtime& rt, Method method, const jsi::Value* args, size_t count) {
     return rejectOnThrow(rt, [&] { return startAsync(rt, method, args, count); });
   }
@@ -530,7 +540,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
           dispatcher, std::move(d),
           [m, method, in]() {
             std::vector<double> out(in->rows * outputWidth(*m, method));
-            if (in->rows > 0) run(*m, method, in->data, in->rows, out.data());
+            if (in->rows > 0) runParallel(*m, method, in->data, in->rows, out.data(), workerPool());
             return out;
           },
           [m, method, in](jsi::Runtime& rt, std::vector<double>& out) -> jsi::Value {
