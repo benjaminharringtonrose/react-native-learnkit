@@ -12,7 +12,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.utils.validation import check_is_fitted
 
 from ._format import FORMAT, METHODS, SCHEMA_VERSION
-from ._steps import exporter_for, input_kinds, is_identity
+from ._steps import exporter_for, input_categories, input_kinds, is_identity
 from .errors import ExportError, UnsupportedStepError
 
 
@@ -34,7 +34,7 @@ def _steps_of(estimator):
     return [estimator]
 
 
-def _input_schema(estimator, first):
+def _input_schema(estimator, steps):
     """The input features, and the indices of input columns no step reads
     (columns a leading ColumnTransformer drops), which the file leaves out."""
     names = getattr(estimator, "feature_names_in_", None)
@@ -46,10 +46,18 @@ def _input_schema(estimator, first):
     # The first step decides what each column holds: strings for a column an
     # encoder (or a string imputer) reads first, nothing for one a
     # ColumnTransformer drops, numbers otherwise.
-    kinds = input_kinds(first) or ["number"] * len(names)
+    kinds = input_kinds(steps[0]) or ["number"] * len(names)
     if len(kinds) != len(names):
         raise ExportError(f"the model has {len(names)} input columns but its first step reads {len(kinds)}")
-    features = [{"name": str(name), "type": kind} for name, kind in zip(names, kinds) if kind != "unused"]
+    categories = input_categories(steps) or [None] * len(names)
+    features = []
+    for name, kind, cats in zip(names, kinds, categories):
+        if kind == "unused":
+            continue
+        feature = {"name": str(name), "type": kind}
+        if kind == "category" and cats:
+            feature["categories"] = list(cats)
+        features.append(feature)
     dropped = [j for j, kind in enumerate(kinds) if kind == "unused"]
     return {"features": features}, dropped
 
@@ -151,7 +159,7 @@ def build_document(estimator, *, sample=None):
             raise UnsupportedStepError(index, step)
         exported.append(fn(step))
 
-    input_schema, dropped = _input_schema(estimator, steps[0])
+    input_schema, dropped = _input_schema(estimator, steps)
     if dropped:
         _renumber_columns(exported[0], dropped)
 

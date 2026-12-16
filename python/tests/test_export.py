@@ -352,3 +352,20 @@ def test_naive_bayes_documents():
     assert b["binarize"] == 3.0 and len(b["coef"]) == 3
     c = build_document(ComplementNB().fit(X, y))["steps"][0]
     assert c["intercept"] == [0.0, 0.0, 0.0]
+
+
+def test_feature_categories():
+    from sklearn.compose import make_column_transformer
+    from sklearn.preprocessing import OneHotEncoder
+
+    X, y = churn_frame()
+    cat = make_pipeline(SimpleImputer(strategy="constant", fill_value="none"), OneHotEncoder(handle_unknown="ignore"))
+    ct = make_column_transformer((cat, ["plan"]), (StandardScaler(), ["age"]))
+    doc = build_document(make_pipeline(ct, LogisticRegression()).fit(X, y))
+    features = {f["name"]: f for f in doc["input"]["features"]}
+    # The encoder's categories, seen through the imputer (which adds "none").
+    assert features["plan"]["categories"] == ["free", "none", "pro", "team"]
+    assert "categories" not in features["age"]
+    # No encoder: nothing to list.
+    imputed = build_document(SimpleImputer(strategy="most_frequent").fit(X[["plan"]]))
+    assert "categories" not in imputed["input"]["features"][0]

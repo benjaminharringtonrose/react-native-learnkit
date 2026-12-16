@@ -306,6 +306,64 @@ function matrixOf(rows, names) {
   asyncTests.push(api.loadModelAsync(JSON.parse(regressionText)).then(function (m) {
     check(m.task === 'regression', 'wrapper loadModelAsync');
   }));
+
+  // transform, scoreSamples and apply (M4) against scikit-learn's recorded
+  // outputs, sync and async, through the wrapper.
+  var fixtureDir = FIXTURES + '/../fixtures/';
+  // sklearn's value as JS gives it: null is a missing number (NaN) or a
+  // missing string.
+  function sameValue(expected, actual, rel) {
+    if (expected === null) return actual === null || Number.isNaN(actual);
+    if (typeof expected === 'string' || rel === 0) return expected === actual;
+    return Math.abs(expected - actual) <= rel * Math.max(Math.abs(expected), Math.abs(actual)) + 1e-12;
+  }
+  function compare(name, method, expected, actual, rel) {
+    var e = flatten(expected.map(function (r) { return Array.isArray(r) ? flatten(r) : r; }));
+    var a = flatten(actual);
+    var ok = e.length === a.length;
+    for (var i = 0; ok && i < e.length; i++) ok = sameValue(e[i], a[i], rel);
+    check(ok, name + ': ' + method + ' matches scikit-learn');
+  }
+  var m4 = {
+    simple_imputer_strings: 'transform', column_transformer_transform: 'transform', one_hot_encoder_infrequent: 'transform',
+    simple_imputer_mean_indicator: 'transform', ordinal_encoder: 'transform', standard_scaler: 'transform',
+    isolation_forest: 'score_samples', pipeline_scale_isolation_forest: 'score_samples',
+    decision_tree_categorical: 'apply', random_forest_classifier: 'apply', gradient_boosting_multiclass: 'apply',
+    extra_trees_regressor: 'apply'
+  };
+  Object.keys(m4).forEach(function (name) {
+    var doc = JSON.parse(readText(fixtureDir + name + '.lk.json'));
+    var fm = api.loadModel(doc);
+    var rows = doc.sample.inputs;
+    var expected = doc.sample.outputs[m4[name]];
+    var call = { transform: 'transform', score_samples: 'scoreSamples', apply: 'apply' }[m4[name]];
+    // Transforms and leaf ids are exact; anomaly scores within the parity rule.
+    var rel = m4[name] === 'score_samples' ? 1e-9 : 0;
+    var out = fm[call](rows);
+    compare(name, call, expected, out, rel);
+    asyncTests.push(fm[call + 'Async'](rows).then(function (o) {
+      check(same(o, out), name + ': ' + call + 'Async gives the same result');
+    }));
+    if (fm.featureTypes.indexOf('category') < 0) {
+      var matrix = new Float64Array(flatten(rows.map(function (r) {
+        return fm.featureNames.map(function (n) { return r[n] === null ? NaN : r[n]; });
+      })));
+      var flat = fm[call](matrix);
+      check(flat instanceof Float64Array && sameBits(flat, flatten(out)), name + ': Float64Array ' + call);
+    }
+  });
+
+  var imputer = api.loadModel(JSON.parse(readText(fixtureDir + 'simple_imputer_strings.lk.json')));
+  check(same(imputer.featureNamesOut, ['plan', 'region']) && same(imputer.featureTypesOut, ['category', 'category']),
+    'featureNamesOut and featureTypesOut');
+  check(same(imputer.transformOne({ plan: 'never-seen', region: null }), ['never-seen', imputer.transformOne({ plan: null, region: null })[1]]),
+    'an unseen string passes through transform as itself');
+  var ct = api.loadModel(JSON.parse(readText(fixtureDir + 'column_transformer_logistic.lk.json')));
+  check(same(ct.featureCategories.device, ['android', 'ios', 'web']) && ct.featureCategories.age === undefined,
+    'featureCategories');
+  check(ct.featureNamesOut === undefined && ct.featureTypesOut === undefined, 'no featureNamesOut without transform');
+  throws(function () { ct.transform([]); }, /this model has no transform \(it supports: predict/, 'transform on a classifier');
+  throws(function () { ct.apply([]); }, /this model has no apply/, 'apply where sklearn has none');
   asyncTests.push(rejects(api.loadModelAsync('nope'), /^\[react-native-learnkit\] /, 'wrapper loadModelAsync rejects'));
 })();
 

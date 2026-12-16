@@ -5,6 +5,7 @@
 #include <exception>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -71,18 +72,20 @@ bool isInstanceOf(jsi::Runtime& rt, const jsi::Object& obj, const char* ctor) {
 }
 
 // Rows to run: either read in place from a Float64Array (`data` points into
-// its buffer) or converted into `owned`.
+// its buffer) or converted into `owned`, with the category strings they
+// brought.
 struct Input {
   std::vector<double> owned;
   const double* data = nullptr;
   size_t rows = 0;
+  std::shared_ptr<RowStrings> strings;
 };
 
 // Reads one row object: every feature by name. A number feature takes a
 // number, a category feature a string, either null (missing). Other keys are
 // ignored.
 void readRowObject(jsi::Runtime& rt, const jsi::Object& row, size_t r, const Model& m,
-                   const std::vector<jsi::PropNameID>& names, double* out) {
+                   const std::vector<jsi::PropNameID>& names, RowStrings& strings, double* out) {
   for (size_t j = 0; j < names.size(); ++j) {
     const FeatureType type = m.features[j].type;
     out[j] = std::nan("");
@@ -91,7 +94,7 @@ void readRowObject(jsi::Runtime& rt, const jsi::Object& row, size_t r, const Mod
     if (type == FeatureType::Number && v.isNumber()) {
       out[j] = v.getNumber();
     } else if (type == FeatureType::Category && v.isString()) {
-      out[j] = m.categoryValue(v.getString(rt).utf8(rt));
+      out[j] = strings.id(v.getString(rt).utf8(rt));
     } else if (v.isUndefined()) {
       throwJs(rt, "row " + std::to_string(r) + " has no '" + m.features[j].name + "' (use null for a missing value)");
     } else {
@@ -108,6 +111,7 @@ void readRowObject(jsi::Runtime& rt, const jsi::Object& row, size_t r, const Mod
 Input readInput(jsi::Runtime& rt, const Model& m, const jsi::Value& v, bool copy) {
   const size_t nf = m.numFeatures();
   Input in;
+  in.strings = std::make_shared<RowStrings>(m.strings);
   if (v.isObject()) {
     jsi::Object obj = v.asObject(rt);
     if (obj.isArray(rt)) {
@@ -122,7 +126,7 @@ Input readInput(jsi::Runtime& rt, const Model& m, const jsi::Value& v, bool copy
         if (!row.isObject() || row.asObject(rt).isArray(rt)) {
           throwJs(rt, "row " + std::to_string(r) + " must be an object keyed by feature name");
         }
-        readRowObject(rt, row.asObject(rt), r, m, names, &in.owned[r * nf]);
+        readRowObject(rt, row.asObject(rt), r, m, names, *in.strings, &in.owned[r * nf]);
       }
       in.data = in.owned.data();
       return in;
@@ -223,7 +227,44 @@ constexpr MethodBinding kMethods[] = {
     {"predict", "predictAsync", Method::Predict},
     {"predictProba", "predictProbaAsync", Method::PredictProba},
     {"decisionFunction", "decisionFunctionAsync", Method::DecisionFunction},
+    {"transform", "transformAsync", Method::Transform},
+    {"scoreSamples", "scoreSamplesAsync", Method::ScoreSamples},
+    {"apply", "applyAsync", Method::Apply},
 };
+
+// The result of a method: its Float64Array, except for a transform whose
+// output has columns of category strings. That one is { values, strings }:
+// in those columns, `values` holds an index into `strings` (NaN for
+// missing), so the wrapper can give the strings back.
+jsi::Value methodResult(jsi::Runtime& rt, const Model& m, Method method, const RowStrings& rowStrings,
+                        jsi::Object values, double* data, size_t rows) {
+  if (method != Method::Transform) return values;
+  const std::vector<ColumnKind>& kinds = m.transformers.back()->outputKinds();
+  bool any = false;
+  for (ColumnKind k : kinds) any = any || k == ColumnKind::String;
+  if (!any) return values;
+  const size_t width = kinds.size();
+  std::vector<std::string> strings;
+  std::unordered_map<double, double> index;
+  for (size_t r = 0; r < rows; ++r) {
+    for (size_t j = 0; j < width; ++j) {
+      if (kinds[j] != ColumnKind::String) continue;
+      double& v = data[r * width + j];
+      if (std::isnan(v)) continue;
+      auto it = index.find(v);
+      if (it == index.end()) {
+        const std::string* text = rowStrings.text(v);
+        it = index.emplace(v, static_cast<double>(strings.size())).first;
+        strings.push_back(text ? *text : std::string());
+      }
+      v = it->second;
+    }
+  }
+  jsi::Object result(rt);
+  result.setProperty(rt, "values", values);
+  result.setProperty(rt, "strings", stringArray(rt, strings));
+  return result;
+}
 
 // ---------------------------------------------------------------------------
 // Promises and background work
@@ -374,6 +415,25 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
       for (const auto& f : m->features) names.push_back(f.name);
       return stringArray(rt, names);
     }
+    if (name == "featureCategories") {
+      jsi::Object o(rt);
+      for (const auto& f : m->features) {
+        if (f.type == FeatureType::Category) o.setProperty(rt, f.name.c_str(), stringArray(rt, f.categories));
+      }
+      return o;
+    }
+    if (name == "featureNamesOut") {
+      if (!supports(*m, Method::Transform)) return jsi::Value::undefined();
+      return stringArray(rt, m->transformers.back()->outputNames());
+    }
+    if (name == "featureTypesOut") {
+      if (!supports(*m, Method::Transform)) return jsi::Value::undefined();
+      std::vector<std::string> types;
+      for (ColumnKind k : m->transformers.back()->outputKinds()) {
+        types.push_back(k == ColumnKind::String ? "category" : "number");
+      }
+      return stringArray(rt, types);
+    }
     if (name == "featureTypes") {
       std::vector<std::string> types;
       for (const auto& f : m->features) types.push_back(featureTypeName(f.type));
@@ -406,7 +466,8 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
   std::vector<jsi::PropNameID> getPropertyNames(jsi::Runtime& rt) override {
     std::vector<jsi::PropNameID> names;
     for (const char* n : {"schemaVersion", "exporterVersion", "sklearnVersion", "task", "classes", "featureNames",
-                          "featureTypes", "steps", "methods", "hasSample", "isDisposed", "dispose", "selfTest"}) {
+                          "featureTypes", "featureCategories", "featureNamesOut", "featureTypesOut", "steps", "methods",
+                          "hasSample", "isDisposed", "dispose", "selfTest"}) {
       names.push_back(jsi::PropNameID::forAscii(rt, n));
     }
     for (const MethodBinding& b : kMethods) {
@@ -449,7 +510,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
     } catch (const std::exception& e) {
       throwJs(rt, e.what());
     }
-    return result;
+    return methodResult(rt, *m, method, *in.strings, std::move(result), out, in.rows);
   }
 
   // Copies the input on the JS thread, computes on a background thread and
@@ -472,11 +533,11 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
             if (in->rows > 0) run(*m, method, in->data, in->rows, out.data());
             return out;
           },
-          [](jsi::Runtime& rt, std::vector<double>& out) -> jsi::Value {
+          [m, method, in](jsi::Runtime& rt, std::vector<double>& out) -> jsi::Value {
             double* p = nullptr;
             jsi::Object arr = makeFloat64Array(rt, out.size(), p);
             if (!out.empty()) std::memcpy(p, out.data(), out.size() * sizeof(double));
-            return arr;
+            return methodResult(rt, *m, method, *in->strings, std::move(arr), p, in->rows);
           });
     });
   }

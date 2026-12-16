@@ -3,12 +3,14 @@ import type {
   DecisionValues,
   FeatureType,
   NativeLearnkitModel,
+  NativeTransformOutput,
   Prediction,
   Row,
   Rows,
   SelfTestResult,
   SklearnMethod,
   Task,
+  TransformValue,
 } from './types';
 
 /**
@@ -49,6 +51,31 @@ export class LearnkitModel {
   /** Type of each input column, aligned with `featureNames`. */
   get featureTypes(): FeatureType[] {
     return this.live().featureTypes;
+  }
+
+  /**
+   * The strings each category feature is known to take (its encoder's
+   * categories), by feature name: for a picker, say. A string outside them
+   * is an unknown category, which the encoder's `handle_unknown` decides.
+   */
+  get featureCategories(): Readonly<Record<string, string[]>> {
+    return this.live().featureCategories;
+  }
+
+  /**
+   * Names of the `transform` output columns (scikit-learn's
+   * `get_feature_names_out()`), for a pipeline of transformers only.
+   */
+  get featureNamesOut(): string[] | undefined {
+    return this.live().featureNamesOut;
+  }
+
+  /**
+   * Type of each `transform` output column, aligned with `featureNamesOut`:
+   * `'category'` for a column of category strings.
+   */
+  get featureTypesOut(): FeatureType[] | undefined {
+    return this.live().featureTypesOut;
   }
 
   /** scikit-learn class name of each pipeline step, in order. */
@@ -156,6 +183,87 @@ export class LearnkitModel {
     return this.shape(input, out, true);
   }
 
+  // --- transform -------------------------------------------------------------
+
+  /**
+   * scikit-learn's `transform`, for a pipeline of transformers (as in
+   * scikit-learn, a pipeline that ends in an estimator has none). Row objects
+   * give one array per row, aligned with `featureNamesOut`; a column of
+   * category strings gives strings, `null` where missing. A `Float64Array`
+   * gives a flat `Float64Array`.
+   */
+  transform(rows: ReadonlyArray<Row>): TransformValue[][];
+  transform(matrix: Float64Array): Float64Array;
+  transform(input: Rows): TransformValue[][] | Float64Array;
+  transform(input: Rows): TransformValue[][] | Float64Array {
+    return this.transformed(input, this.live().transform(input));
+  }
+
+  /** `transform` for one row. */
+  transformOne(row: Row): TransformValue[] {
+    return this.transform([row])[0] as TransformValue[];
+  }
+
+  /** `transform` on a background thread. The input is copied first. */
+  transformAsync(rows: ReadonlyArray<Row>): Promise<TransformValue[][]>;
+  transformAsync(matrix: Float64Array): Promise<Float64Array>;
+  transformAsync(input: Rows): Promise<TransformValue[][] | Float64Array>;
+  async transformAsync(input: Rows): Promise<TransformValue[][] | Float64Array> {
+    const native = this.live();
+    return this.transformed(input, native.transformAsync ? await native.transformAsync(input) : native.transform(input));
+  }
+
+  // --- score_samples ---------------------------------------------------------
+
+  /**
+   * scikit-learn's `score_samples` (`IsolationForest`): one anomaly score per
+   * row, lower for more abnormal rows. A `Float64Array` input gives a
+   * `Float64Array`.
+   */
+  scoreSamples(rows: ReadonlyArray<Row>): number[];
+  scoreSamples(matrix: Float64Array): Float64Array;
+  scoreSamples(input: Rows): number[] | Float64Array;
+  scoreSamples(input: Rows): number[] | Float64Array {
+    const out = this.live().scoreSamples(input);
+    return input instanceof Float64Array ? out : Array.from(out);
+  }
+
+  /** `scoreSamples` on a background thread. The input is copied first. */
+  scoreSamplesAsync(rows: ReadonlyArray<Row>): Promise<number[]>;
+  scoreSamplesAsync(matrix: Float64Array): Promise<Float64Array>;
+  scoreSamplesAsync(input: Rows): Promise<number[] | Float64Array>;
+  async scoreSamplesAsync(input: Rows): Promise<number[] | Float64Array> {
+    const native = this.live();
+    const out = native.scoreSamplesAsync ? await native.scoreSamplesAsync(input) : native.scoreSamples(input);
+    return input instanceof Float64Array ? out : Array.from(out);
+  }
+
+  // --- apply -----------------------------------------------------------------
+
+  /**
+   * scikit-learn's `apply` (decision trees, forests, gradient boosting): the
+   * leaf each row reaches in each tree, in scikit-learn's node numbering. Row
+   * objects give one array per row; gradient boosting's stages × trees per
+   * row are flattened row-major. A `Float64Array` gives a flat
+   * `Float64Array`.
+   */
+  apply(rows: ReadonlyArray<Row>): number[][];
+  apply(matrix: Float64Array): Float64Array;
+  apply(input: Rows): number[][] | Float64Array;
+  apply(input: Rows): number[][] | Float64Array {
+    return this.shape(input, this.live().apply(input), false) as number[][] | Float64Array;
+  }
+
+  /** `apply` on a background thread. The input is copied first. */
+  applyAsync(rows: ReadonlyArray<Row>): Promise<number[][]>;
+  applyAsync(matrix: Float64Array): Promise<Float64Array>;
+  applyAsync(input: Rows): Promise<number[][] | Float64Array>;
+  async applyAsync(input: Rows): Promise<number[][] | Float64Array> {
+    const native = this.live();
+    const out = native.applyAsync ? await native.applyAsync(input) : native.apply(input);
+    return this.shape(input, out, false) as number[][] | Float64Array;
+  }
+
   // --- self-test -------------------------------------------------------------
 
   /**
@@ -181,6 +289,36 @@ export class LearnkitModel {
   private live(): NativeLearnkitModel {
     if (this.native.isDisposed) throw new Error('[react-native-learnkit] model has been disposed');
     return this.native;
+  }
+
+  // Rows of transform output; columns of category strings come back as
+  // strings (null where missing).
+  private transformed(input: Rows, out: Float64Array | NativeTransformOutput): TransformValue[][] | Float64Array {
+    if (out instanceof Float64Array) return this.shape(input, out, false) as number[][] | Float64Array;
+    const kinds = this.stringColumns();
+    const { values, strings } = out;
+    const rows = (input as ReadonlyArray<Row>).length;
+    const width = kinds.length;
+    const result: TransformValue[][] = new Array(rows);
+    for (let r = 0; r < rows; r++) {
+      const row: TransformValue[] = new Array(width);
+      for (let j = 0; j < width; j++) {
+        const v = values[r * width + j] as number;
+        row[j] = kinds[j] ? (Number.isNaN(v) ? null : (strings[v] as string)) : v;
+      }
+      result[r] = row;
+    }
+    return result;
+  }
+
+  private cachedStringColumns: boolean[] | undefined;
+
+  // Which transform output columns hold category strings.
+  private stringColumns(): boolean[] {
+    if (this.cachedStringColumns === undefined) {
+      this.cachedStringColumns = (this.live().featureTypesOut ?? []).map((t) => t === 'category');
+    }
+    return this.cachedStringColumns;
   }
 
   // A classifier's native predict gives class indices.

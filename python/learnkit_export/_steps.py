@@ -128,6 +128,51 @@ def input_kinds(step):
     return None
 
 
+def input_categories(steps):
+    """The category strings each input column of a chain of `steps` is known
+    to take (an encoder's categories_, seen through the steps before it), or
+    None per column where there are none. None for the whole chain when no
+    encoder reads its columns. The file lists them so an app can offer them,
+    as in a picker; the runtime doesn't need them."""
+    if not steps:
+        return None
+    first, rest = steps[0], steps[1:]
+    name = type(first).__name__
+    if name in ("OneHotEncoder", "OrdinalEncoder"):
+        out = []
+        for j, cats in enumerate(first.categories_):
+            values = [_category_value(c, f"{name}.categories_[{j}]") for c in cats]
+            strings = [v for v in values if isinstance(v, str)]
+            out.append(strings or None)
+        return out
+    if name == "SimpleImputer":
+        later = input_categories(rest)
+        if later is None:
+            return None
+        # Columns whose statistic is NaN are dropped unless keep_empty_features.
+        keep = bool(getattr(first, "keep_empty_features", False))
+        out, k = [], 0
+        for v in np.asarray(first.statistics_, dtype=object):
+            if keep or not _is_nan(v):
+                out.append(later[k] if k < len(later) else None)
+                k += 1
+            else:
+                out.append(None)
+        return out
+    if name == "ColumnTransformer":
+        out = [None] * first.n_features_in_
+        for _, branch, columns in _column_transformer_branches(first):
+            inner = input_categories(branch)
+            if inner:
+                for k, c in enumerate(columns):
+                    out[c] = inner[k]
+        return out if any(out) else None
+    pre = getattr(first, "_preprocessor", None)
+    if pre is not None:
+        return input_categories([pre])
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Scalers
 # ---------------------------------------------------------------------------

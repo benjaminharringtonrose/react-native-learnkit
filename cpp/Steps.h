@@ -35,9 +35,12 @@ bool methodFromName(const std::string& name, Method* out);
 enum class ColumnKind { Number, String };
 
 // The category strings a model knows: every string a step was fitted with
-// gets an id, a whole number from 0. A string column holds these ids; an input
-// string no step knows reads as kUnknownString. The table is filled while the
-// model loads and only read after that, so threads may share it.
+// gets an id, a whole number from 0. A string column holds these ids. An
+// input string no step knows gets an id outside the table: kUnknownString in
+// the file's sample, an id from size() up in a call's rows (RowStrings in
+// Model.h). Steps only compare ids, so any id they don't know is unknown to
+// them. The table is filled while the model loads and only read after that,
+// so threads may share it.
 constexpr double kUnknownString = -1;
 
 class StringTable {

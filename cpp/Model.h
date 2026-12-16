@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "Steps.h"
@@ -31,6 +32,9 @@ enum class FeatureType { Number, Category };
 struct Feature {
   std::string name;
   FeatureType type = FeatureType::Number;
+  // A category feature's known strings ("categories" in the file; may be
+  // empty), for apps to offer. Steps don't read them.
+  std::vector<std::string> categories;
 };
 
 enum class Task { Classification, Regression, AnomalyDetection, Transform };
@@ -92,6 +96,22 @@ struct Model {
   // The value a category feature's string takes in an input row: its id, or
   // kUnknownString for a string no step knows.
   double categoryValue(const std::string& s) const { return strings.find(s); }
+};
+
+// The category strings of one call's input rows: a string the model knows
+// reads as its id; one it doesn't gets an id from model.strings.size() up, so
+// a transform that passes it through can give the string back.
+class RowStrings {
+ public:
+  explicit RowStrings(const StringTable& known) : known_(known) {}
+  double id(const std::string& s);
+  // The string an id stands for; nullptr for kUnknownString.
+  const std::string* text(double id) const;
+
+ private:
+  const StringTable& known_;
+  std::unordered_map<std::string, size_t> index_;
+  std::vector<std::string> extra_;
 };
 
 const char* taskName(Task t);
