@@ -18,6 +18,9 @@ config.resolver.blockList = [
     dir => new RegExp(`^${escape(path.join(root, dir))}\\/.*$`),
   ),
 ];
+// A model shipped as an asset file (loaded with loadModelFromFile), not
+// bundled as JSON: Metro copies files with these extensions as they are.
+config.resolver.assetExts.push('lkmodel');
 // The parity check bundles every file in ../test/fixtures (require.context).
 config.transformer.unstable_allowRequireContext = true;
 

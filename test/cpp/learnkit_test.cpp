@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <sstream>
@@ -824,6 +825,33 @@ int loadOnly(int argc, char** argv) {
   return bad == 0 ? 0 : 1;
 }
 
+void testFiles(const std::string& dir) {
+  std::printf("files\n");
+  check(modelFilePath("/data/user/0/app/cache/m.lk.json") == "/data/user/0/app/cache/m.lk.json", "a plain path");
+  check(modelFilePath("file:///var/mobile/Documents/m.lk.json") == "/var/mobile/Documents/m.lk.json", "a file URI");
+  check(modelFilePath("FILE://localhost/tmp/a%20b%2Bc.lk.json") == "/tmp/a b+c.lk.json",
+        "a file URI with localhost and percent escapes");
+  check(modelFilePath("relative/m.lk.json") == "relative/m.lk.json", "a relative path");
+  throwsWith([] { modelFilePath("content://com.android.providers/document/12"); },
+             "'content://com.android.providers/document/12' is a content: URI, not a file path; copy or download it",
+             "a content URI");
+  throwsWith([] { modelFilePath("https://example.com/m.lk.json"); }, "is a https: URI, not a file path", "an http URI");
+  throwsWith([] { modelFilePath("file:relative"); }, "not a file URI with an absolute path", "file: without //");
+  throwsWith([] { modelFilePath("file:///tmp/a%2"); }, "invalid percent escape", "a cut-off escape");
+  throwsWith([] { modelFilePath("file:///tmp/a%zz"); }, "invalid percent escape", "a bad escape");
+  throwsWith([] { modelFilePath("file:///tmp/a%00b"); }, "contains %00", "an escaped NUL");
+  throwsWith([] { modelFilePath(""); }, "model file path is empty", "an empty path");
+
+  auto m = loadModelFile(dir + "/regression_minimal.lk.json");
+  check(m->task == Task::Regression, "loadModelFile reads a file");
+  const std::string absolute = std::filesystem::absolute(dir).string();
+  check(loadModelFile("file://" + absolute + "/regression_minimal.lk.json")->task == Task::Regression,
+        "loadModelFile reads a file URI");
+  throwsWith([&] { loadModelFile(dir + "/no-such-model.lk.json"); },
+             "cannot open model file '" + dir + "/no-such-model.lk.json': No such file or directory", "a missing file");
+  throwsWith([&] { loadModelFile(dir); }, "model file '" + dir + "'", "a directory");
+}
+
 int main(int argc, char** argv) {
   if (argc < 2) {
     std::fprintf(stderr,
@@ -844,6 +872,7 @@ int main(int argc, char** argv) {
       testCategories();
       testRunErrors();
       testErrors();
+      testFiles(first);
       if (argc >= 3) testFixtures(argv[2]);
     }
   } catch (const std::exception& e) {

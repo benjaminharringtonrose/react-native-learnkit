@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { loadModelAsync } from './load';
+import { loadModelAsync, loadModelFromFileAsync } from './load';
 import type { LearnkitModel } from './LearnkitModel';
 import type { ModelSource } from './types';
 
@@ -29,21 +29,43 @@ export interface UseModelResult {
  * ```
  */
 export function useModel(source: ModelSource | null | undefined): UseModelResult {
+  return useLoadedModel(source, loadModelAsync);
+}
+
+/**
+ * Like `useModel`, for a model file at a path or `file://` URI (see
+ * `loadModelFromFile`). Reloads when `path` changes; `null` loads nothing,
+ * for example while the file is still downloading.
+ *
+ * ```tsx
+ * function ChurnBadge({ modelPath }: { modelPath: string | null }) {
+ *   const { model, error } = useModelFromFile(modelPath);
+ *   ...
+ * }
+ * ```
+ */
+export function useModelFromFile(path: string | null | undefined): UseModelResult {
+  return useLoadedModel(path, loadModelFromFileAsync);
+}
+
+// Loads `key` with `load` off the JS thread; reloads when `key` changes and
+// disposes the model on change and on unmount.
+function useLoadedModel<K>(key: K | null | undefined, load: (key: K) => Promise<LearnkitModel>): UseModelResult {
   const [state, setState] = useState<UseModelResult>({
     model: undefined,
     error: undefined,
-    loading: source != null,
+    loading: key != null,
   });
 
   useEffect(() => {
-    if (source == null) {
+    if (key == null) {
       setState({ model: undefined, error: undefined, loading: false });
       return undefined;
     }
     let cancelled = false;
     let loaded: LearnkitModel | undefined;
     setState({ model: undefined, error: undefined, loading: true });
-    loadModelAsync(source).then(
+    load(key).then(
       (model) => {
         if (cancelled) {
           model.dispose();
@@ -61,7 +83,9 @@ export function useModel(source: ModelSource | null | undefined): UseModelResult
       cancelled = true;
       loaded?.dispose();
     };
-  }, [source]);
+    // `load` is one of the module's loaders, the same on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
 
   return state;
 }

@@ -73,9 +73,11 @@ the device, with the same outputs as Python.
    row objects are read 10,000 at a time with the event loop running in
    between, so don't change them until the promise settles.
 
-   Ship a large model (more than about 1 MB) as a string or file rather than
-   an imported `.lk.json`: an imported object is turned back into a string
-   before loading, which costs JS-thread time.
+   Ship a large model (more than about 1 MB) as a file rather than an
+   imported `.lk.json`, and load it with `loadModelFromFileAsync(path)` or
+   `useModelFromFile(path)`: native code reads and parses the file, so its
+   text never passes through JavaScript. The same goes for a model the app
+   downloads.
 
 ## Example apps
 

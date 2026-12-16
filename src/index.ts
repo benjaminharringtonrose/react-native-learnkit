@@ -1,8 +1,8 @@
 import { learnkit } from './load';
 
 export { LearnkitModel } from './LearnkitModel';
-export { loadModel, loadModelAsync } from './load';
-export { useModel } from './useModel';
+export { loadModel, loadModelAsync, loadModelFromFile, loadModelFromFileAsync } from './load';
+export { useModel, useModelFromFile } from './useModel';
 export type { UseModelResult } from './useModel';
 export type {
   ClassLabel,

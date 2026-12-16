@@ -636,6 +636,42 @@ void installLearnkit(jsi::Runtime& rt, JsDispatcher dispatcher) {
                        }));
   }
 
+  // From a path or file:// URI: read and parsed in native code, so a large
+  // model's text never passes through JS.
+  api.setProperty(rt, "loadModelFromFile",
+                  fn(rt, "loadModelFromFile", 1,
+                     [dispatcher](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+                       if (count < 1 || !args[0].isString()) throwJs(rt, "loadModelFromFile() requires a file path");
+                       const std::string path = args[0].asString(rt).utf8(rt);
+                       std::shared_ptr<Model> m;
+                       try {
+                         m = loadModelFile(path);
+                       } catch (const std::exception& e) {
+                         throwJs(rt, e.what());
+                       }
+                       return wrapModel(rt, std::move(m), dispatcher);
+                     }));
+
+  if (dispatcher) {
+    api.setProperty(rt, "loadModelFromFileAsync",
+                    fn(rt, "loadModelFromFileAsync", 1,
+                       [dispatcher](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+                         return rejectOnThrow(rt, [&] {
+                           if (count < 1 || !args[0].isString()) {
+                             throwJs(rt, "loadModelFromFileAsync() requires a file path");
+                           }
+                           auto path = std::make_shared<std::string>(args[0].asString(rt).utf8(rt));
+                           return makePromise(rt, [dispatcher, path](jsi::Runtime&, std::shared_ptr<Deferred> d) {
+                             runInBackground<std::shared_ptr<Model>>(
+                                 dispatcher, std::move(d), [path]() { return loadModelFile(*path); },
+                                 [dispatcher](jsi::Runtime& rt, std::shared_ptr<Model>& m) {
+                                   return wrapModel(rt, m, dispatcher);
+                                 });
+                           });
+                         });
+                       }));
+  }
+
   rt.global().setProperty(rt, "__learnkit", std::move(api));
 }
 

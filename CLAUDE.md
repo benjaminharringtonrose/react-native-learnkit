@@ -25,7 +25,7 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 |---|---|
 | `src/` | TS API: `index.ts` (exports), `load.ts` (lazy install, `loadModel*`), `useModel.ts` (React hook), `LearnkitModel.ts` (wrapper class), `types.ts` (public + native types), `NativeLearnkit.ts` (codegen spec, one method `install()`) |
 | `cpp/JsonValue.*` | JSON DOM parser |
-| `cpp/Model.*` | `learnkit::Model`: reads and validates a `.lk.json` file, builds the pipeline, parses the sample; the step registry (`stepKinds()`) |
+| `cpp/Model.*` | `learnkit::Model`: reads and validates a `.lk.json` file, builds the pipeline, parses the sample; the step registry (`stepKinds()`); `loadModelFile()` and the path/URI rules (`modelFilePath()`) |
 | `cpp/Steps.*` | Step interfaces (`StepInput`, `Transformer`, `Estimator`, `StringTable`, `ValueError`), scalers, `SimpleImputer`, linear models; `Steps.h` declares every factory |
 | `cpp/Params.h` | Shared readers for step parameters |
 | `cpp/Trees.cpp` | Tree estimators: flat per-estimator node arrays in sklearn's node numbering, numeric and categorical splits |
@@ -38,7 +38,7 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `react-native.config.js` | Android autolinking of `cpp/CMakeLists.txt` as a pure C++ module |
 | `python/learnkit_export/` | Exporter: `build_document`/`export`, step registry in `_steps.py`, constants in `_format.py` |
 | `example/` | React Native 0.89 app (SPM on iOS); `scripts/train_models.py` writes its models; `learnkitexample://parity` (Android) or launch argument `-LearnkitParity YES` (iOS) runs `selfTest()` on every fixture |
-| `example-expo/` | Expo SDK 58 development build (CocoaPods); runs the parity check on launch; native folders come from `expo prebuild` and aren't committed |
+| `example-expo/` | Expo SDK 58 development build (CocoaPods); runs the parity check and the `loadModelFromFile` checks (an asset, a written file) on launch; native folders come from `expo prebuild` and aren't committed |
 | `benchmark/` | Expo app comparing the churn pipeline with onnxruntime-react-native, plus the v0.1 targets; `npm run models` writes its models (not committed); results in its README |
 | `test/cpp/` | Core tests (`learnkit_test <dir>`, or `--load <files>`) |
 | `test/jsi/` | Hermes host (`jsi_host.cpp`) running `jsi_test.js` against the bindings and `lib/commonjs` |

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `loadModelFromFile(path)`, `loadModelFromFileAsync(path)` and
+  `useModelFromFile(path)` load a model from a path or `file://` URI. Native
+  code reads and parses the file, so a large or downloaded model's text never
+  passes through JavaScript. Other URIs (`content://`, web URLs) are refused
+  with a message saying to copy the file first.
 - The loader refuses a `schema_version` too large for an integer (it was
   undefined behaviour) and a `OneHotEncoder` block wider than its categories
   use (a few bytes could claim a million output columns).

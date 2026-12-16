@@ -120,6 +120,16 @@ const char* featureTypeName(FeatureType t);
 // Parses and validates a .lk.json document. Throws std::runtime_error.
 std::shared_ptr<Model> loadModel(const char* data, size_t size);
 
+// The file path in `pathOrUri`: a plain path, or a file:// URI (as
+// expo-file-system returns), percent-decoded. Throws std::runtime_error for
+// other schemes (content://, http://, ...), which name no file this process
+// can open.
+std::string modelFilePath(const std::string& pathOrUri);
+
+// Reads the model file at `pathOrUri` (see modelFilePath) and loads it.
+// Errors name the file.
+std::shared_ptr<Model> loadModelFile(const std::string& pathOrUri);
+
 // The step kinds this runtime can run (sklearn class names).
 const std::vector<std::string>& supportedSteps();
 

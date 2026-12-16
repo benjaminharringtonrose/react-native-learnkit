@@ -5,7 +5,7 @@ group: Guides
 
 # Loading models
 
-A model loads from any of three sources: the imported JSON object, the file's text as a string, or its bytes as an `ArrayBuffer`.
+A model loads from the imported JSON object, the file's text as a string, its bytes as an `ArrayBuffer`, or a file on the device. From a file, native code reads and parses it, so its text never passes through JavaScript.
 
 ## Which one to use
 
@@ -14,16 +14,26 @@ A model loads from any of three sources: the imported JSON object, the file's te
 | `useModel(source)` | a model used by one component: loads off the JS thread, frees the model on unmount |
 | `await loadModelAsync(source)` | anything over a few hundred KB, outside components |
 | `loadModel(source)` | small models where a sync call is simpler, at startup or in tests |
+| `useModelFromFile(path)`, `await loadModelFromFileAsync(path)`, `loadModelFromFile(path)` | the same three, for a file on the device: large models and downloaded ones |
 
 ```ts
-import { loadModel, loadModelAsync, useModel } from 'react-native-learnkit';
+import {
+  loadModel,
+  loadModelAsync,
+  loadModelFromFileAsync,
+  useModel,
+  useModelFromFile,
+} from 'react-native-learnkit';
 
 const model = loadModel(churnFile);
 const model = await loadModelAsync(churnFile);
 const { model, error, loading } = useModel(churnFile);
+
+const model = await loadModelFromFileAsync(fileUri); // a path or a file:// URI
+const { model, error, loading } = useModelFromFile(fileUri);
 ```
 
-`useModel` reloads when `source` changes, so pass a stable value: an imported file or a memoized string, not an object built during render.
+`useModel` reloads when `source` changes, so pass a stable value: an imported file or a memoized string, not an object built during render. `useModelFromFile` reloads when the path changes, and loads nothing for `null`, for example while a download is still running.
 
 ## Bundling a model with the app
 
@@ -35,22 +45,31 @@ import churnFile from './models/churn.lk.json';
 
 This is the simplest way, and fine for models up to about 1 MB. For larger ones it costs time twice: the object is built when the bundle loads, and the loader turns it back into text before parsing it in C++. For a 9.9 MB forest that is 230 ms instead of 174 ms, and the JS thread is blocked for longer.
 
-For large models, ship the file's text instead. Read it from the app's assets or the file system with the library you already use (for example `expo-file-system` or `react-native-fs`) and pass the string:
+For large models, ship the file as an asset and load it from a file. With Expo, give the model an extension Metro treats as an asset rather than as JSON (here `.lkmodel`, added to `resolver.assetExts` in `metro.config.js`), then let expo-asset put it on disk:
 
 ```ts
-const text = await readModelText(); // your file reading
-const model = await loadModelAsync(text);
+import { Asset } from 'expo-asset';
+
+const [asset] = await Asset.loadAsync(require('./models/churn.lkmodel'));
+const model = await loadModelFromFileAsync(asset.localUri!);
 ```
+
+The file is read and parsed in native code, off the JS thread, and its text never becomes a JavaScript string.
 
 ## Downloading at runtime
 
-A model can come from your server, which lets you update it without an app release. Fetch the text, or the bytes, and load it:
+A model can come from your server, which lets you update it without an app release. Download it to a file and load the file; the download is also kept for the next launch:
 
 ```ts
-const response = await fetch('https://example.com/models/churn-v7.lk.json');
-const model = await loadModelAsync(await response.text());
-// or: loadModelAsync(await response.arrayBuffer())
+import { Directory, File, Paths } from 'expo-file-system';
+
+const dir = new Directory(Paths.document, 'models');
+dir.create({ idempotent: true });
+const file = await File.downloadFileAsync('https://example.com/models/churn-v7.lk.json', dir);
+const model = await loadModelFromFileAsync(file.uri);
 ```
+
+For a small model, fetching the text works too: `loadModelAsync(await response.text())`.
 
 The loader checks everything it reads (see [Errors](#errors)), so a truncated or corrupted download fails cleanly. If the file has a sample, run [`selfTest()`](checking-parity.md) once after downloading to confirm the device reproduces scikit-learn before you use it.
 
@@ -66,13 +85,18 @@ current = next;
 
 After `dispose()`, `isDisposed` is `true` and every call throws `[react-native-learnkit] model has been disposed`. An async call that was already running finishes normally: it holds its own reference to the model. `useModel` disposes its model when the component unmounts or the source changes.
 
+## Paths and URIs
+
+`loadModelFromFile` takes a plain path (`/data/user/0/…/model.lk.json`, as react-native-fs returns) or a `file://` URI (as expo-file-system and expo-asset return), with percent escapes such as `%20` decoded. Other URIs name no file the app can open directly, so they are refused with a message saying so: Android `content://` URIs (from a document picker), `asset://`, and web URLs. Copy or download such a model to a file first.
+
 ## Errors
 
 Every error starts with `[react-native-learnkit]` and names the field at fault. Loading rejects (or throws, for `loadModel`) when:
 
+- a file can't be opened or read (`cannot open model file '…': No such file or directory`), or a URI names no file (`is a content: URI, not a file path`);
 - the text isn't JSON, or isn't a learnkit model file (`not a learnkit model file`);
 - the file's `schema_version` is newer than this runtime reads (`upgrade react-native-learnkit or export with an older learnkit-export`);
 - a step isn't supported by this version of the runtime (`step 1 (...) is not supported by this version of react-native-learnkit`);
 - a field is missing or inconsistent, for example a coefficient array of the wrong length. The message names the field and the step.
 
-A file written by learnkit-export doesn't hit the last case unless it was edited or truncated.
+A file written by learnkit-export doesn't hit the last case unless it was edited or truncated. Errors from a file's contents start with `model file '<path>':`.

@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <exception>
 #include <limits>
+#include <string>
 #include <vector>
 
 #include "Inference.h"
@@ -39,6 +40,10 @@ std::vector<double> rowsFor(const learnkit::Model& m, size_t* rows) {
 }  // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
+  try {  // the same bytes as a path or URI for loadModelFromFile
+    learnkit::modelFilePath(std::string(reinterpret_cast<const char*>(data), size));
+  } catch (const std::exception&) {
+  }
   std::shared_ptr<learnkit::Model> m;
   try {
     m = learnkit::loadModel(reinterpret_cast<const char*>(data), size);
