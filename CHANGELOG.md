@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+- **The whole linear family.** Every linear model in scikit-learn exports
+  and runs:
+  - the cross-validated forms (`RidgeCV`, `LassoCV`, `ElasticNetCV`,
+    `LogisticRegressionCV`, `RidgeClassifierCV`, `LarsCV`, `LassoLarsCV`,
+    `LassoLarsIC`, `OrthogonalMatchingPursuitCV`);
+  - the other solvers (`Lars`, `LassoLars`, `OrthogonalMatchingPursuit`,
+    `HuberRegressor`, `QuantileRegressor`, `TheilSenRegressor`,
+    `ARDRegression`, `BayesianRidge`);
+  - `RidgeClassifier`, `Perceptron`, `LinearSVR` and the multi-task models
+    (`MultiTaskLasso`, `MultiTaskElasticNet` and their CV forms);
+  - `PassiveAggressiveClassifier` and `PassiveAggressiveRegressor`, from
+    scikit-learn 1.6 to 1.9 (1.10 removed them).
+- The GLMs, `PoissonRegressor`, `GammaRegressor` and `TweedieRegressor`:
+  a linear step with a `link` (`"log"` or `"identity"`).
+- `SGDOneClassSVM` for anomaly detection: `predict`, `decision_function`,
+  `score_samples`.
+- `RANSACRegressor`, written as its fitted `estimator_`.
+- `DummyClassifier` (`"most_frequent"`, `"prior"`, `"constant"`) and
+  `DummyRegressor`, for baselines. The exporter refuses the random
+  strategies.
+- The exporter refuses two more models the runtime can't load, where it
+  wrote a file that failed in the app: a classifier fitted on one class, and
+  a `sample` with a string in a column the model reads as a number
+  (number-like strings, or the string columns of a Dummy model).
+
 ## 0.11.0
 
 Every method: models now offer the rest of what scikit-learn offers on

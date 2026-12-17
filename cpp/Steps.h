@@ -419,10 +419,19 @@ std::unique_ptr<Transformer> makeTruncatedSVD(const StepInput& in);
 // fitted selectors: the columns they keep.
 std::unique_ptr<Transformer> makeFeatureSelector(const StepInput& in);
 
-// Linear regressors: LinearRegression, Ridge, Lasso, ElasticNet, SGDRegressor.
+// Linear regressors: LinearRegression, Ridge, Lasso, their CV forms and the
+// rest of sklearn.linear_model's regressors, LinearSVR, and the GLMs (a log
+// link).
 std::unique_ptr<Estimator> makeLinearRegressor(const StepInput& in);
-// Linear classifiers: LogisticRegression, SGDClassifier, LinearSVC.
+// Linear classifiers: LogisticRegression, SGDClassifier, LinearSVC,
+// RidgeClassifier, Perceptron and their CV forms.
 std::unique_ptr<Estimator> makeLinearClassifier(const StepInput& in);
+// SGDOneClassSVM: anomaly detection.
+std::unique_ptr<Estimator> makeLinearOneClass(const StepInput& in);
+// DummyClassifier and DummyRegressor (the strategies that don't draw at
+// random).
+std::unique_ptr<Estimator> makeDummyClassifier(const StepInput& in);
+std::unique_ptr<Estimator> makeDummyRegressor(const StepInput& in);
 
 // Trees (Trees.cpp).
 // DecisionTree*, RandomForest*, ExtraTrees*: the average of the trees.

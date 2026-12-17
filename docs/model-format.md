@@ -292,8 +292,13 @@ within the [parity tolerance](#parity), not bit for bit.
 
 | `type` | Parameters | Methods |
 | --- | --- | --- |
-| `LinearRegression`, `Ridge`, `Lasso`, `ElasticNet`, `SGDRegressor` | `coef` (per column), `intercept` (number) | `predict` = the decision. The exporter writes a model fitted on several targets as a `MultiOutputRegressor` of one model per target |
-| `LogisticRegression`, `SGDClassifier`, `LinearSVC` | `coef` (one row of per-column values for two classes, else one row per class), `intercept` (one per row), `proba` (optional, below) | `decision_function` = the decisions (one number per row for two classes). `predict`: `classes[1]` when the decision is above 0 for two classes, else the class with the largest decision (the first on a tie). `predict_proba` when `proba` is present |
+| `LinearRegression`, `Ridge`, `Lasso`, `ElasticNet`, `SGDRegressor`, `RidgeCV`, `LassoCV`, `ElasticNetCV`, `Lars`, `LarsCV`, `LassoLars`, `LassoLarsCV`, `LassoLarsIC`, `OrthogonalMatchingPursuit`, `OrthogonalMatchingPursuitCV`, `HuberRegressor`, `QuantileRegressor`, `TheilSenRegressor`, `ARDRegression`, `BayesianRidge`, `LinearSVR`, `PassiveAggressiveRegressor`, `MultiTaskLasso`, `MultiTaskElasticNet`, `MultiTaskLassoCV`, `MultiTaskElasticNetCV` | `coef` (per column), `intercept` (number) | `predict` = the decision. The exporter writes a model fitted on several targets as a `MultiOutputRegressor` of one model per target |
+| `PoissonRegressor`, `GammaRegressor`, `TweedieRegressor` | as above, plus `link`: `"log"` or `"identity"` | `predict`: `exp(decision)` for `"log"`, the decision for `"identity"`. The exporter writes the link `predict` inverts: `"log"` for Poisson and Gamma; for Tweedie, its `link`, where `"auto"` is `"identity"` for `power <= 0` and `"log"` above. Other regressors may carry `"link": "identity"` |
+| `LogisticRegression`, `LogisticRegressionCV`, `SGDClassifier`, `LinearSVC`, `RidgeClassifier`, `RidgeClassifierCV`, `Perceptron`, `PassiveAggressiveClassifier` | `coef` (one row of per-column values for two classes, else one row per class), `intercept` (one per row), `proba` (optional, below) | `decision_function` = the decisions (one number per row for two classes). `predict`: `classes[1]` when the decision is above 0 for two classes, else the class with the largest decision (the first on a tie). `predict_proba` when `proba` is present |
+| `SGDOneClassSVM` | `coef` (per column), `offset` (`offset_`) | `decision_function` = `sum_j coef[j] * x[j] - offset`. `score_samples`: `decision + offset`. `predict`: 1 when the decision is 0 or above, else -1 |
+
+`RANSACRegressor` has no step of its own: the exporter writes its fitted
+`estimator_` (a model or a pipeline), which is what its `predict` runs.
 
 `proba` says how decisions become probabilities:
 
@@ -303,8 +308,26 @@ within the [parity tolerance](#parity), not bit for bit.
 | `"softmax"` | multinomial `LogisticRegression` | `exp(d_k - max d) / sum`. A two-class model with one decision `d` uses `[-d, d]` |
 | `"modified_huber"` | `SGDClassifier(loss="modified_huber")` | `(clip(d, -1, 1) + 1) / 2`; two classes give `[1 - p, p]`, more are divided by their sum as for `"logistic"` |
 
-`LinearSVC` and `SGDClassifier` with other losses have no `proba` and no
+`LogisticRegressionCV` takes `proba` as `LogisticRegression` does.
+`LinearSVC`, `SGDClassifier` with other losses, the ridge classifiers,
+`Perceptron` and `PassiveAggressiveClassifier` have no `proba` and no
 `predict_proba`.
+
+### Dummy models
+
+The deterministic strategies of `DummyClassifier` (`"most_frequent"`,
+`"prior"`, `"constant"`) and every strategy of `DummyRegressor`. Their
+answer is the same for every row, and, as in scikit-learn, they don't check
+the row's values: a missing or infinite value is no error. Their columns
+are still numbers in the app, so the exporter refuses a sample with strings
+in them.
+
+| `type` | Parameters | Methods |
+| --- | --- | --- |
+| `DummyClassifier` | `proba` (one per class), `predict` (the index in `classes` of the class `predict` gives) | `predict`, `predict_proba` = `proba` |
+| `DummyRegressor` | `constant` (number) | `predict` = `constant`. Several targets: a `MultiOutputRegressor` of one per target |
+
+The exporter refuses `"stratified"` and `"uniform"`, which draw at random.
 
 ### Trees
 

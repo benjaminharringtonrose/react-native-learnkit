@@ -16,7 +16,7 @@ from sklearn.utils.validation import check_is_fitted
 
 from ._format import FORMAT, METHODS, PACKED_SCHEMA_VERSION, PLAIN_SCHEMA_VERSION, SKLEARN_TESTED
 from ._packed import pack_arrays
-from ._steps import SELECTORS, exporter_for, input_categories, input_kinds, is_identity
+from ._steps import SELECTORS, exporter_for, input_categories, input_kinds, is_identity, unwrapped
 from .errors import ExportError, UnsupportedStepError
 
 
@@ -53,7 +53,9 @@ def _check_sklearn_version(version):
 
 
 def _steps_of(estimator):
-    """The pipeline's steps in order, with nested pipelines flattened."""
+    """The pipeline's steps in order, with nested pipelines flattened and
+    wrappers (RANSACRegressor) replaced by what they run."""
+    estimator = unwrapped(estimator)
     if isinstance(estimator, Pipeline):
         steps = []
         for _, step in estimator.steps:
@@ -173,11 +175,7 @@ def _booster_output(estimator, method, X):
     or LightGBM model, or None for anything else."""
     if method not in ("decision_function", "apply"):
         return None
-    final, Xt = estimator, X
-    while hasattr(final, "steps"):  # pipelines, nested ones too
-        if len(final.steps) > 1:
-            Xt = final[:-1].transform(Xt)
-        final = final.steps[-1][1]
+    final, Xt = _final_and_input(estimator, X)
     if type(final).__name__ not in _BOOSTER_METHODS:
         return None
     if type(final).__name__.startswith("LGBM"):
@@ -191,12 +189,13 @@ def _booster_output(estimator, method, X):
 
 def _final_and_input(estimator, X):
     """The final step and X through the steps before it (a Pipeline doesn't
-    pass kneighbors or radius_neighbors on)."""
-    final, Xt = estimator, X
-    while hasattr(final, "steps"):
+    pass kneighbors or radius_neighbors on, and a wrapper such as
+    RANSACRegressor has only predict)."""
+    final, Xt = unwrapped(estimator), X
+    while hasattr(final, "steps"):  # pipelines, nested ones too
         if len(final.steps) > 1:
             Xt = final[:-1].transform(Xt)
-        final = final.steps[-1][1]
+        final = unwrapped(final.steps[-1][1])
     return final, Xt
 
 
@@ -302,6 +301,14 @@ def _sample(estimator, X, methods, feature_names, features):
         # scikit-learn; the file has numbers.
         if name in numeric and isinstance(v, (bool, np.bool_)):
             return int(v)
+        if name in numeric and isinstance(v, (str, np.str_)):
+            # scikit-learn takes number-like strings, and a Dummy model takes
+            # any; the runtime refuses a file whose numbers are strings.
+            raise ExportError(
+                f"sample column {name!r} holds a string ({str(v)!r}), but the model reads it as a number, so the app "
+                "must pass a number there. Fit the model on numeric columns (a Dummy model ignores its columns' "
+                "values, so drop or encode its string columns)"
+            )
         return _plain(v)
 
     inputs = [{str(k): cell(str(k), v) for k, v in row.items() if str(k) in keep} for row in rows]
@@ -416,6 +423,11 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
             raise ExportError(
                 f"{type(final).__name__}.classes_ must be strings or numbers (got {classes!r}); "
                 "boolean labels aren't supported: encode them as 0/1 or strings"
+            )
+        if len(classes) < 2:
+            raise ExportError(
+                f"{type(final).__name__} was fitted on one class ({classes[0]!r}); the runtime needs a classifier "
+                "with at least two"
             )
         output["classes"] = classes
 
