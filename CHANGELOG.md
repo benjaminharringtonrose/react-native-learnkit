@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- `predictLogProba` (and `predictLogProbaOne`, `predictLogProbaAsync`,
+  `workletPredictLogProba`): scikit-learn's `predict_log_proba`, on every
+  model where scikit-learn has it, with scikit-learn's formula: the log of
+  `predict_proba` (`-Infinity` for a probability of 0), or for naive Bayes
+  the joint log likelihood minus its log-sum-exp. Files don't list it (the
+  runtime adds it from the final step, so files from any exporter get it,
+  and files stay readable by older runtimes); `model.methods` and
+  `inspectModel` do. CI checks it against scikit-learn on the 61 fixtures
+  that have it (`test/fixtures/*.expected.json`), on iOS, Android, the web
+  and in a worklet.
+
 ## 0.10.0
 
 Every platform: the same models, with the same results, on the web.

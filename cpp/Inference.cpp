@@ -150,6 +150,19 @@ void compute(const Estimator& e, Method method, const RowRef& z, double* out) {
   }
 }
 
+// The model's method on a row from forward(): predict_log_proba as
+// np.log(predict_proba) where scikit-learn computes it so (log(0) is -inf,
+// as in numpy).
+void computeModel(const Model& m, Method method, const RowRef& z, double* out) {
+  if (method == Method::PredictLogProba && m.logProba == Model::LogProba::LogOfProba) {
+    compute(*m.estimator, Method::PredictProba, z, out);
+    const size_t width = m.estimator->width(Method::PredictProba);
+    for (size_t k = 0; k < width; ++k) out[k] = std::log(out[k]);
+    return;
+  }
+  compute(*m.estimator, method, z, out);
+}
+
 size_t maxWidth(const Model& m) {
   size_t w = m.numFeatures();
   for (const auto& t : m.transformers) w = std::max(w, t->outputWidth());
@@ -193,12 +206,16 @@ bool tiedClasses(const Estimator& e, const double* z, size_t expected, size_t ac
 
 bool supports(const Model& m, Method method) {
   if (method == Method::Transform && !m.estimator) return !m.transformers.empty();
+  if (method == Method::PredictLogProba) return m.logProba != Model::LogProba::None;
   return m.estimator && m.estimator->supports(method);
 }
 
 size_t outputWidth(const Model& m, Method method) {
   if (!supports(m, method)) return 0;
   if (method == Method::Transform && !m.estimator) return m.transformers.back()->outputWidth();
+  if (method == Method::PredictLogProba && m.logProba == Model::LogProba::LogOfProba) {
+    return m.estimator->width(Method::PredictProba);
+  }
   return m.estimator->width(method);
 }
 
@@ -240,7 +257,7 @@ void runRows(const Model& m, Method method, const double* X, size_t begin, size_
     if (method == Method::Transform && !m.estimator) {
       std::copy(z.dense, z.dense + width, o);
     } else {
-      compute(*m.estimator, method, z, o);
+      computeModel(m, method, z, o);
     }
   }
 }
@@ -373,7 +390,7 @@ SelfTestResult selfTest(const Model& m) {
       if (o.method == Method::Transform && !m.estimator) {
         std::copy(zr.dense, zr.dense + o.width, actual.begin());
       } else {
-        compute(*m.estimator, o.method, zr, actual.data());
+        computeModel(m, o.method, zr, actual.data());
       }
       const double* z = denseRow(zr, zDense);
       const double* expected = &o.values[r * o.width];

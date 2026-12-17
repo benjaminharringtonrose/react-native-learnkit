@@ -123,6 +123,8 @@ A loaded model. Rows are `Rows`: an array of row objects, or a `Float64Array` of
 | `predictOne(row)` | `Prediction` | |
 | `predictProba(rows)` | `number[][]` | one probability per class, in the order of `classes` |
 | `predictProbaOne(row)` | `number[]` | |
+| `predictLogProba(rows)` | `number[][]` | the log of each probability, as scikit-learn's `predict_log_proba`; see [Predicting](predicting.md#predictlogproba) |
+| `predictLogProbaOne(row)` | `number[]` | |
 | `decisionFunction(rows)` | `number[]` or `number[][]` | `number[]` for a binary classifier and `IsolationForest` |
 | `transform(rows)` | `TransformValue[][]` | pipelines that end in a transformer |
 | `transformOne(row)` | `TransformValue[]` | |
@@ -131,7 +133,7 @@ A loaded model. Rows are `Rows`: an array of row objects, or a `Float64Array` of
 | `selfTest()` | `SelfTestResult` | see [Checking parity](checking-parity.md) |
 | `dispose()` | `void` | frees native memory now; later calls throw |
 
-Each of `predict`, `predictProba`, `decisionFunction`, `transform`, `scoreSamples`, `apply` and `selfTest` has an `*Async` form that returns a promise and computes off the JS thread. See [Async and threads](async-and-threads.md).
+Each of `predict`, `predictProba`, `predictLogProba`, `decisionFunction`, `transform`, `scoreSamples`, `apply` and `selfTest` has an `*Async` form that returns a promise and computes off the JS thread. See [Async and threads](async-and-threads.md).
 
 A method the model doesn't have throws `this model has no <method> (it supports: ...)`.
 
@@ -160,7 +162,7 @@ All read-only.
 
 ## Worklet functions
 
-`workletPredict`, `workletPredictProba`, `workletDecisionFunction`, `workletTransform`, `workletScoreSamples` and `workletApply` take a `WorkletModel` (`model.worklet`) and rows, and give what the `LearnkitModel` method of the same name gives. They are worklets: call them inside a Reanimated or VisionCamera worklet, on its thread. See [Worklets](worklets.md).
+`workletPredict`, `workletPredictProba`, `workletPredictLogProba`, `workletDecisionFunction`, `workletTransform`, `workletScoreSamples` and `workletApply` take a `WorkletModel` (`model.worklet`) and rows, and give what the `LearnkitModel` method of the same name gives. They are worklets: call them inside a Reanimated or VisionCamera worklet, on its thread. See [Worklets](worklets.md).
 
 ```ts
 const label = workletPredict(model.worklet, [row])[0];

@@ -93,7 +93,8 @@ function matrixOf(rows, names) {
   check(same(m.classes, ['stay', 'churn']), 'classes');
   check(same(m.featureNames, ['tenure_months', 'monthly_spend', 'support_calls']), 'featureNames');
   check(same(m.featureTypes, ['number', 'number', 'number']), 'featureTypes');
-  check(same(m.methods, ['predict', 'predict_proba', 'decision_function']), 'methods');
+  check(same(m.methods, ['predict', 'predict_proba', 'decision_function', 'predict_log_proba']),
+    'methods: the file\'s, then predict_log_proba, which scikit-learn has for this model');
   check(same(m.steps, ['SimpleImputer', 'LogisticRegression']), 'steps');
   check(lk.supportedSteps.indexOf('LogisticRegression') >= 0, 'supportedSteps lists the linear models');
   check(m.hasSample === true && m.sklearnVersion === '1.10.0', 'sample, sklearnVersion');
@@ -111,6 +112,11 @@ function matrixOf(rows, names) {
   check(sameBits(m.predictProba(matrix.subarray(3)), m.predictProba([sampleRows[1], sampleRows[2]])),
     'Float64Array view with a byteOffset');
   check(m.predict([]).length === 0 && m.predict(new Float64Array(0)).length === 0, 'no rows');
+  check(sameBits(m.predictLogProba(sampleRows), Array.from(m.predictProba(sampleRows)).map(Math.log)),
+    'predictLogProba is np.log(predict_proba) for LogisticRegression');
+  asyncTests.push(m.predictLogProbaAsync(matrix).then(function (p) {
+    check(sameBits(p, m.predictLogProba(matrix)), 'predictLogProbaAsync: same bits as sync');
+  }));
   var st = m.selfTest();
   check(st.passed === true && st.rows === 3 && st.values === 12 && st.failureCount === 0, 'selfTest');
   check(same(st.methods, ['predict', 'predict_proba', 'decision_function']), 'selfTest methods');
@@ -556,6 +562,33 @@ function matrixOf(rows, names) {
   check(sameBits(api.loadModel(regressionText).predict([{ tenure_months: 18, monthly_spend: 60 }]), [2.25]),
     'regression predict gives numbers');
 
+  // predict_log_proba, which files don't carry: scikit-learn's outputs are
+  // in the fixture's .expected.json (-Infinity where a probability is 0).
+  function expectedLogProba(name) {
+    var text = readText(FIXTURES + '/../fixtures/' + name + '.expected.json').replace(/-Infinity/g, '"-inf"');
+    return flatten(JSON.parse(text).predict_log_proba).map(function (v) { return v === '-inf' ? -Infinity : v; });
+  }
+  function closeTo(want, got) {
+    if (want.length !== got.length) return false;
+    for (var i = 0; i < want.length; i++) {
+      if (want[i] === got[i]) continue;
+      if (!(Math.abs(want[i] - got[i]) <= 1e-9 * Math.max(Math.abs(want[i]), Math.abs(got[i])) + 1e-9)) return false;
+    }
+    return true;
+  }
+  ['decision_tree_classifier', 'gaussian_nb', 'multinomial_nb'].forEach(function (name) {
+    var doc = JSON.parse(readText(FIXTURES + '/../fixtures/' + name + '.lk.json'));
+    var lp = api.loadModel(doc).predictLogProba(doc.sample.inputs);
+    check(Array.isArray(lp[0]) && closeTo(expectedLogProba(name), flatten(lp)),
+      name + ': predictLogProba matches scikit-learn');
+  });
+  check(flatten(api.loadModel(readText(FIXTURES + '/../fixtures/decision_tree_classifier.lk.json'))
+    .predictLogProba(JSON.parse(readText(FIXTURES + '/../fixtures/decision_tree_classifier.lk.json')).sample.inputs))
+    .indexOf(-Infinity) >= 0, 'predictLogProba gives -Infinity for a probability of 0');
+  throws(function () { api.loadModel(regressionText).predictLogProba([{ tenure_months: 18, monthly_spend: 60 }]); },
+    /^\[react-native-learnkit\] this model has no predict_log_proba \(it supports: predict\)/,
+    'a regressor has no predictLogProba');
+
   asyncTests.push(model.predictAsync(sampleRows).then(function (labels) {
     check(same(labels, expected.predict), 'wrapper predictAsync');
   }));
@@ -838,10 +871,10 @@ function matrixOf(rows, names) {
   var moduleSource = readText(LIB + '/../module/worklet.js');
   var declared = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{/g) || [];
   var marked = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{\s*'worklet';/g) || [];
-  check(declared.length === 10 && marked.length === declared.length,
+  check(declared.length === 11 && marked.length === declared.length,
     'every worklet.ts function is a worklet (' + marked.length + ' of ' + declared.length + ')');
   ['workletPredict', 'workletPredictProba', 'workletDecisionFunction', 'workletTransform', 'workletScoreSamples',
-    'workletApply'].forEach(function (name) {
+    'workletApply', 'workletPredictLogProba'].forEach(function (name) {
     check(typeof api[name] === 'function', name + ' is exported');
   });
 
@@ -896,6 +929,8 @@ function matrixOf(rows, names) {
   compare('workletPredictProba (Float64Array)', bin.model,
     'W.workletPredictProba(model, new Float64Array(' + JSON.stringify(Array.from(binMatrix)) + '))',
     bin.model.predictProba(binMatrix));
+  compare('workletPredictLogProba', bin.model, 'W.workletPredictLogProba(model, ' + binJson + ')',
+    bin.model.predictLogProba(bin.rows));
   compare('workletDecisionFunction (binary)', bin.model, 'W.workletDecisionFunction(model, ' + binJson + ')',
     bin.model.decisionFunction(bin.rows));
 

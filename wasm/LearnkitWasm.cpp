@@ -44,8 +44,8 @@ std::map<int, std::shared_ptr<Model>> g_models;
 int g_next = 1;
 
 // The methods, numbered as src/web/ numbers them.
-constexpr Method kMethods[] = {Method::Predict,   Method::PredictProba, Method::DecisionFunction,
-                               Method::Transform, Method::ScoreSamples, Method::Apply};
+constexpr Method kMethods[] = {Method::Predict,      Method::PredictProba, Method::DecisionFunction, Method::Transform,
+                               Method::ScoreSamples, Method::Apply,        Method::PredictLogProba};
 
 const char* give(std::string s) {
   g_text = std::move(s);

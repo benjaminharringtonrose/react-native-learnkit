@@ -234,6 +234,7 @@ constexpr MethodBinding kMethods[] = {
     {"transform", "transformAsync", Method::Transform},
     {"scoreSamples", "scoreSamplesAsync", Method::ScoreSamples},
     {"apply", "applyAsync", Method::Apply},
+    {"predictLogProba", "predictLogProbaAsync", Method::PredictLogProba},
 };
 
 // The result of a method: its Float64Array, except for a transform whose
