@@ -872,7 +872,7 @@ void testCategories() {
              "row 0: 'a' is infinite; step 0 (ColumnTransformer), 'num' step 0 (StandardScaler) needs finite values",
              "an inner step's error names its place");
   throwsWith([&] { withFeatures({{"a", "unused"}}, ct, reg); },
-             "'input.features[0].type' must be 'number' or 'category'", "no third feature type");
+             "'input.features[0].type' must be 'number', 'category' or 'text'", "no fourth feature type");
 
   // A model that encodes its own categories carries the encoder as
   // "preprocessor", run as part of its step.
@@ -1043,8 +1043,11 @@ void testErrors() {
   throwsWith(
       [] { load(doc(kHeader, "[{\"name\": \"x\", \"type\": \"number\"}, {\"name\": \"x\", \"type\": \"number\"}]")); },
       "duplicate feature name 'x'", "duplicate feature");
-  throwsWith([] { load(doc(kHeader, "[{\"name\": \"x\", \"type\": \"text\"}]")); }, "input.features[0].type",
+  throwsWith([] { load(doc(kHeader, "[{\"name\": \"x\", \"type\": \"date\"}]")); }, "input.features[0].type",
              "bad feature type");
+  throwsWith([] { load(doc(kHeader, "[{\"name\": \"x\", \"type\": \"text\"}]")); },
+             "step 0 (LinearRegression) can't read text, but its column 'x' holds text",
+             "text reaching a linear model");
   throwsWith([] { load(doc(kHeader, "[{\"name\": \"plan\", \"type\": \"category\"}]")); },
              "step 0 (LinearRegression) needs numbers, but its column 'plan' holds category strings",
              "category input straight into an estimator");
@@ -1484,6 +1487,57 @@ void testText(const std::string& formatDir) {
   check(got == std::vector<std::string>{"ab", "cd", "ef", "gh"}, "invalid UTF-8 splits words");
 }
 
+// CountVectorizer: the analyzer's steps on texts given in a call, and the
+// checks on each field.
+void testVectorizer() {
+  std::printf("vectorizer\n");
+  const auto step = [](const std::string& fields) {
+    // `fields` first: of two equal keys the first counts, so they override the defaults.
+    return "[{\"type\": \"CountVectorizer\", " + fields +
+           ", \"lowercase\": true, \"token_pattern\": \"(?u)\\\\b\\\\w\\\\w+\\\\b\","
+           " \"stop_words\": null, \"binary\": false, \"unicode_version\": \"16.0.0\"}]";
+  };
+  const std::string vocab = "\"vocabulary\": [\"the\", \"cat\", \"\\u03c3\\u03b1\\u03c2\", \"the cat\", \"cat cat\"]";
+  const auto counts = [&](const std::string& fields, const std::string& text) {
+    auto m = withFeatures({{"message", "text"}}, step(fields), kTransform);
+    RowStrings strings(m->strings);
+    const std::vector<double> X = {strings.id(text)};
+    std::vector<double> out(outputWidth(*m, Method::Transform));
+    run(*m, Method::Transform, X.data(), 1, out.data(), &strings);
+    return out;
+  };
+  const std::string text = "The the THE cat, cat's \xce\xa3\xce\x91\xce\xa3!";  // ΣΑΣ lowercases to σας
+  check(sameValues(counts(vocab + ", \"ngram_range\": [1, 2]", text), {3, 2, 1, 1, 1}),
+        "CountVectorizer: lowercase, words of two letters up, final sigma, bigrams");
+  check(sameValues(counts(vocab + ", \"ngram_range\": [2, 2]", text), {0, 0, 0, 1, 1}), "bigrams only");
+  check(sameValues(counts(vocab + ", \"ngram_range\": [1, 2], \"stop_words\": [\"the\"]", text), {0, 2, 1, 0, 1}),
+        "stop words go before n-grams are made");
+  check(sameValues(counts(vocab + ", \"ngram_range\": [1, 1], \"binary\": true", text), {1, 1, 1, 0, 0}), "binary");
+  check(sameValues(counts(vocab + ", \"ngram_range\": [1, 3]", ""), {0, 0, 0, 0, 0}), "an empty text");
+
+  const auto refused = [&](const std::string& fields, const std::string& message, const std::string& what) {
+    throwsWith([&] { withFeatures({{"message", "text"}}, step(fields), kTransform); }, message, what);
+  };
+  const std::string ngrams = ", \"ngram_range\": [1, 1]";
+  refused(vocab + ngrams + ", \"unicode_version\": \"17.0.0\"",
+          "'steps[0].unicode_version' is '17.0.0', but this runtime knows Unicode 13.0.0 to 16.0.0",
+          "an unknown Unicode version");
+  refused(vocab + ngrams + ", \"token_pattern\": \"\\\\w+\"", "'steps[0].token_pattern' is '\\w+'",
+          "another token pattern");
+  refused(vocab + ", \"ngram_range\": [2, 1]", "min_n <= max_n", "ngram_range backwards");
+  refused(vocab + ", \"ngram_range\": [0, 1]", "ngram_range", "ngram_range from 0");
+  refused(vocab + ", \"ngram_range\": [1, 33]", "ngram_range", "ngram_range past 32");
+  refused("\"vocabulary\": []" + ngrams, "'steps[0].vocabulary' must not be empty", "an empty vocabulary");
+  refused("\"vocabulary\": [\"a\", \"a\"]" + ngrams, "'steps[0].vocabulary' has 'a' twice", "a repeated term");
+  refused("\"vocabulary\": [\"a\", 1]" + ngrams, "'steps[0].vocabulary' must be an array of strings", "a number term");
+  refused(vocab + ngrams + ", \"stop_words\": \"english\"", "'steps[0].stop_words' must be an array of strings",
+          "stop words by name");
+  throwsWith([&] { withFeatures({{"message", "number"}}, step(vocab + ngrams), kTransform); },
+             "reads one text column, but it receives 'message', which isn't text", "a number column");
+  throwsWith([&] { withFeatures({{"a", "text"}, {"b", "text"}}, step(vocab + ngrams), kTransform); },
+             "reads one text column, but it receives 2 columns", "two columns");
+}
+
 void testFixtures(const std::string& dir) {
   const auto files = fixtureFiles(dir);
   std::printf("fixtures (%zu in %s)\n", files.size(), dir.c_str());
@@ -1575,6 +1629,7 @@ int main(int argc, char** argv) {
       testInspect();
       testFiles(first);
       testText(first);
+      testVectorizer();
       if (argc >= 3) testFixtures(argv[2]);
     }
   } catch (const std::exception& e) {

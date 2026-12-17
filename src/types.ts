@@ -2,10 +2,11 @@
 export type Task = 'classification' | 'regression' | 'anomaly_detection' | 'transform' | 'clustering';
 
 /**
- * How an input column is read: `'number'` (a number or `null`) or
- * `'category'` (a string or `null`).
+ * How an input column is read: `'number'` (a number or `null`),
+ * `'category'` (a category string or `null`) or `'text'` (a document a text
+ * vectorizer reads, a string).
  */
-export type FeatureType = 'number' | 'category';
+export type FeatureType = 'number' | 'category' | 'text';
 
 /** A class label as scikit-learn stores it in `classes_`. */
 export type ClassLabel = string | number;
@@ -80,7 +81,8 @@ export type ModelMetadata = { readonly [key: string]: unknown };
 
 /**
  * One input value: a number for a `'number'` feature, a string for a
- * `'category'` feature, or `null` for a missing value.
+ * `'category'` or `'text'` feature, or `null` for a missing value (which a
+ * text feature doesn't take).
  */
 export type FeatureValue = number | string | null;
 

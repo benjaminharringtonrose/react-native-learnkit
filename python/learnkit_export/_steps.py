@@ -10,11 +10,13 @@ cpp/Model.cpp); the two must list the same names.
 
 import math
 import numbers
+import unicodedata
 import warnings
 
 import numpy as np
 import scipy.sparse as sp
 
+from ._format import UNICODE_VERSIONS
 from .errors import ExportError
 
 
@@ -114,6 +116,8 @@ def _column_kind(values, what):
 def input_kinds(step):
     """The kinds of `step`'s input columns, or None to read them all as numbers."""
     name = type(step).__name__
+    if name in VECTORIZERS:
+        return ["text"]
     if name in ("OneHotEncoder", "OrdinalEncoder", "TargetEncoder"):
         return [_column_kind(c, f"{name}.categories_[{j}]") for j, c in enumerate(step.categories_)]
     if name == "SimpleImputer":
@@ -1346,6 +1350,85 @@ def _preprocessor_steps(step):
         for k, c in enumerate(columns):
             position[c] = start + k
     return _column_transformer(pre), position
+
+
+# ---------------------------------------------------------------------------
+# Text
+# ---------------------------------------------------------------------------
+
+VECTORIZERS = ("CountVectorizer",)
+
+# The token patterns the runtime splits text with: scikit-learn's default and
+# its one-letter variant. In Python 3 a str pattern is Unicode with or without (?u).
+TOKEN_PATTERNS = (r"(?u)\b\w\w+\b", r"\b\w\w+\b", r"(?u)\b\w+\b", r"\b\w+\b")
+
+
+def _unicode_version():
+    """This Python's Unicode version, which the runtime must split text by."""
+    version = unicodedata.unidata_version
+    if version not in UNICODE_VERSIONS:
+        raise ExportError(
+            f"this Python has Unicode {version}, but the runtime splits text by Unicode {UNICODE_VERSIONS[0]} to "
+            f"{UNICODE_VERSIONS[-1]} (Python 3.10 to 3.14); export with one of those Pythons, the one the model "
+            "was trained with, or with a newer learnkit-export"
+        )
+    return version
+
+
+def _word_analyzer(step):
+    """The analyzer settings of a text vectorizer, refusing what the runtime
+    can't repeat."""
+    name = type(step).__name__
+    if callable(step.analyzer) or step.analyzer != "word":
+        raise ExportError(
+            f"{name}(analyzer={step.analyzer!r}) is not supported: the runtime splits text into words "
+            "(analyzer='word'), not characters or a custom function"
+        )
+    for param in ("preprocessor", "tokenizer"):
+        if getattr(step, param) is not None:
+            raise ExportError(
+                f"{name}({param}=...) is Python code, which the runtime can't run: use the default {param}"
+            )
+    if step.strip_accents:
+        raise ExportError(f"{name}(strip_accents={step.strip_accents!r}) is not supported yet")
+    if step.input != "content":
+        raise ExportError(f"{name}(input={step.input!r}) is not supported: the app passes the text itself")
+    if step.token_pattern not in TOKEN_PATTERNS:
+        raise ExportError(
+            f"{name}(token_pattern={step.token_pattern!r}) is not supported: the runtime splits text only with "
+            r"the default r'(?u)\b\w\w+\b' or r'(?u)\b\w+\b'"
+        )
+    lo, hi = step.ngram_range
+    if not 1 <= lo <= hi <= 32:
+        raise ExportError(f"{name}(ngram_range={step.ngram_range!r}): the runtime takes n-grams of 1 to 32 words")
+    stop = step.get_stop_words()
+    return {
+        "lowercase": bool(step.lowercase),
+        "token_pattern": step.token_pattern,
+        "ngram_range": [int(lo), int(hi)],
+        "stop_words": sorted(str(w) for w in stop) if stop is not None else None,
+        "unicode_version": _unicode_version(),
+    }
+
+
+def _vocabulary(step):
+    """The vocabulary's terms in output column order."""
+    terms = [None] * len(step.vocabulary_)
+    for term, index in step.vocabulary_.items():
+        terms[int(index)] = str(term)
+    if any(t is None for t in terms):
+        raise ExportError(f"{type(step).__name__}.vocabulary_ has gaps in its indices")
+    return terms
+
+
+@register("CountVectorizer")
+def _count_vectorizer(step):
+    return {
+        "type": "CountVectorizer",
+        **_word_analyzer(step),
+        "binary": bool(step.binary),
+        "vocabulary": _vocabulary(step),
+    }
 
 
 # ---------------------------------------------------------------------------

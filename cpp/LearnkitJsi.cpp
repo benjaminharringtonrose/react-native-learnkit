@@ -85,8 +85,8 @@ struct Input {
 };
 
 // Reads one row object: every feature by name. A number feature takes a
-// number, a category feature a string, either null (missing). Other keys are
-// ignored.
+// number, a category or text feature a string, any of them null (missing).
+// Other keys are ignored.
 void readRowObject(jsi::Runtime& rt, const jsi::Object& row, size_t r, const Model& m,
                    const std::vector<jsi::PropNameID>& names, RowStrings& strings, double* out) {
   for (size_t j = 0; j < names.size(); ++j) {
@@ -96,7 +96,7 @@ void readRowObject(jsi::Runtime& rt, const jsi::Object& row, size_t r, const Mod
     if (v.isNull()) continue;
     if (type == FeatureType::Number && v.isNumber()) {
       out[j] = v.getNumber();
-    } else if (type == FeatureType::Category && v.isString()) {
+    } else if (type != FeatureType::Number && v.isString()) {
       out[j] = strings.id(v.getString(rt).utf8(rt));
     } else if (v.isUndefined()) {
       throwJs(rt, "row " + std::to_string(r) + " has no '" + m.features[j].name + "' (use null for a missing value)");
@@ -137,8 +137,9 @@ Input readInput(jsi::Runtime& rt, const Model& m, const jsi::Value& v, bool copy
     if (isInstanceOf(rt, obj, "Float64Array")) {
       if (m.hasCategories()) {
         for (const auto& f : m.features) {
-          if (f.type == FeatureType::Category) {
-            throwJs(rt, "this model has category features ('" + f.name +
+          if (f.type != FeatureType::Number) {
+            throwJs(rt, "this model has " + std::string(f.type == FeatureType::Text ? "text" : "category") +
+                            " features ('" + f.name +
                             "'), which a Float64Array can't hold; pass an array of row objects");
           }
         }
@@ -244,14 +245,14 @@ jsi::Value methodResult(jsi::Runtime& rt, const Model& m, Method method, const R
   if (method != Method::Transform) return values;
   const std::vector<ColumnKind> kinds = transformKinds(m);
   bool any = false;
-  for (ColumnKind k : kinds) any = any || k == ColumnKind::String;
+  for (ColumnKind k : kinds) any = any || k != ColumnKind::Number;
   if (!any) return values;
   const size_t width = kinds.size();
   std::vector<std::string> strings;
   std::unordered_map<double, double> index;
   for (size_t r = 0; r < rows; ++r) {
     for (size_t j = 0; j < width; ++j) {
-      if (kinds[j] != ColumnKind::String) continue;
+      if (kinds[j] == ColumnKind::Number) continue;
       double& v = data[r * width + j];
       if (std::isnan(v)) continue;
       auto it = index.find(v);
@@ -464,7 +465,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
       if (!supports(*m, Method::Transform)) return jsi::Value::undefined();
       std::vector<std::string> types;
       for (ColumnKind k : transformKinds(*m)) {
-        types.push_back(k == ColumnKind::String ? "category" : "number");
+        types.push_back(k == ColumnKind::String ? "category" : k == ColumnKind::Text ? "text" : "number");
       }
       return stringArray(rt, types);
     }
@@ -559,7 +560,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
     jsi::Object result = makeFloat64Array(rt, in.rows * outputWidth(*m, method), out);
     if (in.data != in.owned.data()) in = readInput(rt, *m, args[0], false);  // the allocation may move buffers
     try {
-      if (in.rows > 0) run(*m, method, in.data, in.rows, out);
+      if (in.rows > 0) run(*m, method, in.data, in.rows, out, in.strings.get());
     } catch (const std::exception& e) {
       throwJs(rt, e.what());
     }
@@ -584,7 +585,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
           dispatcher, std::move(d),
           [m, method, in]() {
             std::vector<double> out(in->rows * outputWidth(*m, method));
-            if (in->rows > 0) runParallel(*m, method, in->data, in->rows, out.data(), workerPool());
+            if (in->rows > 0) runParallel(*m, method, in->data, in->rows, out.data(), workerPool(), in->strings.get());
             return out;
           },
           [m, method, in](jsi::Runtime& rt, std::vector<double>& out) -> jsi::Value {

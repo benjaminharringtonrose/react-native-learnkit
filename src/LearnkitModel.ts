@@ -138,7 +138,7 @@ export class LearnkitModel {
 
   /**
    * Type of each `transform` output column, aligned with `featureNamesOut`:
-   * `'category'` for a column of category strings.
+   * `'category'` or `'text'` for a column of strings passed through.
    */
   get featureTypesOut(): FeatureType[] | undefined {
     return this.live().featureTypesOut;
@@ -425,10 +425,10 @@ export class LearnkitModel {
 
   private cachedStringColumns: boolean[] | undefined;
 
-  // Which transform output columns hold category strings.
+  // Which transform output columns hold strings (categories or text).
   private stringColumns(): boolean[] {
     if (this.cachedStringColumns === undefined) {
-      this.cachedStringColumns = (this.live().featureTypesOut ?? []).map((t) => t === 'category');
+      this.cachedStringColumns = (this.live().featureTypesOut ?? []).map((t) => t !== 'number');
     }
     return this.cachedStringColumns;
   }

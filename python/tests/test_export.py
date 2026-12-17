@@ -604,3 +604,80 @@ def test_metadata_is_written_as_plain_json(tmp_path):
     ]:
         with pytest.raises(ExportError, match=match):
             build_document(model, metadata=bad)
+
+
+# ---------------------------------------------------------------------------
+# Text
+# ---------------------------------------------------------------------------
+
+TEXTS = ["Refund my order", "where is my package?", "ΣΑΣ refund", "package late", "café crème", "refund now"]
+INTENTS = ["refund", "shipping", "refund", "shipping", "other", "refund"]
+
+
+def test_unicode_versions_match_the_runtime():
+    """The exporter's Unicode versions are the runtime tables' (cpp/UnicodeTables.h)."""
+    from learnkit_export._format import UNICODE_VERSIONS
+
+    tables = (ROOT / "cpp" / "UnicodeTables.h").read_text()
+    line = re.search(r"kVersions\[\] = \{([^}]*)\}", tables).group(1)
+    assert tuple(re.findall(r'"([^"]+)"', line)) == UNICODE_VERSIONS
+
+
+def test_text_pipeline_is_written_with_its_unicode_version():
+    import unicodedata
+
+    from sklearn.feature_extraction.text import CountVectorizer
+
+    pipe = make_pipeline(CountVectorizer(ngram_range=(1, 2), stop_words=["my"]), LogisticRegression()).fit(TEXTS, INTENTS)
+    doc = build_document(pipe, sample=TEXTS[:3], text_feature="message")
+    assert doc["input"]["features"] == [{"name": "message", "type": "text"}]
+    step = doc["steps"][0]
+    assert step["unicode_version"] == unicodedata.unidata_version
+    assert step["stop_words"] == ["my"] and step["ngram_range"] == [1, 2]
+    assert step["vocabulary"] == list(pipe[0].get_feature_names_out())
+    assert doc["sample"]["inputs"][0] == {"message": "Refund my order"}
+    assert build_document(pipe)["input"]["features"] == [{"name": "text", "type": "text"}]
+
+
+@pytest.mark.parametrize(
+    "params, message",
+    [
+        ({"analyzer": "char"}, r"analyzer='char'\) is not supported"),
+        ({"tokenizer": str.split, "token_pattern": None}, r"tokenizer=\.\.\.\) is Python code"),
+        ({"preprocessor": str.lower}, r"preprocessor=\.\.\.\) is Python code"),
+        ({"strip_accents": "unicode"}, r"strip_accents='unicode'\) is not supported"),
+        ({"token_pattern": r"\w+"}, r"token_pattern='\\\\w\+'\) is not supported"),
+    ],
+)
+def test_refuses_what_the_runtime_cannot_repeat(params, message):
+    from sklearn.feature_extraction.text import CountVectorizer
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # token_pattern is unused with a tokenizer
+        pipe = make_pipeline(CountVectorizer(**params), LogisticRegression()).fit(TEXTS, INTENTS)
+    with pytest.raises(ExportError, match=message):
+        build_document(pipe)
+
+
+def test_refuses_a_python_with_an_unknown_unicode_version(monkeypatch):
+    import unicodedata
+
+    from sklearn.feature_extraction.text import CountVectorizer
+
+    pipe = make_pipeline(CountVectorizer(), LogisticRegression()).fit(TEXTS, INTENTS)
+    monkeypatch.setattr(unicodedata, "unidata_version", "17.0.0")
+    with pytest.raises(ExportError, match=r"this Python has Unicode 17.0.0, but the runtime splits text by Unicode 13"):
+        build_document(pipe)
+
+
+def test_text_column_beside_others():
+    from sklearn.compose import ColumnTransformer
+    from sklearn.feature_extraction.text import CountVectorizer
+
+    X = pd.DataFrame({"message": TEXTS, "spend": np.arange(6.0)})
+    good = make_pipeline(
+        ColumnTransformer([("text", CountVectorizer(), "message"), ("num", StandardScaler(), ["spend"])]),
+        LogisticRegression(),
+    ).fit(X, INTENTS)
+    doc = build_document(good, sample=X)
+    assert [f["type"] for f in doc["input"]["features"]] == ["text", "number"]

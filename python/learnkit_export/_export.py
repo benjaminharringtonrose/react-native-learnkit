@@ -56,10 +56,12 @@ def _steps_of(estimator):
     return [estimator]
 
 
-def _input_schema(estimator, steps):
+def _input_schema(estimator, steps, text_feature):
     """The input features, and the indices of input columns no step reads
     (columns a leading ColumnTransformer drops), which the file leaves out."""
     names = getattr(estimator, "feature_names_in_", None)
+    if names is None and input_kinds(steps[0]) == ["text"]:
+        names = [text_feature]  # a vectorizer first: the input is a list of strings
     if names is None:
         n = getattr(estimator, "n_features_in_", None)
         if n is None:
@@ -141,13 +143,15 @@ def _plain(value):
     raise ExportError(f"can't write a value of type {type(value).__name__} to a model file")
 
 
-def _sample(estimator, X, methods, feature_names):
+def _sample(estimator, X, methods, feature_names, features):
     try:
         import pandas as pd
     except ImportError:  # pragma: no cover - pandas is optional
         pd = None
     if pd is not None and isinstance(X, pd.DataFrame):
         rows = X.to_dict(orient="records")
+    elif len(features) == 1 and features[0]["type"] == "text" and np.asarray(X, dtype=object).ndim == 1:
+        rows = [{features[0]["name"]: text} for text in X]  # a list of texts, as the vectorizer takes
     else:
         arr = np.asarray(X, dtype=object)
         names = getattr(estimator, "feature_names_in_", None)
@@ -183,12 +187,17 @@ def _metadata(metadata):
     return copy
 
 
-def build_document(estimator, *, sample=None, metadata=None):
+def build_document(estimator, *, sample=None, metadata=None, text_feature="text"):
     """Returns the .lk.json document for a fitted estimator or Pipeline, as a dict.
 
     `metadata` is an optional dict of your own fields (a model version, the
     training date, metrics), written as the file's "metadata" and read in the
     app as `model.metadata`.
+
+    `text_feature` names the input of a pipeline that starts with a text
+    vectorizer and was fitted on a list of strings: rows in the app hold the
+    text under this name (`{text: "..."}` by default). A vectorizer inside a
+    ColumnTransformer reads a named DataFrame column instead.
 
     Raises UnsupportedStepError naming the first step the runtime can't run,
     and ExportError for anything else that would stop the app from
@@ -210,7 +219,7 @@ def build_document(estimator, *, sample=None, metadata=None):
             raise UnsupportedStepError(index, step)
         exported.append(fn(step))
 
-    input_schema, dropped = _input_schema(estimator, steps)
+    input_schema, dropped = _input_schema(estimator, steps, text_feature)
     if dropped:
         _renumber_columns(exported[0], dropped)
 
@@ -253,11 +262,11 @@ def build_document(estimator, *, sample=None, metadata=None):
     }
     if sample is not None:
         names = [f["name"] for f in doc["input"]["features"]]
-        doc["sample"] = _sample(estimator, sample, methods, names)
+        doc["sample"] = _sample(estimator, sample, methods, names, doc["input"]["features"])
     return doc
 
 
-def export(estimator, path=None, *, sample=None, metadata=None):
+def export(estimator, path=None, *, sample=None, metadata=None, text_feature="text"):
     """Writes a fitted estimator or Pipeline to `path` as .lk.json.
 
     `sample` is optional input rows (a DataFrame or 2-D array). Their inputs
@@ -267,11 +276,14 @@ def export(estimator, path=None, *, sample=None, metadata=None):
     `metadata` is an optional dict of your own fields, read in the app as
     `model.metadata` (see build_document).
 
+    `text_feature` names the text input of a pipeline that starts with a
+    vectorizer (see build_document). Its sample is a list of strings.
+
     Returns the document as a dict; with `path=None` nothing is written. To
     check the file in the app, publish `file_sha256(path)` with it and pass
     that to `loadModelFromFile(path, { sha256 })`.
     """
-    doc = build_document(estimator, sample=sample, metadata=metadata)
+    doc = build_document(estimator, sample=sample, metadata=metadata, text_feature=text_feature)
     if path is not None:
         with open(path, "w", encoding="utf-8") as f:
             # Python's float repr is the shortest string that reads back to

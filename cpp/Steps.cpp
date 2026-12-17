@@ -527,6 +527,24 @@ const std::string& StringTable::text(double id) const {
 }
 
 namespace {
+thread_local const CallStrings* currentCallStrings = nullptr;
+}  // namespace
+
+CallStringsScope::CallStringsScope(const CallStrings* strings) : previous_(currentCallStrings) {
+  currentCallStrings = strings;
+}
+
+CallStringsScope::~CallStringsScope() {
+  currentCallStrings = previous_;
+}
+
+const std::string* textOf(const StringTable& known, double id) {
+  if (currentCallStrings) return currentCallStrings->text(id);
+  if (!(id >= 0) || id >= static_cast<double>(known.size())) return nullptr;
+  return &known.text(id);
+}
+
+namespace {
 // The smallest magnitude that rounds to infinity as a float32 (FLT_MAX plus
 // half an ulp; the tie rounds to even, which is infinity).
 constexpr double kFloat32Overflow = 0x1.ffffffp127;

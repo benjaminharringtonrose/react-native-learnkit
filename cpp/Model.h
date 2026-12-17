@@ -28,7 +28,7 @@ namespace learnkit {
 constexpr int kSchemaVersion = 1;
 
 // number: a number or null. category: a string or null.
-enum class FeatureType { Number, Category };
+enum class FeatureType { Number, Category, Text };
 
 struct Feature {
   std::string name;
@@ -96,7 +96,7 @@ struct Model {
   StringTable strings;
 
   size_t numFeatures() const { return features.size(); }
-  // Whether any input feature is a category (string) feature.
+  // Whether any input feature holds strings (a category or text feature).
   bool hasCategories() const;
   // The value a category feature's string takes in an input row: its id, or
   // kUnknownString for a string no step knows.
@@ -106,12 +106,12 @@ struct Model {
 // The category strings of one call's input rows: a string the model knows
 // reads as its id; one it doesn't gets an id from model.strings.size() up, so
 // a transform that passes it through can give the string back.
-class RowStrings {
+class RowStrings : public CallStrings {
  public:
   explicit RowStrings(const StringTable& known) : known_(known) {}
   double id(const std::string& s);
   // The string an id stands for; nullptr for kUnknownString.
-  const std::string* text(double id) const;
+  const std::string* text(double id) const override;
 
  private:
   const StringTable& known_;
@@ -121,6 +121,8 @@ class RowStrings {
 
 const char* taskName(Task t);
 const char* featureTypeName(FeatureType t);
+// The kind of column a feature of type `t` gives.
+ColumnKind columnKind(FeatureType t);
 
 // Parses and validates a .lk.json document. Throws std::runtime_error.
 // With `expectedSha256` (64 hex digits), the bytes are checked against it

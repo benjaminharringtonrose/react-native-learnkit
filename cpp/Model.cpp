@@ -74,6 +74,7 @@ const std::vector<StepKind>& stepKinds() {
       {"RobustScaler", Role::Transformer, makeRobustScaler, nullptr},
       {"SimpleImputer", Role::Transformer, makeSimpleImputer, nullptr},
       {"OneHotEncoder", Role::Transformer, makeOneHotEncoder, nullptr},
+      {"CountVectorizer", Role::Transformer, makeCountVectorizer, nullptr},
       {"OrdinalEncoder", Role::Transformer, makeOrdinalEncoder, nullptr},
       {"TargetEncoder", Role::Transformer, makeTargetEncoder, nullptr},
       {"ColumnTransformer", Role::Transformer, makeColumnTransformer, nullptr},
@@ -195,8 +196,10 @@ void readInput(const Value& root, Model& m) {
       feature.type = FeatureType::Number;
     } else if (type == "category") {
       feature.type = FeatureType::Category;
+    } else if (type == "text") {
+      feature.type = FeatureType::Text;
     } else {
-      fail("'" + path + "type' must be 'number' or 'category' (got '" + type + "')");
+      fail("'" + path + "type' must be 'number', 'category' or 'text' (got '" + type + "')");
     }
     const Value* cats = f.find("categories");
     if (cats && !cats->isNull()) {
@@ -215,6 +218,12 @@ void readInput(const Value& root, Model& m) {
 
 // Refuses string columns reaching a step that takes only numbers.
 void checkKinds(const StepBase& step) {
+  for (size_t j = 0; j < step.inputWidth(); ++j) {
+    if (step.inputKinds()[j] == ColumnKind::Text && !step.acceptsText()) {
+      fail(step.label() + " can't read text, but its column '" + step.inputNames()[j] +
+           "' holds text; turn it into numbers first (CountVectorizer)");
+    }
+  }
   if (step.acceptsStrings()) return;
   for (size_t j = 0; j < step.inputWidth(); ++j) {
     if (step.inputKinds()[j] == ColumnKind::String) {
@@ -290,7 +299,7 @@ void readSteps(const Value& root, Model& m) {
   std::vector<ColumnKind> kinds;
   for (const auto& f : m.features) {
     names.push_back(f.name);
-    kinds.push_back(f.type == FeatureType::Category ? ColumnKind::String : ColumnKind::Number);
+    kinds.push_back(columnKind(f.type));
   }
   Chain chain = readChain(root, "", "", names, kinds, m.strings, m.classes.size(), m.task,
                           "'output.task' is " + std::string(taskName(m.task)));
@@ -438,6 +447,9 @@ void readSample(const Value& root, Model& m) {
         s.inputs.push_back(v->number());
       } else if (f.type == FeatureType::Category && v->isString()) {
         s.inputs.push_back(m.categoryValue(v->string()));
+      } else if (f.type == FeatureType::Text && v->isString()) {
+        // The sample's text joins the table, so selfTest can read it back.
+        s.inputs.push_back(m.strings.intern(v->string()));
       } else {
         fail("'" + path + "." + f.name + "' must be " + (f.type == FeatureType::Number ? "a number" : "a string") +
              " or null");
@@ -522,6 +534,8 @@ const char* featureTypeName(FeatureType t) {
       return "number";
     case FeatureType::Category:
       return "category";
+    case FeatureType::Text:
+      return "text";
   }
   return "number";
 }
@@ -545,9 +559,21 @@ const std::string* RowStrings::text(double id) const {
   return nullptr;
 }
 
+ColumnKind columnKind(FeatureType t) {
+  switch (t) {
+    case FeatureType::Category:
+      return ColumnKind::String;
+    case FeatureType::Text:
+      return ColumnKind::Text;
+    case FeatureType::Number:
+      break;
+  }
+  return ColumnKind::Number;
+}
+
 bool Model::hasCategories() const {
   for (const auto& f : features) {
-    if (f.type == FeatureType::Category) return true;
+    if (f.type != FeatureType::Number) return true;
   }
   return false;
 }

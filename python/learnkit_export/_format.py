@@ -11,3 +11,8 @@ METHODS = ("predict", "predict_proba", "decision_function", "transform", "score_
 # scikit-learn minor versions this release is tested against (CI runs each).
 # Outside the range export still works, with a warning.
 SKLEARN_TESTED = ((1, 6), (1, 10))
+
+# The Unicode versions the runtime's text tables cover (kVersions in
+# cpp/UnicodeTables.h): those of Python 3.10 to 3.14. A text vectorizer is
+# written with the exporting Python's version, so the app splits text as it did.
+UNICODE_VERSIONS = ("13.0.0", "14.0.0", "15.0.0", "15.1.0", "16.0.0")

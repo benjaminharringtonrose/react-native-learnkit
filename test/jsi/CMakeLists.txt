@@ -34,6 +34,7 @@ add_executable(jsi_host
   ${LEARNKIT_CPP}/Inspect.cpp
   ${LEARNKIT_CPP}/Sha256.cpp
   ${LEARNKIT_CPP}/Text.cpp
+  ${LEARNKIT_CPP}/Vectorizers.cpp
   ${LEARNKIT_CPP}/LearnkitJsi.cpp)
 target_include_directories(jsi_host PRIVATE
   ${LEARNKIT_CPP}

@@ -39,7 +39,9 @@ std::vector<ColumnKind> transformKinds(const Model& model);
 // Computes `m` for `rows` rows of `X` into `out`. Throws std::runtime_error,
 // naming the row and feature, on an infinite value or a missing value that
 // reaches a step that doesn't accept one.
-void run(const Model& model, Method m, const double* X, size_t rows, double* out);
+// `strings` are the call's input strings (RowStrings), which text features
+// need; without them only the model's own strings can be read.
+void run(const Model& model, Method m, const double* X, size_t rows, double* out, const CallStrings* strings = nullptr);
 
 // A fixed set of worker threads shared by every async call, so that however
 // many calls run at once, at most size() threads compute.
@@ -75,7 +77,8 @@ size_t threadsFor(size_t rows, size_t threads);
 // row is computed by the same code as in run(), so the output is
 // bit-identical, and an error is the one run() would throw: the first failing
 // row's. The model is only read.
-void runParallel(const Model& model, Method m, const double* X, size_t rows, double* out, WorkerPool& pool);
+void runParallel(const Model& model, Method m, const double* X, size_t rows, double* out, WorkerPool& pool,
+                 const CallStrings* strings = nullptr);
 
 // Parity tolerances (docs/model-format.md, "Parity"): a value matches when
 // |expected - actual| <= kRelTol * max(|expected|, |actual|) + kAbsTol * scale,
