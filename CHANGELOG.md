@@ -36,6 +36,24 @@
   A list is packed only when that makes it shorter, so tree models change
   little. A file with packed arrays has `schema_version` 2 and needs this
   release; other files keep version 1 and still load in 0.7.
+- Faster loading of large files: the JSON parser copies a string up to the
+  next quote or backslash at once, and matrices are read without building
+  a name for each row. A 50 MB nearest-neighbours model with packed arrays
+  (150,000 points of 32 features) loads in 255 ms on a Pixel 7 instead of
+  581 ms, and in 42 ms on an iPhone 17; a 9.9 MB forest from a file in
+  95 ms.
+- Async calls on row objects size their read chunks by how fast rows read,
+  instead of reading 2,500 at a time. On a Pixel 7, where a 2,500-row chunk
+  had come to take 20–30 ms, the longest JS-thread gap during a call on
+  100,000 rows fell from 43 ms to 20 ms (12 ms when idle); the iPhone is
+  unchanged at its idle 17 ms.
+- Benchmarks: a k-NN classifier and an SVC against ONNX Runtime, and the
+  50 MB load ([benchmark/README.md](benchmark/README.md)). On a Pixel 7
+  learnkit scores one row 530× (k-NN) and 27× (SVC) faster, and matches
+  scikit-learn where ONNX Runtime is off by up to 0.072 and 1.2e-6.
+- Known: the native library is 859 KB per Android ABI in the benchmark app
+  (with the app's own glue), over the 500 KB target that v0.3 met at
+  486 KB. It grew with each release since v0.4.
 
 ## 0.7.0
 

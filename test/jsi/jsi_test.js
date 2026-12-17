@@ -571,7 +571,7 @@ function matrixOf(rows, names) {
   throws(function () { ct.apply([]); }, /this model has no apply/, 'apply where sklearn has none');
   asyncTests.push(rejects(api.loadModelAsync('nope'), /^\[react-native-learnkit\] /, 'wrapper loadModelAsync rejects'));
 
-  // Large batches: row objects are read 2,500 at a time, the work is split
+  // Large batches: row objects are read in chunks sized by their reading time, the work is split
   // over threads, and the results are the sync call's bits.
   function repeatRows(rows, n) {
     var out = new Array(n);
@@ -581,7 +581,7 @@ function matrixOf(rows, names) {
   var ctRows = repeatRows(JSON.parse(readText(fixtureDir + 'column_transformer_logistic.lk.json')).sample.inputs, 25003);
   var ctSync = ct.predictProba(ctRows);
   asyncTests.push(ct.predictProbaAsync(ctRows).then(function (p) {
-    check(p.length === 25003 && sameBits(flatten(p), flatten(ctSync)), 'predictProbaAsync on 25,003 row objects (11 chunks)');
+    check(p.length === 25003 && sameBits(flatten(p), flatten(ctSync)), 'predictProbaAsync on 25,003 row objects (in chunks)');
   }));
   asyncTests.push(ct.predictAsync(ctRows).then(function (p) {
     check(same(p, ct.predict(ctRows)), 'predictAsync labels across chunks');

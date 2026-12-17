@@ -57,8 +57,9 @@ for run in 1 2 3; do
   adb logcat -c
   adb shell am force-stop dev.learnkit.benchmark; sleep 3
   adb shell monkey -p dev.learnkit.benchmark -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
-  for i in $(seq 1 50); do adb logcat -d -s ReactNativeJS:V | grep -q 'learnkit-bench\]' && break; sleep 3; done
-  adb logcat -d -s ReactNativeJS:V | grep -o '\[learnkit-bench\].*' | sed 's/^\[learnkit-bench\] //' > <scratch>/android-$run.json
+  for i in $(seq 1 100); do adb logcat -d -s ReactNativeJS:V | grep -q 'learnkit-bench\]' && break; sleep 3; done
+  adb logcat -d -s ReactNativeJS:V | grep -o '\[learnkit-bench-section\].*' | sed 's/^\[learnkit-bench-section\] //' \
+    | python3 -c 'import json,sys; print(json.dumps([json.loads(l) for l in sys.stdin]))' > <scratch>/android-$run.json
 done
 ```
 

@@ -25,7 +25,8 @@
     },
     "scheme": "learnkitbench",
     "plugins": [
-      "./plugins/withOnnxAndroid"
+      "./plugins/withOnnxAndroid",
+      "expo-asset"
     ]
   }
 }

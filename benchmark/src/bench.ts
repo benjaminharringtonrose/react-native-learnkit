@@ -3,9 +3,12 @@
  * scikit-learn pipeline (the example app's churn model: OneHotEncoder,
  * SimpleImputer + StandardScaler, 100-tree random forest), plus the plan's
  * other v0.1 targets: JS-thread blocking during async calls and the load
- * time of a 10 MB model; and v0.7's, one message through a TF-IDF text
- * classifier in under 1 ms.
+ * time of a 10 MB model; v0.7's, one message through a TF-IDF text
+ * classifier in under 1 ms; and v0.8's: a nearest-neighbours classifier and
+ * an RBF SVC against ONNX Runtime, and a 50 MB packed neighbours model loaded
+ * within 500 ms.
  */
+import { Asset } from 'expo-asset';
 import { File, Paths } from 'expo-file-system';
 import type { InferenceSession, Tensor } from 'onnxruntime-react-native';
 import { NativeModules, Platform } from 'react-native';
@@ -15,11 +18,16 @@ import {
   loadModelFromFile,
   loadModelFromFileAsync,
   type LearnkitModel,
+  type ModelSource,
   type Row,
 } from 'react-native-learnkit';
 
 import bigForestFile from './models/bigForest.lk.json';
 import churnFile from './models/churn.lk.json';
+import { classicOnnx } from './models/classicOnnx';
+import { classicRows } from './models/classicRows';
+import knnFile from './models/knn.lk.json';
+import svcFile from './models/svc.lk.json';
 import { churnOnnx } from './models/churnOnnx';
 import { testRows } from './models/rows';
 import textClassifierFile from './models/textClassifier.lk.json';
@@ -200,6 +208,135 @@ async function textMeasures(): Promise<Section> {
   };
 }
 
+// --- Neighbours and SVMs (v0.8) -----------------------------------------------------
+
+/** One model of v0.8's pair against its ONNX copy: parity, one row, 1,000 rows. */
+async function classicPair(name: string, file: ModelSource, onnxBase64: string, expected: number[][]): Promise<Section> {
+  const names = classicRows.names as string[];
+  const matrix = classicRows.rows as number[][];
+  const rows: Row[] = matrix.map((r) => Object.fromEntries(names.map((n, j) => [n, r[j] as number])));
+  const typed = Float64Array.from(matrix.flat());
+  const n = rows.length;
+  const width = names.length;
+
+  let t = now();
+  const lk = await loadModelAsync(file);
+  const lkLoad = now() - t;
+  const largest = (got: ArrayLike<number> | number[][], stride: number) => {
+    let d = 0;
+    expected.forEach((want, i) =>
+      want.forEach((w, j) => {
+        const v = Array.isArray(got) ? ((got as number[][])[i] as number[])[j] : (got as ArrayLike<number>)[i * stride + j];
+        d = Math.max(d, Math.abs((v as number) - w));
+      }),
+    );
+    return d;
+  };
+  const lkParity = largest(lk.predictProba(rows) as number[][], 0);
+
+  for (let i = 0; i < 100; i++) lk.predictProbaOne(rows[i % n] as Row);
+  const ROUNDS = 3;
+  t = now();
+  for (let k = 0; k < ROUNDS; k++) for (const row of rows) lk.predictProbaOne(row);
+  const lkOne = ((now() - t) * 1000) / (ROUNDS * n);
+  t = now();
+  lk.predictProba(rows);
+  const lkBatch = now() - t;
+  t = now();
+  lk.predictProba(typed);
+  const lkTyped = now() - t;
+  const lkAsync = await withStallMonitor(() => lk.predictProbaAsync(rows));
+
+  const measures: Measure[] = [
+    { name: 'learnkit loadModelAsync (imported object)', value: ms(lkLoad), note: `${(JSON.stringify(file).length / 1e6).toFixed(2)} MB, packed` },
+    { name: `learnkit parity (${n} rows), largest difference`, value: lkParity.toExponential(1) },
+    { name: 'learnkit predictProbaOne (sync), mean', value: us(lkOne), note: `${n} rows × ${ROUNDS}` },
+    { name: `learnkit ${n} rows, predictProba (row objects)`, value: ms(lkBatch) },
+    { name: `learnkit ${n} rows, predictProba (Float64Array)`, value: ms(lkTyped) },
+    { name: `learnkit ${n} rows, predictProbaAsync`, value: ms(lkAsync.totalMs), note: `JS thread blocked at most ${ms(lkAsync.maxStallMs)}` },
+  ];
+  lk.dispose();
+
+  if (!onnx) {
+    measures.push(skipped('ONNX Runtime'));
+    return { title: name, measures };
+  }
+  t = now();
+  const session = await onnx.InferenceSession.create(base64ToBytes(onnxBase64));
+  const ortLoad = now() - t;
+  const f32 = Float32Array.from(matrix.flat());
+  const feeds = (data: Float32Array, rowsIn: number) => ({ X: new onnx.Tensor('float32', data, [rowsIn, width]) });
+  const proba = (await session.run(feeds(f32, n), ['probabilities'])).probabilities!.data as Float32Array;
+  const ortParity = largest(proba, expected[0]!.length);
+  for (let i = 0; i < 20; i++) await session.run(feeds(f32.subarray(0, width), 1), ['probabilities']);
+  const M = 300;
+  t = now();
+  for (let i = 0; i < M; i++) {
+    const r = i % n;
+    await session.run(feeds(f32.slice(r * width, (r + 1) * width), 1), ['probabilities']);
+  }
+  const ortOne = ((now() - t) * 1000) / M;
+  const ortBatch = await withStallMonitor(() => session.run(feeds(f32, n), ['probabilities']));
+  await session.release();
+  measures.push(
+    { name: 'ONNX Runtime InferenceSession.create', value: ms(ortLoad) },
+    { name: 'ONNX Runtime parity, largest difference', value: ortParity.toExponential(1), note: 'float32 input' },
+    { name: 'ONNX Runtime session.run, one row (async)', value: us(ortOne), note: 'tensor built per call' },
+    { name: `ONNX Runtime ${n} rows, session.run`, value: ms(ortBatch.totalMs), note: `JS thread blocked at most ${ms(ortBatch.maxStallMs)}` },
+    { name: 'learnkit is faster on one row by', value: `${(ortOne / lkOne).toFixed(1)}×` },
+  );
+  return { title: name, measures };
+}
+
+/**
+ * The v0.8 load target: a 50 MB neighbours model (150,000 points of 32
+ * features, packed arrays) loads within 500 ms on a Pixel 7. Shipped as an
+ * asset and read by native code, so its text never passes through JS.
+ */
+async function bigNeighboursMeasures(): Promise<Section> {
+  const [asset] = await Asset.loadAsync(require('../assets/models/bigNeighbors.lkmodel') as number);
+  const uri = asset!.localUri!;
+  // The first load reads the file from flash; later ones find it cached, as
+  // a model kept on disk usually is.
+  const cold = await withStallMonitor(() => loadModelFromFileAsync(uri));
+  cold.value.dispose();
+  const times: number[] = [];
+  let model: LearnkitModel | null = null;
+  for (let i = 0; i < 3; i++) {
+    model?.dispose();
+    const t = now();
+    model = await loadModelFromFileAsync(uri);
+    times.push(now() - t);
+  }
+  const warm = await withStallMonitor(() => loadModelFromFileAsync(uri));
+  warm.value.dispose();
+  const m = model!;
+  const passed = m.selfTest().passed;
+  const row = Object.fromEntries(m.featureNames.map((f) => [f, Math.random() * 2 - 1]));
+  m.predictProbaOne(row);
+  const N = 20;
+  let t = now();
+  for (let i = 0; i < N; i++) m.predictProbaOne(row);
+  const one = (now() - t) / N;
+  const batch = new Float64Array(100 * m.featureNames.length).map(() => Math.random() * 2 - 1);
+  t = now();
+  m.predictProba(batch);
+  const hundred = now() - t;
+  m.dispose();
+  const median = [...times].sort((a, b) => a - b)[1] as number;
+  return {
+    title: 'Load a 50 MB nearest-neighbours model, packed arrays (target: within 500 ms)',
+    measures: [
+      { name: 'loadModelFromFileAsync(asset), first load', value: ms(cold.totalMs), note: `JS thread blocked at most ${ms(cold.maxStallMs)}` },
+      { name: 'loadModelFromFileAsync(asset), cached file, median of 3', value: ms(median), note: times.map((v) => ms(v)).join(', ') },
+      { name: 'JS thread during a load', value: ms(warm.maxStallMs) },
+      { name: 'selfTest', value: passed ? 'passed' : 'FAILED' },
+      { name: 'One row (150,000 points × 32)', value: ms(one), note: 'brute force over every point' },
+      { name: '100 rows, predictProba (Float64Array)', value: ms(hundred) },
+    ],
+  };
+}
+
 // --- The benchmark ---------------------------------------------------------------
 
 export async function runBenchmark(onSection: (s: Section) => void): Promise<Section[]> {
@@ -335,7 +472,7 @@ export async function runBenchmark(onSection: (s: Section) => void): Promise<Sec
     title: 'JS thread during an async call on 100,000 rows (target: under 16 ms)',
     measures: [
       { name: 'idle baseline (no work)', value: ms(idle.maxStallMs) },
-      { name: 'churn pipeline, row objects', value: ms(objects.maxStallMs), note: `of ${ms(objects.totalMs)} in all; read on the JS thread 2,500 rows at a time; ${stallPhases(objectsReturned, objects)}` },
+      { name: 'churn pipeline, row objects', value: ms(objects.maxStallMs), note: `of ${ms(objects.totalMs)} in all; read on the JS thread in chunks; ${stallPhases(objectsReturned, objects)}` },
       { name: '75-tree forest, Float64Array', value: ms(typed.maxStallMs), note: `of ${ms(typed.totalMs)} in all; ${stallPhases(typedReturned, typed)}` },
       { name: '75-tree forest, Float64Array, native predictAsync (no shaping)', value: ms(typedProba.maxStallMs), note: `of ${ms(typedProba.totalMs)} in all; ${stallPhases(returned, typedProba)}` },
     ],
@@ -375,10 +512,18 @@ export async function runBenchmark(onSection: (s: Section) => void): Promise<Sec
   });
 
   add(await textMeasures());
+  add(await classicPair('k-nearest neighbours: 5,000 points, 16 features, 10 neighbours, distance weights', knnFile,
+    classicOnnx.knn, classicRows.expected.knn as number[][]));
+  add(await classicPair('SVC: RBF kernel, 2,322 support vectors, 16 features, probabilities', svcFile,
+    classicOnnx.svc, classicRows.expected.svc as number[][]));
+  add(await bigNeighboursMeasures());
 
   lk.dispose();
   await ort?.release();
-  console.log(`[learnkit-bench] ${JSON.stringify(sections)}`);
+  // One section per line: logcat cuts an entry at about 4 KB. The last line
+  // says the run is over.
+  for (const s of sections) console.log(`[learnkit-bench-section] ${JSON.stringify(s)}`);
+  console.log(`[learnkit-bench] done, ${sections.length} sections`);
   // Also kept as a file: a release build on a phone doesn't show console.log.
   // Fetch it with `xcrun devicectl device copy from --domain-type appDataContainer ...`.
   await new File(Paths.document, 'learnkit-bench.json').write(

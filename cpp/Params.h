@@ -146,9 +146,16 @@ inline std::vector<double> matrix(const Value& obj, const char* key, const std::
   std::vector<double> out;
   out.reserve(rows * cols);
   for (size_t r = 0; r < rows; ++r) {
-    const std::vector<double> row =
-        numbersOf(v.at(r), path + key + "[" + std::to_string(r) + "]", cols, "the step receives columns:");
-    out.insert(out.end(), row.begin(), row.end());
+    const Value& row = v.at(r);
+    // The common case, copied straight in: a matrix can have 100,000 rows.
+    if (row.type() == Value::Type::NumberArray && row.size() == cols) {
+      const std::vector<double>& nums = row.numberArray();
+      out.insert(out.end(), nums.begin(), nums.end());
+      continue;
+    }
+    const std::vector<double> checked =
+        numbersOf(row, path + key + "[" + std::to_string(r) + "]", cols, "the step receives columns:");
+    out.insert(out.end(), checked.begin(), checked.end());
   }
   return out;
 }
