@@ -73,7 +73,7 @@ tree.decisionPathOne(row);   // [[0, 1, 4, 5]]: one tree, root to leaf
 forest.decisionPath(rows);   // [[[0, 2, 3], [0, 1, 7, 8], ...], ...]: per row, per tree
 ```
 
-scikit-learn returns a sparse indicator matrix (and, for a forest, the column each tree starts at); the arrays hold the same nodes. Like `predictLogProba`, files don't list it, so files from any exporter get it, and `model.methods` lists `decision_path`. scikit-learn has none for gradient boosting or `IsolationForest`, so neither does the runtime.
+scikit-learn returns a sparse indicator matrix (and, for a forest, the column each tree starts at); the arrays hold the same nodes. Like `predictLogProba`, files don't list it, so files from any exporter get it, and `model.methods` lists `decision_path`. scikit-learn has none for gradient boosting or `IsolationForest`, so neither does the runtime. A missing value takes the branch `predict` takes, as in scikit-learn 1.8 and later; scikit-learn 1.6 and 1.7's `decision_path` sent it the other way, so their paths can differ for rows with missing values.
 
 ## `transform`
 
