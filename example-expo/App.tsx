@@ -3,7 +3,8 @@
  * ColumnTransformer pipeline, selfTest() on every parity fixture in the
  * repository, loading from files (an asset, a written file), and models in
  * worklets (Worklets.tsx), run once on launch. The Worklets tab has a swipe
- * classifier in a gesture callback and a camera frame processor.
+ * classifier in a gesture callback and a camera frame processor; the
+ * Messages tab, a text classifier scoring as you type (Messages.tsx).
  */
 import { Asset } from 'expo-asset';
 import { Directory, File, Paths } from 'expo-file-system';
@@ -24,7 +25,9 @@ import {
 
 import churnFile from '../test/fixtures/column_transformer_logistic.lk.json';
 import lightFile from './models/light.lk.json';
+import messagesFile from './models/messages.lk.json';
 import swipeFile from './models/swipe.lk.json';
+import { checkMessages, Messages, type MessageChecks } from './Messages';
 import { Updates } from './Updates';
 import { checkWorklets, LightDemo, SwipeDemo, type WorkletChecks } from './Worklets';
 
@@ -116,20 +119,23 @@ async function checkFiles(): Promise<FileChecks> {
   return { results, writtenUri };
 }
 
+const TAB_NAMES = { checks: 'Checks', worklets: 'Worklets', messages: 'Messages', updates: 'Updates' } as const;
+
 export default function App() {
-  const [tab, setTab] = useState<'checks' | 'worklets' | 'updates'>(
+  const [tab, setTab] = useState<'checks' | 'worklets' | 'messages' | 'updates'>(
     process.env.EXPO_PUBLIC_LEARNKIT_UPDATES_AUTORUN === '1' ? 'updates' : 'checks',
   );
   const swipe = useModel(swipeFile);
   const light = useModel(lightFile);
+  const messages = useModel(messagesFile);
   return (
     <GestureHandlerRootView style={styles.root}>
       <StatusBar style="dark" />
       <View style={styles.tabs}>
-        {(['checks', 'worklets', 'updates'] as const).map(t => (
+        {(['checks', 'worklets', 'messages', 'updates'] as const).map(t => (
           <Pressable key={t} onPress={() => setTab(t)} style={[styles.tab, tab === t && styles.tabOn]}>
             <Text style={tab === t ? styles.tabTextOn : undefined}>
-              {t === 'checks' ? 'Checks' : t === 'worklets' ? 'Worklets' : 'Updates'}
+              {TAB_NAMES[t]}
             </Text>
           </Pressable>
         ))}
@@ -144,6 +150,7 @@ export default function App() {
           <LightDemo model={light.model ?? null} />
         </View>
       ) : null}
+      {tab === 'messages' ? <Messages model={messages.model ?? null} error={messages.error ?? null} /> : null}
       {tab === 'updates' ? <Updates /> : null}
     </GestureHandlerRootView>
   );
@@ -154,6 +161,7 @@ function Checks() {
   const [parity, setParity] = useState<Parity | null>(null);
   const [files, setFiles] = useState<FileChecks | null>(null);
   const [worklets, setWorklets] = useState<WorkletChecks | null>(null);
+  const [messages, setMessages] = useState<MessageChecks | null>(null);
   const fromFile = useModelFromFile(files?.writtenUri ?? null);
 
   useEffect(() => {
@@ -162,25 +170,31 @@ function Checks() {
       .then(checkFiles)
       .then(setFiles)
       .then(checkWorklets)
-      .then(setWorklets);
+      .then(setWorklets)
+      .then(checkMessages)
+      .then(setMessages);
   }, []);
 
   // A Release build on a phone doesn't show console.log: the results also go
   // to Documents/learnkit-expo.json (xcrun devicectl device copy from ...).
   useEffect(() => {
-    if (parity === null || files === null || worklets === null) return;
+    if (parity === null || files === null || worklets === null || messages === null) return;
     const summary = {
       parity: `${parity.passed}/${parity.total}`,
       files: `${files.results.filter(r => r.ok).length}/${files.results.length}`,
       worklets: `${worklets.results.filter(r => r.ok).length}/${worklets.results.length}`,
+      messages: `${messages.results.filter(r => r.ok).length}/${messages.results.length}`,
+      // The time for one message, for the v0.7 target (under 1 ms on a Pixel 7).
+      messageTime: messages.results.find(r => r.name.startsWith('one message'))?.detail ?? null,
       failed: [
         ...parity.failed,
         ...files.results.filter(r => !r.ok).map(r => `${r.name}: ${r.detail}`),
         ...worklets.results.filter(r => !r.ok).map(r => `${r.name}: ${r.detail}`),
+        ...messages.results.filter(r => !r.ok).map(r => `${r.name}: ${r.detail}`),
       ],
     };
     new File(Paths.document, 'learnkit-expo.json').write(JSON.stringify(summary));
-  }, [parity, files, worklets]);
+  }, [parity, files, worklets, messages]);
 
   const row = {
     plan: 'pro',
@@ -252,6 +266,19 @@ function Checks() {
       </View>
 
       <View style={styles.card}>
+        <Text style={styles.cardTitle}>Text (the Messages tab's model)</Text>
+        {messages ? (
+          messages.results.map(r => (
+            <Text key={r.name} style={r.ok ? styles.good : styles.bad}>
+              {r.ok ? '✓' : '✗'} {r.name}: {r.detail}
+            </Text>
+          ))
+        ) : (
+          <Text>waiting for the worklet checks…</Text>
+        )}
+      </View>
+
+      <View style={styles.card}>
         <Text style={styles.cardTitle}>Parity (selfTest on every fixture)</Text>
         {parity ? (
           <>
@@ -276,8 +303,8 @@ function Checks() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   hidden: { display: 'none' },
-  tabs: { flexDirection: 'row', gap: 8, paddingTop: 60, paddingHorizontal: 20 },
-  tab: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 8, backgroundColor: '#E5E7EB' },
+  tabs: { flexDirection: 'row', gap: 6, paddingTop: 60, paddingHorizontal: 20 },
+  tab: { paddingVertical: 8, paddingHorizontal: 10, borderRadius: 8, backgroundColor: '#E5E7EB' },
   tabOn: { backgroundColor: '#111827' },
   tabTextOn: { color: 'white', fontWeight: '700' },
   worklets: { padding: 20, gap: 14 },

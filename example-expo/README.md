@@ -31,13 +31,33 @@ The library is installed from the repository root (`"react-native-learnkit":
 `require.context` for the fixtures.
 
 The `ios/` and `android/` folders come from `expo prebuild` and are not
-committed. When the run finishes it logs `[learnkit-expo] parity: N/N passed`
-and `[learnkit-expo] files: 3/3 passed`. The asset check matters most in a
+committed. When the run finishes it logs `[learnkit-expo] parity: N/N passed`,
+`[learnkit-expo] files: 3/3 passed` and `[learnkit-expo] messages: 3/3 passed`.
+The asset check matters most in a
 release build (`npx expo run:android --variant release`), where the asset
 comes from inside the APK and expo-asset copies it to the cache.
 
 The `.lkmodel` extension is in `resolver.assetExts` in `metro.config.js`, so
 Metro ships the file as it is instead of bundling it as JSON.
+
+## Classifying messages
+
+The Messages tab routes a support message (billing, delivery, account,
+feedback or spam) as you type: a `TfidfVectorizer` on words and word pairs,
+then a `LogisticRegression`, scored with `predictProbaOne({ message })` on
+every keystroke. It shows each class's probability and the time per call.
+The model was trained on synthetic messages in five languages, with
+accents, capitals and emoji:
+
+```sh
+python scripts/train_message_model.py      # writes models/messages.lk.json
+```
+
+On launch the app checks the model against its parity sample (held-out
+messages and some written by hand, the empty message among them) and times
+six example messages. In a release build the median must be under 1 ms,
+v0.7's target; it logs `[learnkit-expo] messages: 3/3 passed` and writes
+the time to `messageTime` in `Documents/learnkit-expo.json`.
 
 ## Updating a model while the app runs
 
