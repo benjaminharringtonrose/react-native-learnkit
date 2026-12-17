@@ -23,10 +23,12 @@ namespace learnkit {
 class Value;
 
 // The scikit-learn methods the runtime computes.
-// PredictLogProba and InverseTransform are never in a file's output.methods:
-// the runtime offers them wherever scikit-learn has them (Model::logProba,
-// Model::inverse). InverseTransform reads transform's output columns and
-// writes the model's features.
+// PredictLogProba, InverseTransform and DecisionPath are never in a file's
+// output.methods: the runtime offers them wherever scikit-learn has them
+// (Model::logProba, Model::inverse, the estimator's supports()).
+// InverseTransform reads transform's output columns and writes the model's
+// features. DecisionPath writes each tree's path from the root (node 0) in
+// a slot of the tree's depth + 1 values, padded with -1.
 enum class Method {
   Predict,
   PredictProba,
@@ -35,7 +37,8 @@ enum class Method {
   ScoreSamples,
   Apply,
   PredictLogProba,
-  InverseTransform
+  InverseTransform,
+  DecisionPath
 };
 
 // scikit-learn's name for `m`, e.g. "predict_proba".

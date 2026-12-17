@@ -57,6 +57,7 @@ async function runChecks(api, files, cold) {
   var tested = 0;
   var expectedTested = 0;
   var inverseTested = 0;
+  var pathsTested = 0;
   for (var i = 0; i < names.length; i++) {
     var name = names[i];
     if (!/\.lk\.json$/.test(name)) continue;
@@ -102,6 +103,23 @@ async function runChecks(api, files, cold) {
         name + ': inverseTransform matches scikit-learn, sync and async (' + wrong + ' values differ)');
       inverseTested++;
     }
+    if (expectedDoc.decision_path) {
+      // The runtime's layout: each tree's path in a slot padded with -1.
+      var pathInputs = JSON.parse(files.text('fixtures/' + name)).sample.inputs;
+      var want = expectedDoc.decision_path.map(function (row) {
+        var trees = [];
+        row.forEach(function (v) {
+          if (v === 0) trees.push([0]);
+          else if (v > 0) trees[trees.length - 1].push(v);
+        });
+        return trees;
+      });
+      var paths = model.decisionPath(pathInputs);
+      var pathsAsync = await model.decisionPathAsync(pathInputs);
+      check(JSON.stringify(paths) === JSON.stringify(want) && JSON.stringify(pathsAsync) === JSON.stringify(want),
+        name + ': decisionPath matches scikit-learn, sync and async');
+      pathsTested++;
+    }
     if (expectedDoc.predict_log_proba) {
       var inputs = JSON.parse(files.text('fixtures/' + name)).sample.inputs;
       var logProba = model.predictLogProba(inputs);
@@ -141,6 +159,7 @@ async function runChecks(api, files, cold) {
   }
   check(tested > 200, 'ran the fixtures (' + tested + ')');
   check(expectedTested >= 60, 'checked predictLogProba on the fixtures that have it (' + expectedTested + ')');
+  check(pathsTested >= 16, 'checked decisionPath on the fixtures that have it (' + pathsTested + ')');
   check(inverseTested >= 25, 'checked inverseTransform on the fixtures that have it (' + inverseTested + ')');
 
   // The wrapper on the web: row objects, category strings, transform strings.

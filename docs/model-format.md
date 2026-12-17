@@ -64,7 +64,7 @@ each other, and both check `schema_version`.
 | `output.task` | string | yes | `classification`, `regression`, `anomaly_detection`, `transform` or `clustering`. It must agree with the final step: a classifier, a regressor, an anomaly detector (`IsolationForest`), a clusterer (`KMeans`), or none (`transform`) |
 | `output.classes` | array | classifiers only | `classes_` of the final estimator, strings or numbers |
 | `output.targets` | number | no | Values `predict` gives per row, 1 when absent. More than 1 only for regression, and it must match the final step (a `MultiOutputRegressor` with that many estimators) |
-| `output.methods` | array | yes | Methods the model supports: any of `predict`, `predict_proba`, `decision_function`, `transform`, `score_samples`, `apply`. The runtime refuses a file that lists a method it can't compute for the model. A file doesn't list `predict_log_proba` or `inverse_transform`: the runtime offers them where scikit-learn has them ([Methods the runtime adds](#methods-the-runtime-adds)) |
+| `output.methods` | array | yes | Methods the model supports: any of `predict`, `predict_proba`, `decision_function`, `transform`, `score_samples`, `apply`. The runtime refuses a file that lists a method it can't compute for the model. A file doesn't list `predict_log_proba`, `inverse_transform` or `decision_path`: the runtime offers them where scikit-learn has them ([Methods the runtime adds](#methods-the-runtime-adds)) |
 | `sample` | object | no | Parity sample: `inputs` (rows keyed by feature name, every feature present, `null` for missing) and `outputs` (one array per method, one entry per input row, shaped as scikit-learn returns them; an entry may be nested, as `GradientBoosting*.apply`'s stages × trees, and is read in row-major order). `selfTest()` runs it |
 
 ## Methods the runtime adds
@@ -76,6 +76,9 @@ Some of scikit-learn's methods are computed from what a file already holds, so f
 | `predict_log_proba` (0.11) | the file lists `predict_proba`, and the final step is `LogisticRegression`, `SGDClassifier`, `DecisionTreeClassifier`, `ExtraTreeClassifier`, `RandomForestClassifier`, `ExtraTreesClassifier`, `GradientBoostingClassifier`, `MLPClassifier`, `SVC` or `NuSVC` | `log(predict_proba)` per value, as scikit-learn's `np.log(self.predict_proba(X))` (`log(0)` is `-inf`) |
 | `predict_log_proba` (0.11) | the final step is `GaussianNB`, `MultinomialNB`, `BernoulliNB` or `ComplementNB` | `jll - logsumexp(jll)`, scikit-learn's own formula, from the joint log likelihood `predict_proba` uses |
 | `inverse_transform` (0.11) | a pipeline of transformers, each with an inverse (below), whose `transform` writes numbers only | each step's inverse, last step first, as scikit-learn's `Pipeline.inverse_transform` runs them |
+| `decision_path` (0.11) | the final step is `DecisionTreeClassifier`, `DecisionTreeRegressor`, `RandomForestClassifier`, `RandomForestRegressor`, `ExtraTreesClassifier` or `ExtraTreesRegressor`, after any other steps | the nodes each tree's walk visits, as `predict` walks it |
+
+`decision_path` gives, per row, each tree's path: its node ids (scikit-learn's numbering, as `apply`'s) from the root, 0, to the leaf. scikit-learn returns a sparse indicator matrix over every tree's nodes (and, for a forest, each tree's first column); the runtime writes the nodes the indicator marks instead, which holds the same information. In a `Float64Array`, each tree has a slot of its depth + 1 values, the path then `-1`s, the trees side by side.
 
 `inverse_transform` reads rows of `transform`'s output and writes the model's features. Each step's inverse is scikit-learn's, in the same order of operations, and takes what scikit-learn's `check_array` lets in (the scalers, `PowerTransformer` and `OrdinalEncoder` take NaN; none takes an infinity but `SimpleImputer`, which checks nothing):
 
@@ -95,7 +98,7 @@ Some of scikit-learn's methods are computed from what a file already holds, so f
 
 The other transformers have no `inverse_transform` in scikit-learn (`Binarizer`, `Normalizer`, `PolynomialFeatures`, `ColumnTransformer`, `TargetEncoder`, `TfidfTransformer`, `HashingVectorizer`, the clusterers' distances). The text vectorizers have one that returns each row's terms, which the runtime doesn't offer.
 
-The repository checks them against scikit-learn on every fixture that has them (`test/fixtures/*.expected.json`), within the [parity rule](#parity); `inverse_transform` on scikit-learn's `transform` output for the sample.
+The repository checks them against scikit-learn on every fixture that has them (`test/fixtures/*.expected.json`), within the [parity rule](#parity) (`decision_path` exactly); `inverse_transform` on scikit-learn's `transform` output for the sample.
 
 ## Numbers
 

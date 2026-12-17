@@ -189,6 +189,11 @@ bool isEstimatorStep(const std::string& type);
 // of `finalType` (given it has predict_proba).
 Model::LogProba logProbaFor(const std::string& finalType);
 
+// Whether a model whose final step has this type has decision_path (a
+// decision tree, a random forest or extra trees; scikit-learn's own,
+// offered after any preprocessing steps too).
+bool hasDecisionPath(const std::string& finalType);
+
 // The sklearn method names a file may list in output.methods.
 const std::unordered_set<std::string>& knownMethods();
 

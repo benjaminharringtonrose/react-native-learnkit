@@ -14,6 +14,7 @@ export { useModel, useModelFromFile } from './useModel';
 export {
   workletApply,
   workletDecisionFunction,
+  workletDecisionPath,
   workletInverseTransform,
   workletPredict,
   workletPredictProba,

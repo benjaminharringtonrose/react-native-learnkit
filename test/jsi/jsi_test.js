@@ -660,6 +660,53 @@ function matrixOf(rows, names) {
     'a classifier has no inverseTransform');
   throws(function () { model.worklet.inverseTransform(new Float64Array(1)); },
     /^\[react-native-learnkit\] this model has no inverse_transform/, 'native: a classifier has no inverseTransform');
+  // decision_path: scikit-learn's, from the .expected.json, in the runtime's
+  // layout (each tree's path in a slot padded with -1).
+  function expectedPaths(name) {
+    var text = readText(FIXTURES + '/../fixtures/' + name + '.expected.json').replace(/-Infinity/g, '"-inf"');
+    return JSON.parse(text).decision_path.map(function (row) {
+      var trees = [];
+      row.forEach(function (v) {
+        if (v === 0) trees.push([0]);
+        else if (v > 0) trees[trees.length - 1].push(v);
+      });
+      return trees;
+    });
+  }
+  ['decision_tree_classifier', 'decision_tree_missing', 'random_forest_regressor', 'column_transformer_ordinal_forest',
+    'tfidf_forest'].forEach(function (name) {
+    var doc = fixtureDoc(name);
+    var m = api.loadModel(doc);
+    check(m.methods.indexOf('decision_path') >= 0 &&
+      JSON.stringify(m.decisionPath(doc.sample.inputs)) === JSON.stringify(expectedPaths(name)),
+      name + ': decisionPath matches scikit-learn');
+  });
+  var forestDoc = fixtureDoc('random_forest_regressor');
+  var forest = api.loadModel(forestDoc);
+  var forestPaths = forest.decisionPath(forestDoc.sample.inputs);
+  var forestMatrix = new Float64Array(forestDoc.sample.inputs.length * forest.featureNames.length);
+  forestDoc.sample.inputs.forEach(function (row, r) {
+    forest.featureNames.forEach(function (f, j) {
+      forestMatrix[r * forest.featureNames.length + j] = row[f] === null ? NaN : row[f];
+    });
+  });
+  check(JSON.stringify(forest.decisionPath(forestMatrix)) === JSON.stringify(forestPaths),
+    'decisionPath: a Float64Array gives the same arrays');
+  var leaves = forest.apply(forestDoc.sample.inputs);
+  check(forestPaths.every(function (trees, r) {
+    return trees.length === leaves[r].length && trees.every(function (p, t) {
+      return p[0] === 0 && p[p.length - 1] === leaves[r][t];
+    });
+  }), 'decisionPath: each path runs from the root to the leaf apply gives');
+  check(JSON.stringify(forest.decisionPathOne(forestDoc.sample.inputs[0])) === JSON.stringify(forestPaths[0]),
+    'decisionPathOne');
+  asyncTests.push(forest.decisionPathAsync(forestDoc.sample.inputs).then(function (p) {
+    check(JSON.stringify(p) === JSON.stringify(forestPaths), 'decisionPathAsync: as sync');
+  }));
+  throws(function () { scalerModel.decisionPath(scalerDoc.sample.inputs); },
+    /^\[react-native-learnkit\] this model has no decision_path \(it supports: transform, inverse_transform\)/,
+    'a scaler has no decisionPath');
+
   var kbinsDoc = fixtureDoc('kbins_ordinal_quantile');
   throws(function () {
     api.loadModel(kbinsDoc).inverseTransform([kbinsDoc.sample.outputs.transform[0].map(function () { return 99; })]);
@@ -948,10 +995,10 @@ function matrixOf(rows, names) {
   var moduleSource = readText(LIB + '/../module/worklet.js');
   var declared = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{/g) || [];
   var marked = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{\s*'worklet';/g) || [];
-  check(declared.length === 14 && marked.length === declared.length,
+  check(declared.length === 16 && marked.length === declared.length,
     'every worklet.ts function is a worklet (' + marked.length + ' of ' + declared.length + ')');
   ['workletPredict', 'workletPredictProba', 'workletDecisionFunction', 'workletTransform', 'workletScoreSamples',
-    'workletApply', 'workletPredictLogProba', 'workletInverseTransform'].forEach(function (name) {
+    'workletApply', 'workletPredictLogProba', 'workletInverseTransform', 'workletDecisionPath'].forEach(function (name) {
     check(typeof api[name] === 'function', name + ' is exported');
   });
 
@@ -1046,6 +1093,8 @@ function matrixOf(rows, names) {
   var tree = fixture('decision_tree_classifier');
   compare('workletApply', tree.model, 'W.workletApply(model, ' + JSON.stringify(tree.rows) + ')',
     tree.model.apply(tree.rows));
+  compare('workletDecisionPath', tree.model, 'W.workletDecisionPath(model, ' + JSON.stringify(tree.rows) + ')',
+    tree.model.decisionPath(tree.rows));
   var multi = fixture('multi_output_forest');
   compare('workletPredict (multi-output)', multi.model, 'W.workletPredict(model, ' + JSON.stringify(multi.rows) + ')',
     multi.model.predict(multi.rows));

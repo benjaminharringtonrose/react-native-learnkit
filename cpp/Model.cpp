@@ -368,7 +368,8 @@ void checkMethods(const Model& m) {
 // The methods the runtime offers beyond the file's: predict_log_proba where
 // scikit-learn has it for the final step's class (and the model has
 // predict_proba, which SVC and SGDClassifier have only with some settings);
-// inverse_transform for a pipeline of transformers that all have one.
+// inverse_transform for a pipeline of transformers that all have one;
+// decision_path where the final step is a tree or a forest of them.
 void deriveMethods(Model& m) {
   if (!m.estimator && !m.transformers.empty()) {
     bool all = true;
@@ -380,12 +381,14 @@ void deriveMethods(Model& m) {
     }
     return;
   }
-  if (!m.estimator || m.steps.empty() || !m.estimator->supports(Method::PredictProba)) return;
+  if (!m.estimator || m.steps.empty()) return;
   const Model::LogProba kind = logProbaFor(m.steps.back().type);
-  if (kind == Model::LogProba::None) return;
-  if (kind == Model::LogProba::Own && !m.estimator->supports(Method::PredictLogProba)) return;
-  m.logProba = kind;
-  m.methods.push_back(methodName(Method::PredictLogProba));
+  if (kind != Model::LogProba::None && m.estimator->supports(Method::PredictProba) &&
+      (kind != Model::LogProba::Own || m.estimator->supports(Method::PredictLogProba))) {
+    m.logProba = kind;
+    m.methods.push_back(methodName(Method::PredictLogProba));
+  }
+  if (hasDecisionPath(m.steps.back().type)) m.methods.push_back(methodName(Method::DecisionPath));
 }
 
 void readOutput(const Value& root, Model& m) {
@@ -737,6 +740,11 @@ Value parseModelDocument(const char* data, size_t size) {
 }
 
 }  // namespace
+
+bool hasDecisionPath(const std::string& finalType) {
+  const StepKind* kind = findStepKind(finalType);
+  return kind && (kind->estimator == makeForestClassifier || kind->estimator == makeForestRegressor);
+}
 
 Model::LogProba logProbaFor(const std::string& finalType) {
   static const std::unordered_set<std::string> logOfProba = {"LogisticRegression",

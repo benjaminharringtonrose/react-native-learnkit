@@ -685,6 +685,41 @@ void testTrees() {
   check(sameValues(runRows(*forest, Method::Predict, {0, 1, nan}), {5.5, 11, 6}),
         "forest mean; NaN follows missing_go_to_left");
   check(sameValues(runRows(*forest, Method::Apply, {0, nan}), {1, 1, 2, 1}), "apply gives sklearn's node ids");
+
+  // decision_path: each tree's path from node 0 in a slot of its depth + 1,
+  // padded with -1. The second tree is deeper on its right.
+  const std::string uneven =
+      "{\"children_left\": [1, -1, 3, -1, -1], \"children_right\": [2, -1, 4, -1, -1], "
+      "\"feature\": [0, -2, 0, -2, -2], \"threshold\": [0.5, -2, 1.5, -2, -2], "
+      "\"missing_go_to_left\": [0, 0, 0, 0, 0], \"value\": [0, 1, 2, 3, 4]}";
+  auto paths = pipeline(
+      1,
+      "[{\"type\": \"RandomForestRegressor\", " + flags + ", \"trees\": [" + stump("0, 1, 2") + ", " + uneven + "]}]",
+      reg);
+  check(supports(*paths, Method::DecisionPath) && outputWidth(*paths, Method::DecisionPath) == 5 &&
+            same(paths->methods, {"predict", "apply", "decision_path"}),
+        "decision_path: offered for a forest, one slot per tree");
+  check(sameValues(runRows(*paths, Method::DecisionPath, {0, 2, nan}), {0, 1, 0, 1, -1, 0, 2, 0, 2, 4, 0, 2, 0, 2, 4}),
+        "decision_path: root to leaf, padded with -1; NaN as predict sends it");
+  const std::string pathsDoc =
+      doc(kHeader, "[{\"name\": \"x\", \"type\": \"number\"}]",
+          "[{\"type\": \"DecisionTreeRegressor\", " + flags + ", \"trees\": [" + uneven + "]}]", reg);
+  check(inspectModel(pathsDoc.data(), pathsDoc.size()).methods == load(pathsDoc)->methods,
+        "inspectModel lists decision_path as loading does");
+  // Two parents share their children: the slot is the longest walk's.
+  const std::string shared =
+      "{\"children_left\": [1, 3, 3, -1, -1], \"children_right\": [2, 4, 4, -1, -1], "
+      "\"feature\": [0, 0, 0, -2, -2], \"threshold\": [0.5, 0.5, 0.5, -2, -2], "
+      "\"missing_go_to_left\": [0, 0, 0, 0, 0], \"value\": [0, 0, 0, 3, 4]}";
+  auto dag = pipeline(1, "[{\"type\": \"DecisionTreeRegressor\", " + flags + ", \"trees\": [" + shared + "]}]", reg);
+  check(outputWidth(*dag, Method::DecisionPath) == 3 &&
+            sameValues(runRows(*dag, Method::DecisionPath, {0, 1}), {0, 1, 3, 0, 2, 4}),
+        "decision_path: a node with two parents fits its slot");
+  auto boosted = pipeline(1,
+                          "[{\"type\": \"GradientBoostingRegressor\", \"init\": [0], \"learning_rate\": 1, " + flags +
+                              ", \"trees\": [[" + stump("0, 1, 2") + "]]}]",
+                          reg);
+  check(!supports(*boosted, Method::DecisionPath), "gradient boosting has no decision_path, as in scikit-learn");
   // 0.5000000001 rounds to the float32 0.5, so it goes left, as in sklearn.
   check(sameValues(runRows(*forest, Method::Predict, {0.5000000001}), {5.5}), "input rounded to float32");
   throwsWith([&] { runRows(*forest, Method::Predict, {INFINITY}); }, "'x0' is infinite; step 0 (RandomForestRegressor)",
@@ -1397,7 +1432,8 @@ bool exactInverse(const Model& m) {
 }
 
 // Adds a fixture's outputs for the methods the runtime offers beyond the
-// file's (predict_log_proba, inverse_transform), from <name>.expected.json
+// file's (predict_log_proba, inverse_transform, decision_path), from
+// <name>.expected.json
 // beside it (written by scripts/generate_fixtures.py), to its sample, so
 // selfTest and the batch checks below cover them. The file format can't
 // carry them: a runtime before 0.11 refuses a sample naming a method it
@@ -1463,7 +1499,8 @@ void checkFixture(const std::string& path, bool generated) {
   size_t uncovered = 0;  // methods the runtime adds that the sample lacks
   for (const auto& [method, offered] :
        {std::pair<Method, bool>{Method::PredictLogProba, m->logProba != Model::LogProba::None},
-        {Method::InverseTransform, m->inverse}}) {
+        {Method::InverseTransform, m->inverse},
+        {Method::DecisionPath, hasDecisionPath(m->steps.back().type)}}) {
     const bool has = expected.count(methodName(method)) > 0;
     if (offered && !has) ++uncovered;
     if (!generated) continue;

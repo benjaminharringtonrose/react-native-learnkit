@@ -1238,8 +1238,43 @@ def _inverse_input(model, rows):
     return Xt.toarray() if hasattr(Xt, "toarray") else np.asarray(Xt)
 
 
+TREE_STEPS = ("DecisionTreeClassifier", "DecisionTreeRegressor", "RandomForestClassifier",
+              "RandomForestRegressor", "ExtraTreesClassifier", "ExtraTreesRegressor")
+
+
+def _decision_paths(model, rows, doc):
+    # decision_path of the final step, after any preprocessing, as the
+    # runtime writes it: per tree, the nodes from the root in a slot of the
+    # tree's depth + 1, padded with -1. None unless the file's final step is
+    # a decision tree or a forest of them (a multi-output tree is written as
+    # one tree per target, which has none).
+    if doc["steps"][-1]["type"] not in TREE_STEPS:
+        return None
+    final = model.steps[-1][1] if hasattr(model, "steps") else model
+    Xt = model[:-1].transform(rows) if hasattr(model, "steps") and len(model.steps) > 1 else rows
+    trees = list(final.estimators_) if hasattr(final, "estimators_") else [final]
+    indicator = final.decision_path(Xt)
+    if isinstance(indicator, tuple):
+        indicator, ptr = indicator
+    else:
+        ptr = [0, indicator.shape[1]]
+    indicator = indicator.tocsr()
+    paths = []
+    for r in range(indicator.shape[0]):
+        nodes = sorted(indicator.indices[indicator.indptr[r]:indicator.indptr[r + 1]])
+        row = []
+        for t, tree in enumerate(trees):
+            path = [int(n - ptr[t]) for n in nodes if ptr[t] <= n < ptr[t + 1]]
+            row += path + [-1] * (tree.tree_.max_depth + 1 - len(path))
+        paths.append(row)
+    return paths
+
+
 def expected_outputs(model, rows, doc):
     out = {}
+    paths = _decision_paths(model, rows, doc)
+    if paths is not None:
+        out["decision_path"] = paths
     for method in EXTRA_METHODS:
         if hasattr(model, method):
             values = np.asarray(getattr(model, method)(rows), dtype=float)

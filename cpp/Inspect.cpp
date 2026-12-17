@@ -432,6 +432,9 @@ ModelInfo inspectModel(const char* data, size_t size) {
       logProbaFor(info.steps.back()) != Model::LogProba::None) {
     info.methods.push_back(methodName(Method::PredictLogProba));
   }
+  if (!info.steps.empty() && hasDecisionPath(info.steps.back())) {
+    info.methods.push_back(methodName(Method::DecisionPath));
+  }
   const auto& supported = supportedSteps();
   const std::unordered_set<std::string> known(supported.begin(), supported.end());
   std::set<std::string> seen;
