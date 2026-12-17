@@ -11,4 +11,4 @@ dist/
 .hermes/
 fuzz-crash.lk.json
 .emsdk/
-src/web/learnkit-wasm.js
+src/web/learnkit-wasm*.js

@@ -193,6 +193,45 @@ async function runChecks(api, files, cold) {
     'sha256 is checked',
   );
 
+  // The Web Worker (where the host has one): loadModelAsync parses there, the
+  // *Async calls compute there, and the page loads the model only for a sync
+  // call; every path gives the same bits.
+  var forestText = files.text('fixtures/random_forest_classifier.lk.json');
+  var forest = await api.loadModelAsync(forestText);
+  var nf = forest.featureNames.length;
+  var big = new Float64Array(20000 * nf);
+  for (var k = 0; k < big.length; k++) big[k] = (k % 17) / 3;
+  var bigCopy = big.slice();
+  var asyncBits = await forest.predictProbaAsync(big);
+  check(sameBits(big, bigCopy), 'an async call leaves the caller\'s Float64Array as it was');
+  check(sameBits(asyncBits, forest.predictProba(big)), 'async (worker) and sync (page) give the same bits');
+  var st = await forest.selfTestAsync();
+  check(st.passed, 'selfTestAsync');
+  var tAsync = await encoder.transformAsync(encDoc.sample.inputs);
+  check(JSON.stringify(tAsync) === JSON.stringify(t), 'transformAsync gives the strings back');
+  await rejects(churn.scoreSamplesAsync(rows), /^\[react-native-learnkit\] this model has no score_samples/, 'an async call to a missing method rejects');
+  await rejects(api.loadModelAsync('{"format": "nope"}'), /^\[react-native-learnkit\] /, 'a bad model rejects from the worker');
+  if (typeof Worker !== 'undefined') {
+    // Off the page's thread: a timer set after a large async call fires before
+    // the call resolves.
+    var order = [];
+    var heavy = new Float64Array(400000 * nf);
+    for (var h = 0; h < heavy.length; h++) heavy[h] = (h % 13) / 2;
+    var call = forest.predictProbaAsync(heavy).then(function () {
+      order.push('call');
+    });
+    await new Promise(function (ok) {
+      setTimeout(function () {
+        order.push('timer');
+        ok();
+      }, 0);
+    });
+    await call;
+    check(order[0] === 'timer', 'a large async call runs in the Web Worker, not on the page (' + order.join(', ') + ')');
+  }
+  forest.dispose();
+  await rejects(forest.predictAsync(big), /model has been disposed/, 'an async call on a disposed model');
+
   return { checks: checks, failures: failures };
 }
 
