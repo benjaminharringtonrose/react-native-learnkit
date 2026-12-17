@@ -362,6 +362,27 @@ its own terms, `sum |a * w| + |b|`, plus its inputs' sizes carried through
 `|w|` (an activation's slope is at most 1), and the largest over the last
 layer's units.
 
+### XGBoost and LightGBM
+
+| `type` | Parameters | Output |
+| --- | --- | --- |
+| `XGBClassifier`, `XGBRegressor`, `XGBRFClassifier`, `XGBRFRegressor` | `booster`: XGBoost's own model, the object `Booster.save_raw("json")` writes, holding at least `learner.learner_model_param` (`num_feature`, `num_class`, `base_score`; `num_target` may be there), `learner.objective.name`, and `learner.gradient_booster`: `{"name": "gbtree", "model": ...}` or `{"name": "dart", "gbtree": {"model": ...}, "weight_drop": [...]}`. A `model` has `trees` (per tree `left_children`, `right_children`, `split_indices`, `split_conditions`, `default_left`, and for categorical splits `split_type`, `categories`, `categories_nodes`, `categories_segments`, `categories_sizes`), `tree_info` (each tree's output), optionally `gbtree_model_param.num_parallel_tree` and `weight_drop` (XGBoost 3.4 keeps DART weights here). The exporter keeps only these fields | XGBoost's arithmetic, in float32: a feature is rounded to float32 and goes left when `x < split_condition`, a missing one by `default_left`. Each output starts at `base_score` turned into a margin (`-log(1/p - 1)` for `binary:logistic` and `reg:logistic`, `log(p)` for `count:poisson`, `reg:gamma`, `reg:tweedie`) and adds its trees' leaves in tree order (a DART leaf times its weight, then added). Then `1 / (1 + exp(-m))` (logistic), `exp(m)` (poisson, gamma, tweedie), or a softmax whose terms are summed in double (`multi:softprob`). Classifier, two classes: `predict_proba` `[1 - p, p]` in float32, `predict` class 1 when `p > 0.5`; more: the softmax, `predict` its largest, the first on a tie |
+| `LGBMClassifier`, `LGBMRegressor` | `booster`: LightGBM's model text (`Booster.model_to_string()`), of which the exporter keeps the lines read: `num_class`, `num_tree_per_iteration`, `max_feature_idx`, `objective`, `average_output`, and per `Tree=`: `num_leaves`, `num_cat`, `split_feature`, `threshold`, `decision_type`, `left_child`, `right_child`, `leaf_value`, `cat_boundaries`, `cat_threshold` | LightGBM's arithmetic, in double: a feature goes left when `x <= threshold`; `decision_type` says whether the split is categorical (the category, truncated to an integer, is in the node's bitset; negative ones go right), where a missing value goes, and whether missing means NaN, zero (`|x| <= 1e-35`) or nothing (NaN counts as 0). The leaves are added in tree order (averaged over iterations for random forests). Then `1 / (1 + exp(-sigmoid * s))` (`binary`, `multiclassova`, `cross_entropy`), a softmax (`multiclass`), `exp(s)` (`poisson`, `gamma`, `tweedie`), `sign(s) * s^2` (`reg_sqrt`) or `log(1 + exp(s))` (`cross_entropy_lambda`). Classifier, two classes: `predict_proba` `[1 - p, p]`, `predict` class 1 when `p > 1 - p`; more: the probabilities, `predict` the largest |
+
+Both match scikit-learn's wrappers exactly. Both take missing values (NaN)
+and infinities, as the libraries do. `scale` is `|base margin| + sum |leaf|`
+over the leaves a row reaches, the largest over outputs. XGBoost's own
+builds disagree on DART: its arm64 builds fuse `leaf * weight` and the add
+into one rounding, its x86-64 builds don't (the runtime doesn't, like the
+source). So for an XGBoost DART model `scale` is that sum times the number
+of trees times `2^-24 / 1e-12`: one float32 rounding per tree, and a file
+exported on either kind of machine passes `selfTest`. A model trained
+with early stopping is exported with the trees its `predict` uses: XGBoost's
+up to `best_iteration`, LightGBM's up to `best_iteration_`. LightGBM fitted
+alone on a DataFrame names its columns as LightGBM keeps them, each space
+an underscore (`mean radius` becomes `mean_radius`); in a `Pipeline` the
+first step keeps the original names.
+
 ### Naive Bayes
 
 `predict` picks the class with the largest joint log likelihood (`jll`), the

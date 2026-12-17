@@ -94,6 +94,18 @@ from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from learnkit_export import export
 
+# XGBoost and LightGBM are optional: without them their fixtures are left out.
+# On macOS XGBoost needs an OpenMP runtime: `brew install libomp`, or point
+# DYLD_LIBRARY_PATH at the one scikit-learn's wheel ships (sklearn/.dylibs).
+try:
+    import xgboost
+except Exception:  # ImportError, or XGBoostError without OpenMP
+    xgboost = None
+try:
+    import lightgbm
+except Exception:  # ImportError, or OSError without OpenMP
+    lightgbm = None
+
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE_ROWS = 40
 
@@ -1109,6 +1121,58 @@ def fixtures():
         make_pipeline(StandardScaler(), MLPRegressor(hidden_layer_sizes=(16, 8), activation="tanh", max_iter=500,
                                                      random_state=0)),
         two_targets())
+
+    # XGBoost and LightGBM, from the library's own model: exact, XGBoost in
+    # float32 as it computes.
+    def ordinal_churn(estimator):
+        return make_pipeline(
+            ColumnTransformer(
+                [("cat", OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1),
+                  ["plan", "region", "device", "tier"])],
+                remainder="passthrough",
+            ),
+            estimator,
+        )
+
+    if xgboost is not None:
+        xgb = dict(n_estimators=40, max_depth=4, random_state=0)
+        add("xgb_classifier_binary", xgboost.XGBClassifier(**xgb), cancer(), extra=with_nan)
+        add("xgb_classifier_multiclass", xgboost.XGBClassifier(**xgb), iris())
+        add("xgb_classifier_missing", xgboost.XGBClassifier(**xgb), with_missing())
+        add("xgb_regressor", xgboost.XGBRegressor(**xgb), diabetes(), extra=with_nan)
+        add("xgb_regressor_poisson", xgboost.XGBRegressor(objective="count:poisson", **xgb), diabetes())
+        add("xgb_regressor_gamma", xgboost.XGBRegressor(objective="reg:gamma", **xgb), diabetes())
+        add("xgb_regressor_logistic", xgboost.XGBRegressor(objective="reg:logistic", **xgb),
+            (cancer()[0], cancer()[1] * 0.8 + 0.1))
+        add("xgb_classifier_dart", xgboost.XGBClassifier(booster="dart", rate_drop=0.2, **xgb), cancer())
+        add("xgb_random_forest_classifier", xgboost.XGBRFClassifier(n_estimators=10, max_depth=4, random_state=0),
+            iris())
+        add("xgb_random_forest_regressor", xgboost.XGBRFRegressor(n_estimators=10, max_depth=4, random_state=0),
+            diabetes())
+        # XGBClassifier takes the labels 0 to k - 1 only.
+        add("xgb_column_transformer", make_pipeline(churn_columns(), xgboost.XGBClassifier(**xgb)),
+            (churn()[0], (churn()[1] == "churn").astype(int)), extra=unseen)
+        add("xgb_ordinal_churn", ordinal_churn(xgboost.XGBRegressor(**xgb)), churn_regression(), extra=unseen)
+    if lightgbm is not None:
+        lgb = dict(n_estimators=40, num_leaves=15, random_state=0, verbose=-1)
+        add("lgbm_classifier_binary", lightgbm.LGBMClassifier(**lgb), cancer(), extra=with_nan)
+        add("lgbm_classifier_multiclass", lightgbm.LGBMClassifier(**lgb), iris())
+        add("lgbm_classifier_multiclassova", lightgbm.LGBMClassifier(objective="multiclassova", **lgb), iris())
+        add("lgbm_classifier_missing", lightgbm.LGBMClassifier(**lgb), with_missing())
+        add("lgbm_classifier_zero_as_missing", lightgbm.LGBMClassifier(zero_as_missing=True, **lgb), with_missing(),
+            extra=lambda X: X.iloc[:5].fillna(0.0) * 0)
+        add("lgbm_classifier_no_missing", lightgbm.LGBMClassifier(use_missing=False, **lgb), cancer(), extra=with_nan)
+        add("lgbm_regressor", lightgbm.LGBMRegressor(**lgb), diabetes(), extra=with_nan)
+        add("lgbm_regressor_poisson", lightgbm.LGBMRegressor(objective="poisson", **lgb), diabetes())
+        add("lgbm_regressor_sqrt", lightgbm.LGBMRegressor(reg_sqrt=True, **lgb), diabetes())
+        add("lgbm_regressor_dart", lightgbm.LGBMRegressor(boosting_type="dart", **lgb), diabetes())
+        add("lgbm_regressor_goss", lightgbm.LGBMRegressor(data_sample_strategy="goss", **lgb), diabetes())
+        add("lgbm_random_forest",
+            lightgbm.LGBMRegressor(boosting_type="rf", bagging_freq=1, bagging_fraction=0.7, **lgb), diabetes())
+        add("lgbm_categorical", ordinal_churn(lightgbm.LGBMClassifier(categorical_feature=[0, 1, 2, 3], **lgb)), churn(),
+            extra=unseen)
+        add("lgbm_column_transformer", make_pipeline(churn_columns(), lightgbm.LGBMRegressor(**lgb)),
+            churn_regression(), extra=unseen)
 
     # Packed arrays (export(..., packed=True), schema_version 2): the same
     # answers from base64 lists. Trees (i32 node indices, f64 thresholds),

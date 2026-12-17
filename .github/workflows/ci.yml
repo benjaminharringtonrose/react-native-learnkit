@@ -100,7 +100,7 @@ jobs:
         run: |
           cmake -S test/cpp -B build/test -DCMAKE_BUILD_TYPE=Release
           cmake --build build/test -j
-      - run: pip install "scikit-learn~=${{ matrix.sklearn }}.0" -e "python[test]"
+      - run: pip install "scikit-learn~=${{ matrix.sklearn }}.0" -e "python[test]" xgboost lightgbm
       - run: python -m pytest -q
         working-directory: python
 
