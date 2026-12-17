@@ -1237,3 +1237,66 @@ def test_ransac_is_written_as_its_estimator():
     assert [s["type"] for s in doc["steps"]] == ["StandardScaler", "Ridge"]
     assert [f["name"] for f in doc["input"]["features"]] == list(X.columns)
     np.testing.assert_allclose(doc["sample"]["outputs"]["predict"], model.predict(X.iloc[:5]))
+
+
+def test_refuses_a_one_class_svm_fitted_on_float32():
+    # Its coef_ stays float32, and scikit-learn then scores float32 rows in
+    # float32 (a float32 encoder before it gives such rows).
+    from sklearn.linear_model import SGDOneClassSVM
+    from sklearn.preprocessing import OneHotEncoder
+
+    X, _ = load_iris(return_X_y=True)
+    with pytest.raises(ExportError, match="SGDOneClassSVM was fitted on float32 data"):
+        build_document(SGDOneClassSVM(random_state=0).fit(X.astype(np.float32)))
+    df = pd.DataFrame({"c": ["x", "y", "z", "x"] * 10, "d": ["p", "q"] * 20})
+    encoded = make_pipeline(OneHotEncoder(dtype=np.float32, sparse_output=False), SGDOneClassSVM(random_state=0))
+    with pytest.raises(ExportError, match="SGDOneClassSVM was fitted on float32 data"):
+        build_document(encoded.fit(df))
+    build_document(SGDOneClassSVM(random_state=0).fit(X))
+
+
+def test_ransac_around_a_booster_takes_a_sample():
+    # The booster's raw scores and leaves, which RANSACRegressor doesn't pass on.
+    from sklearn.linear_model import RANSACRegressor
+
+    xgboost, lightgbm = _booster_libraries()
+    X, _ = load_iris(return_X_y=True)
+    X, y = X[:, :3], X[:, 3]
+    small = dict(min_samples=60, random_state=0)
+    xgb = RANSACRegressor(xgboost.XGBRegressor(n_estimators=4, max_depth=2), **small).fit(X, y)
+    doc = build_document(xgb, sample=X[:5])
+    assert doc["steps"][0]["type"] == "XGBRegressor"
+    assert doc["output"]["methods"] == ["predict", "decision_function", "apply"]
+    assert doc["sample"]["outputs"]["predict"] == xgb.predict(X[:5]).tolist()
+    assert doc["sample"]["outputs"]["apply"] == xgb.estimator_.apply(X[:5]).tolist()
+    lgbm = make_pipeline(
+        StandardScaler(), RANSACRegressor(lightgbm.LGBMRegressor(n_estimators=4, verbose=-1), **small)
+    ).fit(X, y)
+    outputs = build_document(lgbm, sample=X[:5])["sample"]["outputs"]
+    Xt = lgbm[0].transform(X[:5])
+    assert outputs["apply"] == lgbm[-1].estimator_.predict(Xt, pred_leaf=True).tolist()
+    assert outputs["decision_function"] == lgbm[-1].estimator_.predict(Xt, raw_score=True).tolist()
+
+
+def test_refuses_a_sample_with_strings_where_the_model_reads_numbers():
+    # A Dummy model fits on anything, and scikit-learn reads number-like
+    # strings as numbers; the runtime refuses a file with either.
+    from sklearn.dummy import DummyClassifier, DummyRegressor
+
+    df = pd.DataFrame({"city": ["a", "b", "c", "a"] * 5, "n": np.arange(20.0)})
+    for model in (DummyClassifier().fit(df, np.arange(20) % 2), DummyRegressor().fit(df, np.arange(20.0))):
+        with pytest.raises(ExportError, match=r"sample column 'city' holds a string \('a'\)"):
+            build_document(model, sample=df.iloc[:5])
+    numbers = pd.DataFrame({"a": ["1.5", "2.5", "3.5", "4.5"] * 5, "n": np.arange(20.0)})
+    with pytest.raises(ExportError, match=r"sample column 'a' holds a string \('1.5'\)"):
+        build_document(Ridge().fit(numbers, np.arange(20.0)), sample=numbers.iloc[:5])
+
+
+def test_refuses_a_classifier_fitted_on_one_class():
+    from sklearn.dummy import DummyClassifier
+    from sklearn.tree import DecisionTreeClassifier
+
+    X, y = load_iris(return_X_y=True)
+    for model in (DummyClassifier(), DecisionTreeClassifier()):
+        with pytest.raises(ExportError, match=r"was fitted on one class \(0\)"):
+            build_document(model.fit(X, np.zeros(len(X), dtype=int)))

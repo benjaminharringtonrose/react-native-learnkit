@@ -91,9 +91,9 @@ The exporter would rather fail in Python than produce a file the app can't repro
 - `UnsupportedStepError`: a step has no exporter. The message names the step and its position, and lists what is supported.
 - `ExportError` for everything else, with a message that names the problem:
   - the model isn't fitted;
-  - a classifier's labels are booleans or other objects (use strings or numbers);
+  - a classifier's labels are booleans or other objects (use strings or numbers), or it was fitted on one class;
   - a parameter is infinite, which strict JSON can't hold;
-  - the sample doesn't have the model's columns.
+  - the sample doesn't have the model's columns, or has a string in a column the model reads as a number.
 
 `FunctionTransformer` with a function is never supported: it is arbitrary Python. Do that work in the app before calling the model, or rewrite it with supported steps.
 

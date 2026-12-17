@@ -318,7 +318,9 @@ within the [parity tolerance](#parity), not bit for bit.
 The deterministic strategies of `DummyClassifier` (`"most_frequent"`,
 `"prior"`, `"constant"`) and every strategy of `DummyRegressor`. Their
 answer is the same for every row, and, as in scikit-learn, they don't check
-the row's values: a missing or infinite value is no error.
+the row's values: a missing or infinite value is no error. Their columns
+are still numbers in the app, so the exporter refuses a sample with strings
+in them.
 
 | `type` | Parameters | Methods |
 | --- | --- | --- |

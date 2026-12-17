@@ -22,6 +22,10 @@
 - `DummyClassifier` (`"most_frequent"`, `"prior"`, `"constant"`) and
   `DummyRegressor`, for baselines. The exporter refuses the random
   strategies.
+- The exporter refuses two more models the runtime can't load, where it
+  wrote a file that failed in the app: a classifier fitted on one class, and
+  a `sample` with a string in a column the model reads as a number
+  (number-like strings, or the string columns of a Dummy model).
 
 ## 0.11.0
 

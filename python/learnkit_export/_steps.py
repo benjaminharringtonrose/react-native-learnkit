@@ -669,7 +669,7 @@ def _ridge_classifier(step):
 def _sgd_one_class_svm(step):
     return {
         "type": "SGDOneClassSVM",
-        "coef": _floats(np.asarray(step.coef_).reshape(-1), "SGDOneClassSVM.coef_"),
+        "coef": _floats(_float64_coef(step, np.asarray(step.coef_)).reshape(-1), "SGDOneClassSVM.coef_"),
         "offset": _float(np.asarray(step.offset_), "SGDOneClassSVM.offset_"),
     }
 
