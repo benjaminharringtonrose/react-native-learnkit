@@ -202,7 +202,12 @@ def build_document(estimator, *, sample=None):
         methods = ["transform"]
     if type(final).__name__ == "VotingClassifier" and final.voting == "soft" and not final.flatten_transform:
         methods.remove("transform")  # one 2-D array per member, not rows
+    targets = len(exported[-1]["estimators"]) if exported[-1]["type"] == "MultiOutputRegressor" else 1
+    if targets > 1:
+        methods = ["predict"]  # the runtime predicts several targets; apply etc. stay single-target
     output = {"task": task, "methods": methods}
+    if targets > 1:
+        output["targets"] = targets
     if task == "classification":
         classes = _plain(final.classes_)
         if any(isinstance(c, bool) or not isinstance(c, (str, numbers.Number)) for c in classes):

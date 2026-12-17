@@ -565,6 +565,31 @@ void testSteps() {
       },
       "'steps[0].inverse[0].value' must not be 0", "division by zero");
 
+  // Multi-output regression: output.targets values per row.
+  const std::string twoTargets = "{\"task\": \"regression\", \"targets\": 2, \"methods\": [\"predict\"]}";
+  const std::string perTarget =
+      "[{\"type\": \"MultiOutputRegressor\", \"estimators\": [{\"name\": \"0\", \"steps\": [" + lin +
+      "2], \"intercept\": 1}]}, {\"name\": \"1\", \"steps\": [" + lin + "-1], \"intercept\": 0}]}]}]";
+  auto multi = load(doc(kHeader, x, perTarget, twoTargets));
+  check(multi->targets == 2 && sameValues(runRows(*multi, Method::Predict, {3, 0}), {7, -3, 1, 0}),
+        "MultiOutputRegressor: one value per target, per row");
+  throwsWith([&] { load(doc(kHeader, x, perTarget, reg)); }, "'output.targets' is 1 but the model predicts 2",
+             "targets must match the model");
+  throwsWith([&] { load(doc(kHeader, x, "[" + lin + "2], \"intercept\": 1}]", twoTargets)); },
+             "'output.targets' is 2 but the model predicts 1", "a single-target model");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x, "[" + lin + "2], \"intercept\": 1}]",
+                 "{\"task\": \"regression\", \"targets\": 0, \"methods\": [\"predict\"]}"));
+      },
+      "'output.targets' must be a whole number from 1", "targets range");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x, "[" + lr + "[[1]]}]",
+                 "{\"task\": \"classification\", \"classes\": [0, 1], \"targets\": 2, \"methods\": [\"predict\"]}"));
+      },
+      "'output.targets' can be more than 1 only when output.task is regression", "targets on a classifier");
+
   const std::string binary =
       "{\"task\": \"classification\", \"classes\": [\"no\", \"yes\"], \"methods\": "
       "[\"predict\", \"predict_proba\", \"decision_function\"]}";

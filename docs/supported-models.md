@@ -35,6 +35,7 @@ Parameters and formulas for each step are in
 | `StackingRegressor` | `predict`, `transform` | v0.5 | supported |
 | `OneVsRestClassifier` (single-label) | `predict`, `predict_proba`, `decision_function` (as the members have them) | v0.5 | supported |
 | `CalibratedClassifierCV` (`sigmoid`, `isotonic`; with `FrozenEstimator` too) | `predict`, `predict_proba` | v0.5 | supported |
+| `MultiOutputRegressor`, and `LinearRegression`, `Ridge`, `Lasso`, `ElasticNet`, decision trees, random forests and extra trees fitted on several targets | `predict` (an array per row) | v0.5 | supported |
 | `TransformedTargetRegressor` (one target; `func`/`inverse_func` numpy functions such as `np.log1p`/`np.expm1`, or a `StandardScaler`, `MinMaxScaler`, `MaxAbsScaler` or `RobustScaler` on the target) | `predict` | v0.5 | supported |
 | `OneHotEncoder`, `OrdinalEncoder` (string and number categories; `drop`, infrequent categories, every `handle_unknown`) | `transform` | M3 | supported |
 | `ColumnTransformer` (`remainder` `"drop"`, `"passthrough"` or a transformer) | all | M3 | supported |
@@ -69,7 +70,7 @@ An ensemble's members, and a stacking model's final estimator, can be
 whole pipelines of supported steps, other ensembles included.
 
 Not supported yet: `FunctionTransformer` with a function (never: it is
-arbitrary Python), multi-output models, `CategoricalNB`, multilabel `OneVsRestClassifier`,
+arbitrary Python), multi-output classifiers (`MultiOutputClassifier`, `ClassifierChain`, and trees or forests fitted on several class columns), `RegressorChain`, `CategoricalNB`, multilabel `OneVsRestClassifier`,
 and `CalibratedClassifierCV` with `method="temperature"`.
 
 At run time, `supportedSteps()` returns what the installed runtime can run,

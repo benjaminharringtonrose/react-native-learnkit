@@ -489,18 +489,32 @@ def _coef_matrix(step):
     return np.atleast_2d(coef)
 
 
+def _per_target(step, targets, export_one):
+    """A model that predicts several targets on its own, written as a
+    MultiOutputRegressor of one single-target copy per target: each target's
+    arithmetic is independent, so the outputs are the same."""
+    return {
+        "type": "MultiOutputRegressor",
+        "estimators": [{"name": str(t), "steps": [export_one(step, t)]} for t in range(targets)],
+    }
+
+
 @register("LinearRegression", "Ridge", "Lasso", "ElasticNet", "SGDRegressor")
-def _linear_regressor(step):
+def _linear_regressor(step, target=None):
     name = type(step).__name__
     coef = step.coef_.toarray() if sp.issparse(step.coef_) else np.asarray(step.coef_)
+    intercept = np.asarray(step.intercept_, dtype=np.float64)
     if coef.ndim == 2 and coef.shape[0] == 1:
         coef = coef[0]
-    if coef.ndim != 1:
-        raise ExportError(f"{name} was fitted on {coef.shape[0]} targets; multi-output regression isn't supported")
+    if coef.ndim == 2:
+        if target is None:
+            return _per_target(step, coef.shape[0], _linear_regressor)
+        coef = coef[target]
+        intercept = np.broadcast_to(intercept, (len(step.coef_),))[target]
     return {
         "type": name,
         "coef": _floats(coef, f"{name}.coef_"),
-        "intercept": _float(np.asarray(step.intercept_, dtype=np.float64), f"{name}.intercept_"),
+        "intercept": _float(intercept.reshape(-1)[0] if intercept.ndim else intercept, f"{name}.intercept_"),
     }
 
 
@@ -662,8 +676,8 @@ def _class_tree(estimator, n_classes, name, **kw):
     return _tree(estimator.tree_, estimator.tree_.value[:, 0, :n_classes], name, **kw)
 
 
-def _value_tree(estimator, name, **kw):
-    return _tree(estimator.tree_, estimator.tree_.value[:, 0, :1], name, **kw)
+def _value_tree(estimator, name, target=0, **kw):
+    return _tree(estimator.tree_, estimator.tree_.value[:, target, :1], name, **kw)
 
 
 def _with_preprocessor(pre_doc, doc):
@@ -693,9 +707,10 @@ def _forest_classifier(step):
 
 
 @register("DecisionTreeRegressor", "RandomForestRegressor", "ExtraTreesRegressor")
-def _forest_regressor(step):
+def _forest_regressor(step, target=None):
     name = type(step).__name__
-    _single_output(step)
+    if target is None and getattr(step, "n_outputs_", 1) > 1:
+        return _per_target(step, step.n_outputs_, _forest_regressor)
     pre_doc, position = _preprocessor_steps(step)
     trees = getattr(step, "estimators_", [step])
     return _with_preprocessor(
@@ -703,7 +718,9 @@ def _forest_regressor(step):
         {
             "type": name,
             **_input_flags(step),
-            "trees": [_value_tree(t, f"{name} tree {i}", position=position) for i, t in enumerate(trees)],
+            "trees": [
+                _value_tree(t, f"{name} tree {i}", target=target or 0, position=position) for i, t in enumerate(trees)
+            ],
         },
     )
 
@@ -835,6 +852,7 @@ ENSEMBLES = (
     "OneVsRestClassifier",
     "CalibratedClassifierCV",
     "TransformedTargetRegressor",
+    "MultiOutputRegressor",
 )
 
 
@@ -857,6 +875,8 @@ def ensemble_members(step):
         return [(str(k), cc.estimator) for k, cc in enumerate(step.calibrated_classifiers_)]
     if name == "TransformedTargetRegressor":
         return [("regressor", step.regressor_)]
+    if name == "MultiOutputRegressor":
+        return [(str(t), e) for t, e in enumerate(step.estimators_)]
     if hasattr(step, "named_estimators_"):
         pairs = [(n, e) for n, e in step.named_estimators_.items() if not _is_drop(e)]
     else:
@@ -1073,6 +1093,12 @@ def _transformed_target(step):
     regressor = _nested_pipeline("TransformedTargetRegressor", "regressor", step.regressor_, "regression")
     del regressor["name"]
     return {"type": "TransformedTargetRegressor", "regressor": regressor, "inverse": _target_inverse(step.transformer_)}
+
+
+@register("MultiOutputRegressor")
+def _multi_output_regressor(step):
+    members = [_nested_pipeline("MultiOutputRegressor", n, e, "regression") for n, e in ensemble_members(step)]
+    return {"type": "MultiOutputRegressor", "estimators": members}
 
 
 @register("IsolationForest")

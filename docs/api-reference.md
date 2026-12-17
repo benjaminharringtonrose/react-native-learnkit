@@ -73,7 +73,7 @@ A loaded model. Rows are `Rows`: an array of row objects, or a `Float64Array` of
 
 | Method | Returns for row objects | Notes |
 |---|---|---|
-| `predict(rows)` | `Prediction[]` | class labels, regression values, or `1` / `-1` for `IsolationForest` |
+| `predict(rows)` | `Prediction[]` | class labels, regression values, or `1` / `-1` for `IsolationForest`; `predict<number[]>(rows)` for a multi-output regressor (an array per row) |
 | `predictOne(row)` | `Prediction` | |
 | `predictProba(rows)` | `number[][]` | one probability per class, in the order of `classes` |
 | `predictProbaOne(row)` | `number[]` | |
@@ -97,6 +97,7 @@ All read-only.
 |---|---|---|
 | `task` | `Task` | `'classification'`, `'regression'`, `'anomaly_detection'`, `'transform'` or `'clustering'` |
 | `classes` | `ClassLabel[] \| undefined` | classifiers only |
+| `targets` | `number` | values `predict` gives per row: 1, or a multi-output regressor's number of targets |
 | `featureNames` | `string[]` | input columns, in order |
 | `featureTypes` | `FeatureType[]` | `'number'` or `'category'` per input column |
 | `featureCategories` | `Record<string, string[]>` | the fitted strings of each category feature |

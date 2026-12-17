@@ -481,6 +481,20 @@ function matrixOf(rows, names) {
     'stacking transform columns: members, then the passthrough input');
   check(same(st.predict(stDoc.sample.inputs), stDoc.sample.outputs.predict) && st.selfTest().passed, 'stacking selfTest');
   check(api.supportedSteps().indexOf('VotingClassifier') >= 0, 'VotingClassifier is a supported step');
+  // Multi-output regression: an array of `targets` values per row.
+  var moDoc = JSON.parse(readText(fixtureDir + 'multi_output_ridge.lk.json'));
+  var mo = api.loadModel(moDoc);
+  check(mo.targets === 2 && mo.native.targets === 2 && api.loadModel(JSON.parse(readText(fixtureDir + 'linear_regression.lk.json'))).targets === 1,
+    'targets: 2 for a multi-output model, 1 otherwise');
+  var moPred = mo.predict(moDoc.sample.inputs);
+  check(moPred.length === moDoc.sample.inputs.length && moPred[0].length === 2 &&
+        Math.abs(moPred[0][1] - moDoc.sample.outputs.predict[0][1]) < 1e-9 * Math.max(1, Math.abs(moPred[0][1])),
+    'multi-output predict: one array per row');
+  check(same(mo.predictOne(moDoc.sample.inputs[0]), moPred[0]), 'multi-output predictOne');
+  check(mo.selfTest().passed, 'multi-output selfTest');
+  asyncTests.push(mo.predictAsync(moDoc.sample.inputs).then(function (p) {
+    check(JSON.stringify(p) === JSON.stringify(moPred), 'multi-output predictAsync');
+  }));
   ['ovr_logistic', 'calibrated_sigmoid_logistic', 'calibrated_isotonic_forest'].forEach(function (name) {
     var d = JSON.parse(readText(fixtureDir + name + '.lk.json'));
     var model = api.loadModel(d);
@@ -663,6 +677,9 @@ function matrixOf(rows, names) {
   var tree = fixture('decision_tree_classifier');
   compare('workletApply', tree.model, 'W.workletApply(model, ' + JSON.stringify(tree.rows) + ')',
     tree.model.apply(tree.rows));
+  var multi = fixture('multi_output_forest');
+  compare('workletPredict (multi-output)', multi.model, 'W.workletPredict(model, ' + JSON.stringify(multi.rows) + ')',
+    multi.model.predict(multi.rows));
 
   // model.worklet is the native object, and a disposed model refuses it.
   var w = api.loadModel(classifierText);

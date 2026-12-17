@@ -434,6 +434,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
     if (name == "sklearnVersion") return jsi::String::createFromUtf8(rt, m->sklearnVersion);
     if (name == "task") return jsi::String::createFromAscii(rt, taskName(m->task));
     if (name == "hasSample") return jsi::Value(m->hasSample);
+    if (name == "targets") return jsi::Value(static_cast<double>(m->targets));
     if (name == "methods") return stringArray(rt, m->methods);
     if (name == "featureNames") {
       std::vector<std::string> names;
@@ -490,7 +491,8 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
 
   std::vector<jsi::PropNameID> getPropertyNames(jsi::Runtime& rt) override {
     std::vector<jsi::PropNameID> names;
-    for (const char* n : {"schemaVersion", "exporterVersion", "sklearnVersion", "task", "classes", "featureNames",
+    for (const char* n : {"schemaVersion", "exporterVersion", "sklearnVersion", "task", "classes", "targets",
+                          "featureNames",
                           "featureTypes", "featureCategories", "featureNamesOut", "featureTypesOut", "steps", "methods",
                           "hasSample", "isDisposed", "dispose", "selfTest"}) {
       names.push_back(jsi::PropNameID::forAscii(rt, n));

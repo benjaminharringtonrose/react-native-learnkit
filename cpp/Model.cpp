@@ -129,6 +129,7 @@ const std::vector<StepKind>& stepKinds() {
       {"OneVsRestClassifier", Role::Classifier, nullptr, makeOneVsRestClassifier},
       {"CalibratedClassifierCV", Role::Classifier, nullptr, makeCalibratedClassifierCV},
       {"TransformedTargetRegressor", Role::Regressor, nullptr, makeTransformedTargetRegressor},
+      {"MultiOutputRegressor", Role::Regressor, nullptr, makeMultiOutputRegressor},
       {"GaussianNB", Role::Classifier, nullptr, makeGaussianNB},
       {"MultinomialNB", Role::Classifier, nullptr, makeDiscreteNB},
       {"BernoulliNB", Role::Classifier, nullptr, makeDiscreteNB},
@@ -296,6 +297,10 @@ void readSteps(const Value& root, Model& m) {
   if (!chain.estimator && m.task != Task::Transform) {
     fail("'output.task' is " + std::string(taskName(m.task)) + " but the pipeline has no final estimator");
   }
+  if (m.task == Task::Regression && chain.estimator->width(Method::Predict) != m.targets) {
+    fail("'output.targets' is " + std::to_string(m.targets) + " but the model predicts " +
+         std::to_string(chain.estimator->width(Method::Predict)) + " value(s) per row");
+  }
   for (auto& type : chain.types) m.steps.push_back(Step{std::move(type)});
   m.transformers = std::move(chain.transformers);
   m.estimator = std::move(chain.estimator);
@@ -337,6 +342,18 @@ void readOutput(const Value& root, Model& m) {
     fail("'output.classes' is only allowed when output.task is classification");
   }
 
+  // "targets": the values predict gives per row (several for multi-output
+  // regression); absent means 1.
+  if (const Value* targets = output.find("targets")) {
+    const double t = targets->isNumber() ? targets->number() : 0;
+    if (!(t >= 1 && t <= (1 << 20) && t == std::floor(t))) {
+      fail("'output.targets' must be a whole number from 1 to " + std::to_string(1 << 20));
+    }
+    m.targets = static_cast<size_t>(t);
+    if (m.targets != 1 && m.task != Task::Regression) {
+      fail("'output.targets' can be more than 1 only when output.task is regression");
+    }
+  }
   const Value& methods = requireArray(output, "methods", "output.");
   if (methods.size() == 0) fail("'output.methods' must not be empty");
   for (size_t i = 0; i < methods.size(); ++i) {

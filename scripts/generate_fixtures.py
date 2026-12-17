@@ -79,6 +79,7 @@ from sklearn.preprocessing import (
     TargetEncoder,
 )
 from sklearn.multiclass import OneVsRestClassifier
+from sklearn.multioutput import MultiOutputRegressor
 from sklearn.svm import LinearSVC
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
@@ -103,6 +104,12 @@ def cancer():
 
 def diabetes():
     return frame(load_diabetes)
+
+
+def two_targets():
+    """diabetes with a second target: progression and a blood-serum mix."""
+    X, y = diabetes()
+    return X, np.column_stack([y, 100 * X["s1"] - 50 * X["s5"] + 3])
 
 
 def iris_named():
@@ -785,6 +792,13 @@ def fixtures():
     add("target_identity", TransformedTargetRegressor(Ridge()), diabetes())
     add("target_strings", TransformedTargetRegressor(make_pipeline(churn_columns(), Ridge()), transformer=RobustScaler()),
         churn_regression(), extra=unseen)
+
+    # Multi-output regression: one value per target.
+    add("multi_output_ridge", make_pipeline(StandardScaler(), Ridge()), two_targets())
+    add("multi_output_forest", RandomForestRegressor(n_estimators=8, max_depth=4, random_state=0), two_targets())
+    add("multi_output_tree", DecisionTreeRegressor(max_depth=5, random_state=0), two_targets())
+    add("multi_output_regressor_gb",
+        MultiOutputRegressor(GradientBoostingRegressor(n_estimators=20, max_depth=2, random_state=0)), two_targets())
 
     # Clustering: predict (the nearest centre) and transform (distances).
     # Extra rows sit on a centre and halfway between two.

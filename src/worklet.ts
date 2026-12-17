@@ -30,8 +30,15 @@ export function toArray(out: Float64Array, start: number = 0, end: number = out.
 }
 
 /** @internal Class labels for a classifier's class indices; values for a regressor. */
-export function labelsOf(out: Float64Array, classes: ReadonlyArray<ClassLabel>): Prediction[] {
+export function labelsOf(out: Float64Array, classes: ReadonlyArray<ClassLabel>, targets = 1): Prediction[] {
   'worklet';
+  if (targets > 1) {
+    // Multi-output regression: one array of `targets` values per row.
+    const rows = out.length / targets;
+    const values: number[][] = new Array(rows);
+    for (let r = 0; r < rows; r++) values[r] = toArray(out, r * targets, (r + 1) * targets);
+    return values as unknown as Prediction[];
+  }
   if (classes.length === 0) return toArray(out);
   const labels: Prediction[] = new Array(out.length);
   for (let i = 0; i < out.length; i++) labels[i] = classes[out[i] as number] as ClassLabel;
@@ -86,9 +93,9 @@ export function transformRows(
  * `predict` inside a worklet: a class label per row for a classifier, a
  * value per row for a regressor. `model` is `LearnkitModel.worklet`.
  */
-export function workletPredict(model: WorkletModel, input: Rows): Prediction[] {
+export function workletPredict<P = Prediction>(model: WorkletModel, input: Rows): P[] {
   'worklet';
-  return labelsOf(model.predict(input), model.classes ?? []);
+  return labelsOf(model.predict(input), model.classes ?? [], model.targets ?? 1) as unknown as P[];
 }
 
 /**
