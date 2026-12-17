@@ -42,6 +42,13 @@ const ROW_CHUNK = 2_500;
  */
 const READ_BUDGET_MS = 8;
 
+/**
+ * Milliseconds from a monotonic clock where there is one. Through globalThis:
+ * an app's TypeScript setup may not declare `performance`.
+ */
+const clock = (globalThis as { performance?: { now(): number } }).performance;
+const now = (): number => (clock ? clock.now() : Date.now());
+
 /** Lets the event loop run (timers, rendering) before going on. */
 function nextTurn(): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(() => resolve(), 0));
@@ -356,11 +363,11 @@ export class LearnkitModel {
     if (input instanceof Float64Array || input.length <= ROW_CHUNK) return call(input);
 
     const settled: Promise<{ value?: T; error?: unknown }>[] = [];
-    let readingSince = performance.now();
+    let readingSince = now();
     for (let first = 0; first < input.length; first += ROW_CHUNK) {
-      if (first > 0 && performance.now() - readingSince > READ_BUDGET_MS) {
+      if (first > 0 && now() - readingSince > READ_BUDGET_MS) {
         await nextTurn();
-        readingSince = performance.now();
+        readingSince = now();
       }
       // Through a function: Hermes doesn't give a loop's `let` a binding per
       // iteration, so a closure here would see a later chunk's offset.
