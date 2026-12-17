@@ -275,6 +275,10 @@ class Estimator : public StepBase {
   // a binary decision compared with 0), for telling a near-tie from a wrong
   // label. Returns false when there are none.
   virtual bool predictScores(const double* x, std::vector<double>& out) const;
+  // Whether scikit-learn's own arithmetic can't settle the outputs for row x
+  // within the tolerance, so selfTest() doesn't compare them: neighbours
+  // tied at the cut-off (Neighbors.cpp). Most estimators are always settled.
+  virtual bool unsettled(const double*) const { return false; }
 };
 
 // The double nearest the float32 that numpy's astype(np.float32) gives
@@ -362,6 +366,12 @@ std::unique_ptr<Estimator> makeOneVsOneClassifier(const StepInput& in);
 
 // Clustering.cpp: KMeans, MiniBatchKMeans.
 std::unique_ptr<Estimator> makeKMeans(const StepInput& in);
+
+// Nearest neighbours (Neighbors.cpp).
+std::unique_ptr<Estimator> makeKNeighborsClassifier(const StepInput& in);
+std::unique_ptr<Estimator> makeKNeighborsRegressor(const StepInput& in);
+std::unique_ptr<Estimator> makeRadiusNeighborsClassifier(const StepInput& in);
+std::unique_ptr<Estimator> makeRadiusNeighborsRegressor(const StepInput& in);
 
 // Naive Bayes (NaiveBayes.cpp).
 std::unique_ptr<Estimator> makeGaussianNB(const StepInput& in);

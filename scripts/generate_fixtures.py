@@ -64,6 +64,7 @@ from sklearn.linear_model import (
     SGDRegressor,
 )
 from sklearn.naive_bayes import BernoulliNB, ComplementNB, GaussianNB, MultinomialNB
+from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor, RadiusNeighborsClassifier, RadiusNeighborsRegressor
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import (
     Binarizer,
@@ -111,6 +112,15 @@ def two_targets():
     """diabetes with a second target: progression and a blood-serum mix."""
     X, y = diabetes()
     return X, np.column_stack([y, 100 * X["s1"] - 50 * X["s5"] + 3])
+
+
+def halves(data):
+    """Fit on the even rows; `extra` adds 20 odd rows, which aren't training
+    points (a neighbours model's sample rows from X are their own nearest
+    neighbour, at distance 0)."""
+    X, y = data
+    held = X.iloc[1::2]
+    return (X.iloc[::2], y.iloc[::2]), lambda _: held.iloc[np.linspace(0, len(held) - 1, 20).astype(int)]
 
 
 def iris_named():
@@ -1029,6 +1039,35 @@ def fixtures():
             LogisticRegression(max_iter=1000)),
         messages_frame(), extra=unseen_text)
 
+    # Nearest neighbours: brute force over the stored points. Sample rows
+    # include held-out rows (halves()); rows sklearn's rounding can't settle
+    # (a tie at the k-th neighbour or on the radius) aren't compared.
+    def neighbours(name, model, data, far=None, packed=False):
+        train, held = halves(data)
+        extra = held if far is None else (lambda X: stack(held(X), X.iloc[:3] * 0 + far))
+        add(name, model, train, extra=extra, packed=packed)
+
+    neighbours("knn_classifier", KNeighborsClassifier(), iris())
+    neighbours("knn_classifier_distance_manhattan",
+               make_pipeline(StandardScaler(), KNeighborsClassifier(n_neighbors=7, weights="distance", metric="manhattan")),
+               cancer())
+    neighbours("knn_classifier_cosine", KNeighborsClassifier(n_neighbors=6, metric="cosine", weights="distance"), cancer())
+    neighbours("knn_classifier_minkowski_p3", KNeighborsClassifier(n_neighbors=4, p=3, weights="distance"), iris())
+    neighbours("knn_classifier_chebyshev", KNeighborsClassifier(n_neighbors=8, metric="chebyshev"), iris())
+    neighbours("knn_regressor", KNeighborsRegressor(), diabetes())
+    neighbours("knn_regressor_distance", KNeighborsRegressor(n_neighbors=10, weights="distance"), diabetes())
+    neighbours("knn_regressor_brute_scaled",
+               make_pipeline(StandardScaler(), KNeighborsRegressor(n_neighbors=3, weights="distance", algorithm="brute")),
+               diabetes())
+    neighbours("radius_classifier",
+               make_pipeline(StandardScaler(), RadiusNeighborsClassifier(radius=4.0, outlier_label="most_frequent")),
+               cancer(), far=1e4)
+    neighbours("radius_classifier_distance", RadiusNeighborsClassifier(radius=0.8, weights="distance", outlier_label=2),
+               iris(), far=50.0)
+    neighbours("radius_regressor", RadiusNeighborsRegressor(radius=0.1), diabetes(), far=5.0)
+    neighbours("radius_regressor_distance_manhattan",
+               RadiusNeighborsRegressor(radius=0.25, weights="distance", metric="manhattan"), diabetes())
+
     # Packed arrays (export(..., packed=True), schema_version 2): the same
     # answers from base64 lists. Trees (i32 node indices, f64 thresholds),
     # a coefficient matrix, cluster centres, a TF-IDF's idf and coefficients.
@@ -1041,6 +1080,8 @@ def fixtures():
     add("packed_kmeans", KMeans(n_clusters=4, n_init=1, random_state=0), cancer(), packed=True)
     add("packed_tfidf_logistic", make_pipeline(TfidfVectorizer(ngram_range=(1, 2)), LogisticRegression(max_iter=1000)),
         messages(), extra=unseen_text, packed=True)
+    neighbours("packed_knn_classifier", make_pipeline(StandardScaler(), KNeighborsClassifier(weights="distance")),
+               cancer(), packed=True)
     return out
 
 

@@ -45,6 +45,7 @@ Parameters and formulas for each step are in
 | `TfidfTransformer` (`norm`, `use_idf`, `smooth_idf`, `sublinear_tf`; after a `CountVectorizer` or on numeric columns) | `transform` | v0.7 | supported |
 | `HashingVectorizer` (`CountVectorizer`'s analyzer settings, `n_features` up to 2²⁰, `alternate_sign`, `binary`, `norm`; float64) | `transform` (up to 65,536 columns; wider ones only into a model) | v0.7 | supported |
 | `GaussianNB`, `BernoulliNB`, `MultinomialNB`, `ComplementNB` | `predict`, `predict_proba` | M3 | supported |
+| `KNeighborsClassifier`, `KNeighborsRegressor`, `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` (single output; `weights` `"uniform"` or `"distance"`; `metric` `euclidean`, `manhattan`, `chebyshev`, `minkowski` with any `p >= 1`, or `cosine`; fitted on dense float64 data) | `predict`, `predict_proba` (classifiers) | v0.8 | supported |
 | `Binarizer`, `Normalizer` (`"l1"`, `"l2"`, `"max"`) | `transform` | v0.4 | supported |
 | `KBinsDiscretizer` (every strategy; `"ordinal"`, `"onehot"`, `"onehot-dense"`; `dtype` float64 or float32) | `transform` | v0.4 | supported |
 | `PolynomialFeatures` (`degree` a number or `(min, max)`, `interaction_only`, `include_bias`) | `transform` | v0.4 | supported |

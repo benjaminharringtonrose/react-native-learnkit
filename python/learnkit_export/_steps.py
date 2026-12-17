@@ -1525,3 +1525,103 @@ def _discrete_nb(step):
         "intercept": _floats(intercept, f"{name} intercept"),
         "binarize": binarize,
     }
+
+
+# ---------------------------------------------------------------------------
+# Nearest neighbours: the stored training points and what each one votes for
+# or predicts. The runtime searches them by brute force, whatever algorithm
+# sklearn used.
+# ---------------------------------------------------------------------------
+
+_METRICS = {
+    "euclidean": "euclidean", "l2": "euclidean",
+    "manhattan": "manhattan", "l1": "manhattan", "cityblock": "manhattan",
+    "chebyshev": "chebyshev", "infinity": "chebyshev",
+    "minkowski": "minkowski",
+    "cosine": "cosine",
+}
+
+
+def _neighbors_base(step):
+    name = type(step).__name__
+    weights = "uniform" if step.weights is None else step.weights
+    if callable(weights) or weights not in ("uniform", "distance"):
+        raise ExportError(f"{name}(weights={step.weights!r}) is not supported: use 'uniform' or 'distance'")
+    metric = step.effective_metric_
+    params = {k: v for k, v in (step.effective_metric_params_ or {}).items() if v is not None}
+    if callable(metric) or metric not in _METRICS:
+        raise ExportError(
+            f"{name}(metric={step.metric!r}) is not supported: use 'euclidean', 'manhattan', 'chebyshev', "
+            "'minkowski' or 'cosine'"
+        )
+    metric = _METRICS[metric]
+    p = params.pop("p", None)
+    if metric == "minkowski":
+        if p is None:
+            p = step.p
+        if p == 1:
+            metric = "manhattan"
+        elif p == 2:
+            metric = "euclidean"
+        elif math.isinf(p):
+            metric = "chebyshev"
+    if metric == "minkowski" and not p >= 1:
+        raise ExportError(f"{name}(p={p!r}) is not supported: Minkowski distances need p >= 1")
+    if params:
+        raise ExportError(f"{name}(metric_params={step.metric_params!r}) is not supported (no weighted metrics)")
+    if sp.issparse(step._fit_X):
+        raise ExportError(f"{name} fitted on a sparse matrix is not supported: fit it on a dense array")
+    if np.asarray(step._fit_X).dtype != np.float64:
+        raise ExportError(
+            f"{name} fitted on {np.asarray(step._fit_X).dtype} data is not supported: fit it on float64 "
+            "(sklearn computes its distances in that type)"
+        )
+    doc = {
+        "type": name,
+        "points": [_floats(r, f"{name} training points") for r in step._fit_X],
+        "metric": metric,
+        "weights": weights,
+    }
+    if metric == "minkowski":
+        doc["p"] = _float(p, f"{name}.p")
+    if hasattr(step, "radius") and name.startswith("Radius"):
+        doc["radius"] = _float(step.radius, f"{name}.radius")
+    else:
+        n = len(step._fit_X)
+        if step.n_neighbors > n:
+            raise ExportError(f"{name}(n_neighbors={step.n_neighbors}) asks for more neighbours than its {n} points")
+        doc["n_neighbors"] = int(step.n_neighbors)
+    return doc
+
+
+@register("KNeighborsClassifier", "RadiusNeighborsClassifier")
+def _neighbors_classifier(step):
+    name = type(step).__name__
+    if step.outputs_2d_:
+        raise ExportError(f"{name} fitted on several targets is not supported: fit one model per target")
+    doc = _neighbors_base(step)
+    doc["labels"] = [int(c) for c in np.asarray(step._y).reshape(-1)]
+    if name == "RadiusNeighborsClassifier":
+        outlier = step.outlier_label_[0] if step.outlier_label_ is not None else None
+        if outlier is None:
+            doc["outlier_class"] = None
+        else:
+            matches = np.flatnonzero(step.classes_ == outlier)
+            if matches.size != 1:
+                raise ExportError(
+                    f"{name}(outlier_label={step.outlier_label!r}) is not one of the classes: the runtime "
+                    "predicts classes only"
+                )
+            doc["outlier_class"] = int(matches[0])
+    return doc
+
+
+@register("KNeighborsRegressor", "RadiusNeighborsRegressor")
+def _neighbors_regressor(step):
+    name = type(step).__name__
+    y = np.asarray(step._y)
+    if y.ndim > 1:
+        raise ExportError(f"{name} fitted on several targets (or a 2-D y) is not supported: fit it on a 1-D y")
+    doc = _neighbors_base(step)
+    doc["targets"] = _floats(y, f"{name} training targets")
+    return doc

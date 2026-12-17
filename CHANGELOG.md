@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Nearest neighbours: `KNeighborsClassifier`, `KNeighborsRegressor`,
+  `RadiusNeighborsClassifier` and `RadiusNeighborsRegressor`, with
+  `"uniform"` or `"distance"` weights and the `euclidean`, `manhattan`,
+  `chebyshev`, `minkowski` (any `p >= 1`) or `cosine` metric
+  (`predict`, and `predict_proba` for the classifiers). The file holds the
+  training points and the runtime searches all of them for each row, so a
+  call costs about one pass over the training set; export with
+  `packed=True` to keep the file small. scikit-learn's own rounding decides
+  some answers (two points tied at the k-th place, a point on the radius);
+  `selfTest()` skips those rows ([Nearest neighbours](docs/model-format.md#nearest-neighbours)).
 - Packed arrays: `export(..., packed=True)` writes long lists of numbers as
   base64 of their binary values (float64 or int32), inside the JSON. Float
   arrays come out about 45% smaller and load faster: a 4.9 MB TF-IDF
