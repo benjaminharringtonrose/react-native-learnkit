@@ -14,7 +14,8 @@ from sklearn.exceptions import NotFittedError
 from sklearn.pipeline import Pipeline
 from sklearn.utils.validation import check_is_fitted
 
-from ._format import FORMAT, METHODS, SCHEMA_VERSION, SKLEARN_TESTED
+from ._format import FORMAT, METHODS, PACKED_SCHEMA_VERSION, PLAIN_SCHEMA_VERSION, SKLEARN_TESTED
+from ._packed import pack_arrays
 from ._steps import exporter_for, input_categories, input_kinds, is_identity
 from .errors import ExportError, UnsupportedStepError
 
@@ -194,7 +195,7 @@ def _metadata(metadata):
     return copy
 
 
-def build_document(estimator, *, sample=None, metadata=None, text_feature="text"):
+def build_document(estimator, *, sample=None, metadata=None, text_feature="text", packed=False):
     """Returns the .lk.json document for a fitted estimator or Pipeline, as a dict.
 
     `metadata` is an optional dict of your own fields (a model version, the
@@ -205,6 +206,12 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
     vectorizer and was fitted on a list of strings: rows in the app hold the
     text under this name (`{text: "..."}` by default). A vectorizer inside a
     ColumnTransformer reads a named DataFrame column instead.
+
+    `packed=True` writes the steps' long lists of numbers (coefficients,
+    tree nodes, stored training points) as base64 of their binary values:
+    the file is about half the size and loads faster, but needs
+    react-native-learnkit 0.8 or later (schema_version 2). A file with
+    nothing to pack stays at schema_version 1.
 
     Raises UnsupportedStepError naming the first step the runtime can't run,
     and ExportError for anything else that would stop the app from
@@ -255,9 +262,13 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
             )
         output["classes"] = classes
 
+    packed_count = 0
+    if packed:
+        exported, packed_count = pack_arrays(exported)
+
     doc = {
         "format": FORMAT,
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": PACKED_SCHEMA_VERSION if packed_count else PLAIN_SCHEMA_VERSION,
         "exporter_version": _exporter_version(),
         "sklearn_version": sklearn.__version__,
     }
@@ -274,7 +285,7 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
     return doc
 
 
-def export(estimator, path=None, *, sample=None, metadata=None, text_feature="text"):
+def export(estimator, path=None, *, sample=None, metadata=None, text_feature="text", packed=False):
     """Writes a fitted estimator or Pipeline to `path` as .lk.json.
 
     `sample` is optional input rows (a DataFrame or 2-D array). Their inputs
@@ -287,11 +298,15 @@ def export(estimator, path=None, *, sample=None, metadata=None, text_feature="te
     `text_feature` names the text input of a pipeline that starts with a
     vectorizer (see build_document). Its sample is a list of strings.
 
+    `packed=True` writes long lists of numbers as base64, for a smaller file
+    that loads faster in react-native-learnkit 0.8 or later (see
+    build_document).
+
     Returns the document as a dict; with `path=None` nothing is written. To
     check the file in the app, publish `file_sha256(path)` with it and pass
     that to `loadModelFromFile(path, { sha256 })`.
     """
-    doc = build_document(estimator, sample=sample, metadata=metadata, text_feature=text_feature)
+    doc = build_document(estimator, sample=sample, metadata=metadata, text_feature=text_feature, packed=packed)
     if path is not None:
         with open(path, "w", encoding="utf-8") as f:
             # Python's float repr is the shortest string that reads back to

@@ -22,7 +22,9 @@ doc = export(pipeline, "churn.lk.json", sample=X_test[:50])
 
 - `text_feature`: the name of the input of a pipeline that starts with a text vectorizer and was fitted on a list of strings (`"text"` by default). The app's rows hold the text under that name: `{ text: "Where is my order?" }`. Its sample is a list of strings too. A vectorizer inside a `ColumnTransformer` reads a named DataFrame column instead.
 
-`build_document(estimator, sample=..., metadata=..., text_feature=...)` returns the same dict without writing anything.
+- `packed`: `True` writes long lists of numbers as base64 of their binary values ([packed arrays](model-format.md#packed-arrays)). Models made mostly of float arrays, such as linear models on many features, TF-IDF classifiers, neighbours and networks, come out about 45% smaller and load faster; tree models change little. A packed file needs react-native-learnkit 0.8 or later; older versions refuse it and say to upgrade.
+
+`build_document(estimator, sample=..., metadata=..., text_feature=..., packed=...)` returns the same dict without writing anything.
 
 `file_sha256(path)` gives the SHA-256 of a written file. Publish it with the file, so the app can check that it loads exactly that file (see [Downloading at runtime](loading-models.md#downloading-at-runtime)):
 
@@ -99,7 +101,7 @@ The exporter would rather fail in Python than produce a file the app can't repro
 
 Export in the environment the model was fitted in, with scikit-learn 1.6 to 1.10. The file records both versions, and the app shows them as `model.sklearnVersion` and `model.exporterVersion`.
 
-A file's `schema_version` says which runtime can read it. A newer runtime reads older files; an older runtime refuses a newer file with a message that says to upgrade.
+A file's `schema_version` says which runtime can read it. A newer runtime reads older files; an older runtime refuses a newer file with a message that says to upgrade. Files are written with version 1, which every release reads, unless `packed=True` packed something (version 2, react-native-learnkit 0.8 and later).
 
 ## Checking a file in Python
 
