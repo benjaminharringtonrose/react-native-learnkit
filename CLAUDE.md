@@ -23,7 +23,7 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 
 | Path | What |
 |---|---|
-| `src/` | TS API: `index.ts` (exports), `load.ts` (lazy install, `loadModel*`), `useModel.ts` (React hook), `LearnkitModel.ts` (wrapper class), `types.ts` (public + native types), `NativeLearnkit.ts` (codegen spec, one method `install()`) |
+| `src/` | TS API: `index.ts` (exports), `load.ts` (lazy install, `loadModel*`), `useModel.ts` (React hook), `LearnkitModel.ts` (wrapper class), `worklet.ts` (output shaping and the `worklet*` functions), `types.ts` (public + native types), `NativeLearnkit.ts` (codegen spec, one method `install()`) |
 | `cpp/JsonValue.*` | JSON DOM parser; reads numbers itself (Clinger's fast path, then Eisel–Lemire with the table in `cpp/Pow5Table.h`, written by `scripts/generate_pow5_table.py`), bit for bit as `strtod`, which falls back for the rest. Android's `strtod` made it most of a large model's load time |
 | `cpp/Model.*` | `learnkit::Model`: reads and validates a `.lk.json` file, builds the pipeline, parses the sample; the step registry (`stepKinds()`); `loadModelFile()` and the path/URI rules (`modelFilePath()`) |
 | `cpp/Steps.*` | Step interfaces (`StepInput`, `Transformer`, `Estimator`, `StringTable`, `ValueError`), scalers, `SimpleImputer`, linear models; `Steps.h` declares every factory |
@@ -38,7 +38,7 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `react-native.config.js` | Android autolinking of `cpp/CMakeLists.txt` as a pure C++ module |
 | `python/learnkit_export/` | Exporter: `build_document`/`export`, step registry in `_steps.py`, constants in `_format.py` |
 | `example/` | React Native 0.89 app (SPM on iOS); `scripts/train_models.py` writes its models; `learnkitexample://parity` (Android) or launch argument `-LearnkitParity YES` (iOS) runs `selfTest()` on every fixture |
-| `example-expo/` | Expo SDK 58 development build (CocoaPods); runs the parity check and the `loadModelFromFile` checks (an asset, a written file) on launch; native folders come from `expo prebuild` and aren't committed |
+| `example-expo/` | Expo SDK 58 development build (CocoaPods); runs the parity check, the `loadModelFromFile` checks (an asset, a written file) and the worklet checks (UI and worker runtimes) on launch; a Worklets tab with a gesture and a VisionCamera frame-processor demo (`scripts/train_worklet_models.py` writes their models); native folders come from `expo prebuild` and aren't committed |
 | `benchmark/` | Expo app comparing the churn pipeline with onnxruntime-react-native, plus the v0.1 targets; `npm run models` writes its models (not committed); results (Pixel 7, iPhone 17) in its README. ONNX Runtime is Android only (its CocoaPod's host has a bad TLS certificate); on iOS the ONNX measures are skipped, and results are also written to `Documents/learnkit-bench.json` |
 | `test/cpp/` | Core tests (`learnkit_test <dir>`, or `--load <files>`) |
 | `test/jsi/` | Hermes host (`jsi_host.cpp`) running `jsi_test.js` against the bindings and `lib/commonjs` |
@@ -110,6 +110,12 @@ cmake -S test/fuzz -B build/fuzz && cmake --build build/fuzz -j && ASAN_OPTIONS=
   per-runtime state, read `model_` only through `current()` (it is guarded
   by a mutex), and offer the `*Async` methods only on the home runtime.
   `runInWorklet` in `test/jsi/jsi_host.cpp` tests this.
+- **`src/worklet.ts` is copied into worklet runtimes.** Every function in it
+  starts with `'worklet'`, and it imports nothing at run time (types only):
+  the worklets Babel plugin copies a worklet and the functions it calls, and
+  nothing else. `LearnkitModel` shapes outputs with these same functions so
+  both paths agree. `jsi_test.js` checks the directives and runs the
+  compiled module in a second runtime.
 - **Native API changes touch five places:** `cpp/LearnkitJsi.cpp` (including
   `getPropertyNames`), `src/types.ts` (`NativeLearnkitModel` /
   `NativeLearnkit`), `src/LearnkitModel.ts` or `src/load.ts`,

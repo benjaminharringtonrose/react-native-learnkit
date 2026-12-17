@@ -41,6 +41,7 @@ const ORDER = [
   'predicting',
   'categories-and-missing',
   'async-and-threads',
+  'worklets',
   'checking-parity',
   'api-reference',
   'supported-models',

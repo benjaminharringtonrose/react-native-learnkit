@@ -12,7 +12,9 @@ import type {
   SklearnMethod,
   Task,
   TransformValue,
+  WorkletModel,
 } from './types';
+import { labelsOf, shapeRows, toArray, transformRows } from './worklet';
 
 /**
  * A loaded scikit-learn model or pipeline.
@@ -26,10 +28,31 @@ import type {
  * `dispose()` to free it earlier.
  */
 /**
- * Rows of objects an async call reads at a time. Reading 10,000 rows takes
- * a few milliseconds of the JS thread, under a frame.
+ * Rows of objects an async call reads at a time. On a Pixel 7, reading
+ * 10,000 rows of the churn pipeline took 17-30 ms of the JS thread, more than
+ * a frame; 2,500 keep each read under one.
  */
-const ROW_CHUNK = 10_000;
+const ROW_CHUNK = 2_500;
+
+/**
+ * JS-thread time an async call spends reading chunks back to back before it
+ * lets the event loop run. Yielding after every chunk instead cost a frame
+ * per chunk on iOS, where setTimeout(0) waits for the next frame: 10,000
+ * rows went from 23 ms to 57 ms on an iPhone 17.
+ */
+const READ_BUDGET_MS = 8;
+
+/**
+ * Milliseconds from a monotonic clock where there is one. Through globalThis:
+ * an app's TypeScript setup may not declare `performance`.
+ */
+const clock = (globalThis as { performance?: { now(): number } }).performance;
+const now = (): number => (clock ? clock.now() : Date.now());
+
+/** Lets the event loop run (timers, rendering) before going on. */
+function nextTurn(): Promise<void> {
+  return new Promise<void>((resolve) => setTimeout(() => resolve(), 0));
+}
 
 /** Moves "row N" in a native error by `offset`, for a chunk of a larger array. */
 function offsetRowError(error: unknown, offset: number): unknown {
@@ -132,6 +155,16 @@ export class LearnkitModel {
 
   get isDisposed(): boolean {
     return this.native.isDisposed;
+  }
+
+  /**
+   * The native model, for a worklet (a Reanimated gesture callback, a
+   * VisionCamera frame processor) to capture in place of this object: call
+   * it with `workletPredict(model.worklet, rows)` and the other `worklet*`
+   * functions, on the worklet's own thread. See "Worklets" in the docs.
+   */
+  get worklet(): WorkletModel {
+    return this.live();
   }
 
   // --- predict ---------------------------------------------------------------
@@ -246,7 +279,7 @@ export class LearnkitModel {
   scoreSamples(input: Rows): number[] | Float64Array;
   scoreSamples(input: Rows): number[] | Float64Array {
     const out = this.live().scoreSamples(input);
-    return input instanceof Float64Array ? out : Array.from(out);
+    return input instanceof Float64Array ? out : toArray(out);
   }
 
   /** `scoreSamples` off the JS thread; see "Async calls" above. */
@@ -255,7 +288,7 @@ export class LearnkitModel {
   scoreSamplesAsync(input: Rows): Promise<number[] | Float64Array>;
   async scoreSamplesAsync(input: Rows): Promise<number[] | Float64Array> {
     return this.runAsync('scoreSamples', input, (part, out) =>
-      part instanceof Float64Array ? (out as Float64Array) : Array.from(out as Float64Array),
+      part instanceof Float64Array ? (out as Float64Array) : toArray(out as Float64Array),
     );
   }
 
@@ -310,8 +343,9 @@ export class LearnkitModel {
   /**
    * Runs a native async method and shapes its output with `finish`. Row
    * objects can only be read on the JS thread, so a large array of them goes
-   * in chunks of ROW_CHUNK rows, yielding to the event loop between chunks;
-   * each chunk computes while the next is read, and is shaped when it
+   * in chunks of ROW_CHUNK rows, yielding to the event loop whenever reading
+   * has taken READ_BUDGET_MS; each chunk computes while the next is read, and
+   * is shaped when it
    * arrives. The chunks' results are joined in order, and an error names its
    * row by its index in the whole array.
    */
@@ -329,8 +363,12 @@ export class LearnkitModel {
     if (input instanceof Float64Array || input.length <= ROW_CHUNK) return call(input);
 
     const settled: Promise<{ value?: T; error?: unknown }>[] = [];
+    let readingSince = now();
     for (let first = 0; first < input.length; first += ROW_CHUNK) {
-      if (first > 0) await new Promise<void>((resolve) => setTimeout(() => resolve(), 0));
+      if (first > 0 && now() - readingSince > READ_BUDGET_MS) {
+        await nextTurn();
+        readingSince = now();
+      }
       // Through a function: Hermes doesn't give a loop's `let` a binding per
       // iteration, so a closure here would see a later chunk's offset.
       settled.push(settle(call(input.slice(first, first + ROW_CHUNK)), first));
@@ -353,21 +391,7 @@ export class LearnkitModel {
   // Rows of transform output; columns of category strings come back as
   // strings (null where missing).
   private transformed(input: Rows, out: Float64Array | NativeTransformOutput): TransformValue[][] | Float64Array {
-    if (out instanceof Float64Array) return this.shape(input, out, false) as number[][] | Float64Array;
-    const kinds = this.stringColumns();
-    const { values, strings } = out;
-    const rows = (input as ReadonlyArray<Row>).length;
-    const width = kinds.length;
-    const result: TransformValue[][] = new Array(rows);
-    for (let r = 0; r < rows; r++) {
-      const row: TransformValue[] = new Array(width);
-      for (let j = 0; j < width; j++) {
-        const v = values[r * width + j] as number;
-        row[j] = kinds[j] ? (Number.isNaN(v) ? null : (strings[v] as string)) : v;
-      }
-      result[r] = row;
-    }
-    return result;
+    return transformRows(input, out, out instanceof Float64Array ? [] : this.stringColumns());
   }
 
   private cachedStringColumns: boolean[] | undefined;
@@ -383,22 +407,10 @@ export class LearnkitModel {
   // A classifier's native predict gives class indices.
   private labels(out: Float64Array): Prediction[] {
     if (this.cachedClasses === undefined) this.cachedClasses = this.native.classes ?? [];
-    const classes = this.cachedClasses;
-    if (classes.length === 0) return Array.from(out);
-    return Array.from(out, (i) => classes[i] as ClassLabel);
+    return labelsOf(out, this.cachedClasses);
   }
 
-  // Row objects get one array per row (or one number per row when
-  // `flatSingle` and each row has a single value); a Float64Array input gets
-  // the native result as it is.
   private shape(input: Rows, out: Float64Array, flatSingle: boolean): number[][] | number[] | Float64Array {
-    if (input instanceof Float64Array) return out;
-    const rows = input.length;
-    if (rows === 0) return [];
-    const width = out.length / rows;
-    if (flatSingle && width === 1) return Array.from(out);
-    const result: number[][] = new Array(rows);
-    for (let r = 0; r < rows; r++) result[r] = Array.from(out.subarray(r * width, (r + 1) * width));
-    return result;
+    return shapeRows(input, out, flatSingle);
   }
 }

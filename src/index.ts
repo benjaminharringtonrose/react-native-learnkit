@@ -3,6 +3,14 @@ import { learnkit } from './load';
 export { LearnkitModel } from './LearnkitModel';
 export { loadModel, loadModelAsync, loadModelFromFile, loadModelFromFileAsync } from './load';
 export { useModel, useModelFromFile } from './useModel';
+export {
+  workletApply,
+  workletDecisionFunction,
+  workletPredict,
+  workletPredictProba,
+  workletScoreSamples,
+  workletTransform,
+} from './worklet';
 export type { UseModelResult } from './useModel';
 export type {
   ClassLabel,
@@ -19,6 +27,7 @@ export type {
   SklearnMethod,
   Task,
   TransformValue,
+  WorkletModel,
 } from './types';
 
 /** Version of the native runtime. */

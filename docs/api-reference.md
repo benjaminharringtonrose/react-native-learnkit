@@ -108,6 +108,15 @@ All read-only.
 | `exporterVersion` | `string` | learnkit-export version |
 | `hasSample` | `boolean` | whether `selfTest()` can run |
 | `isDisposed` | `boolean` | |
+| `worklet` | `WorkletModel` | the native model, for a worklet to capture; see [Worklets](worklets.md) |
+
+## Worklet functions
+
+`workletPredict`, `workletPredictProba`, `workletDecisionFunction`, `workletTransform`, `workletScoreSamples` and `workletApply` take a `WorkletModel` (`model.worklet`) and rows, and give what the `LearnkitModel` method of the same name gives. They are worklets: call them inside a Reanimated or VisionCamera worklet, on its thread. See [Worklets](worklets.md).
+
+```ts
+const label = workletPredict(model.worklet, [row])[0];
+```
 
 ## Types
 
@@ -143,6 +152,8 @@ interface SelfTestFailure {
   actual: number | ClassLabel;
 }
 ```
+
+`WorkletModel` is the native model: the properties `task`, `classes`, `featureNames`, `featureTypes`, `featureCategories`, `featureNamesOut`, `featureTypesOut`, `steps`, `methods` and `isDisposed`, and the sync methods with raw outputs (class indices from `predict`, flat row-major `Float64Array`s).
 
 `LearnkitModelFile` is the shape of an imported `.lk.json` (`format`, `schema_version` and the rest); the loader checks the contents.
 

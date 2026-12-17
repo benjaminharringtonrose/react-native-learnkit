@@ -55,7 +55,14 @@ npm run train
 
 ## `example-expo/`
 
-An Expo SDK 58 development build (CocoaPods on iOS). It loads a `ColumnTransformer` pipeline with `useModel` and runs `selfTest()` on every parity fixture on launch. It shows that the library needs no config plugin.
+An Expo SDK 58 development build (CocoaPods on iOS). It loads a `ColumnTransformer` pipeline with `useModel` and runs `selfTest()` on every parity fixture on launch. It also loads models from files, and runs the [worklet functions](worklets.md) on Reanimated's UI runtime and on a worker runtime, comparing them with the JS thread. It shows that the library needs no config plugin.
+
+Its **Worklets** tab has two demos:
+
+- **Gesture callback:** a swipe pad. When a pan ends, a logistic regression scores its translation and velocity on the UI thread: left, right, up, down or tap.
+- **Frame processor:** a VisionCamera 5 frame processor takes the mean brightness of a 3×3 grid over each frame. A 25-tree random forest then says where the light is: left, center, right, even or dark. This needs a phone; a simulator has no camera.
+
+`scripts/train_worklet_models.py` trains both models on synthetic data and writes them to `models/`.
 
 ```sh
 # from the repository root
@@ -65,7 +72,7 @@ npm install
 npm run ios       # or: npm run android (runs expo prebuild first)
 ```
 
-It logs `[learnkit-expo] parity: N/N passed`.
+It logs `[learnkit-expo] parity: N/N passed`, `[learnkit-expo] files: N/N passed` and `[learnkit-expo] worklets: N/N passed`.
 
 ## `benchmark/`
 

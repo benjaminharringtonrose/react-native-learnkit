@@ -13,16 +13,16 @@ Release builds of the [benchmark app](example-apps.md#benchmark), for the exampl
 
 | Work | Pixel 7 | iPhone 17 |
 |---|---|---|
-| One row, `predictProbaOne` | 7.3 µs | 4.7 µs |
-| 10,000 rows, `predictProba` (sync) | 96 ms | 61 ms |
-| 10,000 rows, `predictProbaAsync` | 61 ms, mostly off the JS thread | 23 ms |
-| 100,000 rows, `predictProbaAsync` | about 320 ms | about 190 ms |
+| One row, `predictProbaOne` | 6.1 µs | 4.4 µs |
+| 10,000 rows, `predictProba` (sync) | 90 ms | 58 ms |
+| 10,000 rows, `predictProbaAsync` | 52 ms, mostly off the JS thread | 18 ms |
+| 100,000 rows, `predictProbaAsync` | about 450 ms | about 185 ms |
 | Load a 1 MB model (imported) | 53 ms | 32 ms |
 | Load a 9.9 MB model from a file | 97 ms | 30 ms |
 
-A rule of thumb: sync for one row or a few hundred, async for thousands of rows and for models over a few hundred KB.
+A rule of thumb: sync for one row or a few hundred, async for thousands of rows and for models over a few hundred KB. To score on another thread synchronously, as a gesture callback or a camera frame processor needs, see [Worklets](worklets.md).
 
-On an Android phone, an async call on a very large batch still costs frames. The call reads its input on the JS thread first, and on the Pixel 7, reading 100,000 row objects stalls that thread for 40–55 ms. Copying an 800,000-value `Float64Array` stalls it for 30–120 ms. Split batches that large, or score them where a dropped frame doesn't show.
+Async calls keep the JS thread free on large batches too. During a call on 100,000 row objects, or on a 100,000-row `Float64Array`, the longest pause on the JS thread was 12–18 ms on a Pixel 7 and 17 ms on an iPhone 17: what an idle app shows. Row objects are the slower input on Android, because they can only be read on the JS thread: 100,000 take about 450 ms in all on the Pixel 7, against 185 ms on the iPhone. Hermes's garbage collector can still pause the JS thread for 20–40 ms in an app with a large heap, as it can during any JavaScript.
 
 ## Async APIs
 
@@ -37,7 +37,7 @@ Results are the same bits as the sync call's: the same C++ computes every row, w
 An async call reads its input on the JS thread first, because JavaScript values can only be read there, and then computes elsewhere:
 
 - A **`Float64Array`** is copied before the call returns. You can reuse it at once.
-- **Row objects**: up to 10,000 are read before the call returns. More than that are read 10,000 at a time, with the event loop running in between so the app keeps drawing. Don't change the array or its rows until the promise settles.
+- **Row objects**: up to 2,500 are read before the call returns. More than that are read 2,500 at a time, and after about 8 ms of reading the call lets the event loop run, so the app keeps drawing. Don't change the array or its rows until the promise settles.
 
 ## Worker threads
 
@@ -51,4 +51,4 @@ An async call holds its own reference to the model, so calling `dispose()` while
 
 ## Measuring it yourself
 
-The [benchmark app](example-apps.md#benchmark) measures the longest gap between timer callbacks on the JS thread during a call. On Android, `setTimeout(0)` fires on frame boundaries, so even an idle app shows gaps of 17 to 20 ms. An async call of 100,000 row objects stayed within a few milliseconds of that. A sync call of 10,000 rows blocks for its whole 60 ms.
+The [benchmark app](example-apps.md#benchmark) measures the longest gap between timer callbacks on the JS thread during a call. `setTimeout(0)` fires on frame boundaries, so even an idle app shows gaps of about 12 ms on a Pixel 7 and 17 ms on an iPhone 17. An async call of 100,000 row objects stays within a millisecond of that. A sync call of 10,000 rows blocks for its whole 60–90 ms.
