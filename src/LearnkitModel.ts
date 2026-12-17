@@ -255,6 +255,37 @@ export class LearnkitModel {
     >;
   }
 
+  // --- predict_log_proba -----------------------------------------------------
+
+  /**
+   * scikit-learn's `predict_log_proba`: the log of each class's probability,
+   * in the order of `classes`, shaped as `predictProba`. A probability of 0
+   * gives `-Infinity`, as in numpy. Offered wherever scikit-learn has it
+   * (`methods` lists `predict_log_proba`); naive Bayes computes it directly,
+   * so a tiny probability keeps its log rather than becoming `-Infinity`.
+   */
+  predictLogProba(rows: ReadonlyArray<Row>): number[][];
+  predictLogProba(matrix: Float64Array): Float64Array;
+  predictLogProba(input: Rows): number[][] | Float64Array;
+  predictLogProba(input: Rows): number[][] | Float64Array {
+    return this.shape(input, this.live().predictLogProba(input), false) as number[][] | Float64Array;
+  }
+
+  /** `predictLogProba` for one row: one log probability per class. */
+  predictLogProbaOne(row: Row): number[] {
+    return this.predictLogProba([row])[0] as number[];
+  }
+
+  /** `predictLogProba` off the JS thread; see "Async calls" above. */
+  predictLogProbaAsync(rows: ReadonlyArray<Row>): Promise<number[][]>;
+  predictLogProbaAsync(matrix: Float64Array): Promise<Float64Array>;
+  predictLogProbaAsync(input: Rows): Promise<number[][] | Float64Array>;
+  async predictLogProbaAsync(input: Rows): Promise<number[][] | Float64Array> {
+    return this.runAsync('predictLogProba', input, (part, out) => this.shape(part, out as Float64Array, false)) as Promise<
+      number[][] | Float64Array
+    >;
+  }
+
   // --- decision_function -----------------------------------------------------
 
   /**

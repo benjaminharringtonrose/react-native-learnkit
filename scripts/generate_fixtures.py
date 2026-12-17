@@ -16,6 +16,7 @@ supported sklearn version and runs the C++ tests on them
 """
 
 import argparse
+import json
 import inspect
 import sys
 import warnings
@@ -1199,9 +1200,26 @@ def fixtures():
     return out
 
 
+# Methods the runtime offers beyond a file's output.methods. A file can't
+# carry their outputs (a runtime before 0.11 refuses a sample naming a method
+# it doesn't know), so scikit-learn's go in <name>.expected.json beside the
+# fixture, which test/cpp adds to the sample. JSON as Python writes it:
+# -Infinity for log(0), NaN as null.
+EXTRA_METHODS = ("predict_log_proba",)
+
+
+def expected_outputs(model, rows):
+    out = {}
+    for method in EXTRA_METHODS:
+        if hasattr(model, method):
+            values = np.asarray(getattr(model, method)(rows), dtype=float)
+            out[method] = [[None if np.isnan(v) else float(v) for v in row] for row in values.reshape(len(values), -1)]
+    return out
+
+
 def generate(out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
-    for old in [*out_dir.glob("*.lk.json"), *out_dir.glob("*.model.*")]:
+    for old in [*out_dir.glob("*.lk.json"), *out_dir.glob("*.model.*"), *out_dir.glob("*.expected.json")]:
         old.unlink()
     names = []
     with warnings.catch_warnings():
@@ -1213,6 +1231,9 @@ def generate(out_dir):
             model.fit(X, None if isinstance(final, (IsolationForest, LocalOutlierFactor, OneClassSVM)) else y)
             rows = sample_rows(model, X, extra(X) if extra else None)
             doc = export(model, out_dir / f"{name}.lk.json", sample=rows, packed=packed)
+            expected = expected_outputs(model, rows)
+            if expected:
+                (out_dir / f"{name}.expected.json").write_text(json.dumps(expected, separators=(",", ":")) + "\n")
             if packed and doc["schema_version"] != 2:
                 raise SystemExit(f"{name}: nothing was packed")
             if native:

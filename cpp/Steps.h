@@ -23,7 +23,9 @@ namespace learnkit {
 class Value;
 
 // The scikit-learn methods the runtime computes.
-enum class Method { Predict, PredictProba, DecisionFunction, Transform, ScoreSamples, Apply };
+// PredictLogProba is never in a file's output.methods: the runtime offers it
+// wherever scikit-learn has it (Model::logProba).
+enum class Method { Predict, PredictProba, DecisionFunction, Transform, ScoreSamples, Apply, PredictLogProba };
 
 // scikit-learn's name for `m`, e.g. "predict_proba".
 const char* methodName(Method m);

@@ -2,8 +2,8 @@
 // whose joint log likelihoods are linear in x.
 //
 // predict picks the class with the largest joint log likelihood (jll);
-// predict_proba is exp(jll - logsumexp(jll)), as sklearn's
-// exp(predict_log_proba).
+// predict_log_proba is jll - logsumexp(jll), and predict_proba its exp, as
+// sklearn computes them.
 //
 // Core file: C++17.
 #include <cmath>
@@ -30,8 +30,10 @@ class NaiveBayes : public Estimator {
   explicit NaiveBayes(const StepInput& in) : Estimator(in), numClasses_(in.numClasses) {}
 
   bool isClassifier() const override { return true; }
-  bool supports(Method m) const override { return m == Method::Predict || m == Method::PredictProba; }
-  size_t width(Method m) const override { return m == Method::PredictProba ? numClasses_ : 1; }
+  bool supports(Method m) const override {
+    return m == Method::Predict || m == Method::PredictProba || m == Method::PredictLogProba;
+  }
+  size_t width(Method m) const override { return m == Method::Predict ? 1 : numClasses_; }
 
   void compute(Method m, const double* x, double* out) const override {
     std::vector<double> jll(numClasses_);
@@ -52,6 +54,10 @@ class NaiveBayes : public Estimator {
     double sum = 0;
     for (size_t k = 0; k < numClasses_; ++k) sum += std::exp(jll[k] - max);
     const double lse = std::log(sum) + max;
+    if (m == Method::PredictLogProba) {
+      for (size_t k = 0; k < numClasses_; ++k) out[k] = jll[k] - lse;
+      return;
+    }
     for (size_t k = 0; k < numClasses_; ++k) out[k] = std::exp(jll[k] - lse);
   }
 

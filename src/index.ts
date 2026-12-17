@@ -16,6 +16,7 @@ export {
   workletDecisionFunction,
   workletPredict,
   workletPredictProba,
+  workletPredictLogProba,
   workletScoreSamples,
   workletTransform,
 } from './worklet';

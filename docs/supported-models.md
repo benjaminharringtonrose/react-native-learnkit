@@ -13,7 +13,11 @@ supported`.
 
 A row is "supported" when the runtime runs it and its parity fixtures pass.
 Parameters and formulas for each step are in
-[Model file format](model-format.md#steps).
+[Model file format](model-format.md#steps). `predict_log_proba` is offered
+wherever scikit-learn has it (the classifiers below with `predict_proba`,
+except the neighbour, histogram gradient boosting, calibrated, voting,
+stacking, one-vs-rest and XGBoost/LightGBM models, which scikit-learn and the
+libraries give none); see [Predicting](predicting.md#predictlogproba).
 
 | Component | Methods | Milestone | Status |
 | --- | --- | --- | --- |

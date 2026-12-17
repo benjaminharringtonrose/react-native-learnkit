@@ -1258,10 +1258,43 @@ bool exactTransform(const Model& m) {
   return true;
 }
 
+// Adds a fixture's outputs for the methods the runtime offers beyond the
+// file's (predict_log_proba), from <name>.expected.json beside it (written by
+// scripts/generate_fixtures.py), to its sample, so selfTest and the batch
+// checks below cover them. The file format can't carry them: a runtime
+// before 0.11 refuses a sample naming a method it doesn't know.
+// Returns whether there was one.
+bool addExpectedOutputs(const std::string& path, Model& m) {
+  const std::string expectedPath = path.substr(0, path.size() - std::string(".lk.json").size()) + ".expected.json";
+  std::ifstream probe(expectedPath);
+  if (!probe) return false;
+  const std::string text = readFile(expectedPath);
+  const Value doc = parseJson(text.data(), text.size());
+  // Python's json writes log(0) as -Infinity, which parseJson reads.
+  for (const auto& [name, rows] : doc.members()) {
+    SampleOutput o;
+    if (!methodFromName(name, &o.method)) throw std::runtime_error(expectedPath + ": unknown method " + name);
+    o.width = outputWidth(m, o.method);
+    if (rows.size() != m.sample.rows) throw std::runtime_error(expectedPath + ": " + name + " rows");
+    for (size_t r = 0; r < rows.size(); ++r) {
+      const Value& row = rows.at(r);
+      if (row.size() != o.width) throw std::runtime_error(expectedPath + ": " + name + " width");
+      for (size_t k = 0; k < row.size(); ++k) {
+        const bool missing = row.type() == Value::Type::Array && row.at(k).isNull();
+        o.values.push_back(missing ? std::nan("") : row.numberAt(k));
+      }
+    }
+    m.sample.outputs.push_back(std::move(o));
+  }
+  return true;
+}
+
 // Checks one fixture: selfTest passes, and every method gives the same bits
 // for the whole sample as a batch as for each row on its own. Exact
 // transforms must match sklearn to the bit, not just within tolerance.
-void checkFixture(const std::string& path) {
+// `generated`: the fixture comes from scripts/generate_fixtures.py, which
+// writes an .expected.json wherever the runtime offers predict_log_proba.
+void checkFixture(const std::string& path, bool generated) {
   const std::string name = path.substr(path.find_last_of('/') + 1);
   std::shared_ptr<Model> m;
   try {
@@ -1272,6 +1305,15 @@ void checkFixture(const std::string& path) {
   }
   check(m->hasSample && m->sample.rows > 0, name + ": has a sample");
   if (!m->hasSample) return;
+  bool expected = false;
+  try {
+    expected = addExpectedOutputs(path, *m);
+  } catch (const std::exception& e) {
+    check(false, name + ": " + e.what());
+    return;
+  }
+  const bool derived = m->logProba != Model::LogProba::None;
+  if (generated) check(expected == derived, name + ": an .expected.json exactly where predict_log_proba is offered");
   const SelfTestResult st = selfTest(*m);
   check(st.passed, name + ": selfTest (" + std::to_string(st.failureCount) + " of " + std::to_string(st.values) +
                        " values differ)");
@@ -1279,7 +1321,7 @@ void checkFixture(const std::string& path) {
     std::printf("    %s row %zu col %zu: expected %.17g, got %.17g\n", f.method.c_str(), f.row, f.column, f.expected,
                 f.actual);
   }
-  check(st.methods.size() == m->methods.size(), name + ": sample covers every method");
+  check(st.methods.size() == m->methods.size() - (derived && !expected ? 1 : 0), name + ": sample covers every method");
   // Rows that sklearn's rounding can't settle (neighbours tied at the cut-off)
   // aren't compared; most must be.
   size_t sampleValues = 0;
@@ -2292,11 +2334,11 @@ void checkNativeFixture(const std::string& fixture, const std::string& native) {
   }
 }
 
-void testFixtures(const std::string& dir) {
+void testFixtures(const std::string& dir, bool generated) {
   const auto files = fixtureFiles(dir);
   std::printf("fixtures (%zu in %s)\n", files.size(), dir.c_str());
   check(!files.empty(), "fixtures found in " + dir);
-  for (const auto& f : files) checkFixture(f);
+  for (const auto& f : files) checkFixture(f, generated);
   size_t natives = 0;
   for (const auto& f : files) {
     const std::string stem = f.substr(0, f.size() - std::string(".lk.json").size());
@@ -2492,7 +2534,7 @@ void testCompat(const std::string& dir) {
       const auto m = load(readFile(f));
       check(m->exporterVersion == version, f + ": written by learnkit-export " + version);
     }
-    testFixtures(sub);
+    testFixtures(sub, false);  // no .expected.json: the runtime's added methods go unchecked here
   }
 }
 
@@ -2508,7 +2550,7 @@ int main(int argc, char** argv) {
   try {
     if (first == "--fixtures") {
       if (argc < 3) throw std::runtime_error("--fixtures needs a directory");
-      testFixtures(argv[2]);
+      testFixtures(argv[2], false);  // files the Python tests export
     } else if (first == "--library") {
       if (argc < 3) throw std::runtime_error("--library needs a directory");
       testLibrary(argv[2], false);
@@ -2534,7 +2576,7 @@ int main(int argc, char** argv) {
       testMlp();
       testBoosters();
       testNativeModels();
-      if (argc >= 3) testFixtures(argv[2]);
+      if (argc >= 3) testFixtures(argv[2], true);
       if (argc >= 4) testLibrary(argv[3], true);
       if (argc >= 5) testCompat(argv[4]);
     }

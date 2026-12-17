@@ -42,6 +42,7 @@ function SwipePad() {
 |---|---|
 | `workletPredict(native, rows)` | `model.predict(rows)` |
 | `workletPredictProba(native, rows)` | `model.predictProba(rows)` |
+| `workletPredictLogProba(native, rows)` | `model.predictLogProba(rows)` |
 | `workletDecisionFunction(native, rows)` | `model.decisionFunction(rows)` |
 | `workletTransform(native, rows)` | `model.transform(rows)` |
 | `workletScoreSamples(native, rows)` | `model.scoreSamples(rows)` |
