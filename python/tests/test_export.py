@@ -1082,8 +1082,12 @@ def test_refuses_float32_arithmetic():
         with pytest.raises(ExportError, match=r"\(dtype=float32\) is not supported: use float64"):
             build_document(vec.fit(texts))
     X, y = load_iris(return_X_y=True)
-    with pytest.raises(ExportError, match="LogisticRegression was fitted on float32 data"):
-        build_document(LogisticRegression(max_iter=500).fit(X.astype(np.float32), y))
+    logistic = LogisticRegression(max_iter=500).fit(X.astype(np.float32), y)
+    if logistic.coef_.dtype == np.float32:  # before 1.9.1, LogisticRegression fits in float64 anyway
+        with pytest.raises(ExportError, match="LogisticRegression was fitted on float32 data"):
+            build_document(logistic)
+    else:
+        build_document(logistic)
     with pytest.raises(ExportError, match="Ridge was fitted on float32 data"):
         build_document(Ridge().fit(X.astype(np.float32), y))
 
