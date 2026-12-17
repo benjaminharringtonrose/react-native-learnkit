@@ -43,12 +43,14 @@ A row takes a few microseconds, so these are fine to call on every keystroke or 
 
 | Method | Row objects give | A `Float64Array` gives |
 |---|---|---|
-| `predict` | a label per row (from `classes`), or a number for a regressor; `1` / `-1` for `IsolationForest` | the same, as an array |
+| `predict` | a label per row (from `classes`), or a number for a regressor; `1` / `-1` for `IsolationForest`; an array of `targets` numbers for a multi-output regressor | the same, as an array |
 | `predictProba` | an array per row, one probability per class in the order of `classes` | `rows × classes.length` values |
 | `decisionFunction` | a number per row for a binary classifier or an `IsolationForest`; an array per row (one per class) otherwise | `rows × width` values |
 | `transform` | an array per row: numbers, and strings (or `null`) in string columns | `rows × width` values |
 | `scoreSamples` | a number per row | `rows` values |
 | `apply` | an array per row: the leaf index in each tree | `rows × trees` values |
+
+A multi-output regressor (`targets` above 1) predicts several values per row. TypeScript can't know that from the file, so name the type: `model.predict<number[]>(rows)` gives `number[][]`, and `predictOne<number[]>(row)` gives `number[]`.
 
 The shapes follow scikit-learn. Calling a method the model doesn't have throws, naming the methods it does have: `this model has no predict_proba (it supports: predict, decision_function)`.
 

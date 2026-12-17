@@ -77,10 +77,14 @@ function settle<T>(promise: Promise<T>, first: number): Promise<{ value?: T; err
 export class LearnkitModel {
   private readonly native: NativeLearnkitModel;
   private cachedClasses: ClassLabel[] | undefined;
+  // Read once: an async call that finishes after dispose() still shapes its
+  // result.
+  private readonly targetCount: number;
 
   /** @internal Use `loadModel` or `loadModelAsync`. */
   constructor(native: NativeLearnkitModel) {
     this.native = native;
+    this.targetCount = native.targets ?? 1;
   }
 
   /** What the model predicts. */
@@ -91,6 +95,16 @@ export class LearnkitModel {
   /** `classes_` of a classifier, in the order of `predictProba` columns. */
   get classes(): ClassLabel[] | undefined {
     return this.live().classes;
+  }
+
+  /**
+   * The values `predict` gives per row: 1, or the number of targets of a
+   * multi-output regressor, whose `predict` gives one array per row
+   * (`model.predict<number[]>(rows)`).
+   */
+  get targets(): number {
+    this.live();
+    return this.targetCount;
   }
 
   /** Input column names (`feature_names_in_`), in order. */
@@ -171,20 +185,22 @@ export class LearnkitModel {
 
   /**
    * scikit-learn's `predict`: a class label per row for a classifier, a value
-   * per row for a regressor.
+   * per row for a regressor, and an array of `targets` values per row for a
+   * multi-output regressor; name that type to get it:
+   * `model.predict<number[]>(rows)`.
    */
-  predict(input: Rows): Prediction[] {
-    return this.labels(this.live().predict(input));
+  predict<P = Prediction>(input: Rows): P[] {
+    return this.labels(this.live().predict(input)) as unknown as P[];
   }
 
   /** `predict` for one row. */
-  predictOne(row: Row): Prediction {
-    return this.predict([row])[0] as Prediction;
+  predictOne<P = Prediction>(row: Row): P {
+    return this.predict<P>([row])[0] as P;
   }
 
   /** `predict` off the JS thread; see "Async calls" above. */
-  async predictAsync(input: Rows): Promise<Prediction[]> {
-    return this.runAsync('predict', input, (_, out) => this.labels(out as Float64Array));
+  async predictAsync<P = Prediction>(input: Rows): Promise<P[]> {
+    return this.runAsync('predict', input, (_, out) => this.labels(out as Float64Array)) as unknown as Promise<P[]>;
   }
 
   // --- predict_proba ---------------------------------------------------------
@@ -408,7 +424,7 @@ export class LearnkitModel {
   // A classifier's native predict gives class indices.
   private labels(out: Float64Array): Prediction[] {
     if (this.cachedClasses === undefined) this.cachedClasses = this.native.classes ?? [];
-    return labelsOf(out, this.cachedClasses);
+    return labelsOf(out, this.cachedClasses, this.targetCount);
   }
 
   private shape(input: Rows, out: Float64Array, flatSingle: boolean): number[][] | number[] | Float64Array {

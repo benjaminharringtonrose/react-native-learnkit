@@ -785,7 +785,42 @@ class TransformedTarget : public Estimator {
   std::vector<Op> ops_;
 };
 
+// MultiOutputRegressor: one single-target regressor per target, in order.
+// The exporter also writes a model that predicts several targets on its own
+// (a linear model, a tree or forest) this way, one copy per target.
+class MultiOutputRegressor : public Estimator {
+ public:
+  explicit MultiOutputRegressor(const StepInput& in) : Estimator(in) {
+    members_ = readMembers(in, Task::Regression, "MultiOutputRegressor");
+    for (const auto& m : members_) {
+      if (m.pipeline->width(Method::Predict) != 1) {
+        fail(in.label + ", estimator '" + m.name + "' must predict one value per row");
+      }
+    }
+  }
+
+  bool acceptsMissing() const override { return true; }
+  bool acceptsInfinite() const override { return true; }
+  bool acceptsStrings() const override { return true; }
+  bool isClassifier() const override { return false; }
+  bool supports(Method m) const override { return m == Method::Predict; }
+  size_t width(Method) const override { return members_.size(); }
+
+  void compute(Method, const double* x, double* out) const override {
+    for (size_t i = 0; i < members_.size(); ++i) members_[i].pipeline->compute(Method::Predict, x, &out[i]);
+  }
+
+  double magnitude(const double* x) const override { return largestMagnitude(members_, x); }
+
+ private:
+  std::vector<Member> members_;
+};
+
 }  // namespace
+
+std::unique_ptr<Estimator> makeMultiOutputRegressor(const StepInput& in) {
+  return std::make_unique<MultiOutputRegressor>(in);
+}
 
 std::unique_ptr<Estimator> makeTransformedTargetRegressor(const StepInput& in) {
   return std::make_unique<TransformedTarget>(in);

@@ -144,11 +144,12 @@ def test_binary_classifier_has_one_coef_row():
     assert len(step["coef"]) == 1 and len(step["intercept"]) == 1
 
 
-def test_refuses_multi_output_regression():
+def test_multi_output_linear_regression_is_written_per_target():
     X, y = iris_frame()
     model = LinearRegression().fit(X, np.c_[y, y * 2])
-    with pytest.raises(ExportError, match="multi-output regression"):
-        build_document(model)
+    doc = build_document(model)
+    assert doc["output"]["targets"] == 2
+    assert [m["steps"][0]["intercept"] for m in doc["steps"][0]["estimators"]] == model.intercept_.tolist()
 
 
 def test_string_imputation():
@@ -240,11 +241,11 @@ def test_refuses_custom_gradient_boosting_init():
         build_document(GradientBoostingRegressor(init=LinearRegression(), n_estimators=2).fit(X, y))
 
 
-def test_refuses_multi_output_forests():
-    from sklearn.ensemble import RandomForestRegressor
+def test_refuses_multi_output_classifiers():
+    from sklearn.ensemble import RandomForestClassifier
 
     X, y = iris_frame()
-    model = RandomForestRegressor(n_estimators=2).fit(X, np.c_[y, y])
+    model = RandomForestClassifier(n_estimators=2).fit(X, np.c_[y, y])
     with pytest.raises(ExportError, match="multi-output"):
         build_document(model)
 
@@ -553,3 +554,15 @@ def test_transformed_target_writes_numpy_inverses_and_refuses_python_ones():
                                         check_inverse=False).fit(X, y)
     with pytest.raises(ExportError, match="is Python code the runtime can't run"):
         build_document(custom)
+
+
+def test_a_multi_target_ridge_is_written_per_target():
+    X, y = iris_frame()
+    Y = np.column_stack([y, X.iloc[:, 0] * 2])
+    model = Ridge().fit(X, Y)
+    doc = build_document(model, sample=X.iloc[:3])
+    assert doc["output"] == {"task": "regression", "methods": ["predict"], "targets": 2}
+    step = doc["steps"][0]
+    assert step["type"] == "MultiOutputRegressor" and [m["name"] for m in step["estimators"]] == ["0", "1"]
+    assert step["estimators"][1]["steps"][0]["coef"] == model.coef_[1].tolist()
+    assert np.asarray(doc["sample"]["outputs"]["predict"]).shape == (3, 2)

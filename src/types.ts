@@ -121,6 +121,8 @@ export interface NativeLearnkitModel {
   readonly task: Task;
   /** Classification only. */
   readonly classes: ClassLabel[] | undefined;
+  /** Values `predict` gives per row: more than 1 for multi-output regression. */
+  readonly targets: number;
   readonly featureNames: string[];
   readonly featureTypes: FeatureType[];
   /** Each category feature's known strings, by feature name. */
@@ -170,6 +172,7 @@ export type WorkletModel = Pick<
   NativeLearnkitModel,
   | 'task'
   | 'classes'
+  | 'targets'
   | 'featureNames'
   | 'featureTypes'
   | 'featureCategories'

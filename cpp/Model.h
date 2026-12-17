@@ -78,6 +78,7 @@ struct Model {
 
   Task task = Task::Regression;
   std::vector<Label> classes;        // classification only
+  size_t targets = 1;                // regression: values predict gives per row
   std::vector<std::string> methods;  // sklearn method names, e.g. "predict_proba"
   bool hasSample = false;            // a parity sample is embedded
   Sample sample;
