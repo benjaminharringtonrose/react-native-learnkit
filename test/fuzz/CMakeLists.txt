@@ -29,7 +29,8 @@ set(LEARNKIT_CORE
   ${LEARNKIT_CPP}/NaiveBayes.cpp
   ${LEARNKIT_CPP}/Inference.cpp
   ${LEARNKIT_CPP}/Inspect.cpp
-  ${LEARNKIT_CPP}/Sha256.cpp)
+  ${LEARNKIT_CPP}/Sha256.cpp
+  ${LEARNKIT_CPP}/Text.cpp)
 find_package(Threads REQUIRED)
 
 option(LEARNKIT_LIBFUZZER "Build the libFuzzer target (needs a clang with libFuzzer)" OFF)

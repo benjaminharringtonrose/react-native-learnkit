@@ -1,0 +1,157 @@
+"""Writes cpp/UnicodeTables.h: the Unicode rules scikit-learn's text
+vectorizers depend on, as each Python that can run them applies them.
+
+- Word characters: what `\\w` matches in Python's `re` (the default
+  token_pattern is `(?u)\\b\\w\\w+\\b`).
+- Lowercasing: `str.lower()` of each code point, and the two sets its
+  Greek final sigma rule reads (CPython's handle_capital_sigma): a capital
+  sigma lowercases to final `ς` when the nearest character before it that
+  isn't case-ignorable is cased, and the nearest after it isn't.
+
+Every value comes from asking Python itself, code point by code point, not
+from the Unicode data files. Python's Unicode version follows its own
+version (3.9 and 3.10 have 13.0, 3.14 has 16.0), so the same text can split
+differently. Between those versions Unicode almost only adds (new word characters,
+new lowercase mappings), so each entry records the versions it holds for,
+and the runtime applies the rules of the Python that exported the model.
+Lowercase mappings must only be added, never changed or removed; the
+script checks that and stops if a new Python breaks it.
+
+Needs uv (it runs each Python). Run from the repository root:
+
+    python scripts/generate_unicode_tables.py > cpp/UnicodeTables.h
+"""
+
+import json
+import subprocess
+import sys
+
+# One Python per Unicode version, oldest first: 3.9 and 3.10 share 13.0.0.
+PYTHONS = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+
+# Run inside each Python: its Unicode version and its answers for every code point.
+PROBE = r'''
+import json, re, sys, unicodedata
+W = re.compile(r"\w")
+def cased(c):
+    return (c + "Σ").lower()[-1] == "ς"
+def ignorable(c):
+    return not cased(c) and ("A" + c + "Σ").lower()[-1] == "ς"
+out = {"unicode": unicodedata.unidata_version, "word": [], "cased": [], "ignorable": [], "lower": {}}
+for cp in range(sys.maxunicode + 1):
+    if 0xD800 <= cp <= 0xDFFF:
+        continue
+    c = chr(cp)
+    if W.match(c): out["word"].append(cp)
+    if cased(c): out["cased"].append(cp)
+    elif ignorable(c): out["ignorable"].append(cp)
+    low = c.lower()
+    if low != c: out["lower"][cp] = [ord(x) for x in low]
+json.dump(out, sys.stdout)
+'''
+
+
+def probe(version):
+    run = subprocess.run(["uv", "run", "-q", "--python", version, "--no-project", "python", "-c", PROBE],
+                         check=True, capture_output=True, text=True)
+    return json.loads(run.stdout)
+
+
+def spans(sets, name):
+    """{code point: (first version index that has it, first after it that doesn't)}.
+
+    Unicode almost only adds, but a character can leave a set (U+1734 stopped
+    being case-ignorable in 14.0, when it became a spacing mark). A code point
+    that leaves and comes back can't be written as one span, so it stops the
+    script."""
+    span = {}
+    for i, s in enumerate(sets):
+        for cp in s:
+            if cp not in span:
+                span[cp] = [i, len(sets)]
+            elif span[cp][1] != len(sets):
+                raise SystemExit(f"{name}: U+{cp:04X} leaves and comes back")
+        if i:
+            for cp in sets[i - 1] - s:
+                span[cp][1] = i
+    return {cp: tuple(v) for cp, v in span.items()}
+
+
+def ranges(span):
+    out = []
+    for cp in sorted(span):
+        if out and out[-1][1] == cp - 1 and tuple(out[-1][2:]) == span[cp]:
+            out[-1][1] = cp
+        else:
+            out.append([cp, cp, *span[cp]])
+    return out
+
+
+def emit_ranges(name, rs, n):
+    print(f"// {len(rs)} ranges: {{first, last, since, until}} (version indexes; until {n} means current), sorted.")
+    print(f"constexpr uint32_t {name}[][4] = {{")
+    for i in range(0, len(rs), 4):
+        print("    " + " ".join(f"{{0x{a:X}, 0x{b:X}, {f}, {u}}}," for a, b, f, u in rs[i : i + 4]))
+    print("};")
+    print()
+
+
+def main():
+    found = [probe(v) for v in PYTHONS]
+    versions = [f["unicode"] for f in found]
+    if len(set(versions)) != len(versions):
+        raise SystemExit(f"two Pythons share a Unicode version: {versions}")
+
+    word = ranges(spans([set(f["word"]) for f in found], "word"))
+    cased = ranges(spans([set(f["cased"]) for f in found], "cased"))
+    ignorable = ranges(spans([set(f["ignorable"]) for f in found], "case-ignorable"))
+
+    lowers = [{int(k): tuple(v) for k, v in f["lower"].items()} for f in found]
+    lower = {}
+    for i, mapping in enumerate(lowers):
+        for cp, low in mapping.items():
+            if cp in lower and lower[cp][0] != low:
+                raise SystemExit(f"U+{cp:04X} lowercases differently in Unicode {versions[i]}")
+            lower.setdefault(cp, (low, i))
+        if i and set(lowers[i - 1]) - set(mapping):
+            raise SystemExit(f"Unicode {versions[i]} drops a lowercase mapping")
+    for cp, (low, _) in lower.items():
+        if len(low) > 2:
+            raise SystemExit(f"U+{cp:04X} lowercases to {len(low)} characters; the table holds 2")
+
+    print(f"// Generated by scripts/generate_unicode_tables.py from Python {', '.join(PYTHONS)}. Do not edit.")
+    print("//")
+    print("// Core file: C++17.")
+    print("#pragma once")
+    print()
+    print("#include <cstdint>")
+    print()
+    print("namespace learnkit {")
+    print("namespace unicode {")
+    print()
+    print("// The Unicode versions the tables cover, oldest first. An entry holds")
+    print("// for version indexes since <= v < until.")
+    print("constexpr const char* kVersions[] = {" + ", ".join(f'"{v}"' for v in versions) + "};")
+    print()
+    print("// What \\w matches in Python's re.")
+    emit_ranges("kWord", word, len(versions))
+    print("// Case-ignorable (skipped by the final sigma rule).")
+    emit_ranges("kCaseIgnorable", ignorable, len(versions))
+    print("// Cased and not case-ignorable.")
+    emit_ranges("kCased", cased, len(versions))
+    print("// str.lower() of each code point it changes: {code point, first, second or 0, version index}; "
+          f"{len(lower)} entries.")
+    print("constexpr uint32_t kLower[][4] = {")
+    items = sorted(lower.items())
+    for i in range(0, len(items), 4):
+        print("    " + " ".join(f"{{0x{cp:X}, 0x{low[0]:X}, 0x{low[1] if len(low) > 1 else 0:X}, {v}}},"
+                                for cp, (low, v) in items[i : i + 4]))
+    print("};")
+    print()
+    print("}  // namespace unicode")
+    print("}  // namespace learnkit")
+    print(f"wrote tables for Unicode {', '.join(versions)}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

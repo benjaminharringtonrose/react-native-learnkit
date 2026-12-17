@@ -1,0 +1,108 @@
+"""Writes test/text/cases.json: strings with what each Python makes of them,
+for the C++ text tests (cpp/Text.cpp): str.lower(), and re.findall with
+scikit-learn's default token_pattern `(?u)\\b\\w\\w+\\b` and with
+`(?u)\\b\\w+\\b`, both on the lowered text.
+
+Hand-picked strings cover the known traps; random ones draw from many
+scripts and from every plane. Each case holds the newest Python's answers,
+and under "older" the answers of each older Unicode version that differ.
+Needs uv, like scripts/generate_unicode_tables.py (the same Pythons). Run
+from the repository root:
+
+    python scripts/generate_text_cases.py
+"""
+
+import json
+import random
+import subprocess
+import sys
+from pathlib import Path
+
+OUT = Path(__file__).resolve().parent.parent / "test" / "text" / "cases.json"
+PYTHONS = ["3.10", "3.11", "3.12", "3.13", "3.14"]  # as in generate_unicode_tables.py
+
+# Run inside each Python: reads the strings from stdin, writes its answers.
+ANSWER = r'''
+import json, re, sys, unicodedata
+texts = json.load(sys.stdin)
+out = []
+for t in texts:
+    low = t.lower()
+    out.append({"lower": low, "words2": re.findall(r"(?u)\b\w\w+\b", low),
+                "words1": re.findall(r"(?u)\b\w+\b", low)})
+json.dump({"unicode": unicodedata.unidata_version, "answers": out}, sys.stdout)
+'''
+
+CRAFTED = [
+    "", "a", "ab", "Hello, World!", "don't stop-believing", "snake_case and kebab-case", "x1 2y 33 4",
+    "Café crème brûlée", "naïve résumé", "é café",  # combining acute
+    "ΣΊΣΥΦΟΣ", "ΌΣΟΣ ΣΑΣ", "ΑΣ.", "Σ", "ΑΣ'Β", "aΣ", "Σa", "ʰΣ", "AʰΣ", "ΑΣ́", "ΑΣ́Β",
+    "İstanbul İzmir", "ẞtraße", "ǅemal ǄEMAL", "ﬁne ﬂow",
+    "中文分词测试 日本語のテキスト", "한국어 텍스트", "ไทยภาษา", "हिन्दी पाठ", "العربية ١٢٣ نص", "עברית",
+    "Ⅷ Ⅻ ² ³ ½ ①", "ＡＢＣ ｆｕｌｌ", "𝐀𝐁𝐂 𝒳𝒴", "𐐀𐐁 Deseret", "😀 smile 😀😀 👍🏽 👨‍👩‍👧",
+    "zero​width", "zw‌nj", "nb sp", "ideo　space", "tab\tnew\nline", "a_b __ _",
+    "ﾊﾝｶｸ", "ⓐⓑⓒ", "ᎠᎡᎢ cherokee ꭰꭱ", "Ꙁ ꙁ", "ⰀⰁ glagolitic",
+    # Changed between Unicode versions: U+1734 stopped being case-ignorable
+    # in 14.0; Vithkuqi letters (14.0) are new word characters with case;
+    # CJK Extension H (15.0) and Garay (16.0) are new word characters.
+    "ΑΣ\u1734", "ΑΣ\u1734Β", "\U00010570\U00010571 vithkuqi", "\U00031350\U00031351 ext-h",
+    "\U00010D50\U00010D51 garay \U00010D70",
+]
+
+
+def pool():
+    blocks = [
+        (0x20, 0x7E), (0xA0, 0x24F), (0x300, 0x36F), (0x370, 0x3FF), (0x400, 0x52F), (0x530, 0x58F),
+        (0x590, 0x6FF), (0x900, 0x97F), (0xE00, 0xE7F), (0x1E00, 0x1FFF), (0x2000, 0x206F), (0x2070, 0x218F),
+        (0x2460, 0x24FF), (0x2C00, 0x2C5F), (0x3000, 0x30FF), (0x4E00, 0x4E80), (0xAC00, 0xAC80), (0xFB00, 0xFB06),
+        (0xFF00, 0xFFEF), (0x10400, 0x1044F), (0x1D400, 0x1D4FF), (0x1E900, 0x1E95F), (0x1F300, 0x1F64F),
+    ]
+    chars = [chr(c) for a, b in blocks for c in range(a, b + 1) if not 0xD800 <= c <= 0xDFFF]
+    return chars + ["Σ", "Σ", "Σ", "İ", " ", " ", "'"] * 20
+
+
+def random_strings(rng, n):
+    chars = pool()
+    out = []
+    for i in range(n):
+        if i % 10 == 0:  # any code point at all, assigned or not
+            s = "".join(chr(rng.choice([rng.randrange(0, 0xD800), rng.randrange(0xE000, sys.maxunicode + 1)]))
+                        for _ in range(rng.randint(1, 20)))
+        else:
+            s = "".join(rng.choice(chars) for _ in range(rng.randint(1, 30)))
+        out.append(s)
+    return out
+
+
+def answers(version, texts):
+    run = subprocess.run(["uv", "run", "-q", "--python", version, "--no-project", "python", "-c", ANSWER],
+                         input=json.dumps(texts), check=True, capture_output=True, text=True)
+    return json.loads(run.stdout)
+
+
+def main():
+    rng = random.Random(20261217)
+    texts = CRAFTED + random_strings(rng, 3000)
+    found = [answers(v, texts) for v in PYTHONS]
+    newest = found[-1]
+    cases = []
+    differ = 0
+    for i, text in enumerate(texts):
+        case = {"text": text, **newest["answers"][i]}
+        older = {}
+        for f in found[:-1]:
+            a = f["answers"][i]
+            diff = {k: v for k, v in a.items() if v != case[k]}
+            if diff:
+                older[f["unicode"]] = diff
+        if older:
+            case["older"] = older
+            differ += 1
+        cases.append(case)
+    doc = {"unicode": [f["unicode"] for f in found], "cases": cases}
+    OUT.write_text(json.dumps(doc, ensure_ascii=True, separators=(",", ":")) + "\n")
+    print(f"wrote {len(cases)} cases to {OUT}; {differ} differ in an older Unicode version")
+
+
+if __name__ == "__main__":
+    main()
