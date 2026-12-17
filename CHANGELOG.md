@@ -1,20 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
-- Multi-layer perceptrons: `MLPClassifier` (binary and multiclass;
-  `predict`, `predict_proba`) and `MLPRegressor` (one or several targets),
-  with any hidden activation (`identity`, `logistic`, `tanh`, `relu`).
-  Their products go through BLAS in scikit-learn, so they match within the
-  parity tolerance. Export with `packed=True` for large networks.
-- Kernel SVMs: `SVC` and `NuSVC` (`predict`, `decision_function` in
-  `"ovr"` or `"ovo"` shape, `break_ties`, and `predict_proba` with
-  `probability=True`), `SVR`, `NuSVR` and `OneClassSVM`, with the
-  `linear`, `poly`, `rbf` and `sigmoid` kernels, as scikit-learn's libsvm
-  predicts. libsvm's dot products go through BLAS, so the outputs match
-  within the parity tolerance rather than bit for bit. `SVC(probability=True)`
-  is deprecated in scikit-learn 1.9; `CalibratedClassifierCV(SVC(), ensemble=False)`
-  works too.
+The rest of the classic models: nearest neighbours, `LocalOutlierFactor`,
+kernel SVMs and multi-layer perceptrons run on the phone and match
+scikit-learn, and packed arrays keep their large files small and quick to
+load. A 50 MB neighbours model loads in 255 ms on a Pixel 7.
+
 - Nearest neighbours: `KNeighborsClassifier`, `KNeighborsRegressor`,
   `RadiusNeighborsClassifier` and `RadiusNeighborsRegressor`, with
   `"uniform"` or `"distance"` weights and the `euclidean`, `manhattan`,
@@ -29,6 +21,19 @@
   `score_samples` and `decision_function` for new rows, with the same
   metrics. The exporter refuses `novelty=False`, which scikit-learn can't
   apply to new rows either.
+- Kernel SVMs: `SVC` and `NuSVC` (`predict`, `decision_function` in
+  `"ovr"` or `"ovo"` shape, `break_ties`, and `predict_proba` with
+  `probability=True`), `SVR`, `NuSVR` and `OneClassSVM`, with the
+  `linear`, `poly`, `rbf` and `sigmoid` kernels, as scikit-learn's libsvm
+  predicts. libsvm's dot products go through BLAS, so the outputs match
+  within the parity tolerance rather than bit for bit. `SVC(probability=True)`
+  is deprecated in scikit-learn 1.9; `CalibratedClassifierCV(SVC(), ensemble=False)`
+  works too.
+- Multi-layer perceptrons: `MLPClassifier` (binary and multiclass;
+  `predict`, `predict_proba`) and `MLPRegressor` (one or several targets),
+  with any hidden activation (`identity`, `logistic`, `tanh`, `relu`).
+  Their products go through BLAS in scikit-learn, so they match within the
+  parity tolerance. Export with `packed=True` for large networks.
 - Packed arrays: `export(..., packed=True)` writes long lists of numbers as
   base64 of their binary values (float64 or int32), inside the JSON. Float
   arrays come out about 45% smaller and load faster: a 4.9 MB TF-IDF
@@ -54,6 +59,11 @@
 - Known: the native library is 859 KB per Android ABI in the benchmark app
   (with the app's own glue), over the 500 KB target that v0.3 met at
   486 KB. It grew with each release since v0.4.
+
+Files written for 0.7 load in 0.8 (`schema_version` 1). Files exported
+with `packed=True` have `schema_version` 2 and need 0.8; without it the
+exporter still writes version 1. learnkit-export 0.8.0 adds the new steps
+and `packed=True`.
 
 ## 0.7.0
 
