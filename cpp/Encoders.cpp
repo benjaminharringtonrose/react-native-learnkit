@@ -341,6 +341,14 @@ class ColumnTransformer : public Transformer {
   bool acceptsMissing() const override { return true; }
   bool acceptsInfinite() const override { return true; }  // the branches check their own inputs
   bool acceptsStrings() const override { return true; }
+  bool exact() const override {
+    for (const Branch& branch : branches_) {
+      for (const auto& t : branch.steps) {
+        if (!t->exact()) return false;
+      }
+    }
+    return true;
+  }
 
   void transform(const double* in, double* out) const override {
     std::vector<double> a(maxWidth_), b(maxWidth_);

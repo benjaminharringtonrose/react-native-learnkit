@@ -115,12 +115,20 @@ def input_kinds(step):
         if stats.dtype != object:
             return None
         return [_column_kind([v], f"SimpleImputer.statistics_[{j}]") for j, v in enumerate(stats)]
+    if name in SELECTORS:
+        # A leading selector's dropped columns are left out of the file, so
+        # an app needn't supply them.
+        kinds = ["unused"] * step.n_features_in_
+        for c in selector_support(step):
+            kinds[c] = "number"
+        return kinds
     if name == "ColumnTransformer":
         kinds = ["unused"] * step.n_features_in_  # build_document leaves these out
         for _, steps, columns in _column_transformer_branches(step):
             inner = input_kinds(steps[0]) if steps else None
             for k, c in enumerate(columns):
-                kinds[c] = inner[k] if inner else "number"
+                # A selector inside a branch still needs every branch column.
+                kinds[c] = inner[k] if inner and inner[k] != "unused" else "number"
         return kinds
     pre = getattr(step, "_preprocessor", None)
     if pre is not None:
@@ -218,6 +226,65 @@ def _robust_scaler(step):
         "type": "RobustScaler",
         "center": _optional_floats(step.center_ if step.with_centering else None, "RobustScaler.center_"),
         "scale": _optional_floats(step.scale_ if step.with_scaling else None, "RobustScaler.scale_"),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Row-wise preprocessing and feature selection
+# ---------------------------------------------------------------------------
+
+
+@register("Binarizer")
+def _binarizer(step):
+    # transform: x = 1 if x > threshold else 0
+    return {"type": "Binarizer", "threshold": _float(step.threshold, "Binarizer.threshold")}
+
+
+@register("Normalizer")
+def _normalizer(step):
+    # transform: x = x / norm(x) per row; "max" is exact, "l1" and "l2" match
+    # within the parity tolerance (numpy's sum order depends on the machine).
+    if step.norm not in ("l1", "l2", "max"):
+        raise ExportError(f"Normalizer(norm={step.norm!r}) is not supported; use 'l1', 'l2' or 'max'")
+    return {"type": "Normalizer", "norm": step.norm}
+
+
+SELECTORS = (
+    "VarianceThreshold",
+    "SelectKBest",
+    "SelectPercentile",
+    "SelectFpr",
+    "SelectFdr",
+    "SelectFwe",
+    "GenericUnivariateSelect",
+    "SelectFromModel",
+    "RFE",
+    "RFECV",
+    "SequentialFeatureSelector",
+)
+
+
+def selector_support(step):
+    """The input columns a fitted feature selector keeps, in order."""
+    name = type(step).__name__
+    support = [int(j) for j in step.get_support(indices=True)]
+    if not support:
+        raise ExportError(f"{name} keeps no columns; scikit-learn would output an empty array")
+    return support
+
+
+@register(*SELECTORS)
+def _feature_selector(step):
+    # Every fitted selector is the list of columns it keeps. allow_nan is the
+    # selector's tag: when it is set, sklearn doesn't check the input is
+    # finite (VarianceThreshold, or SelectFromModel around a model that
+    # takes NaN).
+    from sklearn.utils import get_tags
+
+    return {
+        "type": type(step).__name__,
+        "support": selector_support(step),
+        "allow_nan": bool(get_tags(step).input_tags.allow_nan),
     }
 
 

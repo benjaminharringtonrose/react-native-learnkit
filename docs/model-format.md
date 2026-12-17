@@ -102,7 +102,8 @@ Each step lists its fitted parameters below, with the formula the runtime
 applies to a row `x`. Arrays marked *per column* hold one value per column the
 step receives; the runtime checks their lengths. The formulas repeat
 the scikit-learn operations in the same order, so transformer outputs are
-bit-identical to scikit-learn.
+bit-identical to scikit-learn, except where scikit-learn's own order depends
+on the machine (see [Parity](#parity)).
 
 ### Transformers
 
@@ -113,6 +114,16 @@ bit-identical to scikit-learn.
 | `MaxAbsScaler` | `scale` (per column), `clip` (boolean; scikit-learn 1.9 and later) | `x = x / scale`, then clipped to `[-1, 1]` when `clip` |
 | `RobustScaler` | `center` (per column, or `null` when `with_centering=False`), `scale` (per column, or `null` when `with_scaling=False`) | `x = x - center`, then `x = x / scale` |
 | `SimpleImputer` | `missing_values` (a number, or `null` for NaN), `statistics` (per column), `keep_empty_features` (boolean), `indicator` (column indices from `indicator_.features_` when `add_indicator=True`, else `null`) | A missing value becomes its column's statistic. Columns whose statistic is `null` are dropped unless `keep_empty_features`. Then one column per `indicator` entry is appended: 1 where that input column was missing, else 0 |
+
+### Row-wise transformers and feature selectors
+
+| `type` | Parameters | Transform |
+| --- | --- | --- |
+| `Binarizer` | `threshold` | `x = 1` where `x > threshold`, else `0` |
+| `Normalizer` | `norm` (`"l1"`, `"l2"` or `"max"`) | Per row, `n` = the sum of `abs(x)` (in numpy's pairwise order), the square root of the sum of `x * x`, or the largest `abs(x)`; `n = 1` when `n < 10 * DBL_EPSILON`; then `x = x / n` |
+| `VarianceThreshold`, `SelectKBest`, `SelectPercentile`, `SelectFpr`, `SelectFdr`, `SelectFwe`, `GenericUnivariateSelect`, `SelectFromModel`, `RFE`, `RFECV`, `SequentialFeatureSelector` | `support` (the input columns kept, as `get_support(indices=True)` gives them: increasing, at least one), `allow_nan` (the selector's `allow_nan` tag) | The kept columns, in order. NaN and infinities pass through when `allow_nan`, and are refused otherwise, as in scikit-learn |
+
+`Binarizer` and `Normalizer` refuse NaN and infinities, as scikit-learn does.
 
 Scalers pass NaN through, as scikit-learn does. `SimpleImputer` with numeric or
 string `missing_values` refuses NaN, as scikit-learn does. On a category column
@@ -249,6 +260,14 @@ over classes of the summed `jll` terms) and 1 for transforms and
 probabilities averaged from trees. Labels must match exactly, except where the decisions
 of the two classes are equal within that tolerance. `selfTest()`, the C++
 tests and the parity fixtures (`test/fixtures`) all use this rule.
+
+Transforms are also **exact**: bit-identical to scikit-learn, which the
+parity fixtures check. The exception is a step whose scikit-learn
+arithmetic has no fixed order: `Normalizer` with `"l1"` (numpy sums the row
+pairwise or in column order, depending on how the array is laid out in
+memory) or `"l2"` (numpy's `einsum`, whose SIMD order depends on the CPU).
+Those match within the tolerance above, as does any pipeline that contains
+one. Every other transform listed on this page is exact.
 
 ## Compatibility
 

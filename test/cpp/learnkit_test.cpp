@@ -275,6 +275,30 @@ void testSteps() {
   throwsWith([&] { runRows(*sentinel, Method::Transform, {nan}); }, "doesn't accept missing values",
              "numeric missing_values rejects NaN");
 
+  auto binarizer = pipeline(2, "[{\"type\": \"Binarizer\", \"threshold\": 0.5}]", kTransform);
+  check(sameValues(runRows(*binarizer, Method::Transform, {0.5, 0.6, -1, 3}), {0, 1, 0, 1}),
+        "Binarizer: 1 above the threshold, 0 at or below");
+  throwsWith([&] { runRows(*binarizer, Method::Transform, {nan, 1}); }, "doesn't accept missing values",
+             "Binarizer refuses NaN");
+  auto l1 = pipeline(3, "[{\"type\": \"Normalizer\", \"norm\": \"l1\"}]", kTransform);
+  check(sameValues(runRows(*l1, Method::Transform, {1, -2, 1, 0, 0, 0}), {0.25, -0.5, 0.25, 0, 0, 0}),
+        "Normalizer l1; a zero row stays zero");
+  auto l2 = pipeline(2, "[{\"type\": \"Normalizer\", \"norm\": \"l2\"}]", kTransform);
+  check(sameValues(runRows(*l2, Method::Transform, {3, -4}), {0.6, -0.8}), "Normalizer l2");
+  auto maxNorm = pipeline(2, "[{\"type\": \"Normalizer\", \"norm\": \"max\"}]", kTransform);
+  check(sameValues(runRows(*maxNorm, Method::Transform, {2, -8, 1e-20, 0}), {0.25, -1, 1e-20, 0}),
+        "Normalizer max; a norm under 10 * DBL_EPSILON counts as 1");
+  throwsWith([&] { runRows(*maxNorm, Method::Transform, {INFINITY, 1}); }, "'x0' is infinite",
+             "Normalizer refuses infinities");
+  auto select = pipeline(4, "[{\"type\": \"SelectKBest\", \"support\": [1, 3], \"allow_nan\": false}]", kTransform);
+  check(outputWidth(*select, Method::Transform) == 2, "selector output width");
+  check(sameValues(runRows(*select, Method::Transform, {1, 2, 3, 4}), {2, 4}), "selector keeps its columns");
+  throwsWith([&] { runRows(*select, Method::Transform, {1, nan, 3, 4}); }, "doesn't accept missing values",
+             "selector without allow_nan refuses NaN");
+  auto variance = pipeline(2, "[{\"type\": \"VarianceThreshold\", \"support\": [0], \"allow_nan\": true}]", kTransform);
+  check(sameValues(runRows(*variance, Method::Transform, {nan, 1, INFINITY, 2}), {nan, INFINITY}),
+        "selector with allow_nan passes NaN and infinities");
+
   const std::string binary =
       "{\"task\": \"classification\", \"classes\": [\"no\", \"yes\"], \"methods\": "
       "[\"predict\", \"predict_proba\", \"decision_function\"]}";
@@ -705,6 +729,22 @@ void testErrors() {
              "step 0 (LinearRegression) needs numbers, but its column 'plan' holds category strings",
              "category input straight into an estimator");
   throwsWith([&] { load(doc(kHeader, x, "[]")); }, "'steps' must not be empty", "no steps");
+  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"Normalizer\", \"norm\": \"l3\"}]")); },
+             "'steps[0].norm' must be 'l1', 'l2' or 'max'", "Normalizer norm");
+  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"Binarizer\", \"threshold\": null}]")); },
+             "'steps[0].threshold' must be a finite number", "Binarizer threshold");
+  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"RFE\", \"support\": [1], \"allow_nan\": false}]")); },
+             "steps[0].support[0]", "selector column out of range");
+  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"RFE\", \"support\": [], \"allow_nan\": false}]")); },
+             "must keep at least one column", "selector keeps nothing");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, "[{\"name\": \"a\", \"type\": \"number\"}, {\"name\": \"b\", \"type\": \"number\"}]",
+                 "[{\"type\": \"RFE\", \"support\": [1, 0], \"allow_nan\": false}]"));
+      },
+      "increasing order", "selector columns out of order");
+  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"RFE\", \"support\": [0]}]")); }, "missing 'steps[0].allow_nan'",
+             "selector without allow_nan");
   throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"KMeans\"}]")); }, "step 0 (KMeans) is not supported",
              "unsupported step");
   throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"StandardScaler\", \"mean\": [0, 1], \"scale\": null}]")); },
@@ -811,9 +851,16 @@ WorkerPool& fixturePool() {
   return pool;
 }
 
+bool exactTransform(const Model& m) {
+  for (const auto& t : m.transformers) {
+    if (!t->exact()) return false;
+  }
+  return true;
+}
+
 // Checks one fixture: selfTest passes, and every method gives the same bits
-// for the whole sample as a batch as for each row on its own. Transforms
-// must match sklearn exactly, not just within tolerance.
+// for the whole sample as a batch as for each row on its own. Exact
+// transforms must match sklearn to the bit, not just within tolerance.
 void checkFixture(const std::string& path) {
   const std::string name = path.substr(path.find_last_of('/') + 1);
   std::shared_ptr<Model> m;
@@ -845,7 +892,9 @@ void checkFixture(const std::string& path) {
       single.insert(single.end(), out.begin(), out.end());
     }
     check(sameBits(batch, single), name + ": " + methodName(o.method) + " batch and single rows are bit-identical");
-    if (o.method == Method::Transform) {
+    // A transform whose steps are all exact must match to the bit; the rest
+    // (Normalizer l1/l2) are held to selfTest's tolerance.
+    if (o.method == Method::Transform && exactTransform(*m)) {
       check(sameValues(batch, o.values), name + ": transform is bit-identical to sklearn");
     }
 
