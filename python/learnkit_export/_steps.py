@@ -10,6 +10,7 @@ cpp/Model.cpp); the two must list the same names.
 
 import math
 import numbers
+import re
 import unicodedata
 import warnings
 
@@ -24,6 +25,12 @@ def sklearn_version():
     import sklearn
 
     return sklearn.__version__
+
+
+def _sklearn_before(major, minor):
+    """Whether the installed scikit-learn is older than major.minor."""
+    m = re.match(r"(\d+)\.(\d+)", sklearn_version())
+    return bool(m) and (int(m.group(1)), int(m.group(2))) < (major, minor)
 
 _EXPORTERS = {}
 
@@ -1008,7 +1015,14 @@ def _one_vs_rest(step):
             raise ExportError(f"OneVsRestClassifier: class {name!r} was constant in training; it has no model to export")
         members.append(_nested_pipeline("OneVsRestClassifier", name, est, "classification", 2))
     response = "decision_function" if hasattr(step.estimators_[0], "decision_function") else "predict_proba"
-    return {"type": "OneVsRestClassifier", "response": response, "estimators": members}
+    doc = {"type": "OneVsRestClassifier", "response": response, "estimators": members}
+    # Before 1.8, predict took the last of tied classes (the first since);
+    # before 1.7, predict_proba divided a row summing to 0 by 0 (NaN).
+    if _sklearn_before(1, 8):
+        doc["ties"] = "last"
+    if _sklearn_before(1, 7):
+        doc["zero_sum"] = "nan"
+    return doc
 
 
 def _calibrator(cal, method, what):
@@ -1102,9 +1116,11 @@ def _target_inverse(t):
         v = np.asarray(values, dtype=float).ravel()
         return [{"op": op, "value": float(v[0])}]
 
-    if name == "StandardScaler":  # X *= scale_; X += mean_
-        out = ops("multiply", t.scale_) if t.scale_ is not None else []
-        return out + (ops("add", t.mean_) if t.mean_ is not None else [])
+    if name == "StandardScaler":  # X *= scale_ if with_std; X += mean_ if with_mean
+        # mean_ is set with with_mean=False too (unless with_std is off), but
+        # inverse_transform adds it only with with_mean.
+        out = ops("multiply", t.scale_) if t.with_std and t.scale_ is not None else []
+        return out + (ops("add", t.mean_) if t.with_mean and t.mean_ is not None else [])
     if name == "MinMaxScaler":  # X -= min_; X /= scale_ (no clipping on the way back)
         return ops("subtract", t.min_) + ops("divide", t.scale_)
     if name == "MaxAbsScaler":  # X *= scale_

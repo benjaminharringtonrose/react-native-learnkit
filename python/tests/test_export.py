@@ -1054,3 +1054,18 @@ def test_lightgbm_keeps_its_column_names():
     # In a pipeline the first step keeps the original names.
     piped = make_pipeline(StandardScaler(), lightgbm.LGBMClassifier(n_estimators=3, verbose=-1)).fit(X, y)
     assert build_document(piped)["input"]["features"][0]["name"] == "mean radius"
+
+
+@pytest.mark.parametrize("version, fields", [("1.6.1", {"ties": "last", "zero_sum": "nan"}),
+                                             ("1.7.2", {"ties": "last"}), ("1.8.0", {}), ("1.10.0", {})])
+def test_one_vs_rest_records_old_tie_rules(monkeypatch, version, fields):
+    # scikit-learn before 1.8 takes the last of tied classes; before 1.7 its
+    # predict_proba divides a row summing to 0 by 0.
+    from sklearn.multiclass import OneVsRestClassifier
+    from learnkit_export import _steps
+
+    X, y = load_iris(return_X_y=True)
+    model = OneVsRestClassifier(LogisticRegression(max_iter=500)).fit(X, y)
+    monkeypatch.setattr(_steps, "sklearn_version", lambda: version)
+    step = build_document(model)["steps"][0]
+    assert {k: step[k] for k in ("ties", "zero_sum") if k in step} == fields

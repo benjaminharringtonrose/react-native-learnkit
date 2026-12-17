@@ -504,6 +504,29 @@ void testSteps() {
                 abc + "[\"predict\"]}"));
       },
       "'steps[0].estimators' must have 3 entries (one per class)", "OvR members per class");
+  // scikit-learn before 1.8 takes the last of tied classes ("ties": "last"),
+  // and before 1.7 divides a predict_proba row summing to 0 by 0.
+  const auto ovrSame = [&](const std::string& fields) {
+    return pipeline(1,
+                    "[{\"type\": \"OneVsRestClassifier\", \"response\": \"predict_proba\"" + fields +
+                        ", \"estimators\": [{\"name\": \"a\", \"steps\": [" + lr +
+                        "[[1]]}]}, {\"name\": \"b\", \"steps\": [" + lr + "[[1]]}]}, {\"name\": \"c\", \"steps\": [" +
+                        lr + "[[1]]}]}]}]",
+                    abc + "[\"predict\", \"predict_proba\"]}");
+  };
+  auto old = ovrSame(", \"ties\": \"last\", \"zero_sum\": \"nan\"");
+  auto current = ovrSame("");
+  check(
+      sameValues(runRows(*old, Method::Predict, {1}), {2}) && sameValues(runRows(*current, Method::Predict, {1}), {0}),
+      "OvR ties: the last with \"ties\": \"last\", else the first");
+  const auto zeroOld = runRows(*old, Method::PredictProba, {-1000});
+  check(std::isnan(zeroOld[0]) && std::isnan(zeroOld[2]) &&
+            sameValues(runRows(*current, Method::PredictProba, {-1000}), {0, 0, 0}),
+        "OvR proba summing to 0: NaN with \"zero_sum\": \"nan\", else 0");
+  throwsWith([&] { ovrSame(", \"ties\": \"middle\""); }, "'steps[0].ties' must be \"first\" or \"last\"",
+             "OvR bad ties");
+  throwsWith([&] { ovrSame(", \"zero_sum\": 0"); }, "'steps[0].zero_sum' must be \"zero\" or \"nan\"",
+             "OvR bad zero_sum");
 
   // OneVsOneClassifier: pairs (a, b), (a, c), (b, c) with decisions 1, -2, 3.
   // Votes: b, a, c (one each). Sums: a = -1 + 2 = 1, b = 1 - 3 = -2,
