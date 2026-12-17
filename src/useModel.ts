@@ -93,8 +93,9 @@ function useSlot<K>(
   const loadRef = useRef(load);
   loadRef.current = load;
   if (slot.current === null || slot.current.verify !== verify) {
-    slot.current?.close();
-    slot.current = new ModelSlot<K>((k) => loadRef.current(k), verify, setState);
+    // A new setting takes over the old slot's model, not disposing it: this
+    // render still returns it.
+    slot.current = new ModelSlot<K>((k) => loadRef.current(k), verify, setState, slot.current ?? undefined);
   }
   const s = slot.current;
 

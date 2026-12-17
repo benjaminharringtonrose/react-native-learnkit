@@ -522,6 +522,21 @@ function matrixOf(rows, names) {
         });
       });
     }));
+    // A new setting (useModel's selfTest option) takes over the model in use,
+    // which stays usable until the new slot's load replaces it.
+    var before = new ModelSlot(api.loadModelAsync, false, function () {});
+    asyncTests.push(before.set(regressionText).then(function () {
+      var kept = before.current.model;
+      var after = new ModelSlot(api.loadModelAsync, true, function () {}, before);
+      check(!kept.isDisposed && after.current.model === kept && before.current.model === undefined,
+        'slot: a new setting takes over the model in use, not disposing it');
+      return after.set(regressionText).then(function () {
+        after.commit();
+        check(kept.isDisposed && after.current.model !== kept && !after.current.model.isDisposed,
+          'slot: and its next load replaces it');
+        after.close();
+      });
+    }));
     var plain = new ModelSlot(api.loadModelAsync, false, function () {});
     asyncTests.push(plain.set(badDoc).then(function () {
       check(plain.current.model && !plain.current.error, 'slot without verify: no selfTest');
