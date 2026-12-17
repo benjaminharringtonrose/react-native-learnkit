@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
+
+Text features: a scikit-learn text classifier (a vectorizer and a linear
+model) runs on the phone, splits text as Python does, and matches
+scikit-learn. One message takes 23 µs on a Pixel 7 and 8 µs on an
+iPhone 17.
 
 - Text: `CountVectorizer` with the word analyzer (`lowercase`,
   `ngram_range`, `stop_words`, `binary`, the default token pattern or
@@ -32,6 +37,12 @@
 - Found: on the Pixel 7, an async call on 100,000 row objects now holds
   the JS thread for up to 29–44 ms (12 ms when measured for v0.3). v0.3's
   own code measures the same today, so this isn't a change in the library.
+
+The file format is unchanged (`schema_version` 1): files written for 0.6
+load in 0.7. A model with a text vectorizer needs 0.7: older runtimes
+refuse it by name, and `inspectModelFile` reports the step they lack. The
+exporter adds the four vectorizers, `export(..., text_feature=...)`, and
+the Unicode version of the exporting Python in a vectorizer's fields.
 
 ## 0.6.0
 
