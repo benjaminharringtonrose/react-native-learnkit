@@ -327,9 +327,9 @@ class Stacking : public Estimator {
           fail(in.label + " passes its input through to the final estimator, but its column '" + inputNames()[j] +
                "' holds " + (inputKinds()[j] == ColumnKind::Text ? "text" : "category strings"));
         }
-        meta.names.push_back(inputNames()[j]);
         meta.kinds.push_back(ColumnKind::Number);
       }
+      meta.names.append(inputNames());
     }
     metaNames_ = meta.names;
     const Value& final = member(in.json, "final_estimator", in.path);
@@ -359,7 +359,7 @@ class Stacking : public Estimator {
     }
   }
 
-  std::vector<std::string> transformNames() const override { return metaNames_; }
+  std::vector<std::string> transformNames() const override { return metaNames_.toVector(); }
 
   double magnitude(const double* x) const override {
     std::vector<double> row = metaRow(x);
@@ -396,7 +396,7 @@ class Stacking : public Estimator {
   std::vector<Member> members_;
   std::vector<Output> outputs_;
   bool passthrough_ = false;
-  std::vector<std::string> metaNames_;
+  ColumnNames metaNames_;
   std::unique_ptr<Estimator> final_;
 };
 

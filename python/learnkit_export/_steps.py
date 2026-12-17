@@ -1356,7 +1356,10 @@ def _preprocessor_steps(step):
 # Text
 # ---------------------------------------------------------------------------
 
-VECTORIZERS = ("CountVectorizer", "TfidfVectorizer")
+VECTORIZERS = ("CountVectorizer", "TfidfVectorizer", "HashingVectorizer")
+
+# The most columns the runtime gives a HashingVectorizer: sklearn's default.
+MAX_HASH_FEATURES = 2**20
 
 # The token patterns the runtime splits text with: scikit-learn's default and
 # its one-letter variant. In Python 3 a str pattern is Unicode with or without (?u).
@@ -1439,6 +1442,26 @@ def _tfidf_weights(step, name):
         "idf": _floats(step.idf_, f"{name}.idf_") if step.use_idf else None,
         "norm": step.norm,
         "sublinear_tf": bool(step.sublinear_tf),
+    }
+
+
+@register("HashingVectorizer")
+def _hashing_vectorizer(step):
+    if np.dtype(step.dtype) != np.float64:
+        raise ExportError(f"HashingVectorizer(dtype={np.dtype(step.dtype).name}) is not supported: use float64")
+    if step.n_features > MAX_HASH_FEATURES:
+        raise ExportError(
+            f"HashingVectorizer(n_features={step.n_features}) is not supported: the runtime takes at most "
+            f"{MAX_HASH_FEATURES} (2**20)")
+    if step.norm not in (None, "l1", "l2"):
+        raise ExportError(f"HashingVectorizer(norm={step.norm!r}) is not supported: use 'l1', 'l2' or None")
+    return {
+        "type": "HashingVectorizer",
+        **_word_analyzer(step),
+        "n_features": int(step.n_features),
+        "alternate_sign": bool(step.alternate_sign),
+        "binary": bool(step.binary),
+        "norm": step.norm,
     }
 
 

@@ -20,12 +20,51 @@ namespace {
   throw std::runtime_error(msg);
 }
 
+// A dense row buffer, sized on first use: a model whose wide rows stay
+// sparse (a 2^20 column HashingVectorizer into a linear model) never
+// allocates one. While only sparse rows are written into it, it remembers
+// their columns, so the next one zeroes just those, not the whole width.
+struct DenseBuffer {
+  std::vector<double> v;
+  bool sparseOnly = false;     // holds zeros but at `stored`
+  std::vector<size_t> stored;  // the columns the last sparse row set
+
+  double* data(size_t width) {
+    if (v.size() < width) {
+      v.assign(width, 0.0);
+      sparseOnly = true;
+      stored.clear();
+    }
+    return v.data();
+  }
+  // For a step's dense output.
+  double* overwrite(size_t width) {
+    double* d = data(width);
+    sparseOnly = false;
+    return d;
+  }
+  // Writes `row` out in full.
+  const double* write(const SparseRow& row) {
+    double* d = data(row.width);
+    if (sparseOnly) {
+      for (size_t j : stored) d[j] = 0.0;
+    } else {
+      std::fill(d, d + row.width, 0.0);
+    }
+    for (size_t k = 0; k < row.index.size(); ++k) d[row.index[k]] = row.value[k];
+    stored = row.index;
+    sparseOnly = true;
+    return d;
+  }
+};
+
 // Buffers for one thread's rows: dense rows alternate between a and b,
 // sparse ones between s1 and s2.
 struct Scratch {
-  std::vector<double> a, b;
+  size_t width;
+  DenseBuffer a, b;
   SparseRow s1, s2;
-  explicit Scratch(size_t width) : a(width), b(width) {}
+  explicit Scratch(size_t w) : width(w) {}
 };
 
 // A row between steps: dense (`dense`, the step's input width) or sparse.
@@ -36,46 +75,54 @@ struct RowRef {
 
 // Runs the transformers on one row and prepares the estimator's input. A
 // sparse row stays sparse through the steps that read one and is written out
-// densely before any other.
+// densely before any other, after the step's checks (and float32 rounding)
+// on its stored values: its other values are zeros.
 RowRef forwardRow(const Model& m, const double* x, Scratch& sc) {
   RowRef cur{x, nullptr};
-  auto nextDense = [&] { return (cur.dense == sc.a.data()) ? sc.b.data() : sc.a.data(); };
+  auto nextBuffer = [&]() -> DenseBuffer& { return (!sc.a.v.empty() && cur.dense == sc.a.v.data()) ? sc.b : sc.a; };
   auto nextSparse = [&] { return (cur.sparse == &sc.s1) ? &sc.s2 : &sc.s1; };
-  auto densify = [&] {
-    double* out = nextDense();
-    cur.sparse->toDense(out);
-    cur = {out, nullptr};
-  };
+  auto densify = [&] { cur = {nextBuffer().write(*cur.sparse), nullptr}; };
   for (const auto& t : m.transformers) {
-    if (cur.sparse && !t->sparseInput()) densify();
     if (cur.sparse) {
       t->checkSparse(*cur.sparse);
-      SparseRow* out = nextSparse();
-      t->transformSparse(*cur.sparse, *out);
-      cur = {nullptr, out};
-    } else if (t->sparseOutput()) {
+      if (t->sparseInput()) {
+        SparseRow* out = nextSparse();
+        t->transformSparse(*cur.sparse, *out);
+        cur = {nullptr, out};
+        continue;
+      }
+      densify();
+    } else {
       t->check(cur.dense);
+    }
+    if (t->sparseOutput()) {
       SparseRow* out = nextSparse();
       t->transformToSparse(cur.dense, *out);
       cur = {nullptr, out};
     } else {
-      t->check(cur.dense);
-      double* out = nextDense();
+      double* out = nextBuffer().overwrite(sc.width);
       t->transform(cur.dense, out);
       cur = {out, nullptr};
     }
   }
   if (m.estimator) {
     const Estimator& e = *m.estimator;
-    if (cur.sparse && !e.sparseInput()) densify();
     if (cur.sparse) {
       e.checkSparse(*cur.sparse);
+      if (e.sparseInput()) return cur;
+      if (e.float32Input()) {
+        SparseRow* out = nextSparse();
+        *out = *cur.sparse;
+        for (double& v : out->value) v = toFloat32(v);
+        cur = {nullptr, out};
+      }
+      densify();
       return cur;
     }
     const size_t width = e.inputWidth();
     e.check(cur.dense);
     if (e.float32Input()) {
-      double* out = nextDense();
+      double* out = nextBuffer().overwrite(sc.width);
       for (size_t j = 0; j < width; ++j) out[j] = toFloat32(cur.dense[j]);
       cur = {out, nullptr};
     }
@@ -158,7 +205,7 @@ size_t outputWidth(const Model& m, Method method) {
 std::vector<std::string> transformNames(const Model& m) {
   if (!supports(m, Method::Transform)) return {};
   if (m.estimator) return m.estimator->transformNames();
-  return m.transformers.back()->outputNames();
+  return m.transformers.back()->outputNames().toVector();
 }
 
 std::vector<ColumnKind> transformKinds(const Model& m) {
@@ -343,7 +390,9 @@ SelfTestResult selfTest(const Model& m) {
         scale = o.method == Method::Transform ? m.estimator->transformMagnitude(z) : m.estimator->magnitude(z);
       } else {
         // After `actual` is copied: this reuses a and b.
-        scale = transformMagnitude(m, &s.inputs[r * nf], sc.a, sc.b);
+        sc.a.overwrite(sc.width);
+        sc.b.overwrite(sc.width);
+        scale = transformMagnitude(m, &s.inputs[r * nf], sc.a.v, sc.b.v);
       }
       for (size_t k = 0; k < o.width; ++k) {
         if (!closeEnough(expected[k], actual[k], scale)) record(o, r, k, expected[k], actual[k]);

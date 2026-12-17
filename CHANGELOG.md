@@ -13,6 +13,10 @@
   a pipeline fitted on a list of strings.
 - Text: `TfidfVectorizer` and `TfidfTransformer` (`norm` l1, l2 or none,
   `use_idf`, `smooth_idf`, `sublinear_tf`).
+- Text: `HashingVectorizer` (`n_features` up to 2²⁰, `alternate_sign`,
+  `binary`, `norm`), with scikit-learn's MurmurHash3 and its handling of
+  colliding terms. A method may return at most 65,536 columns per row, so
+  a wide hashing step runs only into a model.
 - Sparse rows: a vectorizer's output stays as its nonzero values through
   TF-IDF, the linear models and the discrete naive Bayes models, so a
   message costs the work of its own words. A 50,000-term TF-IDF with

@@ -43,7 +43,7 @@ from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer, TransformedTargetRegressor, make_column_transformer
 from sklearn.cluster import KMeans, MiniBatchKMeans
 from sklearn.decomposition import PCA, IncrementalPCA, TruncatedSVD
-from sklearn.feature_extraction.text import CountVectorizer, TfidfTransformer, TfidfVectorizer
+from sklearn.feature_extraction.text import CountVectorizer, HashingVectorizer, TfidfTransformer, TfidfVectorizer
 from sklearn.impute import SimpleImputer
 from sklearn.feature_selection import (
     RFE,
@@ -986,6 +986,35 @@ def fixtures():
         make_pipeline(
             ColumnTransformer([
                 ("text", TfidfVectorizer(ngram_range=(1, 2)), "message"),
+                ("plan", OneHotEncoder(handle_unknown="ignore"), ["plan"]),
+            ]),
+            LogisticRegression(max_iter=1000)),
+        messages_frame(), extra=unseen_text)
+    add("hashing_logistic", make_pipeline(HashingVectorizer(n_features=2**12), LogisticRegression(max_iter=1000)),
+        messages(), extra=unseen_text)
+    # 64 columns: terms collide, some with opposite signs (a stored 0, which
+    # binary turns into 1).
+    add("hashing_collisions_binary_svc",
+        make_pipeline(HashingVectorizer(n_features=64, binary=True, norm="l1", ngram_range=(1, 2)),
+                      LinearSVC(random_state=0)),
+        messages(), extra=unseen_text)
+    add("hashing_unsigned_nb",
+        make_pipeline(HashingVectorizer(n_features=2**10, alternate_sign=False, norm=None, stop_words="english"),
+                      MultinomialNB()),
+        messages(), extra=unseen_text)
+    add("hashing_tfidf_sgd",
+        make_pipeline(HashingVectorizer(n_features=2**11, ngram_range=(1, 2), alternate_sign=False, norm=None),
+                      TfidfTransformer(sublinear_tf=True),
+                      SGDClassifier(random_state=0)),
+        messages(), extra=unseen_text)
+    # The default 2^20 columns, written out in full for the tree.
+    add("hashing_default_tree", make_pipeline(HashingVectorizer(), DecisionTreeClassifier(max_depth=6, random_state=0)),
+        messages(), extra=unseen_text)
+    add("hashing_transform", HashingVectorizer(n_features=2**8, norm=None), messages(), extra=unseen_text)
+    add("hashing_column_transformer",
+        make_pipeline(
+            ColumnTransformer([
+                ("text", HashingVectorizer(n_features=2**10), "message"),
                 ("plan", OneHotEncoder(handle_unknown="ignore"), ["plan"]),
             ]),
             LogisticRegression(max_iter=1000)),

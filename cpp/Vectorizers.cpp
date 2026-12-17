@@ -10,6 +10,9 @@
 // Core file: C++17.
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -45,17 +48,19 @@ size_t minWordLength(const std::string& pattern, const std::string& path) {
 // n-gram length means another pass over the words.
 constexpr int64_t kMaxNgram = 32;
 
-// CountVectorizer: "vocabulary" (the terms, by output column), "lowercase",
-// "token_pattern", "ngram_range" [min_n, max_n], "stop_words" (a list or
-// null), "binary", and "unicode_version", the Unicode version of the Python
-// that fitted it (str.lower() and \w follow it).
-class CountVectorizer : public Transformer {
+// sklearn's word analyzer: "lowercase", "token_pattern", "ngram_range"
+// [min_n, max_n], "stop_words" (a list or null), and "unicode_version", the
+// Unicode version of the Python that fitted it (str.lower() and \w follow
+// it). Reads one text column.
+class WordAnalyzer {
  public:
-  explicit CountVectorizer(const StepInput& in) : Transformer(in), strings_(in.strings) {
+  WordAnalyzer(const StepInput& in, const StringTable& strings) : strings_(strings) {
     if (in.width() != 1 || in.kinds[0] != ColumnKind::Text) {
       fail(in.label + " reads one text column, but it receives " +
            (in.width() == 1 ? "'" + in.names[0] + "', which isn't text" : std::to_string(in.width()) + " columns"));
     }
+    label_ = in.label;
+    column_ = in.names[0];
     const std::string& version = string(in.json, "unicode_version", in.path);
     unicode_ = text::unicodeIndex(version);
     if (unicode_ < 0) {
@@ -64,7 +69,6 @@ class CountVectorizer : public Transformer {
            " to " + known.back() + "; upgrade react-native-learnkit");
     }
     lowercase_ = boolean(in.json, "lowercase", in.path);
-    binary_ = boolean(in.json, "binary", in.path);
     minWord_ = minWordLength(string(in.json, "token_pattern", in.path), in.path);
 
     const std::vector<int64_t> range = integers(in.json, "ngram_range", in.path, 2, 1, kMaxNgram);
@@ -82,11 +86,78 @@ class CountVectorizer : public Transformer {
         stopWords_.insert(stop->at(k).string());
       }
     }
+  }
 
+  // Calls `term(const std::string&)` for each term of the text with id
+  // `id`, in sklearn's order: the words (for min_n = 1), then each longer
+  // n-gram, its words joined by a space (_VectorizerMixin._word_ngrams).
+  template <typename F>
+  void terms(double id, F&& term) const {
+    const std::string* doc = textOf(strings_, id);
+    if (!doc) throw ValueError("'" + column_ + "' holds no text " + label_);
+    std::u32string chars = text::decodeUtf8(*doc);
+    if (lowercase_) chars = text::lower(chars, unicode_);
+
+    std::vector<std::string> tokens;
+    for (const auto& w : text::words(chars, minWord_, unicode_)) {
+      std::string token = text::encodeUtf8(w);
+      if (!stopWords_.empty() && stopWords_.count(token)) continue;
+      tokens.push_back(std::move(token));
+    }
+    if (minN_ == 1) {
+      for (const auto& t : tokens) term(t);
+    }
+    std::string gram;
+    for (size_t n = std::max<size_t>(minN_, 2); n <= maxN_ && n <= tokens.size(); ++n) {
+      for (size_t i = 0; i + n <= tokens.size(); ++i) {
+        gram = tokens[i];
+        for (size_t k = 1; k < n; ++k) {
+          gram += ' ';
+          gram += tokens[i + k];
+        }
+        term(gram);
+      }
+    }
+  }
+
+ private:
+  const StringTable& strings_;
+  std::string label_, column_;
+  int unicode_ = 0;
+  bool lowercase_ = true;
+  size_t minWord_ = 2;
+  size_t minN_ = 1;
+  size_t maxN_ = 1;
+  std::unordered_set<std::string> stopWords_;
+};
+
+// Sorts a row's columns and sums the values of equal ones, as scipy's
+// sum_duplicates: a sum of 0 stays stored.
+void sumDuplicates(SparseRow& row) {
+  std::vector<std::pair<size_t, double>> entries(row.index.size());
+  for (size_t k = 0; k < entries.size(); ++k) entries[k] = {row.index[k], row.value[k]};
+  std::stable_sort(entries.begin(), entries.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+  row.index.clear();
+  row.value.clear();
+  for (const auto& e : entries) {
+    if (!row.index.empty() && row.index.back() == e.first) {
+      row.value.back() += e.second;
+    } else {
+      row.index.push_back(e.first);
+      row.value.push_back(e.second);
+    }
+  }
+}
+
+// CountVectorizer: the analyzer's fields, "vocabulary" (the terms, by
+// output column) and "binary".
+class CountVectorizer : public Transformer {
+ public:
+  explicit CountVectorizer(const StepInput& in) : Transformer(in), analyzer_(in, in.strings) {
+    binary_ = boolean(in.json, "binary", in.path);
     const Value& vocabulary = array(in.json, "vocabulary", in.path);
     if (vocabulary.size() == 0) fail("'" + in.path + "vocabulary' must not be empty");
     index_.reserve(vocabulary.size());
-    outputNames_.reserve(vocabulary.size());
     for (size_t k = 0; k < vocabulary.size(); ++k) {
       if (vocabulary.type() != Value::Type::Array || !vocabulary.at(k).isString()) {
         fail("'" + in.path + "vocabulary' must be an array of strings");
@@ -112,64 +183,153 @@ class CountVectorizer : public Transformer {
   // order (CountVectorizer calls sort_indices()), never a stored 0.
   void transformToSparse(const double* in, SparseRow& out) const override {
     out.reset(outputWidth());
-    const std::string* doc = textOf(strings_, in[0]);
-    if (!doc) throw ValueError("'" + inputNames()[0] + "' holds no text " + label());
-    std::u32string chars = text::decodeUtf8(*doc);
-    if (lowercase_) chars = text::lower(chars, unicode_);
-
-    std::vector<std::string> tokens;
-    for (const auto& w : text::words(chars, minWord_, unicode_)) {
-      std::string token = text::encodeUtf8(w);
-      if (!stopWords_.empty() && stopWords_.count(token)) continue;
-      tokens.push_back(std::move(token));
-    }
-
-    // As _VectorizerMixin._word_ngrams: the words themselves for n = 1, then
-    // each longer n-gram, its words joined by a space.
-    std::vector<size_t>& hits = out.index;
-    const auto count = [&](const std::string& term) {
+    analyzer_.terms(in[0], [&](const std::string& term) {
       auto it = index_.find(term);
-      if (it != index_.end()) hits.push_back(it->second);
-    };
-    if (minN_ == 1) {
-      for (const auto& t : tokens) count(t);
-    }
-    std::string gram;
-    for (size_t n = std::max<size_t>(minN_, 2); n <= maxN_ && n <= tokens.size(); ++n) {
-      for (size_t i = 0; i + n <= tokens.size(); ++i) {
-        gram = tokens[i];
-        for (size_t k = 1; k < n; ++k) {
-          gram += ' ';
-          gram += tokens[i + k];
-        }
-        count(gram);
-      }
-    }
-    // Each column once, with the number of times it occurred.
-    std::sort(hits.begin(), hits.end());
-    size_t n = 0;
-    for (size_t i = 0; i < hits.size(); ++i) {
-      if (n > 0 && hits[n - 1] == hits[i]) {
-        out.value[n - 1] += 1.0;
-      } else {
-        hits[n++] = hits[i];
+      if (it != index_.end()) {
+        out.index.push_back(it->second);
         out.value.push_back(1.0);
       }
-    }
-    hits.resize(n);
+    });
+    sumDuplicates(out);
     if (binary_) std::fill(out.value.begin(), out.value.end(), 1.0);
   }
 
  private:
-  const StringTable& strings_;
-  int unicode_ = 0;
-  bool lowercase_ = true;
+  WordAnalyzer analyzer_;
   bool binary_ = false;
-  size_t minWord_ = 2;
-  size_t minN_ = 1;
-  size_t maxN_ = 1;
-  std::unordered_set<std::string> stopWords_;
   std::unordered_map<std::string, size_t> index_;
+};
+
+// sklearn's normalize() on a CSR row: _inplace_csr_row_normalize_l1 or _l2,
+// summed over the stored values in order. A row whose sum is 0 is left
+// alone. "norm" is "l1", "l2" or null.
+enum class Norm { None, L1, L2 };
+
+Norm readNorm(const Value& json, const std::string& path) {
+  const Value& norm = member(json, "norm", path);
+  if (norm.isNull()) return Norm::None;
+  if (norm.isString() && norm.string() == "l1") return Norm::L1;
+  if (norm.isString() && norm.string() == "l2") return Norm::L2;
+  fail("'" + path + "norm' must be 'l1', 'l2' or null");
+}
+
+void normalize(SparseRow& row, Norm norm) {
+  std::vector<double>& v = row.value;
+  if (norm == Norm::L1) {
+    double sum = 0.0;
+    for (double x : v) sum += std::fabs(x);
+    if (sum == 0.0) return;
+    for (double& x : v) x /= sum;
+  } else if (norm == Norm::L2) {
+    double sum = 0.0;
+    for (double x : v) sum += x * x;
+    if (sum == 0.0) return;
+    sum = std::sqrt(sum);
+    for (double& x : v) x /= sum;
+  }
+}
+
+// MurmurHash3_x86_32 (Austin Appleby's, as sklearn.utils.murmurhash3_32),
+// as a signed 32-bit number.
+int32_t murmurhash3(const std::string& key, uint32_t seed) {
+  const auto* data = reinterpret_cast<const unsigned char*>(key.data());
+  const size_t len = key.size();
+  const uint32_t c1 = 0xcc9e2d51, c2 = 0x1b873593;
+  const auto rotl = [](uint32_t x, int r) { return (x << r) | (x >> (32 - r)); };
+  uint32_t h = seed;
+  const size_t blocks = len / 4;
+  for (size_t i = 0; i < blocks; ++i) {
+    uint32_t k = static_cast<uint32_t>(data[4 * i]) | static_cast<uint32_t>(data[4 * i + 1]) << 8 |
+                 static_cast<uint32_t>(data[4 * i + 2]) << 16 | static_cast<uint32_t>(data[4 * i + 3]) << 24;
+    k *= c1;
+    k = rotl(k, 15);
+    k *= c2;
+    h ^= k;
+    h = rotl(h, 13);
+    h = h * 5 + 0xe6546b64;
+  }
+  const unsigned char* tail = data + blocks * 4;
+  uint32_t k = 0;
+  switch (len & 3) {
+    case 3:
+      k ^= static_cast<uint32_t>(tail[2]) << 16;
+      [[fallthrough]];
+    case 2:
+      k ^= static_cast<uint32_t>(tail[1]) << 8;
+      [[fallthrough]];
+    case 1:
+      k ^= tail[0];
+      k *= c1;
+      k = rotl(k, 15);
+      k *= c2;
+      h ^= k;
+  }
+  h ^= static_cast<uint32_t>(len);
+  h ^= h >> 16;
+  h *= 0x85ebca6b;
+  h ^= h >> 13;
+  h *= 0xc2b2ae35;
+  h ^= h >> 16;
+  int32_t s;
+  std::memcpy(&s, &h, sizeof s);
+  return s;
+}
+
+// The most columns a HashingVectorizer may have: sklearn's default, 2^20.
+// No array in the file backs n_features; a model after the step does (a
+// coefficient per column), and Model.cpp caps what a call returns.
+constexpr int64_t kMaxHashFeatures = int64_t{1} << 20;
+
+// HashingVectorizer: the analyzer's fields, "n_features", "alternate_sign",
+// "binary" and "norm". As sklearn's _hashing_fast.transform: each term's
+// murmurhash3 (of its UTF-8, seed 0) picks the column |h| % n_features (for
+// h = -2^31, (2^31 - 1 - (n_features - 1)) % n_features) and adds 1, or -1
+// for h < 0 with alternate_sign. Then sum_duplicates (a sum of 0 stays
+// stored, and `binary` sets it to 1, as sklearn's data.fill(1) does), then
+// the norm. Exact but for l2.
+class HashingVectorizer : public Transformer {
+ public:
+  explicit HashingVectorizer(const StepInput& in) : Transformer(in), analyzer_(in, in.strings) {
+    nFeatures_ = static_cast<size_t>(
+        wholeNumber(number(in.json, "n_features", in.path), in.path + "n_features", 1, kMaxHashFeatures));
+    alternateSign_ = boolean(in.json, "alternate_sign", in.path);
+    binary_ = boolean(in.json, "binary", in.path);
+    norm_ = readNorm(in.json, in.path);
+    outputNames_ = ColumnNames::numbered("hash", nFeatures_);
+    outputKinds_.assign(nFeatures_, ColumnKind::Number);
+  }
+
+  bool acceptsMissing() const override { return false; }
+  bool acceptsText() const override { return true; }
+  bool sparseOutput() const override { return true; }
+  bool exact() const override { return norm_ != Norm::L2; }
+
+  void transform(const double* in, double* out) const override {
+    SparseRow row;
+    transformToSparse(in, row);
+    row.toDense(out);
+  }
+
+  void transformToSparse(const double* in, SparseRow& out) const override {
+    out.reset(nFeatures_);
+    const int64_t n = static_cast<int64_t>(nFeatures_);
+    analyzer_.terms(in[0], [&](const std::string& term) {
+      const int32_t h = murmurhash3(term, 0);
+      const int64_t index = h == INT32_MIN ? (INT64_C(2147483647) - (n - 1)) % n : std::abs(int64_t{h}) % n;
+      out.index.push_back(static_cast<size_t>(index));
+      out.value.push_back(alternateSign_ && h < 0 ? -1.0 : 1.0);
+    });
+    sumDuplicates(out);
+    if (binary_) std::fill(out.value.begin(), out.value.end(), 1.0);
+    normalize(out, norm_);
+  }
+
+ private:
+  WordAnalyzer analyzer_;
+  size_t nFeatures_ = 0;
+  bool alternateSign_ = true;
+  bool binary_ = false;
+  Norm norm_ = Norm::L2;
 };
 
 // TfidfTransformer.transform on a CSR row (its stored values, in column
@@ -192,16 +352,7 @@ class TfidfWeights {
         if (!std::isfinite(v)) fail("'" + path + "idf' must hold finite numbers");
       }
     }
-    const Value& norm = member(json, "norm", path);
-    if (norm.isNull()) {
-      norm_ = Norm::None;
-    } else if (norm.isString() && norm.string() == "l1") {
-      norm_ = Norm::L1;
-    } else if (norm.isString() && norm.string() == "l2") {
-      norm_ = Norm::L2;
-    } else {
-      fail("'" + path + "norm' must be 'l1', 'l2' or null");
-    }
+    norm_ = readNorm(json, path);
     sublinear_ = boolean(json, "sublinear_tf", path);
   }
 
@@ -218,22 +369,10 @@ class TfidfWeights {
     if (!idf_.empty()) {
       for (size_t k = 0; k < v.size(); ++k) v[k] *= idf_[row.index[k]];
     }
-    if (norm_ == Norm::L1) {
-      double sum = 0.0;
-      for (double x : v) sum += std::fabs(x);
-      if (sum == 0.0) return;
-      for (double& x : v) x /= sum;
-    } else if (norm_ == Norm::L2) {
-      double sum = 0.0;
-      for (double x : v) sum += x * x;
-      if (sum == 0.0) return;
-      sum = std::sqrt(sum);
-      for (double& x : v) x /= sum;
-    }
+    normalize(row, norm_);
   }
 
  private:
-  enum class Norm { None, L1, L2 };
   std::vector<double> idf_;
   Norm norm_ = Norm::L2;
   bool sublinear_ = false;
@@ -298,6 +437,15 @@ class TfidfTransformer : public Transformer {
 
 std::unique_ptr<Transformer> makeCountVectorizer(const StepInput& in) {
   return std::make_unique<CountVectorizer>(in);
+}
+
+std::unique_ptr<Transformer> makeHashingVectorizer(const StepInput& in) {
+  return std::make_unique<HashingVectorizer>(in);
+}
+
+// sklearn.utils.murmurhash3_32(key, seed), for the tests.
+int32_t murmurhash3_32(const std::string& key, uint32_t seed) {
+  return murmurhash3(key, seed);
 }
 
 std::unique_ptr<Transformer> makeTfidfVectorizer(const StepInput& in) {
