@@ -2331,7 +2331,20 @@ void testFixtures(const std::string& dir) {
 // rows. Each loads as it is and must give the same: raw scores
 // (decisionFunction) within the parity rule, leaves (apply) exactly, and
 // predict as the library's (probabilities, classes or values).
-void testLibrary(const std::string& dir) {
+// One float32 step (unit in the last place) at |x|.
+double float32Ulp(double x) {
+  const float f = std::fabs(static_cast<float>(x));
+  return static_cast<double>(std::nextafter(f, std::numeric_limits<float>::infinity()) - f);
+}
+
+// `otherPlatform`: the expected outputs may come from XGBoost on another
+// platform (the committed test/library files come from macOS). XGBoost's
+// base margin (logf) and transforms (expf) use the platform's float32 libm,
+// and glibc's and Apple's round a few inputs one step apart, so a value
+// within two float32 steps passes: at the row's magnitude for raw scores (the
+// base margin's step), at the value for outputs. Files generated on the
+// platform the tests run on (--library) are held to the parity rule.
+void testLibrary(const std::string& dir, bool otherPlatform) {
   std::vector<std::string> cases;
   DIR* d = opendir(dir.c_str());
   if (!d) throw std::runtime_error("cannot open " + dir);
@@ -2380,12 +2393,16 @@ void testLibrary(const std::string& dir) {
     check(nf == m->numFeatures(), name + ": takes the model's features");
     if (nf != m->numFeatures()) continue;
 
+    const bool xgboost = expected["format"].string() == "xgboost";
     const auto within = [&](const std::vector<double>& got, const std::vector<double>& want, size_t width,
                             const char* what) {
+      const bool raw = std::strcmp(what, "raw scores") == 0;
       bool ok = got.size() == want.size();
       for (size_t i = 0; ok && i < got.size(); ++i) {
         const double scale = m->estimator->magnitude(&X[(i / width) * nf]);
-        if (!closeEnough(want[i], got[i], scale)) {
+        const double step = float32Ulp(raw ? std::max(std::fabs(want[i]), scale) : want[i]);
+        const bool libm = otherPlatform && xgboost && std::fabs(want[i] - got[i]) <= 2 * step;
+        if (!closeEnough(want[i], got[i], scale) && !libm) {
           std::printf("    %s row %zu: expected %.17g, got %.17g\n", what, i / width, want[i], got[i]);
           ok = false;
         }
@@ -2468,7 +2485,7 @@ int main(int argc, char** argv) {
       testFixtures(argv[2]);
     } else if (first == "--library") {
       if (argc < 3) throw std::runtime_error("--library needs a directory");
-      testLibrary(argv[2]);
+      testLibrary(argv[2], false);
     } else {
       testJson();
       testValidFiles(first);
@@ -2492,7 +2509,7 @@ int main(int argc, char** argv) {
       testBoosters();
       testNativeModels();
       if (argc >= 3) testFixtures(argv[2]);
-      if (argc >= 4) testLibrary(argv[3]);
+      if (argc >= 4) testLibrary(argv[3], true);
     }
   } catch (const std::exception& e) {
     std::printf("  FAIL: uncaught exception: %s\n", e.what());
