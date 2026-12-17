@@ -566,3 +566,17 @@ def test_a_multi_target_ridge_is_written_per_target():
     assert step["type"] == "MultiOutputRegressor" and [m["name"] for m in step["estimators"]] == ["0", "1"]
     assert step["estimators"][1]["steps"][0]["coef"] == model.coef_[1].tolist()
     assert np.asarray(doc["sample"]["outputs"]["predict"]).shape == (3, 2)
+
+
+def test_one_vs_one_members_are_named_by_pair():
+    from sklearn.multiclass import OneVsOneClassifier
+    from sklearn.svm import SVC
+
+    X, y = iris_frame()
+    doc = build_document(OneVsOneClassifier(LogisticRegression(max_iter=500)).fit(X, y))
+    step = doc["steps"][0]
+    assert step["response"] == "decision_function"
+    assert [m["name"] for m in step["estimators"]] == ["0 vs 1", "0 vs 2", "1 vs 2"]
+    assert doc["output"]["methods"] == ["predict", "decision_function"]
+    with pytest.raises(ExportError, match="precomputed kernel"):
+        build_document(OneVsOneClassifier(SVC(kernel="precomputed")).fit(X @ X.T, y))

@@ -127,6 +127,7 @@ const std::vector<StepKind>& stepKinds() {
       {"StackingClassifier", Role::Classifier, nullptr, makeStackingClassifier},
       {"StackingRegressor", Role::Regressor, nullptr, makeStackingRegressor},
       {"OneVsRestClassifier", Role::Classifier, nullptr, makeOneVsRestClassifier},
+      {"OneVsOneClassifier", Role::Classifier, nullptr, makeOneVsOneClassifier},
       {"CalibratedClassifierCV", Role::Classifier, nullptr, makeCalibratedClassifierCV},
       {"TransformedTargetRegressor", Role::Regressor, nullptr, makeTransformedTargetRegressor},
       {"MultiOutputRegressor", Role::Regressor, nullptr, makeMultiOutputRegressor},

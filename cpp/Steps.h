@@ -240,6 +240,7 @@ std::unique_ptr<Estimator> makeOneVsRestClassifier(const StepInput& in);
 std::unique_ptr<Estimator> makeCalibratedClassifierCV(const StepInput& in);
 std::unique_ptr<Estimator> makeTransformedTargetRegressor(const StepInput& in);
 std::unique_ptr<Estimator> makeMultiOutputRegressor(const StepInput& in);
+std::unique_ptr<Estimator> makeOneVsOneClassifier(const StepInput& in);
 
 // Clustering.cpp: KMeans, MiniBatchKMeans.
 std::unique_ptr<Estimator> makeKMeans(const StepInput& in);
