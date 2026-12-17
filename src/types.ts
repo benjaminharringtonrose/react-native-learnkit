@@ -13,8 +13,8 @@ export type ClassLabel = string | number;
 
 /**
  * scikit-learn method names a model offers. A model file declares all but
- * `predict_log_proba` and `inverse_transform`, which the runtime offers
- * wherever scikit-learn has them.
+ * `predict_log_proba`, `inverse_transform` and `decision_path`, which the
+ * runtime offers wherever scikit-learn has them.
  */
 export type SklearnMethod =
   | 'predict'
@@ -24,7 +24,8 @@ export type SklearnMethod =
   | 'score_samples'
   | 'apply'
   | 'predict_log_proba'
-  | 'inverse_transform';
+  | 'inverse_transform'
+  | 'decision_path';
 
 /**
  * The top of a `.lk.json` file, as Metro gives it to you when you import the
@@ -153,7 +154,8 @@ export type AsyncMethod =
   | 'transform'
   | 'scoreSamples'
   | 'apply'
-  | 'predictLogProba';
+  | 'predictLogProba'
+  | 'decisionPath';
 
 export interface NativeTransformOutput {
   readonly values: Float64Array;
@@ -230,6 +232,11 @@ export interface NativeLearnkitModel {
    * per row, a category feature's as an index into `strings`.
    */
   inverseTransform(input: Float64Array): Float64Array | NativeTransformOutput;
+  /**
+   * Row-major: per row, each tree's path from its root (node 0) to a leaf,
+   * in a slot of the tree's depth + 1 values padded with -1.
+   */
+  decisionPath(input: Rows): Float64Array;
   selfTest(): SelfTestResult;
   /** The async methods are absent only outside React Native (no JS-thread dispatcher). */
   predictAsync?(input: Rows): Promise<Float64Array>;
@@ -240,6 +247,7 @@ export interface NativeLearnkitModel {
   applyAsync?(input: Rows): Promise<Float64Array>;
   predictLogProbaAsync?(input: Rows): Promise<Float64Array>;
   inverseTransformAsync?(input: Float64Array): Promise<Float64Array | NativeTransformOutput>;
+  decisionPathAsync?(input: Rows): Promise<Float64Array>;
   selfTestAsync?(): Promise<SelfTestResult>;
   dispose(): void;
 }
@@ -273,6 +281,7 @@ export type WorkletModel = Pick<
   | 'apply'
   | 'predictLogProba'
   | 'inverseTransform'
+  | 'decisionPath'
 >;
 
 /** The raw object installed by the native module at `globalThis.__learnkit`. */

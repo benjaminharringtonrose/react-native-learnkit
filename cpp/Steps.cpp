@@ -588,13 +588,16 @@ const char* methodName(Method m) {
       return "predict_log_proba";
     case Method::InverseTransform:
       return "inverse_transform";
+    case Method::DecisionPath:
+      return "decision_path";
   }
   return "unknown";
 }
 
 bool methodFromName(const std::string& name, Method* out) {
-  for (Method m : {Method::Predict, Method::PredictProba, Method::DecisionFunction, Method::Transform,
-                   Method::ScoreSamples, Method::Apply, Method::PredictLogProba, Method::InverseTransform}) {
+  for (Method m :
+       {Method::Predict, Method::PredictProba, Method::DecisionFunction, Method::Transform, Method::ScoreSamples,
+        Method::Apply, Method::PredictLogProba, Method::InverseTransform, Method::DecisionPath}) {
     if (name == methodName(m)) {
       *out = m;
       return true;

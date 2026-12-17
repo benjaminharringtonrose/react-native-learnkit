@@ -16,7 +16,7 @@ import type {
   TransformValue,
   WorkletModel,
 } from './types';
-import { inverseInput, inverseRows, labelsOf, shapeRows, toArray, transformRows } from './worklet';
+import { inverseInput, inverseRows, labelsOf, pathsOf, shapeRows, toArray, transformRows } from './worklet';
 
 /**
  * A loaded scikit-learn model or pipeline.
@@ -339,6 +339,30 @@ export class LearnkitModel {
     return this.runAsync('transform', input, (part, out) => this.transformed(part, out));
   }
 
+  // --- decision_path ---------------------------------------------------------
+
+  /**
+   * scikit-learn's `decision_path`, for a model whose final step is a
+   * decision tree, a random forest or extra trees (after any preprocessing):
+   * per row, one array per tree of the node ids the row visits, from the
+   * root (0) to its leaf, in scikit-learn's node numbering. A single tree
+   * gives one array per row too. Paths differ in length, so a
+   * `Float64Array` input also gives arrays.
+   */
+  decisionPath(input: Rows): number[][][] {
+    return pathsOf(this.live().decisionPath(input), this.rowCount(input));
+  }
+
+  /** `decisionPath` for one row: one array of node ids per tree. */
+  decisionPathOne(row: Row): number[][] {
+    return this.decisionPath([row])[0] as number[][];
+  }
+
+  /** `decisionPath` off the JS thread; see "Async calls" above. */
+  async decisionPathAsync(input: Rows): Promise<number[][][]> {
+    return this.runAsync('decisionPath', input, (part, out) => pathsOf(out as Float64Array, this.rowCount(part)));
+  }
+
   // --- inverse_transform -----------------------------------------------------
 
   /**
@@ -521,6 +545,10 @@ export class LearnkitModel {
       this.cachedStringColumns = (this.live().featureTypesOut ?? []).map((t) => t !== 'number');
     }
     return this.cachedStringColumns;
+  }
+
+  private rowCount(input: Rows): number {
+    return input instanceof Float64Array ? input.length / this.featureNames.length : input.length;
   }
 
   // A classifier's native predict gives class indices.

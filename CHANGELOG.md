@@ -27,6 +27,14 @@
   `inverse_scale` when whitened), fields older runtimes ignore.
   `inspectModel` leaves it out of `methods`, since it depends on the
   steps' settings. CI checks it against scikit-learn on 27 fixtures.
+- `decisionPath` (and `decisionPathOne`, `decisionPathAsync`,
+  `workletDecisionPath`): scikit-learn's `decision_path`, for a model whose
+  final step is a decision tree, a random forest or extra trees. Per row,
+  one array per tree of the node ids the row visits, from the root to its
+  leaf, in scikit-learn's numbering, rather than scikit-learn's sparse
+  indicator matrix. The runtime adds it as it adds `predict_log_proba`, so
+  files from any exporter get it. CI checks it against scikit-learn on 16
+  fixtures.
 - Compatibility in CI: `test/compat` holds model files written by every
   released learnkit-export, 0.1.0 to 0.10.0 (92 models: pipelines with
   category strings, trees, boosting, naive Bayes, anomaly detection,

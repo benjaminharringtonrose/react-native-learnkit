@@ -51,6 +51,7 @@ A row takes a few microseconds, so these are fine to call on every keystroke or 
 | `inverseTransform` | takes rows of `transform` output (arrays of numbers); gives a row object per row, keyed by feature name | `rows × featureNames.length` values (no category features) |
 | `scoreSamples` | a number per row | `rows` values |
 | `apply` | an array per row: the leaf index in each tree | `rows × trees` values |
+| `decisionPath` | an array per row with one array per tree: the node ids from the root to the leaf | the same arrays |
 
 A multi-output regressor (`targets` above 1) predicts several values per row. TypeScript can't know that from the file, so name the type: `model.predict<number[]>(rows)` gives `number[][]`, and `predictOne<number[]>(row)` gives `number[]`.
 
@@ -61,6 +62,18 @@ The shapes follow scikit-learn. Calling a method the model doesn't have throws, 
 `predictLogProba` is scikit-learn's `predict_log_proba`, on the models where scikit-learn has it: `LogisticRegression`, `SGDClassifier` (with a loss that gives probabilities), the decision trees and forests, `GradientBoostingClassifier`, `MLPClassifier`, `SVC` and `NuSVC` (with `probability=True`), and the naive Bayes models. `model.methods` lists `predict_log_proba` when the model has it, whichever exporter version wrote the file: the runtime offers it from the model's final step, and files don't list it.
 
 It is computed as scikit-learn computes it: the log of `predictProba`, so a probability of 0 gives `-Infinity`, as in numpy; for naive Bayes, the joint log likelihood minus its log-sum-exp, so a tiny probability keeps its log (say `-812.4`) where `Math.log(predictProba)` would give `-Infinity`.
+
+## `decisionPath`
+
+`decisionPath` is scikit-learn's `decision_path`, for a model that ends in a decision tree, a random forest or extra trees (after any preprocessing). For each row it gives one array per tree: the nodes the row visits, in scikit-learn's node numbering, from the root (0) to the leaf `apply` gives. Use it to explain a prediction: read each node's feature and threshold from the model file's `trees`, or show how deep a row went.
+
+```ts
+const tree = loadModel(treeFile);
+tree.decisionPathOne(row);   // [[0, 1, 4, 5]]: one tree, root to leaf
+forest.decisionPath(rows);   // [[[0, 2, 3], [0, 1, 7, 8], ...], ...]: per row, per tree
+```
+
+scikit-learn returns a sparse indicator matrix (and, for a forest, the column each tree starts at); the arrays hold the same nodes. Like `predictLogProba`, files don't list it, so files from any exporter get it, and `model.methods` lists `decision_path`. scikit-learn has none for gradient boosting or `IsolationForest`, so neither does the runtime. A missing value takes the branch `predict` takes, as in scikit-learn 1.8 and later; scikit-learn 1.6 and 1.7's `decision_path` sent it the other way, so their paths can differ for rows with missing values.
 
 ## `transform`
 

@@ -104,6 +104,7 @@ const METHODS = [
   'apply',
   'predictLogProba',
   'inverseTransform',
+  'decisionPath',
 ] as const;
 type MethodName = (typeof METHODS)[number];
 
@@ -221,6 +222,7 @@ const SKLEARN_NAMES = [
   'apply',
   'predict_log_proba',
   'inverse_transform',
+  'decision_path',
 ];
 
 // What a model holds in the module, on the page and in the worker. A model
@@ -342,6 +344,9 @@ class WebModel {
   inverseTransform(input: Float64Array): Float64Array | NativeTransformOutput {
     return this.run('inverseTransform', input);
   }
+  decisionPath(input: Rows): Float64Array {
+    return this.run('decisionPath', input) as Float64Array;
+  }
   predictAsync(input: Rows): Promise<Float64Array> {
     return this.runAsync('predict', input) as Promise<Float64Array>;
   }
@@ -365,6 +370,9 @@ class WebModel {
   }
   inverseTransformAsync(input: Float64Array): Promise<Float64Array | NativeTransformOutput> {
     return this.runAsync('inverseTransform', input);
+  }
+  decisionPathAsync(input: Rows): Promise<Float64Array> {
+    return this.runAsync('decisionPath', input) as Promise<Float64Array>;
   }
 
   selfTest(): SelfTestResult {

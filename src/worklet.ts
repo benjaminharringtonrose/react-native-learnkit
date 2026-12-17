@@ -178,6 +178,32 @@ export function inverseRows(
 }
 
 /**
+ * @internal decision_path's native output as each row's paths: one array
+ * per tree, the node ids from the root to the leaf. Every path starts at
+ * node 0 and no other node is 0, so the -1-padded slots split at the 0s.
+ */
+export function pathsOf(out: Float64Array, rows: number): number[][][] {
+  'worklet';
+  const result: number[][][] = new Array(rows);
+  const width = rows === 0 ? 0 : out.length / rows;
+  for (let r = 0; r < rows; r++) {
+    const trees: number[][] = [];
+    let path: number[] = [];
+    for (let i = r * width; i < (r + 1) * width; i++) {
+      const v = out[i] as number;
+      if (v === 0) {
+        path = [0];
+        trees.push(path);
+      } else if (v > 0) {
+        path.push(v);
+      }
+    }
+    result[r] = trees;
+  }
+  return result;
+}
+
+/**
  * `predict` inside a worklet: a class label per row for a classifier, a
  * value per row for a regressor. `model` is `LearnkitModel.worklet`.
  */
@@ -243,6 +269,13 @@ export function workletInverseTransform(model: WorkletModel, input: InverseRows)
   const names = model.featureNames;
   const types = model.featureTypes;
   return inverseRows(input, model.inverseTransform(inverseInput(model, input, names, types)), names, types);
+}
+
+/** `decisionPath` inside a worklet, shaped as `LearnkitModel.decisionPath`. */
+export function workletDecisionPath(model: WorkletModel, input: Rows): number[][][] {
+  'worklet';
+  const rows = input instanceof Float64Array ? input.length / model.featureNames.length : input.length;
+  return pathsOf(model.decisionPath(input), rows);
 }
 
 /** `scoreSamples` inside a worklet: one score per row. */

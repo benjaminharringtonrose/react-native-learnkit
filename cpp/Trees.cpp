@@ -8,6 +8,7 @@
 // pow) is involved.
 //
 // Core file: C++17.
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -182,6 +183,18 @@ class Trees {
     if (categories && categories->isNull()) categories = nullptr;
 
     roots_.push_back(nodes_.size());
+    // Each node's depth: the longest walk from the root that reaches it
+    // (children come after their parents, so a parent's is final first).
+    std::vector<size_t> depth(n, 0);
+    size_t deepest = 0;
+    for (size_t i = 0; i < n; ++i) {
+      deepest = std::max(deepest, depth[i]);
+      if (left[i] > static_cast<int64_t>(i) && right[i] > static_cast<int64_t>(i)) {
+        depth[static_cast<size_t>(left[i])] = std::max(depth[static_cast<size_t>(left[i])], depth[i] + 1);
+        depth[static_cast<size_t>(right[i])] = std::max(depth[static_cast<size_t>(right[i])], depth[i] + 1);
+      }
+    }
+    slots_.push_back(deepest + 1);  // at most n: backed by the file's nodes
     for (size_t i = 0; i < n; ++i) {
       Node node;
       if (left[i] != -1) {
@@ -212,24 +225,44 @@ class Trees {
   size_t leaf(size_t t, const double* x) const {
     const Node* base = &nodes_[roots_[t]];
     const Node* node = base;
-    while (node->left >= 0) {
-      const double v = x[node->feature];
-      bool goLeft;
-      if (std::isnan(v)) {
-        goLeft = node->missingLeft;
-      } else if (node->split == Split::Numeric) {
-        goLeft = v <= node->threshold;
-      } else {
-        goLeft = categoryGoesLeft(*node, v);
-      }
-      node = base + (goLeft ? node->left : node->right);
-    }
+    while (node->left >= 0) node = base + (goesLeft(*node, x) ? node->left : node->right);
     return static_cast<size_t>(node - base);
   }
 
   const double* value(size_t t, size_t leaf) const { return &values_[(roots_[t] + leaf) * valueWidth_]; }
 
+  // decision_path's width: each tree's slot (its depth + 1), side by side.
+  size_t pathWidth() const {
+    size_t w = 0;
+    for (size_t s : slots_) w += s;
+    return w;
+  }
+
+  // The nodes row x visits in each tree, from the root (0) to the leaf, as
+  // the walk in leaf() takes them; each tree's slot is padded with -1.
+  void paths(const double* x, double* out) const {
+    for (size_t t = 0; t < roots_.size(); ++t) {
+      const Node* base = &nodes_[roots_[t]];
+      const Node* node = base;
+      size_t k = 0;
+      out[k++] = 0;
+      while (node->left >= 0 && k < slots_[t]) {
+        node = base + (goesLeft(*node, x) ? node->left : node->right);
+        out[k++] = static_cast<double>(node - base);
+      }
+      for (; k < slots_[t]; ++k) out[k] = -1;
+      out += slots_[t];
+    }
+  }
+
  private:
+  bool goesLeft(const Node& node, const double* x) const {
+    const double v = x[node.feature];
+    if (std::isnan(v)) return node.missingLeft;
+    if (node.split == Split::Numeric) return v <= node.threshold;
+    return categoryGoesLeft(node, v);
+  }
+
   void readCategories(const Value& v, const std::string& name, Node& node) {
     if (v.isNull()) return;
     if (v.isObject()) {
@@ -265,6 +298,7 @@ class Trees {
   size_t valueWidth_;
   std::vector<Node> nodes_;
   std::vector<size_t> roots_;
+  std::vector<size_t> slots_;  // per tree: its depth + 1
   std::vector<double> values_;
   std::vector<Bitset> bitsets_;
   std::vector<int32_t> known_;  // per column: index into bitsets_, or -1
@@ -329,15 +363,17 @@ class ForestClassifier : public TreeModel {
 
   bool isClassifier() const override { return true; }
   bool supports(Method m) const override {
-    return m == Method::Predict || m == Method::PredictProba || m == Method::Apply;
+    return m == Method::Predict || m == Method::PredictProba || m == Method::Apply || m == Method::DecisionPath;
   }
   size_t width(Method m) const override {
     if (m == Method::PredictProba) return numClasses_;
     if (m == Method::Apply) return trees_.size();
+    if (m == Method::DecisionPath) return trees_.pathWidth();
     return 1;
   }
 
   void compute(Method m, const double* x, double* out) const override {
+    if (m == Method::DecisionPath) return trees_.paths(x, out);
     if (m == Method::Apply) {
       for (size_t t = 0; t < trees_.size(); ++t) out[t] = static_cast<double>(trees_.leaf(t, x));
       return;
@@ -373,10 +409,17 @@ class ForestRegressor : public TreeModel {
   }
 
   bool isClassifier() const override { return false; }
-  bool supports(Method m) const override { return m == Method::Predict || m == Method::Apply; }
-  size_t width(Method m) const override { return m == Method::Apply ? trees_.size() : 1; }
+  bool supports(Method m) const override {
+    return m == Method::Predict || m == Method::Apply || m == Method::DecisionPath;
+  }
+  size_t width(Method m) const override {
+    if (m == Method::Apply) return trees_.size();
+    if (m == Method::DecisionPath) return trees_.pathWidth();
+    return 1;
+  }
 
   void compute(Method m, const double* x, double* out) const override {
+    if (m == Method::DecisionPath) return trees_.paths(x, out);
     if (m == Method::Apply) {
       for (size_t t = 0; t < trees_.size(); ++t) out[t] = static_cast<double>(trees_.leaf(t, x));
       return;

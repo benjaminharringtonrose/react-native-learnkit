@@ -20,6 +20,8 @@ stacking, one-vs-rest and XGBoost/LightGBM models, which scikit-learn and the
 libraries give none); see [Predicting](predicting.md#predictlogproba).
 `inverse_transform` is offered for a pipeline of the transformers marked
 with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
+`decision_path` is offered for the decision trees and forests below; see
+[Predicting](predicting.md#decisionpath).
 
 | Component | Methods | Milestone | Status |
 | --- | --- | --- | --- |
@@ -29,8 +31,8 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `LinearRegression`, `Ridge`, `Lasso`, `ElasticNet` (single target) | `predict` | M1 | supported |
 | `LogisticRegression` (binary, multinomial, one-vs-rest) | `predict`, `predict_proba`, `decision_function` | M1 | supported |
 | `SGDClassifier`, `SGDRegressor`, `LinearSVC` | `predict`, `decision_function`, `predict_proba` where scikit-learn has it | M1 | supported |
-| `DecisionTreeClassifier`, `DecisionTreeRegressor`, with categorical features from scikit-learn 1.10 (also in the forests) | `predict`, `predict_proba`, `apply` | M2, M3 | supported |
-| `RandomForestClassifier`, `RandomForestRegressor`, `ExtraTreesClassifier`, `ExtraTreesRegressor` | `predict`, `predict_proba`, `apply` | M2 | supported |
+| `DecisionTreeClassifier`, `DecisionTreeRegressor`, with categorical features from scikit-learn 1.10 (also in the forests) | `predict`, `predict_proba`, `apply`, `decision_path` | M2, M3 | supported |
+| `RandomForestClassifier`, `RandomForestRegressor`, `ExtraTreesClassifier`, `ExtraTreesRegressor` | `predict`, `predict_proba`, `apply`, `decision_path` | M2 | supported |
 | `GradientBoostingClassifier`, `GradientBoostingRegressor` (default or `"zero"` init) | `predict`, `predict_proba`, `decision_function`, `apply` | M2 | supported |
 | `HistGradientBoostingClassifier`, `HistGradientBoostingRegressor`, including categorical features | `predict`, `predict_proba`, `decision_function` | M2, M3 | supported |
 | `IsolationForest` | `predict`, `score_samples`, `decision_function` | M2 | supported |
