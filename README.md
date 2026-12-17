@@ -1,5 +1,7 @@
 # react-native-learnkit
 
+![react-native-learnkit: bring scikit-learn to React Native. pipeline.fit(), then model.lk.json, then predictProba(): a phone shows a 23.4% churn risk, computed on the device in 6 µs.](.github/hero.jpg)
+
 Run fitted scikit-learn models and pipelines inside React Native apps, on
 the device, with the same outputs as Python.
 
