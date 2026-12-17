@@ -43,6 +43,7 @@ from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer, TransformedTargetRegressor, make_column_transformer
 from sklearn.cluster import KMeans, MiniBatchKMeans
 from sklearn.decomposition import PCA, IncrementalPCA, TruncatedSVD
+from sklearn.feature_extraction.text import CountVectorizer
 from sklearn.impute import SimpleImputer
 from sklearn.feature_selection import (
     RFE,
@@ -232,6 +233,60 @@ def counts(seed=9):
     return pd.DataFrame(X, columns=[f"word_{i}" for i in range(6)]), pd.Series(np.array(["sport", "tech", "food"])[y])
 
 
+# Words for messages(): each intent's own words, words every intent uses, and
+# words in other scripts and cases (accents, Greek sigma, Turkish dotted I,
+# German sharp s, CJK, emoji), so the fixtures cover what str.lower() and \w
+# do with them.
+INTENT_WORDS = {
+    "refund": ["refund", "money", "back", "charged", "twice", "Rückerstattung", "remboursé", "退款", "ΕΠΙΣΤΡΟΦΗ"],
+    "shipping": ["package", "delivery", "tracking", "late", "arrived", "Lieferung", "colis", "配送", "ΑΠΟΣΤΟΛΗΣ"],
+    "account": ["password", "login", "email", "locked", "reset", "Konto", "connexion", "账户", "ΚΩΔΙΚΟΣ"],
+}
+COMMON_WORDS = ["my", "the", "I", "please", "order", "help", "is", "it", "not", "a", "Straße", "İstanbul",
+                "café", "naïve", "ΣΑΣ", "😀", "👍🏽", "THANKS", "x", "2", "o'clock", "e-mail", "snake_case"]
+
+
+def messages(n=300, seed=11):
+    """Synthetic support messages in three intents, as a list of strings."""
+    rng = np.random.default_rng(seed)
+    intents = list(INTENT_WORDS)
+    y = rng.integers(0, 3, n)
+    texts = []
+    for label in y:
+        own = INTENT_WORDS[intents[label]]
+        words = [own[i] for i in rng.integers(0, len(own), rng.integers(1, 5))]
+        words += [COMMON_WORDS[i] for i in rng.integers(0, len(COMMON_WORDS), rng.integers(0, 8))]
+        rng.shuffle(words)
+        punct = rng.choice(["", "!", "?", "...", ", "])
+        texts.append(" ".join(words) + punct)
+    return np.array(texts, dtype=object), pd.Series(np.array(intents)[y], name="intent")
+
+
+def messages_frame():
+    """messages() as a DataFrame column beside a category and a number."""
+    X, y = messages(seed=12)
+    rng = np.random.default_rng(12)
+    frame = pd.DataFrame({
+        "message": X,
+        "plan": rng.choice(["free", "pro", "team"], len(X)).astype(object),
+        "spend": rng.gamma(2.0, 20.0, len(X)).round(2),
+    })
+    return frame, y
+
+
+def unseen_text(X):
+    """Texts the vectorizer never saw: empty, only unknown words, other
+    cases and scripts."""
+    rows = ["", "   ", "zzz qqq unknown words only", "REFUND REFUND refund", "ΣΑΣ ΣΑΣ.", "ΌΣΟΣ ΣΑΣ", "😀😀 👍🏽",
+            "İSTANBUL istanbul", "STRASSE straße ẞ", "the my a", "x 2 o'clock", "退款 配送 账户 中文",
+            "Package\tdelivery\nlate", "ﬁne ﬂow ＡＢＣ", "e\u0301 café"]
+    if isinstance(X, pd.DataFrame):
+        frame = X.iloc[: len(rows)].copy()
+        frame["message"] = rows
+        return frame
+    return np.array(rows, dtype=object)
+
+
 def with_nan(X):
     """A few rows of X with NaN in some columns: missing values at predict
     time for a model fitted without any."""
@@ -246,6 +301,12 @@ def take(X, rows):
     return X.iloc[rows] if isinstance(X, pd.DataFrame) else X[rows]
 
 
+def stack(rows, extra):
+    if isinstance(rows, pd.DataFrame):
+        return pd.concat([rows, extra])
+    return np.concatenate([rows, extra]) if rows.ndim == 1 else np.vstack([rows, extra])
+
+
 def sample_rows(model, X, extra=None):
     """SAMPLE_ROWS rows spread over X, plus `extra` (rows outside the training
     range), minus rows a classifier puts almost exactly on a decision
@@ -253,7 +314,7 @@ def sample_rows(model, X, extra=None):
     n = len(X)
     rows = take(X, np.linspace(0, n - 1, SAMPLE_ROWS).astype(int))
     if extra is not None:
-        rows = pd.concat([rows, extra]) if isinstance(rows, pd.DataFrame) else np.vstack([rows, extra])
+        rows = stack(rows, extra)
     scores = None
     if hasattr(model, "decision_function"):
         scores = model.decision_function
@@ -880,6 +941,37 @@ def fixtures():
         make_pipeline(make_pipeline(SimpleImputer(strategy="median"), RobustScaler()), Ridge()),
         (with_missing()[0], with_missing()[1].astype(float)),
     )
+
+    # Text: CountVectorizer's word analyzer into the estimators text models
+    # use, alone (transform), and beside other columns.
+    add("count_logistic", make_pipeline(CountVectorizer(), LogisticRegression(max_iter=1000)), messages(),
+        extra=unseen_text)
+    add("count_bigrams_stop_nb",
+        make_pipeline(CountVectorizer(ngram_range=(1, 2), stop_words="english"), MultinomialNB()), messages(),
+        extra=unseen_text)
+    add("count_binary_bernoulli", make_pipeline(CountVectorizer(binary=True), BernoulliNB()), messages(),
+        extra=unseen_text)
+    add("count_ngrams_cased_svc",
+        make_pipeline(CountVectorizer(ngram_range=(2, 3), token_pattern=r"(?u)\b\w+\b", lowercase=False),
+                      LinearSVC(random_state=0)),
+        messages(), extra=unseen_text)
+    add("count_stop_list_complement",
+        make_pipeline(CountVectorizer(stop_words=["the", "a", "my", "is"], max_features=30, min_df=2), ComplementNB()),
+        messages(), extra=unseen_text)
+    add("count_forest",
+        make_pipeline(CountVectorizer(max_features=40), RandomForestClassifier(n_estimators=10, max_depth=6,
+                                                                               random_state=0)),
+        messages(), extra=unseen_text)
+    add("count_transform", CountVectorizer(ngram_range=(1, 2)), messages(), extra=unseen_text)
+    add("count_column_transformer",
+        make_pipeline(
+            ColumnTransformer([
+                ("text", CountVectorizer(), "message"),
+                ("plan", OneHotEncoder(handle_unknown="ignore"), ["plan"]),
+                ("spend", StandardScaler(), ["spend"]),
+            ]),
+            LogisticRegression(max_iter=1000)),
+        messages_frame(), extra=unseen_text)
     return out
 
 

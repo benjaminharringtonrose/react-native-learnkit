@@ -30,9 +30,10 @@ const char* methodName(Method m);
 // doesn't compute.
 bool methodFromName(const std::string& name, Method* out);
 
-// What a column holds: numbers, or category strings. A string column holds
-// each value as its id in the model's StringTable (NaN for missing).
-enum class ColumnKind { Number, String };
+// What a column holds: numbers, category strings, or text (a document a
+// vectorizer reads). String and text columns hold each value as its id in the
+// model's StringTable, or in the call's strings (NaN for missing).
+enum class ColumnKind { Number, String, Text };
 
 // The category strings a model knows: every string a step was fitted with
 // gets an id, a whole number from 0. A string column holds these ids. An
@@ -55,6 +56,34 @@ class StringTable {
   std::unordered_map<std::string, size_t> ids_;
   std::vector<std::string> strings_;
 };
+
+// The strings of the call running on this thread: an input string the
+// model doesn't know gets an id past its StringTable (RowStrings in
+// Model.h). run() makes them current while it runs a call's rows, so a step
+// that needs a value's text, not only its id (a vectorizer), can look it up.
+class CallStrings {
+ public:
+  virtual ~CallStrings() = default;
+  // The string `id` stands for, or nullptr.
+  virtual const std::string* text(double id) const = 0;
+};
+
+// Makes `strings` the current call's strings on this thread while it lives.
+class CallStringsScope {
+ public:
+  explicit CallStringsScope(const CallStrings* strings);
+  ~CallStringsScope();
+  CallStringsScope(const CallStringsScope&) = delete;
+  CallStringsScope& operator=(const CallStringsScope&) = delete;
+
+ private:
+  const CallStrings* previous_;
+};
+
+// The text of string id `id`: from the current call's strings if there are
+// any, else from `known` (the model's table, which holds its sample's text).
+// nullptr if neither has it.
+const std::string* textOf(const StringTable& known, double id);
 
 // A bad input value. The message names the column and the step but not the
 // row: the runtime puts "row R: " in front.
@@ -97,6 +126,8 @@ class StepBase {
   virtual bool float32Input() const { return false; }
   // Whether the step takes category string columns (encoders, imputers).
   virtual bool acceptsStrings() const { return false; }
+  // Whether the step takes text columns (the vectorizers).
+  virtual bool acceptsText() const { return false; }
 
   // Throws ValueError for a value of row `x` the step doesn't take.
   void check(const double* x) const;
@@ -194,6 +225,9 @@ std::unique_ptr<Transformer> makeOneHotEncoder(const StepInput& in);
 std::unique_ptr<Transformer> makeOrdinalEncoder(const StepInput& in);
 std::unique_ptr<Transformer> makeTargetEncoder(const StepInput& in);
 std::unique_ptr<Transformer> makeColumnTransformer(const StepInput& in);
+
+// Vectorizers.cpp
+std::unique_ptr<Transformer> makeCountVectorizer(const StepInput& in);
 
 // Preprocessing.cpp
 std::unique_ptr<Transformer> makeBinarizer(const StepInput& in);

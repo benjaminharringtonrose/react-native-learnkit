@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Text: `CountVectorizer` with the word analyzer (`lowercase`,
+  `ngram_range`, `stop_words`, `binary`, the default token pattern or
+  `r"(?u)\b\w+\b"`), first in a pipeline or on one column of a
+  `ColumnTransformer`. A new `"text"` feature type takes a whole document
+  as a string: `model.predict([{ text: "Where is my order?" }])`. The runtime
+  splits text as Python does, `str.lower()` and `re`'s `\w` included,
+  following the Unicode version of the Python that exported the model
+  (Python 3.10 to 3.14). `export(..., text_feature=...)` names the input of
+  a pipeline fitted on a list of strings.
+
 ## 0.6.0
 
 Updating models in the field: an app can download a retrained model, check

@@ -20,7 +20,9 @@ doc = export(pipeline, "churn.lk.json", sample=X_test[:50])
 - `sample`: optional input rows, a DataFrame or a 2-D array. The file stores them with the scikit-learn output for every method, so the app can check itself with [`selfTest()`](checking-parity.md). 20 to 100 held-out rows is plenty.
 - `metadata`: an optional dict of your own fields, such as a model version, the training date or metrics. The app reads it as `model.metadata`. It must be plain JSON: string keys, and strings, finite numbers, booleans, `None`, lists and dicts. Anything else, such as NaN, a `datetime` or a numpy integer, is refused rather than converted.
 
-`build_document(estimator, sample=..., metadata=...)` returns the same dict without writing anything.
+- `text_feature`: the name of the input of a pipeline that starts with a text vectorizer and was fitted on a list of strings (`"text"` by default). The app's rows hold the text under that name: `{ text: "Where is my order?" }`. Its sample is a list of strings too. A vectorizer inside a `ColumnTransformer` reads a named DataFrame column instead.
+
+`build_document(estimator, sample=..., metadata=..., text_feature=...)` returns the same dict without writing anything.
 
 `file_sha256(path)` gives the SHA-256 of a written file. Publish it with the file, so the app can check that it loads exactly that file (see [Downloading at runtime](loading-models.md#downloading-at-runtime)):
 
@@ -33,7 +35,7 @@ print(file_sha256("churn-v7.lk.json"))
 
 ## What goes in the file
 
-- **The input columns**, in training order. A DataFrame gives the column names; a plain array gives `x0`, `x1`, and so on. Columns that an encoder (or a string `SimpleImputer`) reads first become `"category"` features, which take strings in the app, together with the categories the encoder knows. Every other column is a `"number"` feature.
+- **The input columns**, in training order. A DataFrame gives the column names; a plain array gives `x0`, `x1`, and so on. Columns that an encoder (or a string `SimpleImputer`) reads first become `"category"` features, which take strings in the app, together with the categories the encoder knows. A column a text vectorizer reads becomes a `"text"` feature, which takes a whole document as a string. Every other column is a `"number"` feature.
 - **The steps**, each with its fitted parameters at full double precision.
 - **The output**: the task (`classification`, `regression`, `anomaly_detection`, `transform` or `clustering`), the methods the model has, and the class labels for a classifier.
 - **Versions**: the schema version, and the exporter and scikit-learn versions it was written with.
@@ -41,6 +43,28 @@ print(file_sha256("churn-v7.lk.json"))
 - **The sample**, if you passed one.
 
 The full layout is in [Model file format](model-format.md). A random forest with 100 trees of depth 8 is about 1 MB.
+
+## Text
+
+A text classifier is a vectorizer and a model:
+
+```python
+from sklearn.feature_extraction.text import CountVectorizer
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import make_pipeline
+
+pipeline = make_pipeline(CountVectorizer(ngram_range=(1, 2)), LogisticRegression()).fit(texts, intents)
+export(pipeline, "intents.lk.json", sample=held_out_texts[:50], text_feature="message")
+```
+
+The app splits text into words as Python does: `str.lower()` and the words
+of the token pattern, by the Unicode rules of the Python you export with.
+Python 3.10 to 3.14 work; export with the Python you trained with, since
+the rules changed between them for some rare characters. Settings the
+runtime can't repeat are refused by name: character n-grams
+(`analyzer="char"`), a custom `tokenizer` or `preprocessor` (Python code),
+`strip_accents`, and token patterns other than the default
+`r"(?u)\b\w\w+\b"` and `r"(?u)\b\w+\b"`.
 
 ## Columns the pipeline drops
 

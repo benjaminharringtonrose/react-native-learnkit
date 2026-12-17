@@ -192,6 +192,43 @@ function matrixOf(rows, names) {
   asyncTests.push(churn.predictProbaAsync(churnRows).then(function (p) {
     check(sameBits(p, churn.predictProba(churnRows)), 'category rows: async gives the same bits');
   }));
+  // Text: a vectorizer reads the string itself. Strings the model hasn't
+  // seen get ids in the call's strings, which the vectorizer reads back, on
+  // this thread (sync) and on the worker threads (async).
+  var textModel = lk.loadModel(readText(FIXTURES + '/../fixtures/count_logistic.lk.json'));
+  check(textModel.selfTest().passed, 'CountVectorizer pipeline passes selfTest in Hermes');
+  check(same(textModel.featureNames, ['text']) && same(textModel.featureTypes, ['text']), "a 'text' feature");
+  var fresh = [{ text: 'REFUND my Money back 😀' }, { text: 'refund MY money BACK 😀!' }, { text: 'Lieferung late ΣΑΣ' },
+    { text: '' }, { text: 'zzz' }];
+  var freshProba = textModel.predictProba(fresh);
+  var k = textModel.classes.length;
+  check(sameBits(freshProba.subarray(0, k), freshProba.subarray(k, 2 * k)),
+    'new texts: case and punctuation give the same counts');
+  check(sameBits(freshProba.subarray(3 * k, 4 * k), freshProba.subarray(4 * k, 5 * k)),
+    'an empty text and one of unknown words both count nothing');
+  check(!sameBits(freshProba.subarray(0, k), freshProba.subarray(2 * k, 3 * k)), 'different words, different scores');
+  var manyTexts = [];
+  for (var t = 0; t < 400; t++) manyTexts.push({ text: 'refund ' + t + ' package ' + (t % 7 === 0 ? 'login' : '') });
+  asyncTests.push(textModel.predictProbaAsync(manyTexts).then(function (p) {
+    check(sameBits(p, textModel.predictProba(manyTexts)), 'new texts: async (worker threads) gives the same bits');
+  }));
+  throws(function () { textModel.predict([{ text: null }]); },
+    /row 0: 'text' is missing \(null or NaN\), and step 0 \(CountVectorizer\) doesn't accept missing values/,
+    'a missing text');
+  throws(function () { textModel.predict([{ text: 7 }]); }, /row 0: 'text' must be a string or null \(got a number\)/,
+    'a number for a text feature');
+  throws(function () { textModel.predict(new Float64Array(1)); },
+    /this model has text features \('text'\), which a Float64Array can't hold/, 'Float64Array refused for text');
+  var counts = lk.loadModel(readText(FIXTURES + '/../fixtures/count_transform.lk.json'));
+  var names = counts.featureNamesOut;
+  var bigram = names.filter(function (n) { return n.indexOf(' ') > 0; })[0];
+  var pair = bigram.split(' ');
+  var row = counts.transform([{ text: 'Refund refund REFUND ' + pair[0].toUpperCase() + ' ' + pair[1] }]);
+  check(row[names.indexOf('refund')] >= 3 && row[names.indexOf(bigram)] >= 1 && row[names.indexOf(pair[1])] >= 1,
+    'transform gives the counts, n-grams included');
+  var textCt = lk.loadModel(readText(FIXTURES + '/../fixtures/count_column_transformer.lk.json'));
+  check(textCt.selfTest().passed && same(textCt.featureTypes, ['text', 'category', 'number']),
+    'text beside other columns in a ColumnTransformer');
   var strict = lk.loadModel(readText(FIXTURES + '/../fixtures/one_hot_encoder_strict.lk.json'));
   check(strict.selfTest().passed, 'OneHotEncoder fixture passes selfTest in Hermes');
   var hgbCat = lk.loadModel(readText(FIXTURES + '/../fixtures/hist_gradient_boosting_categorical.lk.json'));

@@ -42,6 +42,7 @@ class PipelineEstimator : public Estimator {
   bool acceptsMissing() const override { return true; }
   bool acceptsInfinite() const override { return true; }
   bool acceptsStrings() const override { return true; }
+  bool acceptsText() const override { return true; }
 
   bool isClassifier() const override { return estimator_->isClassifier(); }
   bool supports(Method m) const override { return estimator_->supports(m); }
@@ -174,6 +175,7 @@ class VotingClassifier : public Estimator {
   bool acceptsMissing() const override { return true; }
   bool acceptsInfinite() const override { return true; }
   bool acceptsStrings() const override { return true; }
+  bool acceptsText() const override { return true; }
   bool isClassifier() const override { return true; }
   bool supports(Method m) const override {
     return m == Method::Predict || m == Method::Transform || (soft_ && m == Method::PredictProba);
@@ -249,6 +251,7 @@ class VotingRegressor : public Estimator {
   bool acceptsMissing() const override { return true; }
   bool acceptsInfinite() const override { return true; }
   bool acceptsStrings() const override { return true; }
+  bool acceptsText() const override { return true; }
   bool isClassifier() const override { return false; }
   bool supports(Method m) const override { return m == Method::Predict || m == Method::Transform; }
   size_t width(Method m) const override { return m == Method::Transform ? members_.size() : 1; }
@@ -320,9 +323,9 @@ class Stacking : public Estimator {
     passthrough_ = boolean(in.json, "passthrough", in.path);
     if (passthrough_) {
       for (size_t j = 0; j < inputWidth(); ++j) {
-        if (inputKinds()[j] == ColumnKind::String) {
+        if (inputKinds()[j] != ColumnKind::Number) {
           fail(in.label + " passes its input through to the final estimator, but its column '" + inputNames()[j] +
-               "' holds category strings");
+               "' holds " + (inputKinds()[j] == ColumnKind::Text ? "text" : "category strings"));
         }
         meta.names.push_back(inputNames()[j]);
         meta.kinds.push_back(ColumnKind::Number);
@@ -337,6 +340,7 @@ class Stacking : public Estimator {
   bool acceptsMissing() const override { return true; }
   bool acceptsInfinite() const override { return true; }
   bool acceptsStrings() const override { return !passthrough_; }
+  bool acceptsText() const override { return !passthrough_; }
   bool isClassifier() const override { return classifier_; }
   bool supports(Method m) const override {
     if (m == Method::Transform) return true;
@@ -429,6 +433,7 @@ class OneVsRest : public Estimator {
   bool acceptsMissing() const override { return true; }
   bool acceptsInfinite() const override { return true; }
   bool acceptsStrings() const override { return true; }
+  bool acceptsText() const override { return true; }
   bool isClassifier() const override { return true; }
   bool supports(Method m) const override {
     return m == Method::Predict || (m == Method::PredictProba && proba_) ||
@@ -546,6 +551,7 @@ class Calibrated : public Estimator {
   bool acceptsMissing() const override { return true; }
   bool acceptsInfinite() const override { return true; }
   bool acceptsStrings() const override { return true; }
+  bool acceptsText() const override { return true; }
   bool isClassifier() const override { return true; }
   bool supports(Method m) const override { return m == Method::Predict || m == Method::PredictProba; }
   size_t width(Method m) const override { return m == Method::Predict ? 1 : classes_; }
@@ -727,6 +733,7 @@ class TransformedTarget : public Estimator {
   bool acceptsMissing() const override { return true; }
   bool acceptsInfinite() const override { return true; }
   bool acceptsStrings() const override { return true; }
+  bool acceptsText() const override { return true; }
   bool isClassifier() const override { return false; }
   bool supports(Method m) const override { return m == Method::Predict; }
   size_t width(Method) const override { return 1; }
@@ -816,6 +823,7 @@ class OneVsOne : public Estimator {
   bool acceptsMissing() const override { return true; }
   bool acceptsInfinite() const override { return true; }
   bool acceptsStrings() const override { return true; }
+  bool acceptsText() const override { return true; }
   bool isClassifier() const override { return true; }
   bool supports(Method m) const override { return m == Method::Predict || m == Method::DecisionFunction; }
   size_t width(Method m) const override { return m == Method::DecisionFunction && classes_ > 2 ? classes_ : 1; }
@@ -903,6 +911,7 @@ class MultiOutputRegressor : public Estimator {
   bool acceptsMissing() const override { return true; }
   bool acceptsInfinite() const override { return true; }
   bool acceptsStrings() const override { return true; }
+  bool acceptsText() const override { return true; }
   bool isClassifier() const override { return false; }
   bool supports(Method m) const override { return m == Method::Predict; }
   size_t width(Method) const override { return members_.size(); }

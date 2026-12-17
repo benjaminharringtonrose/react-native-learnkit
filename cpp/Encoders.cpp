@@ -397,6 +397,7 @@ class ColumnTransformer : public Transformer {
   bool acceptsMissing() const override { return true; }
   bool acceptsInfinite() const override { return true; }  // the branches check their own inputs
   bool acceptsStrings() const override { return true; }
+  bool acceptsText() const override { return true; }
   bool exact() const override {
     for (const Branch& branch : branches_) {
       for (const auto& t : branch.steps) {

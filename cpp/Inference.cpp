@@ -124,7 +124,9 @@ void checkSupported(const Model& m, Method method) {
 
 // Computes rows [begin, end) of X into the same rows of out; errors name
 // the row by its index in the whole batch.
-void runRows(const Model& m, Method method, const double* X, size_t begin, size_t end, double* out) {
+void runRows(const Model& m, Method method, const double* X, size_t begin, size_t end, double* out,
+             const CallStrings* strings) {
+  const CallStringsScope scope(strings);
   const size_t nf = m.numFeatures();
   const size_t width = outputWidth(m, method);
   std::vector<double> a(maxWidth(m));
@@ -142,9 +144,9 @@ void runRows(const Model& m, Method method, const double* X, size_t begin, size_
 
 }  // namespace
 
-void run(const Model& m, Method method, const double* X, size_t rows, double* out) {
+void run(const Model& m, Method method, const double* X, size_t rows, double* out, const CallStrings* strings) {
   checkSupported(m, method);
-  runRows(m, method, X, 0, rows, out);
+  runRows(m, method, X, 0, rows, out, strings);
 }
 
 struct WorkerPool::Shared {
@@ -215,7 +217,8 @@ size_t threadsFor(size_t rows, size_t threads) {
   return std::max<size_t>(1, std::min(threads, rows / kMinRowsPerThread));
 }
 
-void runParallel(const Model& m, Method method, const double* X, size_t rows, double* out, WorkerPool& pool) {
+void runParallel(const Model& m, Method method, const double* X, size_t rows, double* out, WorkerPool& pool,
+                 const CallStrings* strings) {
   checkSupported(m, method);
   const size_t n = threadsFor(rows, std::max<size_t>(1, pool.size()));
   // Range i is [bounds[i], bounds[i + 1]).
@@ -224,7 +227,7 @@ void runParallel(const Model& m, Method method, const double* X, size_t rows, do
   std::vector<std::exception_ptr> errors(n);
   pool.run(n, [&](size_t i) {
     try {
-      runRows(m, method, X, bounds[i], bounds[i + 1], out);
+      runRows(m, method, X, bounds[i], bounds[i + 1], out, strings);
     } catch (...) {
       errors[i] = std::current_exception();
     }

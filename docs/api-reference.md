@@ -134,7 +134,7 @@ All read-only.
 | `classes` | `ClassLabel[] \| undefined` | classifiers only |
 | `targets` | `number` | values `predict` gives per row: 1, or a multi-output regressor's number of targets |
 | `featureNames` | `string[]` | input columns, in order |
-| `featureTypes` | `FeatureType[]` | `'number'` or `'category'` per input column |
+| `featureTypes` | `FeatureType[]` | `'number'`, `'category'` or `'text'` per input column |
 | `featureCategories` | `Record<string, string[]>` | the fitted strings of each category feature |
 | `featureNamesOut` | `string[] \| undefined` | `transform` output columns |
 | `featureTypesOut` | `FeatureType[] \| undefined` | `transform` output column types |
@@ -169,7 +169,7 @@ type DecisionValues = number[] | number[][];
 type TransformValue = number | string | null;
 
 type Task = 'classification' | 'regression' | 'anomaly_detection' | 'transform' | 'clustering';
-type FeatureType = 'number' | 'category';
+type FeatureType = 'number' | 'category' | 'text'; // text: a document, as a string
 type SklearnMethod = 'predict' | 'predict_proba' | 'decision_function' | 'transform' | 'score_samples' | 'apply';
 
 interface SelfTestResult {
@@ -198,8 +198,9 @@ interface SelfTestFailure {
 
 | | |
 |---|---|
-| `export(estimator, path=None, *, sample=None)` | writes the file and returns the document as a dict; nothing is written with `path=None` |
-| `build_document(estimator, *, sample=None)` | the document as a dict |
+| `export(estimator, path=None, *, sample=None, metadata=None, text_feature="text")` | writes the file and returns the document as a dict; nothing is written with `path=None` |
+| `build_document(estimator, *, sample=None, metadata=None, text_feature="text")` | the document as a dict |
+| `file_sha256(path)` | a written file's SHA-256, for `loadModelFromFile(path, { sha256 })` |
 | `supported_steps()` | the scikit-learn classes the exporter can write |
 | `ExportError` | the model can't be exported; a `ValueError` |
 | `UnsupportedStepError` | a step has no exporter; has `index` and `step_type` |

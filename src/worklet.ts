@@ -130,7 +130,7 @@ export function workletTransform(model: WorkletModel, input: Rows): TransformVal
   if (out instanceof Float64Array) return transformRows(input, out, []);
   const types = model.featureTypesOut ?? [];
   const stringColumns: boolean[] = new Array(types.length);
-  for (let j = 0; j < types.length; j++) stringColumns[j] = types[j] === 'category';
+  for (let j = 0; j < types.length; j++) stringColumns[j] = types[j] !== 'number';
   return transformRows(input, out, stringColumns);
 }
 

@@ -31,6 +31,8 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `cpp/Trees.cpp` | Tree estimators: flat per-estimator node arrays in sklearn's node numbering, numeric and categorical splits |
 | `cpp/Encoders.cpp` | `OneHotEncoder`, `OrdinalEncoder`, `ColumnTransformer` (nested step chains) |
 | `cpp/NaiveBayes.cpp` | `GaussianNB` and the discrete naive Bayes models |
+| `cpp/Text.*` | Python's `str.lower()` and `re` word splitting, per Unicode version, from `cpp/UnicodeTables.h` (written by `scripts/generate_unicode_tables.py`, which asks Python 3.10 to 3.14 about every code point); tested against `test/text/cases.json` (`scripts/generate_text_cases.py`) |
+| `cpp/Vectorizers.cpp` | `CountVectorizer` (word analyzer); a text column holds string ids, read back with `textOf()` from the call's strings (`CallStringsScope`, set by `run()`) |
 | `cpp/Inference.*` | `run()` a method over rows, `runParallel()` over a `WorkerPool`, `selfTest()`, the parity tolerance |
 | `cpp/LearnkitJsi.*` | JSI bindings: `installLearnkit()`, `ModelHostObject`, async calls computed on the shared `WorkerPool` |
 | `cpp/NativeLearnkitModule.*` | TurboModule shim: `install()` → `installLearnkit(rt, CallInvoker dispatcher)` |
