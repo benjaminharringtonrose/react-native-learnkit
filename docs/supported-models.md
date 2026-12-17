@@ -48,6 +48,8 @@ Parameters and formulas for each step are in
 | `SVC`, `NuSVC` (`kernel` `linear`, `poly`, `rbf` or `sigmoid`; `decision_function_shape` `"ovr"` or `"ovo"`; `break_ties`; `probability=True`; fitted on dense data) | `predict`, `decision_function`, `predict_proba` (with `probability=True`) | v0.8 | supported |
 | `SVR`, `NuSVR` (the same kernels) | `predict` | v0.8 | supported |
 | `OneClassSVM` (the same kernels) | `predict`, `decision_function`, `score_samples` | v0.8 | supported |
+| `MLPClassifier` (binary and multiclass; any `activation`; fitted on float64 data) | `predict`, `predict_proba` | v0.8 | supported |
+| `MLPRegressor` (one target or several) | `predict` (an array per row for several targets) | v0.8 | supported |
 | `GaussianNB`, `BernoulliNB`, `MultinomialNB`, `ComplementNB` | `predict`, `predict_proba` | M3 | supported |
 | `KNeighborsClassifier`, `KNeighborsRegressor`, `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` (single output; `weights` `"uniform"` or `"distance"`; `metric` `euclidean`, `manhattan`, `chebyshev`, `minkowski` with any `p >= 1`, or `cosine`; fitted on dense float64 data) | `predict`, `predict_proba` (classifiers) | v0.8 | supported |
 | `Binarizer`, `Normalizer` (`"l1"`, `"l2"`, `"max"`) | `transform` | v0.4 | supported |
@@ -80,7 +82,7 @@ An ensemble's members, and a stacking model's final estimator, can be
 whole pipelines of supported steps, other ensembles included.
 
 Not supported yet: `FunctionTransformer` with a function (never: it is
-arbitrary Python), multi-output classifiers (`MultiOutputClassifier`, `ClassifierChain`, and trees or forests fitted on several class columns), `RegressorChain`, `CategoricalNB`, multilabel `OneVsRestClassifier`,
+arbitrary Python), multi-output classifiers (`MultiOutputClassifier`, `ClassifierChain`, and trees or forests fitted on several class columns), `RegressorChain`, `CategoricalNB`, multilabel `OneVsRestClassifier` and `MLPClassifier`,
 and `CalibratedClassifierCV` with `method="temperature"`.
 
 At run time, `supportedSteps()` returns what the installed runtime can run,

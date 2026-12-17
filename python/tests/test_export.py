@@ -923,3 +923,33 @@ def test_runtime_runs_svms(tmp_path):
         export(model, tmp_path / f"{name}.lk.json", sample=X[::5], packed=True)
     result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_mlp_documents():
+    from sklearn.neural_network import MLPClassifier, MLPRegressor
+
+    X, y = load_iris(return_X_y=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # convergence
+        clf = MLPClassifier(hidden_layer_sizes=(5, 4), max_iter=20, random_state=0).fit(X, y)
+        reg = MLPRegressor(hidden_layer_sizes=(3,), max_iter=20, random_state=0).fit(X, np.column_stack([y, y]))
+    step = build_document(clf)["steps"][0]
+    assert step["activation"] == "relu" and step["out_activation"] == "softmax"
+    assert [len(layer["intercept"]) for layer in step["layers"]] == [5, 4, 3]
+    assert step["layers"][0]["coef"] == clf.coefs_[0].tolist()
+    doc = build_document(reg)
+    assert doc["output"]["targets"] == 2 and doc["output"]["methods"] == ["predict"]
+
+
+def test_mlp_refusals():
+    from sklearn.neural_network import MLPClassifier, MLPRegressor
+
+    X, y = load_iris(return_X_y=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        multilabel = MLPClassifier(max_iter=5, random_state=0).fit(X, np.column_stack([y == 0, y == 1]))
+        float32 = MLPRegressor(max_iter=5, random_state=0).fit(X.astype(np.float32), y.astype(np.float32))
+    with pytest.raises(ExportError, match="multilabel-indicator targets"):
+        build_document(multilabel)
+    with pytest.raises(ExportError, match="float32"):
+        build_document(float32)

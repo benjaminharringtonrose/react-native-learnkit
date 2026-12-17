@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Multi-layer perceptrons: `MLPClassifier` (binary and multiclass;
+  `predict`, `predict_proba`) and `MLPRegressor` (one or several targets),
+  with any hidden activation (`identity`, `logistic`, `tanh`, `relu`).
+  Their products go through BLAS in scikit-learn, so they match within the
+  parity tolerance. Export with `packed=True` for large networks.
 - Kernel SVMs: `SVC` and `NuSVC` (`predict`, `decision_function` in
   `"ovr"` or `"ovo"` shape, `break_ties`, and `predict_proba` with
   `probability=True`), `SVR`, `NuSVR` and `OneClassSVM`, with the

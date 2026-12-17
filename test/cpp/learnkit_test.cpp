@@ -1857,6 +1857,63 @@ void testSvm() {
              "steps[0].dual_coef", "a dual_coef per support vector");
 }
 
+void testMlp() {
+  std::printf("mlp\n");
+  const std::string reg = "{\"task\": \"regression\", \"methods\": [\"predict\"]}";
+  const std::string two =
+      "{\"task\": \"classification\", \"classes\": [\"a\", \"b\"], \"methods\": [\"predict\", "
+      "\"predict_proba\"]}";
+  const std::string three =
+      "{\"task\": \"classification\", \"classes\": [\"a\", \"b\", \"c\"], \"methods\": "
+      "[\"predict\", \"predict_proba\"]}";
+  // relu(x) + relu(-x) + b = |x| + b.
+  const auto absolute = [](const std::string& out, double b) {
+    return "\"activation\": \"relu\", \"out_activation\": \"" + out +
+           "\", \"layers\": [{\"coef\": [[1, -1]], \"intercept\": [0, 0]}, {\"coef\": [[1], [1]], \"intercept\": [" +
+           std::to_string(b) + "]}]";
+  };
+  auto regressor = pipeline(1, "[{\"type\": \"MLPRegressor\", " + absolute("identity", 0.5) + "}]", reg);
+  check(sameValues(runRows(*regressor, Method::Predict, {-2, 3}), {2.5, 3.5}), "MLPRegressor: relu layers");
+  auto binary = pipeline(1, "[{\"type\": \"MLPClassifier\", " + absolute("logistic", -1) + "}]", two);
+  check(sameValues(runRows(*binary, Method::Predict, {0, 3}), {0, 1}), "MLPClassifier binary: class 1 above 0.5");
+  const double p = 1 / (1 + std::exp(-2.0));
+  check(sameValues(runRows(*binary, Method::PredictProba, {3}), {1 - p, p}), "binary probabilities [1 - p, p]");
+  auto softmax = pipeline(1,
+                          "[{\"type\": \"MLPClassifier\", \"activation\": \"tanh\", \"out_activation\": \"softmax\","
+                          " \"layers\": [{\"coef\": [[1, 0, -1]], \"intercept\": [0, 0, 0]}]}]",
+                          three);
+  check(sameValues(runRows(*softmax, Method::Predict, {2, -1}), {0, 2}), "MLPClassifier softmax predict");
+  const auto sp = runRows(*softmax, Method::PredictProba, {2});
+  const double sum = 1 + std::exp(-2.0) + std::exp(-4.0);
+  check(sameValues(sp, {1 / sum, std::exp(-2.0) / sum, std::exp(-4.0) / sum}), "softmax: exp(z - max) / sum");
+
+  const auto bad = [&](const std::string& type, const std::string& fields, const std::string& out,
+                       const std::string& message, const std::string& what) {
+    throwsWith([&] { pipeline(1, "[{\"type\": \"" + type + "\", " + fields + "}]", out); }, message, what);
+  };
+  bad("MLPRegressor", "\"activation\": \"relu\", \"out_activation\": \"identity\", \"layers\": []", reg,
+      "'steps[0].layers' must be a non-empty array", "no layers");
+  bad("MLPRegressor",
+      "\"activation\": \"relu\", \"out_activation\": \"identity\", \"layers\": [{\"coef\": [[1, 2]], "
+      "\"intercept\": [0]}]",
+      reg, "steps[0].layers[0].coef", "a coef of the wrong width");
+  bad("MLPRegressor",
+      "\"activation\": \"relu\", \"out_activation\": \"identity\", \"layers\": [{\"coef\": [[1]], "
+      "\"intercept\": [null]}]",
+      reg, "'steps[0].layers[0].intercept' must hold finite numbers", "a missing intercept");
+  bad("MLPRegressor",
+      "\"activation\": \"gelu\", \"out_activation\": \"identity\", \"layers\": [{\"coef\": [[1]], \"intercept\": [0]}]",
+      reg, "'steps[0].activation' must be 'identity', 'logistic', 'tanh' or 'relu' (got 'gelu')",
+      "an unknown activation");
+  bad("MLPRegressor", absolute("logistic", 0), reg, "'steps[0].out_activation' must be 'identity' for a regressor",
+      "a regressor with a logistic output");
+  bad("MLPClassifier", absolute("softmax", 0), three,
+      "'steps[0].layers' end in 1 units with out_activation 'softmax', but the model has 3 classes",
+      "too few output units");
+  bad("MLPRegressor", absolute("identity", 0), "{\"task\": \"regression\", \"targets\": 2, \"methods\": [\"predict\"]}",
+      "'output.targets' is 2 but the model predicts 1", "targets that disagree with the output units");
+}
+
 void testPacked() {
   std::printf("packed\n");
   const auto bytes = [](const std::string& b64) {
@@ -2052,6 +2109,7 @@ int main(int argc, char** argv) {
       testNeighbors();
       testLocalOutlierFactor();
       testSvm();
+      testMlp();
       if (argc >= 3) testFixtures(argv[2]);
     }
   } catch (const std::exception& e) {

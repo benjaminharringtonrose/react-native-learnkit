@@ -63,6 +63,7 @@ from sklearn.linear_model import (
     SGDClassifier,
     SGDRegressor,
 )
+from sklearn.neural_network import MLPClassifier, MLPRegressor
 from sklearn.naive_bayes import BernoulliNB, ComplementNB, GaussianNB, MultinomialNB
 from sklearn.neighbors import (
     KNeighborsClassifier,
@@ -1095,6 +1096,20 @@ def fixtures():
     add("nu_svr_poly", NuSVR(kernel="poly", degree=2, coef0=0.5, C=100.0), diabetes())
     add("one_class_svm", make_pipeline(StandardScaler(), OneClassSVM(nu=0.1)), cancer(), extra=lambda X: X.iloc[:3] * 3)
 
+    # Multi-layer perceptrons (BLAS products, so within the tolerance).
+    add("mlp_classifier_relu", MLPClassifier(hidden_layer_sizes=(20, 10), max_iter=500, random_state=0), iris())
+    add("mlp_classifier_binary_tanh",
+        make_pipeline(StandardScaler(), MLPClassifier(activation="tanh", max_iter=300, random_state=0)), cancer())
+    add("mlp_classifier_logistic", MLPClassifier(activation="logistic", max_iter=300, random_state=0), iris())
+    add("mlp_classifier_identity", MLPClassifier(activation="identity", max_iter=300, random_state=0), iris())
+    add("mlp_regressor_relu",
+        make_pipeline(StandardScaler(), MLPRegressor(hidden_layer_sizes=(50,), max_iter=500, random_state=0)),
+        diabetes())
+    add("mlp_regressor_two_targets",
+        make_pipeline(StandardScaler(), MLPRegressor(hidden_layer_sizes=(16, 8), activation="tanh", max_iter=500,
+                                                     random_state=0)),
+        two_targets())
+
     # Packed arrays (export(..., packed=True), schema_version 2): the same
     # answers from base64 lists. Trees (i32 node indices, f64 thresholds),
     # a coefficient matrix, cluster centres, a TF-IDF's idf and coefficients.
@@ -1105,6 +1120,9 @@ def fixtures():
     add("packed_hist_gradient_boosting", HistGradientBoostingClassifier(max_iter=20, random_state=0), with_missing(),
         packed=True)
     add("packed_svc", make_pipeline(StandardScaler(), SVC(C=10.0)), cancer(), packed=True)
+    add("packed_mlp_classifier",
+        make_pipeline(StandardScaler(), MLPClassifier(hidden_layer_sizes=(64, 32), max_iter=300, random_state=0)),
+        cancer(), packed=True)
     add("packed_kmeans", KMeans(n_clusters=4, n_init=1, random_state=0), cancer(), packed=True)
     add("packed_tfidf_logistic", make_pipeline(TfidfVectorizer(ngram_range=(1, 2)), LogisticRegression(max_iter=1000)),
         messages(), extra=unseen_text, packed=True)

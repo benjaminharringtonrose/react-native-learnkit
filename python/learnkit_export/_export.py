@@ -247,7 +247,11 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
         methods = ["transform"]
     if type(final).__name__ == "VotingClassifier" and final.voting == "soft" and not final.flatten_transform:
         methods.remove("transform")  # one 2-D array per member, not rows
-    targets = len(exported[-1]["estimators"]) if exported[-1]["type"] == "MultiOutputRegressor" else 1
+    targets = 1
+    if exported[-1]["type"] == "MultiOutputRegressor":
+        targets = len(exported[-1]["estimators"])
+    elif exported[-1]["type"] == "MLPRegressor":
+        targets = len(exported[-1]["layers"][-1]["intercept"])  # one output unit per target
     if targets > 1:
         methods = ["predict"]  # the runtime predicts several targets; apply etc. stay single-target
     output = {"task": task, "methods": methods}

@@ -350,6 +350,18 @@ n_classes`; a row where that test comes within a millionth of the
 threshold is unsettled (scikit-learn's last bits decide how many steps
 it takes), and `selfTest()` doesn't compare it.
 
+### Multi-layer perceptrons
+
+| `type` | Parameters | Output |
+| --- | --- | --- |
+| `MLPClassifier`, `MLPRegressor` | `activation` (the hidden layers': `identity`, `logistic`, `tanh` or `relu`), `out_activation` (`out_activation_`: `identity` for a regressor, `logistic` for two classes, `softmax` for more), `layers` (per layer, `coef`: `coefs_[i]`, one row per input, one column per unit; `intercept`: `intercepts_[i]`) | Per layer, `a @ coef + intercept`, summed over the inputs in order; every layer but the last then applies `activation` (`logistic` is `1 / (1 + exp(-z))`, scipy's `expit`). `MLPRegressor` `predict`: the last layer's sums, one per target (`output.targets` is the number of output units). `MLPClassifier`: two classes, `p = expit(z)`, `predict_proba` `[1 - p, p]` and `predict` class 1 when `p > 0.5`; more, `softmax(z)` (`exp(z - max(z))` divided by its sum), `predict` its largest, the first on a tie |
+
+scikit-learn multiplies through BLAS, so outputs match within the tolerance.
+`scale` follows the errors through the layers: for each unit, the size of
+its own terms, `sum |a * w| + |b|`, plus its inputs' sizes carried through
+`|w|` (an activation's slope is at most 1), and the largest over the last
+layer's units.
+
 ### Naive Bayes
 
 `predict` picks the class with the largest joint log likelihood (`jll`), the
