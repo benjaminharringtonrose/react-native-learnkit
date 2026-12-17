@@ -95,7 +95,7 @@ All read-only.
 
 | Property | Type | |
 |---|---|---|
-| `task` | `Task` | `'classification'`, `'regression'`, `'anomaly_detection'` or `'transform'` |
+| `task` | `Task` | `'classification'`, `'regression'`, `'anomaly_detection'`, `'transform'` or `'clustering'` |
 | `classes` | `ClassLabel[] \| undefined` | classifiers only |
 | `featureNames` | `string[]` | input columns, in order |
 | `featureTypes` | `FeatureType[]` | `'number'` or `'category'` per input column |
@@ -131,7 +131,7 @@ type Prediction = ClassLabel;
 type DecisionValues = number[] | number[][];
 type TransformValue = number | string | null;
 
-type Task = 'classification' | 'regression' | 'anomaly_detection' | 'transform';
+type Task = 'classification' | 'regression' | 'anomaly_detection' | 'transform' | 'clustering';
 type FeatureType = 'number' | 'category';
 type SklearnMethod = 'predict' | 'predict_proba' | 'decision_function' | 'transform' | 'score_samples' | 'apply';
 

@@ -99,14 +99,26 @@ bool tiedClasses(const Estimator& e, const double* z, size_t expected, size_t ac
 }  // namespace
 
 bool supports(const Model& m, Method method) {
-  if (method == Method::Transform) return !m.estimator && !m.transformers.empty();
+  if (method == Method::Transform && !m.estimator) return !m.transformers.empty();
   return m.estimator && m.estimator->supports(method);
 }
 
 size_t outputWidth(const Model& m, Method method) {
   if (!supports(m, method)) return 0;
-  if (method == Method::Transform) return m.transformers.back()->outputWidth();
+  if (method == Method::Transform && !m.estimator) return m.transformers.back()->outputWidth();
   return m.estimator->width(method);
+}
+
+std::vector<std::string> transformNames(const Model& m) {
+  if (!supports(m, Method::Transform)) return {};
+  if (m.estimator) return m.estimator->transformNames();
+  return m.transformers.back()->outputNames();
+}
+
+std::vector<ColumnKind> transformKinds(const Model& m) {
+  if (!supports(m, Method::Transform)) return {};
+  if (m.estimator) return std::vector<ColumnKind>(m.estimator->width(Method::Transform), ColumnKind::Number);
+  return m.transformers.back()->outputKinds();
 }
 
 namespace {
@@ -131,7 +143,7 @@ void runRows(const Model& m, Method method, const double* X, size_t begin, size_
   for (size_t r = begin; r < end; ++r) {
     const double* z = forward(m, X + r * nf, r, a, b);
     double* o = out + r * width;
-    if (method == Method::Transform) {
+    if (method == Method::Transform && !m.estimator) {
       std::copy(z, z + width, o);
     } else {
       m.estimator->compute(method, z, o);
@@ -262,14 +274,15 @@ SelfTestResult selfTest(const Model& m) {
     std::vector<double> actual(o.width);
     for (size_t r = 0; r < s.rows; ++r) {
       const double* z = forward(m, &s.inputs[r * nf], r, a, b);
-      if (o.method == Method::Transform) {
+      if (o.method == Method::Transform && !m.estimator) {
         std::copy(z, z + o.width, actual.begin());
       } else {
         m.estimator->compute(o.method, z, actual.data());
       }
       const double* expected = &o.values[r * o.width];
       result.values += o.width;
-      if (o.method == Method::Predict && m.estimator->isClassifier()) {
+      // Labels and clusters must match, unless the two are tied.
+      if (o.method == Method::Predict && (m.estimator->isClassifier() || m.task == Task::Clustering)) {
         const auto e = static_cast<size_t>(expected[0]);
         const auto got = static_cast<size_t>(actual[0]);
         if (e != got && !tiedClasses(*m.estimator, z, e, got)) record(o, r, 0, expected[0], actual[0]);
@@ -277,7 +290,7 @@ SelfTestResult selfTest(const Model& m) {
       }
       double scale = 1;
       if (m.estimator) {
-        scale = m.estimator->magnitude(z);
+        scale = o.method == Method::Transform ? m.estimator->transformMagnitude(z) : m.estimator->magnitude(z);
       } else {
         // After `actual` is copied: this reuses a and b.
         scale = transformMagnitude(m, &s.inputs[r * nf], a, b);

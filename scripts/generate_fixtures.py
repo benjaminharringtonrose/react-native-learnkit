@@ -36,6 +36,7 @@ from sklearn.ensemble import (
     RandomForestRegressor,
 )
 from sklearn.compose import ColumnTransformer, make_column_transformer
+from sklearn.cluster import KMeans, MiniBatchKMeans
 from sklearn.decomposition import PCA, IncrementalPCA, TruncatedSVD
 from sklearn.impute import SimpleImputer
 from sklearn.feature_selection import (
@@ -641,6 +642,19 @@ def fixtures():
         ),
         diabetes(),
     )
+
+    # Clustering: predict (the nearest centre) and transform (distances).
+    # Extra rows sit on a centre and halfway between two.
+    def on_centers(model_X):
+        def rows(X):
+            fitted = KMeans(n_clusters=3, n_init=1, random_state=0).fit(X)
+            c = fitted.cluster_centers_
+            return pd.DataFrame(np.vstack([c, (c[:1] + c[1:2]) / 2]), columns=X.columns)
+        return rows
+    add("kmeans", KMeans(n_clusters=3, n_init=1, random_state=0), iris(), extra=on_centers(iris))
+    add("kmeans_scaled", make_pipeline(StandardScaler(), KMeans(n_clusters=5, n_init=3, random_state=0)), cancer())
+    add("kmeans_raw_large", KMeans(n_clusters=4, n_init=1, random_state=0), cancer())
+    add("minibatch_kmeans", MiniBatchKMeans(n_clusters=4, n_init=3, random_state=0, batch_size=64), diabetes())
 
     # Feature selectors: the columns they keep. A leading selector's dropped
     # columns are left out of the file.

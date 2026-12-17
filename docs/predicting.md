@@ -68,7 +68,7 @@ To see what a full model's estimator receives, export its preprocessing separate
 
 | Property | |
 |---|---|
-| `task` | `'classification'`, `'regression'`, `'anomaly_detection'` or `'transform'` |
+| `task` | `'classification'`, `'regression'`, `'anomaly_detection'`, `'transform'` or `'clustering'` |
 | `classes` | class labels, for classifiers |
 | `featureNames`, `featureTypes` | the input columns, and `'number'` or `'category'` for each |
 | `featureCategories` | the strings each category feature knows, by name: handy for pickers |

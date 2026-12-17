@@ -30,6 +30,12 @@ bool supports(const Model& model, Method m);
 // pipeline's output columns for transform.
 size_t outputWidth(const Model& model, Method m);
 
+// transform's output columns: their names and kinds. A pipeline of
+// transformers gives its last step's; a clusterer gives its distances
+// (numbers). Empty when the model has no transform.
+std::vector<std::string> transformNames(const Model& model);
+std::vector<ColumnKind> transformKinds(const Model& model);
+
 // Computes `m` for `rows` rows of `X` into `out`. Throws std::runtime_error,
 // naming the row and feature, on an infinite value or a missing value that
 // reaches a step that doesn't accept one.

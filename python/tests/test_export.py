@@ -456,3 +456,21 @@ def test_a_transformer_pipeline_exports_transform_only():
     X, _ = iris_frame()
     doc = build_document(make_pipeline(StandardScaler(), PCA(n_components=2)).fit(X))
     assert doc["output"]["methods"] == ["transform"]
+
+
+def test_kmeans_is_a_clustering_task():
+    from sklearn.cluster import KMeans
+
+    X, _ = iris_frame()
+    model = make_pipeline(StandardScaler(), KMeans(n_clusters=3, n_init=1, random_state=0)).fit(X)
+    doc = build_document(model, sample=X.iloc[:5])
+    assert doc["output"] == {"task": "clustering", "methods": ["predict", "transform"]}
+    assert doc["sample"]["outputs"]["predict"] == model.predict(X.iloc[:5]).tolist()
+
+
+def test_refuses_a_kmeans_fitted_on_float32():
+    from sklearn.cluster import KMeans
+
+    X = np.random.default_rng(3).normal(size=(30, 2)).astype(np.float32)
+    with pytest.raises(ExportError, match="fitted on float32 data"):
+        build_document(KMeans(n_clusters=2, n_init=1, random_state=0).fit(X))

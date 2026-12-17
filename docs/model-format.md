@@ -60,7 +60,7 @@ each other, and both check `schema_version`.
 | `sklearn_version` | string | yes | scikit-learn version the model was fitted with |
 | `input.features` | array | yes | One entry per input column, in order: `name` (unique, from `feature_names_in_`, or `x0`, `x1`, ... for array input) and `type`: `"number"` (a number or `null`) or `"category"` (a string or `null`). The first step that reads a column decides its type ([Categories](#categories)). A category feature may list `categories`: the strings its encoder was fitted with (`categories_`, through any steps before the encoder), for apps to offer; the runtime doesn't read them. Columns a leading `ColumnTransformer` drops are left out, and its column indices count only the columns kept |
 | `steps` | array | yes | Pipeline steps in order, at least one: any number of transformers, then at most one final estimator. Each is `{ "type": <sklearn class name>, ...fitted parameters }` ([Steps](#steps)). A nested `Pipeline` is flattened |
-| `output.task` | string | yes | `classification`, `regression`, `anomaly_detection` or `transform`. It must agree with the final step: a classifier, a regressor, an anomaly detector (`IsolationForest`), or none (`transform`) |
+| `output.task` | string | yes | `classification`, `regression`, `anomaly_detection`, `transform` or `clustering`. It must agree with the final step: a classifier, a regressor, an anomaly detector (`IsolationForest`), a clusterer (`KMeans`), or none (`transform`) |
 | `output.classes` | array | classifiers only | `classes_` of the final estimator, strings or numbers |
 | `output.methods` | array | yes | Methods the model supports: any of `predict`, `predict_proba`, `decision_function`, `transform`, `score_samples`, `apply`. The runtime refuses a file that lists a method it can't compute for the model |
 | `sample` | object | no | Parity sample: `inputs` (rows keyed by feature name, every feature present, `null` for missing) and `outputs` (one array per method, one entry per input row, shaped as scikit-learn returns them; an entry may be nested, as `GradientBoosting*.apply`'s stages × trees, and is read in row-major order). `selfTest()` runs it |
@@ -255,6 +255,20 @@ first on a tie; `predict_proba` is `exp(jll - logsumexp(jll))`.
 | --- | --- | --- |
 | `GaussianNB` | `class_log_prior` (`log(class_prior_)`), `norm` (`-0.5 * sum(log(2 pi var_))` per class), `theta`, `var` (one row per class) | `jll_k = class_log_prior_k + (norm_k - 0.5 * sum_j (x_j - theta_kj)^2 / var_kj)`, the sum taken as numpy's `np.sum` takes it, so it matches scikit-learn bit for bit |
 | `MultinomialNB`, `BernoulliNB`, `ComplementNB` | `coef` (one row per class), `intercept` (one per class), `binarize` (`BernoulliNB`'s threshold, else `null`) | `jll_k = sum_j x_j * coef_kj + intercept_k`, with `x_j` first mapped to 1 when above `binarize`, else 0. `coef` is `feature_log_prob_` (`BernoulliNB`: `feature_log_prob_ - log(1 - exp(feature_log_prob_))`); `intercept` is `class_log_prior_` (`BernoulliNB`: plus that log term summed; `ComplementNB`: 0) |
+
+### Clustering
+
+| `type` | Parameters | Output |
+| --- | --- | --- |
+| `KMeans`, `MiniBatchKMeans` | `centers` (`cluster_centers_`, one row per cluster), `center_norms` (their squared norms, as scikit-learn's `row_norms(centers, squared=True)` gives them) | `predict`: the cluster `k` with the smallest `center_norms[k] + -2 * sum(x * centers[k])`, the first on a tie. `transform`: per cluster, `sqrt(max(0, -2 * sum(x * centers[k]) + sum(x * x) + center_norms[k]))`, scikit-learn's `euclidean_distances` |
+
+scikit-learn computes both through BLAS, so they match within the tolerance
+below. A predicted cluster that differs from scikit-learn's passes when the
+two clusters' values are tied within the tolerance, as a classifier's label
+does. For a distance `d`, `scale` is the size of its terms (`sum(x * x)`,
+`center_norms[k]` and `2 * sum |x * centers[k]|`) divided by `d` (at least
+`sqrt(DBL_EPSILON)` times the square root of that size), because `d` is the
+square root of a sum of those terms.
 
 ## Parity
 

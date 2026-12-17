@@ -783,6 +783,27 @@ def _hist_gradient_boosting(step):
     return _with_preprocessor(pre_doc, doc)
 
 
+@register("KMeans", "MiniBatchKMeans")
+def _kmeans(step):
+    # predict: the first centre with the smallest |c|^2 - 2 x.c; transform:
+    # sqrt(max(0, -2 x.c + |x|^2 + |c|^2)). center_norms is sklearn's own
+    # row_norms(centers, squared=True), which both use.
+    from sklearn.utils.extmath import row_norms
+
+    name = type(step).__name__
+    centers = np.asarray(step.cluster_centers_)
+    if centers.dtype != np.float64:
+        raise ExportError(
+            f"{name} was fitted on {centers.dtype} data; scikit-learn then clusters in {centers.dtype}, which the "
+            "runtime doesn't repeat. Fit it on float64 data"
+        )
+    return {
+        "type": name,
+        "centers": [_floats(c, f"{name}.cluster_centers_") for c in centers],
+        "center_norms": _floats(row_norms(centers, squared=True), f"{name} center norms"),
+    }
+
+
 @register("IsolationForest")
 def _isolation_forest(step):
     from sklearn.ensemble._iforest import _average_path_length

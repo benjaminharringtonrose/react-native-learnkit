@@ -10,6 +10,10 @@
 - `PCA`, `IncrementalPCA` (with or without `whiten`) and `TruncatedSVD`,
   matching scikit-learn within the parity tolerance (it projects through
   BLAS). A pipeline of transformers is exported with `transform` only.
+- Clustering: `KMeans` and `MiniBatchKMeans`, a new `clustering` task.
+  `predict` gives the cluster number and `transform` the distance to each
+  centre, within the parity tolerance (scikit-learn computes both through
+  BLAS); a cluster that differs from scikit-learn's must be tied with it.
 - Fitted feature selectors: `VarianceThreshold`, `SelectKBest`,
   `SelectPercentile`, `SelectFpr`, `SelectFdr`, `SelectFwe`,
   `GenericUnivariateSelect`, `SelectFromModel`, `RFE`, `RFECV` and

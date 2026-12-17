@@ -354,6 +354,16 @@ void testSteps() {
   throwsWith([&] { runRows(*svd, Method::Transform, {nan, 4}); }, "doesn't accept missing values",
              "TruncatedSVD refuses NaN");
 
+  auto kmeans =
+      pipeline(2, "[{\"type\": \"KMeans\", \"centers\": [[0, 0], [3, 4], [0, 0]], \"center_norms\": [0, 25, 0]}]",
+               "{\"task\": \"clustering\", \"methods\": [\"predict\", \"transform\"]}");
+  check(sameValues(runRows(*kmeans, Method::Predict, {3, 4, 1, 1}), {1, 0}),
+        "KMeans predict: the nearest centre, the first of two equal ones");
+  check(sameValues(runRows(*kmeans, Method::Transform, {3, 4}), {5, 0, 5}), "KMeans transform: distances");
+  check(transformNames(*kmeans).size() == 3 && transformNames(*kmeans)[1] == "distance1", "KMeans transform names");
+  throwsWith([&] { runRows(*kmeans, Method::Predict, {nan, 1}); }, "doesn't accept missing values",
+             "KMeans refuses NaN");
+
   const std::string binary =
       "{\"task\": \"classification\", \"classes\": [\"no\", \"yes\"], \"methods\": "
       "[\"predict\", \"predict_proba\", \"decision_function\"]}";
@@ -834,6 +844,21 @@ void testErrors() {
                  "\"unknown\": [0.5]}]"));
       },
       "'steps[0].encodings[0][0]' has 2 values", "target encoding width");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x, "[{\"type\": \"KMeans\", \"centers\": [[1]], \"center_norms\": [1, 2]}]",
+                 "{\"task\": \"clustering\", \"methods\": [\"predict\"]}"));
+      },
+      "'steps[0].center_norms' has 2 values", "KMeans norms width");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x, "[{\"type\": \"KMeans\", \"centers\": [[1], [2]], \"center_norms\": [1, 4]}]",
+                 "{\"task\": \"clustering\", \"methods\": [\"predict\"]}",
+                 ", \"sample\": {\"inputs\": [{\"x\": 1}], \"outputs\": {\"predict\": [-1]}}"));
+      },
+      "'sample.outputs.predict[0]' must be a cluster number from 0 to 1", "sample cluster out of range");
+  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"KMeans\", \"centers\": [[1]], \"center_norms\": [1]}]")); },
+             "is for clustering but 'output.task' is regression", "KMeans under another task");
   throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"TruncatedSVD\", \"components\": [[1, 2]]}]")); },
              "'steps[0].components[0]' has 2 values", "components wider than the input");
   throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"TruncatedSVD\", \"components\": []}]")); },
@@ -859,7 +884,7 @@ void testErrors() {
       "increasing order", "selector columns out of order");
   throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"RFE\", \"support\": [0]}]")); }, "missing 'steps[0].allow_nan'",
              "selector without allow_nan");
-  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"KMeans\"}]")); }, "step 0 (KMeans) is not supported",
+  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"FastICA\"}]")); }, "step 0 (FastICA) is not supported",
              "unsupported step");
   throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"StandardScaler\", \"mean\": [0, 1], \"scale\": null}]")); },
              "'steps[0].mean' has 2 values but the step receives columns: 1", "parameter width");
@@ -911,7 +936,7 @@ void testErrors() {
       "only allowed when output.task is classification", "classes on a regressor");
   throwsWith([&] { load(doc(kHeader, x, lr, "{\"task\": \"regression\", \"methods\": [\"fit\"]}")); },
              "unknown method 'fit'", "unknown method");
-  throwsWith([&] { load(doc(kHeader, x, lr, "{\"task\": \"clustering\", \"methods\": [\"predict\"]}")); },
+  throwsWith([&] { load(doc(kHeader, x, lr, "{\"task\": \"ranking\", \"methods\": [\"predict\"]}")); },
              "'output.task' must be one of", "unknown task");
 
   const std::string regression = "{\"task\": \"regression\", \"methods\": [\"predict\"]}";
@@ -966,6 +991,7 @@ WorkerPool& fixturePool() {
 }
 
 bool exactTransform(const Model& m) {
+  if (m.estimator) return false;  // a clusterer's distances
   for (const auto& t : m.transformers) {
     if (!t->exact()) return false;
   }
