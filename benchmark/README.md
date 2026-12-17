@@ -10,13 +10,22 @@ react-native-learnkit and through
 - a 10 MB model loading in under 200 ms;
 - native code under 500 KB per Android ABI.
 
+It also checks v0.7's: one message through a TF-IDF + logistic regression
+text classifier in under 1 ms on a Pixel 7.
+
 The pipeline is the example app's churn model: a `ColumnTransformer`
 (`OneHotEncoder` on two string columns; `SimpleImputer` and `StandardScaler`
 on three numbers) and a 100-tree `RandomForestClassifier`.
 [`scripts/build_models.py`](scripts/build_models.py) exports it twice, to a
 `.lk.json` file and to ONNX with skl2onnx. It also writes 1,000 held-out rows
 with scikit-learn's probability for each, and a 75-tree regression forest of
-about 10 MB for the load test.
+about 10 MB for the load test. For v0.7 it trains a text classifier on
+synthetic messages (5 to 80 words, with accents, capitals, some Japanese
+and emoji): a `TfidfVectorizer` on words and word pairs, capped at 20,000
+terms, and a 10-class `LogisticRegression`, about 5 MB. With it come 1,000
+held-out messages and scikit-learn's probabilities for each, which the app
+checks before it times one message, the longest message, and all 1,000 in
+one call.
 
 ## Run it
 
@@ -35,7 +44,7 @@ Use a release build: in a debug build the C++ runs unoptimized and the JS
 without bytecode. The app runs once on launch, shows the results, and logs
 them as JSON on one line starting with `[learnkit-bench]`.
 
-The models (`src/models/`, about 13 MB) aren't committed: `npm run models`
+The models (`src/models/`, about 18 MB) aren't committed: `npm run models`
 writes them, the same every run, and CI builds them before it typechecks
 and bundles the app.
 
@@ -106,6 +115,11 @@ iPhone; the forest on 100,000 rows takes 790 ms and 250 ms. In v0.2 the
 Pixel 7's longest gaps were 49 ms (row objects) and 82 ms (`Float64Array`).
 The benchmark notes each gap's start, and Hermes's garbage collections, to
 show where a stall comes from.
+
+### Text (v0.7)
+
+Not measured on the phones yet. On an M-series Mac the runtime scores one
+message through a larger model (50,000 terms, 20 classes) in 7 µs.
 
 ### Against the targets
 

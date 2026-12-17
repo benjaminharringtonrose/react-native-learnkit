@@ -22,6 +22,10 @@
   message costs the work of its own words. A 50,000-term TF-IDF with
   bigrams and a 20-class logistic regression scores one message in 7 µs on
   an M-series Mac (627 µs written out in full), with the same bits.
+- Examples: the Expo app's Messages tab routes support messages with a
+  TF-IDF and logistic regression model as you type, and checks its parity
+  and its time per message on launch. The benchmark app times a 20,000-term
+  text classifier on 1,000 messages.
 
 ## 0.6.0
 

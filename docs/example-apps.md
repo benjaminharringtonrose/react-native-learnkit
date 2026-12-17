@@ -64,6 +64,8 @@ Its **Worklets** tab has two demos:
 
 `scripts/train_worklet_models.py` trains both models on synthetic data and writes them to `models/`.
 
+Its **Messages** tab routes a message to a support inbox: billing, delivery, account, feedback or spam. A `TfidfVectorizer` (words and word pairs) and a `LogisticRegression` score the text on every keystroke with `predictProbaOne({ message })`, on the JS thread, and the tab shows the time per call. The model was trained on synthetic messages in English, Spanish, French, German and some Japanese, with capitals and emoji, so the runtime's [lowercasing and word splitting](exporting-models.md#text) are exercised too. `scripts/train_message_model.py` writes it to `models/messages.lk.json`.
+
 ```sh
 # from the repository root
 npm install && npm run build
@@ -72,11 +74,11 @@ npm install
 npm run ios       # or: npm run android (runs expo prebuild first)
 ```
 
-It logs `[learnkit-expo] parity: N/N passed`, `[learnkit-expo] files: N/N passed` and `[learnkit-expo] worklets: N/N passed`.
+It logs `[learnkit-expo] parity: N/N passed`, `[learnkit-expo] files: N/N passed`, `[learnkit-expo] worklets: N/N passed` and `[learnkit-expo] messages: N/N passed` (the message model's parity sample, and the time to score one message: under 1 ms in a release build).
 
 ## `benchmark/`
 
-An Expo app that runs the example's churn pipeline through react-native-learnkit and through onnxruntime-react-native, and measures load time, latency, batches and JS-thread blocking. Its results are on [Compared with ONNX Runtime](compared-with-onnx.md).
+An Expo app that runs the example's churn pipeline through react-native-learnkit and through onnxruntime-react-native, and measures load time, latency, batches and JS-thread blocking. It also times a text classifier (TF-IDF on 20,000 terms and a 10-class logistic regression) on 1,000 messages, after checking it against scikit-learn. Its results are on [Compared with ONNX Runtime](compared-with-onnx.md).
 
 ```sh
 # from the repository root

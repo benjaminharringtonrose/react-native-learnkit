@@ -3,7 +3,8 @@
  * scikit-learn pipeline (the example app's churn model: OneHotEncoder,
  * SimpleImputer + StandardScaler, 100-tree random forest), plus the plan's
  * other v0.1 targets: JS-thread blocking during async calls and the load
- * time of a 10 MB model.
+ * time of a 10 MB model; and v0.7's, one message through a TF-IDF text
+ * classifier in under 1 ms.
  */
 import { File, Paths } from 'expo-file-system';
 import type { InferenceSession, Tensor } from 'onnxruntime-react-native';
@@ -21,6 +22,8 @@ import bigForestFile from './models/bigForest.lk.json';
 import churnFile from './models/churn.lk.json';
 import { churnOnnx } from './models/churnOnnx';
 import { testRows } from './models/rows';
+import textClassifierFile from './models/textClassifier.lk.json';
+import { textRows } from './models/textRows';
 
 declare const performance: { now(): number };
 const now = () => performance.now();
@@ -142,6 +145,60 @@ function base64ToBytes(b64: string): Uint8Array {
 
 const repeat = <T,>(items: ReadonlyArray<T>, n: number): T[] =>
   Array.from({ length: n }, (_, i) => items[i % items.length] as T);
+
+// --- Text (v0.7) ------------------------------------------------------------------
+
+/**
+ * The v0.7 target: a TF-IDF + logistic regression classifier (words and word
+ * pairs, 20,000 terms, 10 classes) scores one message in under 1 ms on a
+ * Pixel 7. Checked against scikit-learn on 1,000 held-out messages first.
+ */
+async function textMeasures(): Promise<Section> {
+  let t = now();
+  const model = await loadModelAsync(textClassifierFile);
+  const load = now() - t;
+  const rows = (textRows.messages as string[]).map((message) => ({ message }));
+
+  const proba = model.predictProba(rows) as number[][];
+  let largest = 0;
+  (textRows.expected as number[][]).forEach((want, i) =>
+    want.forEach((w, j) => {
+      largest = Math.max(largest, Math.abs(((proba[i] as number[])[j] as number) - w));
+    }),
+  );
+
+  // Every message once per round, after a warm-up: the mean over real
+  // messages of 5 to 80 words.
+  for (let i = 0; i < 200; i++) model.predictProbaOne(rows[i % rows.length] as Row);
+  const ROUNDS = 5;
+  t = now();
+  for (let k = 0; k < ROUNDS; k++) for (const row of rows) model.predictProbaOne(row);
+  const perMessage = ((now() - t) * 1000) / (ROUNDS * rows.length);
+  // The longest message alone.
+  const longest = rows.reduce((a, b) => (b.message.length > a.message.length ? b : a));
+  const M = 1000;
+  t = now();
+  for (let i = 0; i < M; i++) model.predictProbaOne(longest);
+  const longestUs = ((now() - t) * 1000) / M;
+
+  t = now();
+  model.predictProba(rows);
+  const batchSync = now() - t;
+  const batchAsync = await withStallMonitor(() => model.predictProbaAsync(rows));
+  model.dispose();
+
+  return {
+    title: 'Text: TF-IDF + logistic regression, 20,000 terms (target: one message under 1 ms)',
+    measures: [
+      { name: `Parity with scikit-learn (${rows.length} messages), largest difference`, value: largest.toExponential(1) },
+      { name: 'Load (loadModelAsync, imported object)', value: ms(load), note: `${(JSON.stringify(textClassifierFile).length / 1e6).toFixed(1)} MB` },
+      { name: 'One message (predictProbaOne), mean', value: us(perMessage), note: `${rows.length} messages × ${ROUNDS}` },
+      { name: 'The longest message', value: us(longestUs), note: `${longest.message.split(' ').length} words` },
+      { name: `${rows.length} messages, predictProba (sync)`, value: ms(batchSync) },
+      { name: `${rows.length} messages, predictProbaAsync`, value: ms(batchAsync.totalMs), note: `JS thread blocked at most ${ms(batchAsync.maxStallMs)}` },
+    ],
+  };
+}
 
 // --- The benchmark ---------------------------------------------------------------
 
@@ -316,6 +373,8 @@ export async function runBenchmark(onSection: (s: Section) => void): Promise<Sec
       { name: 'loadModelFromFile(path), sync', value: ms(syncFile) },
     ],
   });
+
+  add(await textMeasures());
 
   lk.dispose();
   await ort?.release();
