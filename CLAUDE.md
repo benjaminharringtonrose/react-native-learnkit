@@ -6,7 +6,7 @@ a thin TypeScript wrapper in `src/` sits on top. Models reach the app as
 `.lk.json` files written by the Python exporter in `python/`. The C++ core has
 no dependencies and must match scikit-learn's outputs.
 
-Status: **M5 (release)**. Scalers, `SimpleImputer`, encoders,
+Status: **M5 (release)**. v0.10 (in progress): the web, as WebAssembly. Scalers, `SimpleImputer`, encoders,
 `ColumnTransformer`, `Pipeline`, the linear models, the tree models
 (including categorical splits), naive Bayes and `IsolationForest` run end to
 end (C++, JSI, TS): `predict`, `predictProba`, `decisionFunction`,
@@ -39,6 +39,8 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `cpp/Vectorizers.cpp` | `CountVectorizer` (word analyzer, `WordAnalyzer`), `TfidfVectorizer`, `TfidfTransformer`, `HashingVectorizer` (MurmurHash3; up to 2^20 columns, named on demand by `ColumnNames`; `kMaxOutputColumns` caps what a call returns); a text column holds string ids, read back with `textOf()` from the call's strings (`CallStringsScope`, set by `run()`). They write `SparseRow`s (`Steps.h`), which `forward()` in `Inference.cpp` passes to steps that take them (`sparseInput()`: TF-IDF, linear models, discrete naive Bayes) and writes out densely before any other; both paths must give the same bits |
 | `cpp/Packed.*` | Packed arrays (`schema_version` 2): `unpackArrays()` turns each `{packed, shape, base64}` under `steps` into the plain number list it stands for, right after parsing, so steps never see them; the exporter side is `python/learnkit_export/_packed.py` (`export(..., packed=True)`, packs a list only when it gets shorter) |
 | `cpp/Inference.*` | `run()` a method over rows, `runParallel()` over a `WorkerPool`, `selfTest()`, the parity tolerance |
+| `cpp/wasm/LearnkitWasm.cpp` | The WebAssembly build's C interface (`lk_load`, `lk_run`, `lk_info`, …): numbered model handles, JSON for properties, errors through `lk_error()`. Built only by `scripts/build-wasm.sh` (Emscripten, `-Oz`, the module embedded in `src/web/learnkit-wasm.js`, generated and not committed; `.emsdk/` holds the toolchain) |
+| `src/web/WebLearnkit.ts`, `src/runtime.web.ts` | The web's `NativeLearnkit` on that interface; bundlers pick `runtime.web` over `runtime.ts`, so the rest of `src/` runs unchanged. `ready()` resolves when the module has loaded |
 | `cpp/LearnkitJsi.*` | JSI bindings: `installLearnkit()`, `ModelHostObject`, async calls computed on the shared `WorkerPool` |
 | `cpp/NativeLearnkitModule.*` | TurboModule shim: `install()` → `installLearnkit(rt, CallInvoker dispatcher)` |
 | `ios/LearnkitModuleProvider.*` | iOS module provider (wired by `codegenConfig.ios.modulesProvider`) |
@@ -49,6 +51,7 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `benchmark/` | Expo app comparing the churn pipeline with onnxruntime-react-native, plus the v0.1 targets and v0.7's (one message through a 20,000-term TF-IDF classifier); `npm run models` writes its models (not committed); results (Pixel 7, iPhone 17) in its README. ONNX Runtime is Android only (its CocoaPod's host has a bad TLS certificate); on iOS the ONNX measures are skipped, and results are also written to `Documents/learnkit-bench.json` |
 | `test/cpp/` | Core tests (`learnkit_test <format dir> <fixtures dir> [library dir]`, `--fixtures`, `--library`, or `--load <files>`) |
 | `test/jsi/` | Hermes host (`jsi_host.cpp`) running `jsi_test.js` against the bindings and `lib/commonjs` |
+| `test/web/` | The web entry's checks (`web_checks.js`: every fixture's `selfTest()`, library files against exports, the wrapper's errors), run in Node (`node_test.cjs`) and headless Chrome (`browser_test.mjs`, esbuild + playwright-core on the installed Chrome) |
 | `test/fuzz/` | Loader fuzzing: `fuzz_load.cpp` (load, then run every claimed method), `standalone_main.cpp` (replay and JSON-aware mutations where libFuzzer is missing); CI runs both |
 | `test/format/` | Hand-written format test files (not generated) |
 | `test/library/` | react-native-forest's test models, saved by XGBoost and LightGBM themselves, with the libraries' outputs (`*.expected.json`); `scripts/generate_library_fixtures.py` writes them, and `learnkit_test` checks every one (`--library DIR` alone) |
@@ -64,7 +67,8 @@ npm run test:python  # exporter; needs pip install -e "python[test]"; run test:c
 python scripts/generate_fixtures.py  # rewrite test/fixtures after changing a step or the generator
 # XGBoost and LightGBM fixtures need both installed; on macOS they need an OpenMP runtime:
 # DYLD_LIBRARY_PATH=.venv/lib/python3.12/site-packages/sklearn/.dylibs .venv/bin/python scripts/generate_fixtures.py
-npm test             # all three
+npm run test:web     # builds the WebAssembly module (sets up .emsdk/ on first run), then the web checks in Node and Chrome
+npm test             # C++, JSI and Python
 npm run typecheck    # tsc --noEmit
 npm run build        # lib/module, lib/commonjs, lib/typescript
 npm run docs:build   # build/docs/index.html
@@ -105,7 +109,9 @@ cmake -S test/fuzz -B build/fuzz && cmake --build build/fuzz -j && ASAN_OPTIONS=
   parameters in `docs/model-format.md`, list it in `docs/supported-models.md`,
   and add fixtures.
 - **Keep the core C++17.** `test/cpp` builds `JsonValue`/`Model` as C++17.
-  Only `LearnkitJsi.cpp` and `NativeLearnkitModule.cpp` may use C++20.
+  Only `LearnkitJsi.cpp` and `NativeLearnkitModule.cpp` may use C++20. The
+  core also builds as WebAssembly (`scripts/build-wasm.sh` takes every
+  `cpp/*.cpp` but those two): no threads or files on that path.
 - **New `.cpp` files** must be added to `cpp/CMakeLists.txt` (Android),
   `test/cpp/CMakeLists.txt`, `test/jsi/CMakeLists.txt` and
   `test/fuzz/CMakeLists.txt`. The podspec and
@@ -126,14 +132,17 @@ cmake -S test/fuzz -B build/fuzz && cmake --build build/fuzz -j && ASAN_OPTIONS=
   nothing else. `LearnkitModel` shapes outputs with these same functions so
   both paths agree. `jsi_test.js` checks the directives and runs the
   compiled module in a second runtime.
-- **Native API changes touch five places:** `cpp/LearnkitJsi.cpp` (including
+- **Native API changes touch seven places:** `cpp/LearnkitJsi.cpp` (including
   `getPropertyNames`), `src/types.ts` (`NativeLearnkitModel` /
   `NativeLearnkit`), `src/LearnkitModel.ts` or `src/load.ts`,
-  `test/jsi/jsi_test.js`, and the docs.
+  `test/jsi/jsi_test.js`, the web side (`cpp/wasm/LearnkitWasm.cpp` and
+  `src/web/WebLearnkit.ts`, which repeats `readInput()`'s checks and
+  messages), `test/web/web_checks.js`, and the docs.
 - **Version is duplicated:** `package.json` `version`, `kVersion` in
   `cpp/LearnkitJsi.cpp`, and `__version__` / `version` in the exporter
   (`python/learnkit_export/__init__.py`, `python/pyproject.toml`). A test
-  checks package.json against the exporter.
+  checks package.json against the exporter. The WebAssembly build takes
+  package.json's at build time (`LEARNKIT_VERSION`), so it has no copy.
 - **Category strings** are ids in the model's `StringTable` (unknown strings
   are `kUnknownString`). Steps say which column kinds they take
   (`acceptsStrings()`); the loader refuses string columns anywhere else.

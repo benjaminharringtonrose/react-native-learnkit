@@ -4,7 +4,8 @@ Run fitted scikit-learn models and pipelines inside React Native apps, on
 the device, with the same outputs as Python.
 
 - **React Native first.** A pure C++ TurboModule over JSI, for the New
-  Architecture. Autolinks on iOS and Android; works in Expo development builds.
+  Architecture. Autolinks on iOS and Android; works in Expo development builds
+  and, as WebAssembly, on react-native-web.
 - **Same numbers as Python.** Predictions are checked against scikit-learn in CI.
 - **Your preprocessing comes along.** Scalers, imputers, encoders and
   `ColumnTransformer` run on the device as part of the pipeline.

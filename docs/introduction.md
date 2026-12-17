@@ -23,7 +23,7 @@ const [pChurn, pStay] = model.predictProbaOne({ plan: 'pro', device: 'ios', tenu
 - **Your preprocessing comes along.** Scalers, `SimpleImputer`, `OneHotEncoder`, `OrdinalEncoder` and `ColumnTransformer` run as part of the pipeline. Rows are plain objects keyed by column name, with strings for categories and `null` for missing values, as in a pandas DataFrame.
 - **Fast.** One row through a `ColumnTransformer` and a 100-tree random forest takes about 3 µs, so you can score on every keystroke. Large batches run off the JS thread on several cores. See [Compared with ONNX Runtime](compared-with-onnx.md).
 - **Small and safe.** A C++ core with no dependencies, under 436 KB per Android ABI. Models are plain JSON: no pickles, so loading a file never runs code.
-- **React Native first.** A pure C++ TurboModule for the New Architecture. It autolinks on iOS and Android and works in Expo development builds.
+- **React Native first.** A pure C++ TurboModule for the New Architecture. It autolinks on iOS and Android and works in Expo development builds, and on react-native-web the same core runs as WebAssembly.
 
 ## What you can run
 

@@ -1,0 +1,199 @@
+// Checks for the web entry: the package's TypeScript (lib/commonjs) on the
+// C++ core built as WebAssembly. One function, run by two hosts: Node
+// (node_test.cjs) and a headless browser (browser_test.mjs). Plain ES2019, no
+// imports: a host passes the package and a way to read the test files.
+//
+//   runChecks(api, files, cold) -> { checks, failures: string[] }
+//   cold: the WebAssembly module can't have loaded yet (Node starts the
+//   checks at once; a page has usually loaded it by then)
+//   files.list() -> fixture file names; files.text(path), files.bytes(path)
+//   (an ArrayBuffer); paths are relative to the repository's test/ folder.
+
+/* eslint-disable no-var */
+async function runChecks(api, files, cold) {
+  var checks = 0;
+  var failures = [];
+  function check(ok, msg) {
+    checks++;
+    if (!ok) failures.push(msg);
+  }
+  function throws(fn, pattern, msg) {
+    try {
+      fn();
+      check(false, msg + ' (did not throw)');
+    } catch (e) {
+      check(pattern.test(String(e && e.message)), msg + ' (message was: ' + (e && e.message) + ')');
+    }
+  }
+  async function rejects(promise, pattern, msg) {
+    try {
+      await promise;
+      check(false, msg + ' (did not reject)');
+    } catch (e) {
+      check(pattern.test(String(e && e.message)), msg + ' (message was: ' + (e && e.message) + ')');
+    }
+  }
+  function sameBits(a, b) {
+    if (a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return false;
+    return true;
+  }
+
+  // Before the module is ready, a sync load says what to do.
+  if (cold) throws(
+    function () {
+      api.loadModel(files.text('fixtures/linear_regression.lk.json'));
+    },
+    /^\[react-native-learnkit\] the WebAssembly runtime is still loading: await ready\(\)/,
+    'a sync load before ready() explains itself',
+  );
+  await api.ready();
+  check(api.nativeVersion() === api.nativeVersion() && /^\d+\.\d+\.\d+/.test(api.nativeVersion()), 'nativeVersion');
+  check(api.supportedSteps().indexOf('XGBClassifier') >= 0, 'supportedSteps');
+
+  // Parity: every fixture's sample, as on iOS and Android (selfTest compares
+  // every method with scikit-learn's outputs by the format's parity rule).
+  var names = files.list();
+  var tested = 0;
+  for (var i = 0; i < names.length; i++) {
+    var name = names[i];
+    if (!/\.lk\.json$/.test(name)) continue;
+    var model;
+    try {
+      model = api.loadModel(files.text('fixtures/' + name));
+    } catch (e) {
+      check(false, name + ': loads (' + e.message + ')');
+      continue;
+    }
+    var r = model.selfTest();
+    check(
+      r.passed,
+      name + ': selfTest (' + r.failureCount + ' failures, first ' + JSON.stringify(r.failures[0] || null) + ')',
+    );
+    tested++;
+
+    // The library's own file gives the same bits as the export.
+    var nativeName = names.filter(function (n) {
+      return n.indexOf(name.replace(/\.lk\.json$/, '') + '.model.') === 0;
+    })[0];
+    if (nativeName) {
+      var doc = JSON.parse(files.text('fixtures/' + name));
+      var X = [];
+      doc.sample.inputs.forEach(function (row) {
+        model.featureNames.forEach(function (f) {
+          X.push(row[f] === null ? NaN : row[f]);
+        });
+      });
+      var matrix = new Float64Array(X);
+      var lib = api.loadModel(files.bytes('fixtures/' + nativeName));
+      model.methods.forEach(function (method) {
+        var fn = { predict: 'predict', predict_proba: 'predictProba', decision_function: 'decisionFunction', apply: 'apply' }[method];
+        if (fn) check(sameBits(lib[fn](matrix), model[fn](matrix)), nativeName + ': ' + fn + ' as the export');
+      });
+    }
+    model.dispose();
+  }
+  check(tested > 200, 'ran the fixtures (' + tested + ')');
+
+  // The wrapper on the web: row objects, category strings, transform strings.
+  var churn = api.loadModel(files.text('fixtures/column_transformer_logistic.lk.json'));
+  var churnDoc = JSON.parse(files.text('fixtures/column_transformer_logistic.lk.json'));
+  var rows = churnDoc.sample.inputs;
+  var p = churn.predictProba(rows);
+  check(Array.isArray(p) && p.length === rows.length && p[0].length === churn.classes.length, 'predictProba on rows');
+  check(churn.predictOne(rows[0]) === churn.predict([rows[0]])[0], 'predictOne');
+  var asyncP = await churn.predictProbaAsync(rows);
+  check(JSON.stringify(asyncP) === JSON.stringify(p), 'predictProbaAsync gives the sync bits');
+  throws(
+    function () {
+      churn.predict([{}]);
+    },
+    /^\[react-native-learnkit\] row 0 has no '/,
+    'a missing feature',
+  );
+  throws(
+    function () {
+      churn.predict(new Float64Array(churn.featureNames.length));
+    },
+    /which a Float64Array can't hold/,
+    'a Float64Array for category features',
+  );
+  throws(
+    function () {
+      churn.scoreSamples(rows);
+    },
+    /this model has no score_samples \(it supports: /,
+    'a method the model lacks',
+  );
+
+  var encoder = api.loadModel(files.text('fixtures/simple_imputer_strings.lk.json'));
+  var encDoc = JSON.parse(files.text('fixtures/simple_imputer_strings.lk.json'));
+  var t = encoder.transform(encDoc.sample.inputs);
+  check(
+    t.some(function (row) {
+      return row.some(function (v) {
+        return typeof v === 'string';
+      });
+    }),
+    'transform gives category strings back',
+  );
+
+  // Bytes, Uint8Array, iterationRange, dispose, files.
+  var ubj = files.bytes('fixtures/xgb_classifier_multiclass.model.ubj');
+  var fromBuffer = api.loadModel(ubj);
+  var padded = new Uint8Array(ubj.byteLength + 16);
+  padded.set(new Uint8Array(ubj), 8);
+  var fromView = api.loadModel(padded.subarray(8, 8 + ubj.byteLength));
+  var x = new Float64Array([5.1, 3.5, 1.4, 0.2]);
+  check(sameBits(fromView.predictProba(x), fromBuffer.predictProba(x)), 'a Uint8Array source');
+  var limit = JSON.parse(files.text('library/xgb_iteration_limit.expected.json'));
+  var limitX = new Float64Array(
+    [].concat.apply(
+      [],
+      limit.input.map(function (r) {
+        return r.map(function (v) {
+          return v === null ? NaN : v;
+        });
+      }),
+    ),
+  );
+  var five = api.loadModel(files.text('library/xgb_iteration_limit.json'), { iterationRange: [0, 5] });
+  check(sameBits(five.decisionFunction(limitX), [].concat.apply([], limit.raw)), 'iterationRange');
+  throws(
+    function () {
+      api.loadModel(files.text('library/xgb_iteration_limit.json'), { iterationRange: [0, 99] });
+    },
+    /iterationRange \[0, 99\] must be whole numbers/,
+    'iterationRange past the rounds',
+  );
+  fromBuffer.dispose();
+  check(fromBuffer.isDisposed, 'dispose');
+  throws(
+    function () {
+      fromBuffer.predict(x);
+    },
+    /^\[react-native-learnkit\] model has been disposed/,
+    'a disposed model',
+  );
+  throws(
+    function () {
+      api.loadModelFromFile('/tmp/model.lk.json');
+    },
+    /reads a file, and the web has none/,
+    'loadModelFromFile on the web',
+  );
+  await rejects(api.loadModelAsync('{"format": "nope"}'), /^\[react-native-learnkit\] /, 'a bad model rejects');
+  var loaded = await api.loadModelAsync(files.text('fixtures/linear_regression.lk.json'));
+  check(loaded.selfTest().passed, 'loadModelAsync');
+  throws(
+    function () {
+      api.loadModel(files.text('fixtures/linear_regression.lk.json'), { sha256: '0'.repeat(64) });
+    },
+    /the file's SHA-256 is [0-9a-f]{64}, not the expected/,
+    'sha256 is checked',
+  );
+
+  return { checks: checks, failures: failures };
+}
+
+if (typeof module !== 'undefined') module.exports = { runChecks: runChecks };
