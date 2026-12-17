@@ -176,11 +176,15 @@ std::unique_ptr<Transformer> makeSimpleImputer(const StepInput& in);
 // Encoders.cpp
 std::unique_ptr<Transformer> makeOneHotEncoder(const StepInput& in);
 std::unique_ptr<Transformer> makeOrdinalEncoder(const StepInput& in);
+std::unique_ptr<Transformer> makeTargetEncoder(const StepInput& in);
 std::unique_ptr<Transformer> makeColumnTransformer(const StepInput& in);
 
 // Preprocessing.cpp
 std::unique_ptr<Transformer> makeBinarizer(const StepInput& in);
 std::unique_ptr<Transformer> makeNormalizer(const StepInput& in);
+std::unique_ptr<Transformer> makeKBinsDiscretizer(const StepInput& in);
+std::unique_ptr<Transformer> makePolynomialFeatures(const StepInput& in);
+std::unique_ptr<Transformer> makePowerTransformer(const StepInput& in);
 // VarianceThreshold, SelectKBest, SelectFromModel, RFE and the other
 // fitted selectors: the columns they keep.
 std::unique_ptr<Transformer> makeFeatureSelector(const StepInput& in);

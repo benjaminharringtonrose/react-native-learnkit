@@ -414,3 +414,29 @@ def test_refuses_a_selector_that_keeps_nothing():
     selector.variances_ = np.zeros(2)  # as if every column were constant
     with pytest.raises(ExportError, match="keeps no columns"):
         build_document(selector)
+
+
+def test_polynomial_terms_rebuild_sklearn_bit_for_bit():
+    from sklearn.preprocessing import PolynomialFeatures
+
+    X = np.random.default_rng(1).normal(size=(30, 3))
+    for kw in [{"degree": 3}, {"degree": (2, 4), "include_bias": False}, {"degree": 3, "interaction_only": True}]:
+        step = PolynomialFeatures(**kw).fit(X)
+        doc = build_document(step)["steps"][0]
+        xp = []
+        for k, j in doc["terms"]:
+            xp.append(np.ones(len(X)) if j < 0 else (X[:, j] if k < 0 else xp[k] * X[:, j]))
+        out = np.array([xp[o] for o in doc["output"]]).T
+        assert np.array_equal(out, step.transform(X)), kw
+
+
+def test_target_encoder_reads_string_categories():
+    from sklearn.preprocessing import TargetEncoder
+
+    X = pd.DataFrame({"city": ["a", "b", "c", "a", "b", "c"] * 5})
+    y = np.arange(30) % 3
+    step = TargetEncoder(random_state=0).fit(X, y)
+    doc = build_document(step, sample=X.iloc[:3])
+    assert doc["input"]["features"] == [{"name": "city", "type": "category", "categories": ["a", "b", "c"]}]
+    enc = doc["steps"][0]
+    assert len(enc["unknown"]) == 3 and len(enc["encodings"][0][0]) == 3
