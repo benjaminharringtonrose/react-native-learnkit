@@ -51,6 +51,9 @@ function SwipePad() {
 | `workletDecisionPath(native, rows)` | `model.decisionPath(rows)` |
 | `workletKNeighbors(native, rows)` | `model.kneighbors(rows)` |
 | `workletRadiusNeighbors(native, rows)` | `model.radiusNeighbors(rows)` |
+| `workletStagedPredict(native, rows)` | `model.stagedPredict(rows)` |
+| `workletStagedPredictProba(native, rows)` | `model.stagedPredictProba(rows)` |
+| `workletStagedDecisionFunction(native, rows)` | `model.stagedDecisionFunction(rows)` |
 
 `rows` is an array of row objects or a `Float64Array`, as for the `LearnkitModel` methods, and the outputs have the same shapes. For one row, pass `[row]` and take `[0]`. The values are the same bits as on the JS thread: the same C++ computes them, and the same functions shape them.
 

@@ -1500,7 +1500,19 @@ std::set<std::string> addExpectedOutputs(const std::string& path, Model& m) {
       if (row.size() != o.width) throw std::runtime_error(expectedPath + ": " + name + " width");
       for (size_t k = 0; k < row.size(); ++k) {
         const Value* cell = row.type() == Value::Type::Array ? &row.at(k) : nullptr;
-        if (cell && cell->isNull()) {
+        if (o.method == Method::StagedPredict && m.task == Task::Classification) {
+          // A label per stage, read as its class index (as a sample's predict).
+          double index = -1;
+          for (size_t c = 0; c < m.classes.size() && index < 0; ++c) {
+            const Label& l = m.classes[c];
+            const bool match =
+                l.isNumber ? (cell ? cell->isNumber() && cell->number() == l.number : row.numberAt(k) == l.number)
+                           : cell && cell->isString() && cell->string() == l.text;
+            if (match) index = static_cast<double>(c);
+          }
+          if (index < 0) throw std::runtime_error(expectedPath + ": " + name + " label not in classes");
+          o.values.push_back(index);
+        } else if (cell && cell->isNull()) {
           o.values.push_back(std::nan(""));
         } else if (cell && cell->isString()) {
           o.values.push_back(m.categoryValue(cell->string()));
@@ -1545,7 +1557,10 @@ void checkFixture(const std::string& path, bool generated) {
         {Method::InverseTransform, m->inverse},
         {Method::DecisionPath, hasDecisionPath(m->steps.back().type)},
         {Method::KNeighbors, hasKNeighbors(m->steps.back().type)},
-        {Method::RadiusNeighbors, hasRadiusNeighbors(m->steps.back().type)}}) {
+        {Method::RadiusNeighbors, hasRadiusNeighbors(m->steps.back().type)},
+        {Method::StagedPredict, supports(*m, Method::StagedPredict)},
+        {Method::StagedPredictProba, supports(*m, Method::StagedPredictProba)},
+        {Method::StagedDecisionFunction, supports(*m, Method::StagedDecisionFunction)}}) {
     const bool has = expected.count(methodName(method)) > 0;
     if (offered && !has) ++uncovered;
     if (!generated) continue;
@@ -1579,6 +1594,20 @@ void checkFixture(const std::string& path, bool generated) {
                 f.actual);
   }
   check(st.methods.size() == m->methods.size() - uncovered, name + ": sample covers every method");
+  // A staged method's last stage is its method's output, to the bit.
+  for (Method staged : {Method::StagedPredict, Method::StagedPredictProba, Method::StagedDecisionFunction}) {
+    if (!supports(*m, staged)) continue;
+    const std::vector<double> all = runRows(*m, staged, m->sample.inputs);
+    const std::vector<double> last = runRows(*m, stagedBase(staged), m->sample.inputs);
+    const size_t w = outputWidth(*m, stagedBase(staged));
+    const size_t width = outputWidth(*m, staged);
+    std::vector<double> tail;
+    for (size_t r = 0; r < m->sample.rows; ++r) {
+      tail.insert(tail.end(), all.begin() + r * width + width - w, all.begin() + (r + 1) * width);
+    }
+    check(width % w == 0 && sameBits(tail, last),
+          name + ": " + methodName(staged) + "'s last stage is " + methodName(stagedBase(staged)));
+  }
   // Rows that sklearn's rounding can't settle (neighbours tied at the cut-off)
   // aren't compared; most must be.
   size_t sampleValues = 0;

@@ -603,14 +603,21 @@ const char* methodName(Method m) {
       return "kneighbors";
     case Method::RadiusNeighbors:
       return "radius_neighbors";
+    case Method::StagedPredict:
+      return "staged_predict";
+    case Method::StagedPredictProba:
+      return "staged_predict_proba";
+    case Method::StagedDecisionFunction:
+      return "staged_decision_function";
   }
   return "unknown";
 }
 
 bool methodFromName(const std::string& name, Method* out) {
-  for (Method m : {Method::Predict, Method::PredictProba, Method::DecisionFunction, Method::Transform,
-                   Method::ScoreSamples, Method::Apply, Method::PredictLogProba, Method::InverseTransform,
-                   Method::DecisionPath, Method::KNeighbors, Method::RadiusNeighbors}) {
+  for (Method m :
+       {Method::Predict, Method::PredictProba, Method::DecisionFunction, Method::Transform, Method::ScoreSamples,
+        Method::Apply, Method::PredictLogProba, Method::InverseTransform, Method::DecisionPath, Method::KNeighbors,
+        Method::RadiusNeighbors, Method::StagedPredict, Method::StagedPredictProba, Method::StagedDecisionFunction}) {
     if (name == methodName(m)) {
       *out = m;
       return true;

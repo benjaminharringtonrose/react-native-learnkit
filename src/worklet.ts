@@ -230,6 +230,40 @@ export function radiusNeighborsOf(out: Float64Array): KNeighbors {
 }
 
 /**
+ * @internal A staged method's native output (per row, `perStage` values
+ * for each stage) as one array per row with an entry per stage: a class
+ * label (`classes` given), a number (`flatSingle` with one value per
+ * stage), or an array of the stage's values.
+ */
+export function stagedOf(
+  out: Float64Array,
+  rows: number,
+  perStage: number,
+  classes: ReadonlyArray<ClassLabel> | null,
+  flatSingle: boolean,
+): unknown[][] {
+  'worklet';
+  const width = rows === 0 ? 0 : out.length / rows;
+  const stages = perStage === 0 ? 0 : width / perStage;
+  const result: unknown[][] = new Array(rows);
+  for (let r = 0; r < rows; r++) {
+    const row: unknown[] = new Array(stages);
+    for (let s = 0; s < stages; s++) {
+      const at = r * width + s * perStage;
+      if (classes) {
+        row[s] = classes[out[at] as number];
+      } else if (flatSingle && perStage === 1) {
+        row[s] = out[at];
+      } else {
+        row[s] = toArray(out, at, at + perStage);
+      }
+    }
+    result[r] = row;
+  }
+  return result;
+}
+
+/**
  * @internal kneighbors' native output (per row, the k distances, then the
  * k indices) as scikit-learn's pair of arrays.
  */
@@ -331,6 +365,30 @@ export function workletDecisionPath(model: WorkletModel, input: Rows): number[][
 export function workletRadiusNeighbors(model: WorkletModel, input: Rows): KNeighbors {
   'worklet';
   return radiusNeighborsOf(model.radiusNeighbors(input));
+}
+
+/** `stagedPredict` inside a worklet, shaped as `LearnkitModel.stagedPredict`. */
+export function workletStagedPredict<P = Prediction>(model: WorkletModel, input: Rows): P[][] {
+  'worklet';
+  const rows = input instanceof Float64Array ? input.length / model.featureNames.length : input.length;
+  const classes = model.classes && model.classes.length > 0 ? model.classes : null;
+  return stagedOf(model.stagedPredict(input), rows, 1, classes, true) as P[][];
+}
+
+/** `stagedPredictProba` inside a worklet, shaped as `LearnkitModel.stagedPredictProba`. */
+export function workletStagedPredictProba(model: WorkletModel, input: Rows): number[][][] {
+  'worklet';
+  const rows = input instanceof Float64Array ? input.length / model.featureNames.length : input.length;
+  const n = model.classes ? model.classes.length : 0;
+  return stagedOf(model.stagedPredictProba(input), rows, n, null, false) as number[][][];
+}
+
+/** `stagedDecisionFunction` inside a worklet, shaped as `LearnkitModel.stagedDecisionFunction`. */
+export function workletStagedDecisionFunction(model: WorkletModel, input: Rows): DecisionValues[] {
+  'worklet';
+  const rows = input instanceof Float64Array ? input.length / model.featureNames.length : input.length;
+  const n = model.classes ? model.classes.length : 0;
+  return stagedOf(model.stagedDecisionFunction(input), rows, n > 2 ? n : 1, null, true) as DecisionValues[];
 }
 
 /** `kneighbors` inside a worklet, shaped as `LearnkitModel.kneighbors`. */

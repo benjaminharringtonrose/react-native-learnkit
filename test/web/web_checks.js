@@ -60,6 +60,7 @@ async function runChecks(api, files, cold) {
   var pathsTested = 0;
   var neighborsTested = 0;
   var radiusTested = 0;
+  var stagedTested = 0;
   for (var i = 0; i < names.length; i++) {
     var name = names[i];
     if (!/\.lk\.json$/.test(name)) continue;
@@ -149,6 +150,27 @@ async function runChecks(api, files, cold) {
         name + ': radiusNeighbors matches scikit-learn, sync and async');
       radiusTested++;
     }
+    var stagedNames = [['staged_predict', 'stagedPredict'], ['staged_predict_proba', 'stagedPredictProba'],
+      ['staged_decision_function', 'stagedDecisionFunction']];
+    for (var si = 0; si < stagedNames.length; si++) {
+      var want = expectedDoc[stagedNames[si][0]];
+      if (!want) continue;
+      // Per row, each stage's values one after another (labels for a
+      // classifier's staged_predict).
+      var sInputs = JSON.parse(files.text('fixtures/' + name)).sample.inputs;
+      var got = model[stagedNames[si][1]](sInputs);
+      var gotAsync = await model[stagedNames[si][1] + 'Async'](sInputs);
+      var stagedAgrees = want.length === got.length && want.every(function (row, r) {
+        var flat = [];
+        got[r].forEach(function (stage) { flat = flat.concat(Array.isArray(stage) ? stage : [stage]); });
+        return flat.length === row.length && row.every(function (v, j) {
+          return typeof v === 'string' ? v === flat[j] : Math.abs(v - flat[j]) <= 1e-9 * Math.abs(v) + 1e-12;
+        });
+      });
+      check(stagedAgrees && JSON.stringify(gotAsync) === JSON.stringify(got),
+        name + ': ' + stagedNames[si][1] + ' matches scikit-learn, sync and async');
+      stagedTested++;
+    }
     if (expectedDoc.decision_path) {
       // The runtime's layout: each tree's path in a slot padded with -1.
       var pathInputs = JSON.parse(files.text('fixtures/' + name)).sample.inputs;
@@ -206,6 +228,7 @@ async function runChecks(api, files, cold) {
   check(tested > 200, 'ran the fixtures (' + tested + ')');
   check(expectedTested >= 60, 'checked predictLogProba on the fixtures that have it (' + expectedTested + ')');
   check(neighborsTested >= 12, 'checked kneighbors on the fixtures that have it (' + neighborsTested + ')');
+  check(stagedTested >= 30, 'checked the staged methods on the fixtures that have them (' + stagedTested + ')');
   check(radiusTested >= 12, 'checked radiusNeighbors on the fixtures that have it (' + radiusTested + ')');
   check(pathsTested >= 16, 'checked decisionPath on the fixtures that have it (' + pathsTested + ')');
   check(inverseTested >= 25, 'checked inverseTransform on the fixtures that have it (' + inverseTested + ')');

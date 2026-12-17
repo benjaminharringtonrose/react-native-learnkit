@@ -396,6 +396,9 @@ void deriveMethods(Model& m) {
   if (hasDecisionPath(m.steps.back().type)) m.methods.push_back(methodName(Method::DecisionPath));
   if (hasKNeighbors(m.steps.back().type)) m.methods.push_back(methodName(Method::KNeighbors));
   if (hasRadiusNeighbors(m.steps.back().type)) m.methods.push_back(methodName(Method::RadiusNeighbors));
+  for (Method staged : stagedMethods(m.steps.back().type)) {
+    if (m.estimator->supports(staged)) m.methods.push_back(methodName(staged));
+  }
 }
 
 void readOutput(const Value& root, Model& m) {
@@ -765,6 +768,18 @@ bool hasRadiusNeighbors(const std::string& finalType) {
   const StepKind* kind = findStepKind(finalType);
   return kind && (kind->estimator == makeRadiusNeighborsClassifier || kind->estimator == makeRadiusNeighborsRegressor ||
                   kind->estimator == makeNearestNeighbors);
+}
+
+std::vector<Method> stagedMethods(const std::string& finalType) {
+  const StepKind* kind = findStepKind(finalType);
+  if (!kind) return {};
+  if (kind->estimator == makeGradientBoostingClassifier || kind->estimator == makeHistGradientBoostingClassifier) {
+    return {Method::StagedPredict, Method::StagedPredictProba, Method::StagedDecisionFunction};
+  }
+  if (kind->estimator == makeGradientBoostingRegressor || kind->estimator == makeHistGradientBoostingRegressor) {
+    return {Method::StagedPredict};
+  }
+  return {};
 }
 
 Model::LogProba logProbaFor(const std::string& finalType) {

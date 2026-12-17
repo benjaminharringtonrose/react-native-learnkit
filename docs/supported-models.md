@@ -33,8 +33,8 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `SGDClassifier`, `SGDRegressor`, `LinearSVC` | `predict`, `decision_function`, `predict_proba` where scikit-learn has it | M1 | supported |
 | `DecisionTreeClassifier`, `DecisionTreeRegressor`, with categorical features from scikit-learn 1.10 (also in the forests) | `predict`, `predict_proba`, `apply`, `decision_path` | M2, M3 | supported |
 | `RandomForestClassifier`, `RandomForestRegressor`, `ExtraTreesClassifier`, `ExtraTreesRegressor` | `predict`, `predict_proba`, `apply`, `decision_path` | M2 | supported |
-| `GradientBoostingClassifier`, `GradientBoostingRegressor` (default or `"zero"` init) | `predict`, `predict_proba`, `decision_function`, `apply` | M2 | supported |
-| `HistGradientBoostingClassifier`, `HistGradientBoostingRegressor`, including categorical features | `predict`, `predict_proba`, `decision_function` | M2, M3 | supported |
+| `GradientBoostingClassifier`, `GradientBoostingRegressor` (default or `"zero"` init) | `predict`, `predict_proba`, `decision_function`, `apply`, `staged_predict`, `staged_predict_proba`, `staged_decision_function` | M2, v0.11 | supported |
+| `HistGradientBoostingClassifier`, `HistGradientBoostingRegressor`, including categorical features | `predict`, `predict_proba`, `decision_function`, `staged_predict`, `staged_predict_proba`, `staged_decision_function` | M2, M3, v0.11 | supported |
 | `IsolationForest` | `predict`, `score_samples`, `decision_function` | M2 | supported |
 | `LocalOutlierFactor` with `novelty=True` (the neighbours' metrics; fitted on dense float64 data) | `predict`, `score_samples`, `decision_function`, `kneighbors` | v0.8 | supported |
 | `KMeans`, `MiniBatchKMeans` (task `clustering`) | `predict` (the cluster number), `transform` (the distance to each centre) | v0.4 | supported |

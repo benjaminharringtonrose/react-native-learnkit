@@ -218,6 +218,23 @@ def radius_neighbors_output(estimator, X):
     return [[float(len(d))] + [float(v) for v in d] + [float(i) for i in ix] for d, ix in zip(distances, indices)]
 
 
+STAGED_METHODS = ("staged_predict", "staged_predict_proba", "staged_decision_function")
+
+
+def staged_output(estimator, X, method):
+    """A staged method (staged_predict, staged_predict_proba,
+    staged_decision_function) of a model ending in gradient boosting, after
+    any preprocessing, as the runtime writes it: per row, the values after
+    each stage, one stage after another. staged_predict of a classifier
+    gives labels."""
+    final, Xt = _final_and_input(estimator, X)
+    stages = [np.asarray(values).reshape(len(values), -1) for values in getattr(final, method)(Xt)]
+    rows = []
+    for r in range(stages[0].shape[0] if stages else 0):
+        rows.append([v.item() if hasattr(v, "item") else v for stage in stages for v in stage[r]])
+    return rows
+
+
 def _lightgbm_name(column):
     """A column name as LightGBM keeps it: each space becomes an underscore."""
     return str(column).replace(" ", "_")

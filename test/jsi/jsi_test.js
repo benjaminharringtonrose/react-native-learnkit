@@ -829,6 +829,63 @@ function matrixOf(rows, names) {
     check(JSON.stringify(o) === JSON.stringify(manySync) && o.distances.length === 2500,
       'radiusNeighborsAsync: 2,500 rows as sync');
   }));
+  // staged_predict, staged_predict_proba, staged_decision_function: the
+  // runtime adds them for gradient boosting; checked against scikit-learn's
+  // from the .expected.json (flattened per row, staged_predict's labels).
+  function flatStages(row) {
+    var flat = [];
+    row.forEach(function (stage) { flat = flat.concat(Array.isArray(stage) ? stage : [stage]); });
+    return flat;
+  }
+  function sameStages(want, got) {
+    return want.length === got.length && want.every(function (row, r) {
+      var g = flatStages(got[r]);
+      return g.length === row.length && row.every(function (v, j) {
+        return typeof v === 'string' ? v === g[j] : Math.abs(v - g[j]) <= 1e-9 * Math.abs(v) + 1e-12;
+      });
+    });
+  }
+  [['gradient_boosting_multiclass', 3], ['hist_gradient_boosting_binary', 3], ['gradient_boosting_regressor', 1],
+    ['hist_gradient_boosting_poisson', 1]].forEach(function (c) {
+    var name = c[0];
+    var doc = fixtureDoc(name);
+    var m = api.loadModel(doc);
+    var want = JSON.parse(readText(FIXTURES + '/../fixtures/' + name + '.expected.json'));
+    var staged = m.methods.filter(function (s) { return s.indexOf('staged_') === 0; });
+    check(staged.length === c[1], name + ': ' + c[1] + ' staged methods (' + staged.join(', ') + ')');
+    var sp = m.stagedPredict(doc.sample.inputs);
+    var predicted = m.predict(doc.sample.inputs);
+    check(sameStages(want.staged_predict, sp) && sp.every(function (row, r) {
+      return row[row.length - 1] === predicted[r];
+    }), name + ': stagedPredict matches scikit-learn, and its last stage is predict');
+    if (c[1] === 3) {
+      check(sameStages(want.staged_predict_proba, m.stagedPredictProba(doc.sample.inputs)),
+        name + ': stagedPredictProba matches scikit-learn');
+      var sd = m.stagedDecisionFunction(doc.sample.inputs);
+      check(sameStages(want.staged_decision_function, sd) &&
+        JSON.stringify(sd.map(function (row) { return row[row.length - 1]; })) ===
+        JSON.stringify(m.decisionFunction(doc.sample.inputs)),
+        name + ': stagedDecisionFunction matches scikit-learn, and its last stage is decisionFunction');
+      check(JSON.stringify(m.stagedPredictProbaOne(doc.sample.inputs[1])) ===
+        JSON.stringify(m.stagedPredictProba(doc.sample.inputs)[1]), name + ': stagedPredictProbaOne');
+    } else {
+      throws(function () { m.stagedPredictProba(doc.sample.inputs); },
+        /^\[react-native-learnkit\] this model has no staged_predict_proba/, name + ': no stagedPredictProba');
+    }
+    var matrix = new Float64Array(doc.sample.inputs.length * m.featureNames.length);
+    doc.sample.inputs.forEach(function (row, r) {
+      m.featureNames.forEach(function (f, j) {
+        var v = row[f];
+        matrix[r * m.featureNames.length + j] = v === null || v === undefined ? NaN : v;
+      });
+    });
+    if (m.featureTypes.every(function (t) { return t === 'number'; })) {
+      check(JSON.stringify(m.stagedPredict(matrix)) === JSON.stringify(sp), name + ': stagedPredict of a Float64Array');
+    }
+    asyncTests.push(m.stagedPredictAsync(doc.sample.inputs).then(function (o) {
+      check(JSON.stringify(o) === JSON.stringify(sp), name + ': stagedPredictAsync as sync');
+    }));
+  });
   throws(function () { api.loadModel(fixtureDoc('knn_classifier')).radiusNeighbors(nnDoc.sample.inputs); },
     /^\[react-native-learnkit\] this model has no radius_neighbors/, 'a KNeighborsClassifier has no radiusNeighbors');
 
@@ -1160,11 +1217,12 @@ function matrixOf(rows, names) {
   var moduleSource = readText(LIB + '/../module/worklet.js');
   var declared = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{/g) || [];
   var marked = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{\s*'worklet';/g) || [];
-  check(declared.length === 20 && marked.length === declared.length,
+  check(declared.length === 24 && marked.length === declared.length,
     'every worklet.ts function is a worklet (' + marked.length + ' of ' + declared.length + ')');
   ['workletPredict', 'workletPredictProba', 'workletDecisionFunction', 'workletTransform', 'workletScoreSamples',
     'workletApply', 'workletPredictLogProba', 'workletInverseTransform', 'workletDecisionPath', 'workletKNeighbors',
-    'workletRadiusNeighbors'].forEach(function (name) {
+    'workletRadiusNeighbors', 'workletStagedPredict', 'workletStagedPredictProba',
+    'workletStagedDecisionFunction'].forEach(function (name) {
     check(typeof api[name] === 'function', name + ' is exported');
   });
 
@@ -1264,6 +1322,15 @@ function matrixOf(rows, names) {
   var near = fixture('nearest_neighbors_manhattan');
   compare('workletKNeighbors', near.model, 'W.workletKNeighbors(model, ' + JSON.stringify(near.rows) + ')',
     near.model.kneighbors(near.rows));
+  var boosted = fixture('gradient_boosting_multiclass');
+  compare('workletStagedPredict', boosted.model, 'W.workletStagedPredict(model, ' + JSON.stringify(boosted.rows) + ')',
+    boosted.model.stagedPredict(boosted.rows));
+  compare('workletStagedPredictProba', boosted.model,
+    'W.workletStagedPredictProba(model, ' + JSON.stringify(boosted.rows) + ')',
+    boosted.model.stagedPredictProba(boosted.rows));
+  compare('workletStagedDecisionFunction', boosted.model,
+    'W.workletStagedDecisionFunction(model, ' + JSON.stringify(boosted.rows) + ')',
+    boosted.model.stagedDecisionFunction(boosted.rows));
   compare('workletRadiusNeighbors', near.model, 'W.workletRadiusNeighbors(model, ' + JSON.stringify(near.rows) + ')',
     near.model.radiusNeighbors(near.rows));
   var multi = fixture('multi_output_forest');

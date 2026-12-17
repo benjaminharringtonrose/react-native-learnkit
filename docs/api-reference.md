@@ -138,10 +138,16 @@ A loaded model. Rows are `Rows`: an array of row objects, or a `Float64Array` of
 | `kneighborsOne(row)` | `KNeighborsRow` | `{ distances, indices }` for one row |
 | `radiusNeighbors(rows)` | `RadiusNeighbors` | `{ distances, indices }`: per row, every training point within the model's radius, nearest first (maybe none): `RadiusNeighbors*`, `NearestNeighbors`; see [Predicting](predicting.md#radiusneighbors) |
 | `radiusNeighborsOne(row)` | `RadiusNeighborsRow` | `{ distances, indices }` for one row |
+| `stagedPredict<P>(rows)` | `P[][]` | per row, `predict`'s answer after each boosting stage: `GradientBoosting*`, `HistGradientBoosting*`; see [Predicting](predicting.md#staged-predictions) |
+| `stagedPredictOne<P>(row)` | `P[]` | |
+| `stagedPredictProba(rows)` | `number[][][]` | per row, per stage, a probability per class (the boosting classifiers) |
+| `stagedPredictProbaOne(row)` | `number[][]` | |
+| `stagedDecisionFunction(rows)` | `DecisionValues[]` | per row, per stage, `decisionFunction`'s score (or a score per class beyond two) |
+| `stagedDecisionFunctionOne(row)` | `DecisionValues` | |
 | `selfTest()` | `SelfTestResult` | see [Checking parity](checking-parity.md) |
 | `dispose()` | `void` | frees native memory now; later calls throw |
 
-Each of `predict`, `predictProba`, `predictLogProba`, `decisionFunction`, `transform`, `inverseTransform`, `scoreSamples`, `apply`, `decisionPath`, `kneighbors`, `radiusNeighbors` and `selfTest` has an `*Async` form that returns a promise and computes off the JS thread. See [Async and threads](async-and-threads.md).
+Each of `predict`, `predictProba`, `predictLogProba`, `decisionFunction`, `transform`, `inverseTransform`, `scoreSamples`, `apply`, `decisionPath`, `kneighbors`, `radiusNeighbors`, `stagedPredict`, `stagedPredictProba`, `stagedDecisionFunction` and `selfTest` has an `*Async` form that returns a promise and computes off the JS thread. See [Async and threads](async-and-threads.md).
 
 A method the model doesn't have throws `this model has no <method> (it supports: ...)`.
 
@@ -170,7 +176,7 @@ All read-only.
 
 ## Worklet functions
 
-`workletPredict`, `workletPredictProba`, `workletPredictLogProba`, `workletDecisionFunction`, `workletTransform`, `workletInverseTransform`, `workletScoreSamples`, `workletApply`, `workletDecisionPath`, `workletKNeighbors` and `workletRadiusNeighbors` take a `WorkletModel` (`model.worklet`) and rows, and give what the `LearnkitModel` method of the same name gives. They are worklets: call them inside a Reanimated or VisionCamera worklet, on its thread. See [Worklets](worklets.md).
+`workletPredict`, `workletPredictProba`, `workletPredictLogProba`, `workletDecisionFunction`, `workletTransform`, `workletInverseTransform`, `workletScoreSamples`, `workletApply`, `workletDecisionPath`, `workletKNeighbors`, `workletRadiusNeighbors`, `workletStagedPredict`, `workletStagedPredictProba` and `workletStagedDecisionFunction` take a `WorkletModel` (`model.worklet`) and rows, and give what the `LearnkitModel` method of the same name gives. They are worklets: call them inside a Reanimated or VisionCamera worklet, on its thread. See [Worklets](worklets.md).
 
 ```ts
 const label = workletPredict(model.worklet, [row])[0];
@@ -200,6 +206,7 @@ type FeatureType = 'number' | 'category' | 'text'; // text: a document, as a str
 type SklearnMethod =
   | 'predict' | 'predict_proba' | 'decision_function' | 'transform' | 'score_samples' | 'apply'
   | 'predict_log_proba' | 'inverse_transform' | 'decision_path' | 'radius_neighbors' // added by the runtime
+  | 'staged_predict' | 'staged_predict_proba' | 'staged_decision_function'     // added by the runtime
   | 'kneighbors'; // added by the runtime, but listed by NearestNeighbors files
 
 interface SelfTestResult {
