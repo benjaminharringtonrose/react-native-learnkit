@@ -1,7 +1,14 @@
 import { learnkit } from './load';
 
 export { LearnkitModel } from './LearnkitModel';
-export { loadModel, loadModelAsync, loadModelFromFile, loadModelFromFileAsync } from './load';
+export {
+  inspectModelFile,
+  inspectModelFileAsync,
+  loadModel,
+  loadModelAsync,
+  loadModelFromFile,
+  loadModelFromFileAsync,
+} from './load';
 export { useModel, useModelFromFile } from './useModel';
 export {
   workletApply,
@@ -11,13 +18,16 @@ export {
   workletScoreSamples,
   workletTransform,
 } from './worklet';
-export type { UseModelResult } from './useModel';
+export type { UseModelFromFileOptions, UseModelOptions, UseModelResult } from './useModel';
 export type {
   ClassLabel,
   DecisionValues,
   FeatureType,
   FeatureValue,
   LearnkitModelFile,
+  LoadOptions,
+  ModelInfo,
+  ModelMetadata,
   ModelSource,
   Prediction,
   Row,

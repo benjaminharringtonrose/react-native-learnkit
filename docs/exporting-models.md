@@ -18,8 +18,18 @@ doc = export(pipeline, "churn.lk.json", sample=X_test[:50])
 - `estimator`: a fitted estimator, or a `Pipeline` whose steps are all [supported](supported-models.md). Nested pipelines are flattened, and `"passthrough"` steps are dropped.
 - `path`: where to write the file. With `path=None` nothing is written, and you get the document back as a dict.
 - `sample`: optional input rows, a DataFrame or a 2-D array. The file stores them with the scikit-learn output for every method, so the app can check itself with [`selfTest()`](checking-parity.md). 20 to 100 held-out rows is plenty.
+- `metadata`: an optional dict of your own fields, such as a model version, the training date or metrics. The app reads it as `model.metadata`. It must be plain JSON: string keys, and strings, finite numbers, booleans, `None`, lists and dicts. Anything else, such as NaN, a `datetime` or a numpy integer, is refused rather than converted.
 
-`build_document(estimator, sample=...)` returns the same dict without writing anything.
+`build_document(estimator, sample=..., metadata=...)` returns the same dict without writing anything.
+
+`file_sha256(path)` gives the SHA-256 of a written file. Publish it with the file, so the app can check that it loads exactly that file (see [Downloading at runtime](loading-models.md#downloading-at-runtime)):
+
+```python
+from learnkit_export import export, file_sha256
+
+export(pipeline, "churn-v7.lk.json", sample=X_test[:50], metadata={"version": 7})
+print(file_sha256("churn-v7.lk.json"))
+```
 
 ## What goes in the file
 
@@ -27,6 +37,7 @@ doc = export(pipeline, "churn.lk.json", sample=X_test[:50])
 - **The steps**, each with its fitted parameters at full double precision.
 - **The output**: the task (`classification`, `regression`, `anomaly_detection`, `transform` or `clustering`), the methods the model has, and the class labels for a classifier.
 - **Versions**: the schema version, and the exporter and scikit-learn versions it was written with.
+- **Your metadata**, if you passed some.
 - **The sample**, if you passed one.
 
 The full layout is in [Model file format](model-format.md). A random forest with 100 trees of depth 8 is about 1 MB.

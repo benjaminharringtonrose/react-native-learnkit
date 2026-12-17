@@ -2,6 +2,7 @@
 
 #include <clocale>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -497,6 +498,87 @@ class JsonParser {
 
 Value parseJson(const char* data, size_t size) {
   return JsonParser(data, size).parseDocument();
+}
+
+namespace {
+
+void writeNumber(double d, std::string& out) {
+  if (!std::isfinite(d)) {
+    out += "null";
+    return;
+  }
+  char text[32];
+  std::snprintf(text, sizeof text, "%.17g", d);
+  out += text;
+}
+
+void writeString(const std::string& s, std::string& out) {
+  out += '"';
+  for (char ch : s) {
+    const auto c = static_cast<unsigned char>(ch);
+    if (c == '"' || c == '\\') {
+      out += '\\';
+      out += ch;
+    } else if (c < 0x20) {
+      char esc[8];
+      std::snprintf(esc, sizeof esc, "\\u%04x", c);
+      out += esc;
+    } else {
+      out += ch;
+    }
+  }
+  out += '"';
+}
+
+void write(const Value& v, std::string& out) {
+  switch (v.type()) {
+    case Value::Type::Null:
+      out += "null";
+      return;
+    case Value::Type::Bool:
+      out += v.number() != 0 ? "true" : "false";
+      return;
+    case Value::Type::Number:
+      writeNumber(v.number(), out);
+      return;
+    case Value::Type::String:
+      writeString(v.string(), out);
+      return;
+    case Value::Type::NumberArray:
+    case Value::Type::Array:
+      out += '[';
+      for (size_t i = 0; i < v.size(); ++i) {
+        if (i) out += ',';
+        if (v.type() == Value::Type::NumberArray) {
+          writeNumber(v.numberAt(i), out);
+        } else {
+          write(v.at(i), out);
+        }
+      }
+      out += ']';
+      return;
+    case Value::Type::Object: {
+      out += '{';
+      bool first = true;
+      for (const auto& [key, member] : v.members()) {
+        if (!first) out += ',';
+        first = false;
+        writeString(key, out);
+        out += ':';
+        write(member, out);
+      }
+      out += '}';
+      return;
+    }
+  }
+}
+
+}  // namespace
+
+std::string toJson(const Value& v) {
+  std::string out;
+  write(v, out);
+  return out;
 }
 
 }  // namespace learnkit

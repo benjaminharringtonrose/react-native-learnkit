@@ -1,5 +1,5 @@
 import { LearnkitModel } from './LearnkitModel';
-import type { ModelSource, NativeLearnkit } from './types';
+import type { LoadOptions, ModelInfo, ModelSource, NativeLearnkit } from './types';
 
 declare global {
   // eslint-disable-next-line no-var
@@ -26,9 +26,16 @@ export function learnkit(): NativeLearnkit {
 
 // An imported .lk.json arrives as an object (Metro parses JSON imports); the
 // native loader reads text, so it is serialized once here.
-function toNativeSource(source: ModelSource): string | ArrayBuffer {
+function toNativeSource(source: ModelSource, options?: LoadOptions): string | ArrayBuffer {
   if (typeof source === 'string' || source instanceof ArrayBuffer) return source;
-  if (source !== null && typeof source === 'object') return JSON.stringify(source);
+  if (source !== null && typeof source === 'object') {
+    if (options?.sha256 !== undefined) {
+      throw new Error(
+        "[react-native-learnkit] sha256 checks a file's bytes: pass the file's text or an ArrayBuffer, or use loadModelFromFile, not an imported object",
+      );
+    }
+    return JSON.stringify(source);
+  }
   throw new Error('[react-native-learnkit] model source must be an imported .lk.json file, a string or an ArrayBuffer');
 }
 
@@ -43,16 +50,16 @@ function toNativeSource(source: ModelSource): string | ArrayBuffer {
  * Prefer `loadModelAsync` (or `useModel`) for files larger than a few
  * hundred kilobytes.
  */
-export function loadModel(source: ModelSource): LearnkitModel {
-  return new LearnkitModel(learnkit().loadModel(toNativeSource(source)));
+export function loadModel(source: ModelSource, options?: LoadOptions): LearnkitModel {
+  return new LearnkitModel(learnkit().loadModel(toNativeSource(source, options), options?.sha256));
 }
 
 /** Like `loadModel`, but parses on a background thread. */
-export async function loadModelAsync(source: ModelSource): Promise<LearnkitModel> {
+export async function loadModelAsync(source: ModelSource, options?: LoadOptions): Promise<LearnkitModel> {
   const native = learnkit();
-  const text = toNativeSource(source);
-  if (!native.loadModelAsync) return new LearnkitModel(native.loadModel(text));
-  return new LearnkitModel(await native.loadModelAsync(text));
+  const text = toNativeSource(source, options);
+  if (!native.loadModelAsync) return new LearnkitModel(native.loadModel(text, options?.sha256));
+  return new LearnkitModel(await native.loadModelAsync(text, options?.sha256));
 }
 
 function checkPath(path: unknown, fn: string): string {
@@ -74,15 +81,45 @@ function checkPath(path: unknown, fn: string): string {
  *
  * Android `content://` URIs and web URLs name no file: copy or download the
  * model to a file first. Prefer `loadModelFromFileAsync` for large files.
+ *
+ * For a downloaded model, pass the SHA-256 your server publishes for it
+ * (`{ sha256 }`): a changed, corrupted or half-written file is refused.
  */
-export function loadModelFromFile(path: string): LearnkitModel {
-  return new LearnkitModel(learnkit().loadModelFromFile(checkPath(path, 'loadModelFromFile')));
+export function loadModelFromFile(path: string, options?: LoadOptions): LearnkitModel {
+  return new LearnkitModel(learnkit().loadModelFromFile(checkPath(path, 'loadModelFromFile'), options?.sha256));
 }
 
 /** Like `loadModelFromFile`, but reads and parses on a background thread. */
-export async function loadModelFromFileAsync(path: string): Promise<LearnkitModel> {
+export async function loadModelFromFileAsync(path: string, options?: LoadOptions): Promise<LearnkitModel> {
   const native = learnkit();
   const p = checkPath(path, 'loadModelFromFileAsync');
-  if (!native.loadModelFromFileAsync) return new LearnkitModel(native.loadModelFromFile(p));
-  return new LearnkitModel(await native.loadModelFromFileAsync(p));
+  if (!native.loadModelFromFileAsync) return new LearnkitModel(native.loadModelFromFile(p, options?.sha256));
+  return new LearnkitModel(await native.loadModelFromFileAsync(p, options?.sha256));
+}
+
+/**
+ * What the model file at `path` is, and whether this version of the runtime
+ * can run it, without loading it: its versions, task, methods, steps (with
+ * any this runtime lacks), feature count, metadata and size. It skips the
+ * large arrays rather than parsing them, so it is much cheaper than loading,
+ * for example to check a downloaded update before switching to it.
+ *
+ * ```ts
+ * const info = await inspectModelFileAsync(file.uri);
+ * if (!info.supported) report(info.problems); // e.g. "this runtime can't run KNeighborsClassifier; upgrade react-native-learnkit"
+ * ```
+ *
+ * Throws only when the file can't be read; what is wrong with its content
+ * goes in `problems`.
+ */
+export function inspectModelFile(path: string): ModelInfo {
+  return learnkit().inspectModelFile(checkPath(path, 'inspectModelFile'));
+}
+
+/** Like `inspectModelFile`, but reads on a background thread. */
+export async function inspectModelFileAsync(path: string): Promise<ModelInfo> {
+  const native = learnkit();
+  const p = checkPath(path, 'inspectModelFileAsync');
+  if (!native.inspectModelFileAsync) return native.inspectModelFile(p);
+  return native.inspectModelFileAsync(p);
 }

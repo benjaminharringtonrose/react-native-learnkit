@@ -10,12 +10,15 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <limits>
 #include <string>
 #include <vector>
 
 #include "Inference.h"
+#include "Inspect.h"
 #include "Model.h"
 
 namespace {
@@ -44,11 +47,17 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     learnkit::modelFilePath(std::string(reinterpret_cast<const char*>(data), size));
   } catch (const std::exception&) {
   }
+  // inspectModel never throws, and never calls a file that loads unsupported.
+  const learnkit::ModelInfo info = learnkit::inspectModel(reinterpret_cast<const char*>(data), size);
   std::shared_ptr<learnkit::Model> m;
   try {
     m = learnkit::loadModel(reinterpret_cast<const char*>(data), size);
   } catch (const std::exception&) {
     return 0;  // refused, with a message: the expected outcome for most inputs
+  }
+  if (!info.supported()) {
+    std::fprintf(stderr, "inspectModel: %s\n", info.problems[0].c_str());
+    std::abort();  // the model loaded, so inspect must not refuse it
   }
   size_t rows = 0;
   const std::vector<double> X = rowsFor(*m, &rows);

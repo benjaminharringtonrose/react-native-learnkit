@@ -37,6 +37,47 @@ export interface LearnkitModelFile {
  */
 export type ModelSource = LearnkitModelFile | string | ArrayBuffer;
 
+/** Options for the `loadModel*` functions. */
+export interface LoadOptions {
+  /**
+   * The SHA-256 the file must have, as 64 hex digits (for example from the
+   * server the app downloaded the model from; `learnkit_export.file_sha256`
+   * computes it). A file with any other content is refused before it is
+   * parsed. Only for a file, a string or an `ArrayBuffer`: an imported
+   * object is no longer the file's bytes.
+   */
+  sha256?: string;
+}
+
+/** What `inspectModelFile` finds in a model file, without loading it. */
+export interface ModelInfo {
+  /** The file's size in bytes. */
+  readonly bytes: number;
+  /** 0 when missing or invalid. */
+  readonly schemaVersion: number;
+  readonly exporterVersion: string;
+  readonly sklearnVersion: string;
+  readonly task: string;
+  readonly methods: string[];
+  /** The pipeline's step types, in order. */
+  readonly steps: string[];
+  /** Step types, nested ones too, that this runtime can't run. */
+  readonly unsupportedSteps: string[];
+  readonly numFeatures: number;
+  readonly hasSample: boolean;
+  readonly metadata?: ModelMetadata;
+  /**
+   * Whether this runtime should be able to load the file. A file can still
+   * fail to load if its contents are invalid.
+   */
+  readonly supported: boolean;
+  /** Why it isn't supported, in the loader's words; empty when it is. */
+  readonly problems: string[];
+}
+
+/** App-defined fields written at export (`export(..., metadata={...})`). */
+export type ModelMetadata = { readonly [key: string]: unknown };
+
 /**
  * One input value: a number for a `'number'` feature, a string for a
  * `'category'` feature, or `null` for a missing value.
@@ -135,6 +176,8 @@ export interface NativeLearnkitModel {
   readonly steps: string[];
   readonly methods: SklearnMethod[];
   readonly hasSample: boolean;
+  /** The file's `metadata` object (a new copy on each read), if it has one. */
+  readonly metadata: ModelMetadata | undefined;
   readonly isDisposed: boolean;
   /** Class indices into `classes` for a classifier, values for a regressor. */
   predict(input: Rows): Float64Array;
@@ -196,11 +239,14 @@ export interface NativeLearnkit {
   readonly schemaVersion: number;
   /** scikit-learn classes this runtime can run. */
   readonly supportedSteps: string[];
-  loadModel(source: string | ArrayBuffer): NativeLearnkitModel;
+  loadModel(source: string | ArrayBuffer, sha256?: string): NativeLearnkitModel;
   /** Absent only outside React Native (no JS-thread dispatcher). */
-  loadModelAsync?(source: string | ArrayBuffer): Promise<NativeLearnkitModel>;
+  loadModelAsync?(source: string | ArrayBuffer, sha256?: string): Promise<NativeLearnkitModel>;
   /** Reads and parses the file at a path or `file://` URI in native code. */
-  loadModelFromFile(path: string): NativeLearnkitModel;
+  loadModelFromFile(path: string, sha256?: string): NativeLearnkitModel;
   /** Absent only outside React Native (no JS-thread dispatcher). */
-  loadModelFromFileAsync?(path: string): Promise<NativeLearnkitModel>;
+  loadModelFromFileAsync?(path: string, sha256?: string): Promise<NativeLearnkitModel>;
+  inspectModelFile(path: string): ModelInfo;
+  /** Absent where there is no background thread (a worklet runtime). */
+  inspectModelFileAsync?(path: string): Promise<ModelInfo>;
 }

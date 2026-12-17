@@ -12,6 +12,7 @@
 
 #include "Inference.h"
 #include "JsonValue.h"
+#include "Sha256.h"
 
 namespace learnkit {
 
@@ -48,12 +49,6 @@ const std::string& requireString(const Value& obj, const char* key, std::string_
 // Elements of a mixed array, including numeric ones stored compactly.
 bool elementIsObject(const Value& arr, size_t i) {
   return arr.type() == Value::Type::Array && arr.at(i).isObject();
-}
-
-const std::unordered_set<std::string>& knownMethods() {
-  static const std::unordered_set<std::string> methods = {"predict",   "predict_proba", "decision_function",
-                                                          "transform", "score_samples", "apply"};
-  return methods;
 }
 
 // ---------------------------------------------------------------------------
@@ -176,6 +171,10 @@ void readHeader(const Value& root, Model& m) {
   m.schemaVersion = static_cast<int>(version.number());
   m.exporterVersion = requireString(root, "exporter_version", "");
   m.sklearnVersion = requireString(root, "sklearn_version", "");
+  if (const Value* metadata = root.find("metadata")) {
+    if (!metadata->isObject()) fail("'metadata' must be an object");
+    m.metadata = toJson(*metadata);
+  }
 }
 
 void readInput(const Value& root, Model& m) {
@@ -572,6 +571,17 @@ std::unique_ptr<Estimator> readNestedPipeline(const Value& json, const std::stri
   return makePipelineEstimator(self, std::move(chain.transformers), std::move(chain.estimator));
 }
 
+const std::unordered_set<std::string>& knownMethods() {
+  static const std::unordered_set<std::string> methods = {"predict",   "predict_proba", "decision_function",
+                                                          "transform", "score_samples", "apply"};
+  return methods;
+}
+
+bool isEstimatorStep(const std::string& type) {
+  const StepKind* kind = findStepKind(type);
+  return kind && kind->role != Role::Transformer;
+}
+
 const std::vector<std::string>& supportedSteps() {
   static const std::vector<std::string> steps = [] {
     std::vector<std::string> names;
@@ -581,7 +591,8 @@ const std::vector<std::string>& supportedSteps() {
   return steps;
 }
 
-std::shared_ptr<Model> loadModel(const char* data, size_t size) {
+std::shared_ptr<Model> loadModel(const char* data, size_t size, const std::string& expectedSha256) {
+  checkSha256(data, size, expectedSha256);
   if (size == 0) fail("model file is empty");
   const Value root = parseJson(data, size);
   if (!root.isObject()) fail("model file must be a JSON object");
@@ -650,8 +661,9 @@ std::string modelFilePath(const std::string& pathOrUri) {
   return path;
 }
 
-std::shared_ptr<Model> loadModelFile(const std::string& pathOrUri) {
+std::string readModelFile(const std::string& pathOrUri, std::string* resolvedPath) {
   const std::string path = modelFilePath(pathOrUri);
+  if (resolvedPath) *resolvedPath = path;
   std::FILE* f = std::fopen(path.c_str(), "rb");
   if (!f) fail("cannot open model file '" + path + "': " + std::strerror(errno));
   std::string text;
@@ -662,8 +674,14 @@ std::shared_ptr<Model> loadModelFile(const std::string& pathOrUri) {
   const int err = errno;
   std::fclose(f);
   if (readError) fail("cannot read model file '" + path + "': " + std::strerror(err));
+  return text;
+}
+
+std::shared_ptr<Model> loadModelFile(const std::string& pathOrUri, const std::string& expectedSha256) {
+  std::string path;
+  const std::string text = readModelFile(pathOrUri, &path);
   try {
-    return loadModel(text.data(), text.size());
+    return loadModel(text.data(), text.size(), expectedSha256);
   } catch (const std::exception& e) {
     fail("model file '" + path + "': " + e.what());
   }

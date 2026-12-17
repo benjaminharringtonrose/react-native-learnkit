@@ -1,20 +1,33 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { loadModelAsync, loadModelFromFileAsync } from './load';
+import { ModelSlot, type ModelSlotState } from './modelSlot';
 import type { LearnkitModel } from './LearnkitModel';
 import type { ModelSource } from './types';
 
-export interface UseModelResult {
-  /** The loaded model, once ready. */
-  model: LearnkitModel | undefined;
-  /** Why loading failed, if it did. */
-  error: Error | undefined;
-  loading: boolean;
+export type UseModelResult = ModelSlotState;
+
+export interface UseModelOptions {
+  /**
+   * Run `selfTest()` on a model that has a sample before using it, and keep
+   * the current model if it fails. Default: `false` for `useModel`, `true`
+   * for `useModelFromFile`.
+   */
+  selfTest?: boolean;
+}
+
+export interface UseModelFromFileOptions extends UseModelOptions {
+  /** The SHA-256 the file must have (see `loadModelFromFile`). */
+  sha256?: string;
 }
 
 /**
  * Loads a model off the JS thread for use in a component, and disposes it
- * when the component unmounts or `source` changes.
+ * when the component unmounts.
+ *
+ * When `source` changes, the current model stays in use until the new one
+ * has loaded, then is replaced and disposed. If the new one fails to load,
+ * `error` says why and the current model stays.
  *
  * Pass a stable `source` (an imported model file, or a memoized value): a new
  * object on every render reloads the model every render.
@@ -28,64 +41,63 @@ export interface UseModelResult {
  * }
  * ```
  */
-export function useModel(source: ModelSource | null | undefined): UseModelResult {
-  return useLoadedModel(source, loadModelAsync);
+export function useModel(source: ModelSource | null | undefined, options?: UseModelOptions): UseModelResult {
+  return useSlot(source, (s: ModelSource) => loadModelAsync(s), options?.selfTest ?? false, []);
 }
 
 /**
  * Like `useModel`, for a model file at a path or `file://` URI (see
- * `loadModelFromFile`). Reloads when `path` changes; `null` loads nothing,
- * for example while the file is still downloading.
+ * `loadModelFromFile`): the way to use a model the app downloads.
+ *
+ * When `path` (or `sha256`) changes, the new file replaces the current model
+ * only once it has loaded, matched `sha256` if given, and passed
+ * `selfTest()` if it has a sample. Until then, and if any of that fails,
+ * the current model stays in use and `error` says why. So a bad update
+ * never replaces a good model. `null` drops the model.
  *
  * ```tsx
- * function ChurnBadge({ modelPath }: { modelPath: string | null }) {
- *   const { model, error } = useModelFromFile(modelPath);
+ * function ChurnBadge({ update }: { update: { path: string; sha256: string } }) {
+ *   const { model, error } = useModelFromFile(update.path, { sha256: update.sha256 });
  *   ...
  * }
  * ```
  */
-export function useModelFromFile(path: string | null | undefined): UseModelResult {
-  return useLoadedModel(path, loadModelFromFileAsync);
+export function useModelFromFile(
+  path: string | null | undefined,
+  options?: UseModelFromFileOptions,
+): UseModelResult {
+  const sha256 = options?.sha256;
+  return useSlot(path, (p: string) => loadModelFromFileAsync(p, { sha256 }), options?.selfTest ?? true, [sha256]);
 }
 
-// Loads `key` with `load` off the JS thread; reloads when `key` changes and
-// disposes the model on change and on unmount.
-function useLoadedModel<K>(key: K | null | undefined, load: (key: K) => Promise<LearnkitModel>): UseModelResult {
-  const [state, setState] = useState<UseModelResult>({
-    model: undefined,
-    error: undefined,
-    loading: key != null,
-  });
+function useSlot<K>(
+  key: K | null | undefined,
+  load: (key: K) => Promise<LearnkitModel>,
+  verify: boolean,
+  deps: unknown[],
+): UseModelResult {
+  const [state, setState] = useState<UseModelResult>({ model: undefined, error: undefined, loading: key != null });
+  const slot = useRef<ModelSlot<K> | null>(null);
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  if (slot.current === null || slot.current.verify !== verify) {
+    slot.current?.close();
+    slot.current = new ModelSlot<K>((k) => loadRef.current(k), verify, setState);
+  }
+  const s = slot.current;
+
+  // Declared first so that, when effects re-run (React's StrictMode, Fast
+  // Refresh), the slot is closed and then loads again.
+  useEffect(() => () => s.close(), [s]);
 
   useEffect(() => {
-    if (key == null) {
-      setState({ model: undefined, error: undefined, loading: false });
-      return undefined;
-    }
-    let cancelled = false;
-    let loaded: LearnkitModel | undefined;
-    setState({ model: undefined, error: undefined, loading: true });
-    load(key).then(
-      (model) => {
-        if (cancelled) {
-          model.dispose();
-          return;
-        }
-        loaded = model;
-        setState({ model, error: undefined, loading: false });
-      },
-      (e: unknown) => {
-        if (cancelled) return;
-        setState({ model: undefined, error: e instanceof Error ? e : new Error(String(e)), loading: false });
-      },
-    );
-    return () => {
-      cancelled = true;
-      loaded?.dispose();
-    };
-    // `load` is one of the module's loaders, the same on every render.
+    void s.set(key);
+    // `load` may be a new function each render; it is read through loadRef.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [s, key, ...deps]);
+
+  // A replaced model is disposed after the render that stopped using it.
+  useEffect(() => s.commit(), [s, state.model]);
 
   return state;
 }
