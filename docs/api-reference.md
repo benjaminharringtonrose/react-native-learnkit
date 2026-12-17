@@ -161,7 +161,7 @@ const label = workletPredict(model.worklet, [row])[0];
 type FeatureValue = number | string | null;        // null = missing
 type Row = Readonly<Record<string, FeatureValue>>; // keyed by feature name
 type Rows = ReadonlyArray<Row> | Float64Array;     // NaN = missing in a Float64Array
-type ModelSource = LearnkitModelFile | string | ArrayBuffer;
+type ModelSource = LearnkitModelFile | string | ArrayBuffer; // a .lk.json, or an XGBoost or LightGBM model file
 
 type ClassLabel = string | number;
 type Prediction = ClassLabel;

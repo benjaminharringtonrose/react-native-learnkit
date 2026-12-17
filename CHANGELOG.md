@@ -15,6 +15,11 @@
   splits included; a model trained with early stopping is exported with
   the trees its `predict` uses. The parity fixtures come from XGBoost 3.4
   and LightGBM 4.7.
+- `loadModel`, `loadModelFromFile` and the other loaders also take XGBoost
+  and LightGBM models as the libraries save them: XGBoost's JSON and UBJSON
+  (`.ubj`) and LightGBM's model text, told apart by their first bytes. They
+  load as the scikit-learn wrappers would run them, with the libraries' own
+  feature names and no parity sample. `inspectModelFile` describes them too.
 
 ## 0.8.0
 

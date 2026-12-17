@@ -306,7 +306,34 @@ bool knownTask(const std::string& t) {
 
 }  // namespace
 
+namespace {
+
+// A library's own model file has no learnkit header to skim: it is loaded
+// whole, and described from what loads.
+ModelInfo inspectLibraryModel(const char* data, size_t size) {
+  ModelInfo info;
+  info.bytes = size;
+  try {
+    const auto m = loadModel(data, size);
+    info.schemaVersion = m->schemaVersion;
+    info.exporterVersion = m->exporterVersion;
+    info.sklearnVersion = m->sklearnVersion;
+    info.task = taskName(m->task);
+    info.methods = m->methods;
+    for (const auto& s : m->steps) info.steps.push_back(s.type);
+    info.numFeatures = m->numFeatures();
+    info.hasSample = m->hasSample;
+    info.metadata = m->metadata;
+  } catch (const std::exception& e) {
+    info.problems.push_back(e.what());
+  }
+  return info;
+}
+
+}  // namespace
+
 ModelInfo inspectModel(const char* data, size_t size) {
+  if (libraryFormat(data, size) != LibraryFormat::None) return inspectLibraryModel(data, size);
   ModelInfo info;
   info.bytes = size;
   Scanner scan(data, size);
@@ -378,6 +405,7 @@ ModelInfo inspectModel(const char* data, size_t size) {
     return info;
   }
 
+  if (!sawFormat && keys.count("learner")) return inspectLibraryModel(data, size);  // XGBoost's JSON
   if (!sawFormat) {
     info.problems.push_back("not a learnkit model file (expected \"format\": \"learnkit\")");
     return info;

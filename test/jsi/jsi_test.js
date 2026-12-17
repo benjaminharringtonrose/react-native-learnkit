@@ -168,6 +168,26 @@ function matrixOf(rows, names) {
   packed.dispose();
   fromFile.dispose();
 
+  // XGBoost's and LightGBM's own files: UBJSON bytes, LightGBM text, a JSON
+  // file. Each predicts as its exported fixture.
+  var fx = FIXTURES + '/../fixtures/';
+  var iris = new Float64Array([5.1, 3.5, 1.4, 0.2, 6.7, 3.0, 5.2, 2.3]);
+  var xgbRef = lk.loadModel(readText(fx + 'xgb_classifier_multiclass.lk.json'));
+  var ubj = lk.loadModel(readBytes(fx + 'xgb_classifier_multiclass.model.ubj'));
+  check(ubj.task === 'classification' && ubj.classes.length === 3 &&
+        sameBits(ubj.predictProba(iris), xgbRef.predictProba(iris)), 'an XGBoost UBJSON model from an ArrayBuffer');
+  var diabetes = new Float64Array(10).fill(0.01);
+  var lgbmText = lk.loadModel(readText(fx + 'lgbm_regressor.model.txt'));
+  check(lgbmText.task === 'regression' &&
+        sameBits(lgbmText.predict(diabetes), lk.loadModel(readText(fx + 'lgbm_regressor.lk.json')).predict(diabetes)),
+        'LightGBM model text from a string');
+  var cancer = new Float64Array(30).fill(1);
+  var xgbFile = lk.loadModelFromFile(fx + 'xgb_classifier_binary.model.json');
+  check(sameBits(xgbFile.predictProba(cancer),
+                 lk.loadModel(readText(fx + 'xgb_classifier_binary.lk.json')).predictProba(cancer)),
+        'an XGBoost JSON model from a file');
+  throws(function () { xgbFile.selfTest(); }, /has no parity sample/, 'a library model has no sample');
+
   throws(function () { lk.loadModel(); }, /requires a model source/, 'no source');
   throws(function () { lk.loadModel(42); }, /must be a string or an ArrayBuffer/, 'bad source type');
   throws(function () { lk.loadModel('{"format": "onnx"}'); }, /^\[react-native-learnkit\] not a learnkit model file/,

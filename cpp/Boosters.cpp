@@ -938,6 +938,197 @@ class Booster : public Estimator {
 
 }  // namespace
 
+// ---------------------------------------------------------------------------
+// A library's own model file as a learnkit document
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// Names made up for a model saved without them, at most this many: a name
+// takes memory that nothing else in such a file backs.
+constexpr size_t kMaxUnnamedFeatures = 1 << 16;
+
+std::vector<std::string> madeUpNames(int64_t count, const char* prefix, const std::string& library) {
+  if (static_cast<uint64_t>(count) > kMaxUnnamedFeatures) {
+    fail("the " + library + " model has " + std::to_string(count) + " features and no feature names; learnkit names " +
+         "at most " + std::to_string(kMaxUnnamedFeatures) + " (export it with learnkit-export instead)");
+  }
+  std::vector<std::string> names;
+  for (int64_t i = 0; i < count; ++i) names.push_back(prefix + std::to_string(i));
+  return names;
+}
+
+Value text(const std::string& s) {
+  return Value(s);
+}
+
+void put(Value& obj, const char* key, Value v) {
+  obj.mutableObject().emplace_back(key, std::move(v));
+}
+
+// The document learnkit-export would write for the model alone, with no
+// sample: one booster step, inputs named as the library names them.
+Value boosterDocument(const char* type, size_t numClasses, const std::vector<std::string>& names, Value booster,
+                      Value metadata) {
+  Value doc = Value::makeObject();
+  put(doc, "format", text("learnkit"));
+  put(doc, "schema_version", Value(1.0));
+  put(doc, "exporter_version", text(""));
+  put(doc, "sklearn_version", text(""));
+  put(doc, "metadata", std::move(metadata));
+  Value features = Value::makeArray();
+  for (const std::string& name : names) {
+    Value f = Value::makeObject();
+    put(f, "name", text(name));
+    put(f, "type", text("number"));
+    features.mutableArray().push_back(std::move(f));
+  }
+  Value input = Value::makeObject();
+  put(input, "features", std::move(features));
+  put(doc, "input", std::move(input));
+  Value step = Value::makeObject();
+  put(step, "type", text(type));
+  put(step, "booster", std::move(booster));
+  Value steps = Value::makeArray();
+  steps.mutableArray().push_back(std::move(step));
+  put(doc, "steps", std::move(steps));
+  Value output = Value::makeObject();
+  Value methods = Value::makeArray();
+  methods.mutableArray().push_back(text("predict"));
+  if (numClasses > 0) {
+    put(output, "task", text("classification"));
+    std::vector<double> classes;
+    for (size_t k = 0; k < numClasses; ++k) classes.push_back(static_cast<double>(k));
+    put(output, "classes", Value::makeNumberArray(std::move(classes)));
+    methods.mutableArray().push_back(text("predict_proba"));
+  } else {
+    put(output, "task", text("regression"));
+  }
+  put(output, "methods", std::move(methods));
+  put(doc, "output", std::move(output));
+  return doc;
+}
+
+}  // namespace
+
+Value xgboostDocument(Value booster) {
+  const std::string path = "XGBoost model";
+  const Value& learner = at(booster, "learner", path);
+  const Value& lmp = at(learner, "learner_model_param", path + ".learner");
+  const auto count = [&](const char* key, int64_t lo, int64_t hi) -> int64_t {
+    const Value& v = at(lmp, key, path + ".learner.learner_model_param");
+    const std::string name = std::string("XGBoost learner_model_param.") + key;
+    if (v.isString()) return parseWhole(v.string(), name, lo, hi);
+    if (v.type() != Value::Type::Number) fail(name + " must be a number");
+    return whole(v.number(), name, lo, hi);
+  };
+  const int64_t numFeatures = count("num_feature", 1, std::numeric_limits<int32_t>::max());
+  const int64_t numClass = count("num_class", 0, 1 << 16);
+  const Value& objective = at(at(learner, "objective", path + ".learner"), "name", path + ".learner.objective");
+  if (!objective.isString()) fail("XGBoost objective.name must be a string");
+  const std::string& name = objective.string();
+  // As XGBClassifier: binary:* has two classes, multi:* num_class.
+  size_t numClasses = 0;
+  if (name.rfind("binary:", 0) == 0) {
+    numClasses = 2;
+  } else if (name.rfind("multi:", 0) == 0) {
+    if (numClass < 2) fail("XGBoost objective '" + name + "' needs num_class of 2 or more");
+    numClasses = static_cast<size_t>(numClass);
+  }
+  std::vector<std::string> names;
+  const Value* given = learner.find("feature_names");
+  if (given && given->isArray() && given->size() > 0) {
+    if (given->size() != static_cast<size_t>(numFeatures)) {
+      fail("the XGBoost model has " + std::to_string(given->size()) + " feature_names for " +
+           std::to_string(numFeatures) + " features");
+    }
+    for (size_t i = 0; i < given->size(); ++i) {
+      if (given->type() != Value::Type::Array || !given->at(i).isString())
+        fail("XGBoost feature_names must be strings");
+      names.push_back(given->at(i).string());
+    }
+  } else {
+    names = madeUpNames(numFeatures, "f", "XGBoost");  // XGBoost's own names: f0, f1, ...
+  }
+  Value metadata = Value::makeObject();
+  put(metadata, "library", text("xgboost"));
+  if (const Value* version = booster.find("version"); version && version->isArray() && version->size() == 3) {
+    std::string v;
+    for (size_t i = 0; i < 3; ++i) {
+      v += (i ? "." : "") + std::to_string(whole(version->numberAt(i), "XGBoost version", 0, 1 << 20));
+    }
+    put(metadata, "library_version", text(v));
+  }
+  put(metadata, "objective", text(name));
+  return boosterDocument(numClasses ? "XGBClassifier" : "XGBRegressor", numClasses, names, std::move(booster),
+                         std::move(metadata));
+}
+
+Value lightgbmDocument(std::string model) {
+  std::string objective, numClass, maxFeature, featureNames;
+  bool sawObjective = false, sawMaxFeature = false, sawNames = false;
+  size_t pos = 0;
+  while (pos < model.size()) {
+    size_t eol = model.find('\n', pos);
+    if (eol == std::string::npos) eol = model.size();
+    size_t end = eol;
+    if (end > pos && model[end - 1] == '\r') --end;
+    const std::string_view line(model.data() + pos, end - pos);
+    pos = eol + 1;
+    if (line.rfind("Tree=", 0) == 0 || line == "end of trees") break;
+    const size_t eq = line.find('=');
+    if (eq == std::string_view::npos) continue;
+    const std::string_view key = line.substr(0, eq);
+    const std::string value(line.substr(eq + 1));
+    if (key == "objective") {
+      objective = value;
+      sawObjective = true;
+    } else if (key == "num_class") {
+      numClass = value;
+    } else if (key == "max_feature_idx") {
+      maxFeature = value;
+      sawMaxFeature = true;
+    } else if (key == "feature_names") {
+      featureNames = value;
+      sawNames = true;
+    }
+  }
+  if (!sawObjective) fail("the LightGBM model has no objective line");
+  if (!sawMaxFeature) fail("the LightGBM model has no max_feature_idx line");
+  const int64_t numFeatures =
+      parseWhole(maxFeature, "LightGBM max_feature_idx", 0, std::numeric_limits<int32_t>::max() - 1) + 1;
+  const std::string first = objective.substr(0, objective.find(' '));
+  // As LGBMClassifier: binary has two classes, multiclass(ova) num_class.
+  size_t numClasses = 0;
+  if (first == "binary") {
+    numClasses = 2;
+  } else if (first == "multiclass" || first == "multiclassova" || first == "softmax" || first == "ova" ||
+             first == "multiclass_ova" || first == "one_vs_all") {
+    numClasses = static_cast<size_t>(parseWhole(numClass.empty() ? "0" : numClass, "LightGBM num_class", 2, 1 << 16));
+  }
+  std::vector<std::string> names;
+  if (sawNames) {
+    size_t i = 0;
+    while (i <= featureNames.size()) {
+      size_t j = featureNames.find(' ', i);
+      if (j == std::string::npos) j = featureNames.size();
+      names.push_back(featureNames.substr(i, j - i));
+      i = j + 1;
+    }
+    if (names.size() != static_cast<size_t>(numFeatures)) {
+      fail("the LightGBM model has " + std::to_string(names.size()) + " feature_names for " +
+           std::to_string(numFeatures) + " features");
+    }
+  } else {
+    names = madeUpNames(numFeatures, "Column_", "LightGBM");  // LightGBM's own names
+  }
+  Value metadata = Value::makeObject();
+  put(metadata, "library", text("lightgbm"));
+  put(metadata, "objective", text(first));
+  return boosterDocument(numClasses ? "LGBMClassifier" : "LGBMRegressor", numClasses, names, Value(std::move(model)),
+                         std::move(metadata));
+}
+
 std::unique_ptr<Estimator> makeXGBClassifier(const StepInput& in) {
   return std::make_unique<Booster>(in, true, in.numClasses);
 }

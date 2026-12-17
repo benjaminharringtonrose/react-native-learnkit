@@ -351,6 +351,13 @@ std::unique_ptr<Estimator> makeXGBClassifier(const StepInput& in);
 std::unique_ptr<Estimator> makeXGBRegressor(const StepInput& in);
 std::unique_ptr<Estimator> makeLGBMClassifier(const StepInput& in);
 std::unique_ptr<Estimator> makeLGBMRegressor(const StepInput& in);
+
+// A library's own model file (XGBoost's JSON or UBJSON object, LightGBM's
+// model text) as the learnkit document that runs it: one booster step,
+// features named as the library names them, no sample. Throws when the
+// header is unusable; the step checks the rest.
+Value xgboostDocument(Value booster);
+Value lightgbmDocument(std::string model);
 std::unique_ptr<Estimator> makeIsolationForest(const StepInput& in);
 
 // Ensembles.cpp. A pipeline held by another step (an ensemble's member):

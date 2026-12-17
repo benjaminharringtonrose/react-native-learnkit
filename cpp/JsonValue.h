@@ -85,6 +85,10 @@ class Value {
 // Throws std::runtime_error.
 Value parseJson(const char* data, size_t size);
 
+// Parses a UBJSON document (XGBoost's `.ubj` models): numbers big-endian,
+// typed and counted containers. Throws std::runtime_error.
+Value parseUbjson(const uint8_t* data, size_t size);
+
 // Writes `v` as strict JSON: NaN and infinities as null, numbers so they read
 // back to the same double, strings with only the escapes JSON requires.
 std::string toJson(const Value& v);

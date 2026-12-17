@@ -24,8 +24,8 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | Path | What |
 |---|---|
 | `src/` | TS API: `index.ts` (exports), `load.ts` (lazy install, `loadModel*`), `useModel.ts` (React hook), `LearnkitModel.ts` (wrapper class), `worklet.ts` (output shaping and the `worklet*` functions), `types.ts` (public + native types), `NativeLearnkit.ts` (codegen spec, one method `install()`) |
-| `cpp/JsonValue.*` | JSON DOM parser; reads numbers itself (Clinger's fast path, then Eisel–Lemire with the table in `cpp/Pow5Table.h`, written by `scripts/generate_pow5_table.py`), bit for bit as `strtod`, which falls back for the rest. Android's `strtod` made it most of a large model's load time |
-| `cpp/Model.*` | `learnkit::Model`: reads and validates a `.lk.json` file, builds the pipeline, parses the sample; the step registry (`stepKinds()`); `loadModelFile()` and the path/URI rules (`modelFilePath()`) |
+| `cpp/JsonValue.*` | JSON DOM parser; reads numbers itself (Clinger's fast path, then Eisel–Lemire with the table in `cpp/Pow5Table.h`, written by `scripts/generate_pow5_table.py`), bit for bit as `strtod`, which falls back for the rest. Android's `strtod` made it most of a large model's load time. Also `parseUbjson()` for XGBoost's `.ubj` files |
+| `cpp/Model.*` | `learnkit::Model`: reads and validates a `.lk.json` file (or an XGBoost/LightGBM model file, turned into one by `xgboostDocument`/`lightgbmDocument` in `Boosters.cpp`; `libraryFormat()` tells them apart), builds the pipeline, parses the sample; the step registry (`stepKinds()`); `loadModelFile()` and the path/URI rules (`modelFilePath()`) |
 | `cpp/Steps.*` | Step interfaces (`StepInput`, `Transformer`, `Estimator`, `StringTable`, `ValueError`), scalers, `SimpleImputer`, linear models; `Steps.h` declares every factory |
 | `cpp/Params.h` | Shared readers for step parameters |
 | `cpp/Trees.cpp` | Tree estimators: flat per-estimator node arrays in sklearn's node numbering, numeric and categorical splits |
@@ -74,7 +74,7 @@ cmake -S test/cpp -B build/tsan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_TSAN=ON && c
 LEARNKIT_TSAN=ON scripts/test-jsi.sh  # JSI tests under TSan (one model from two runtimes on two threads)
 
 # Loader fuzzing (ASan + UBSan; a failing input is left in fuzz-crash.lk.json)
-cmake -S test/fuzz -B build/fuzz && cmake --build build/fuzz -j && ASAN_OPTIONS=max_allocation_size_mb=64:allocator_may_return_null=0 ./build/fuzz/learnkit_fuzz_standalone --mutate 100000 test/format/*.lk.json test/fixtures/*.lk.json
+cmake -S test/fuzz -B build/fuzz && cmake --build build/fuzz -j && ASAN_OPTIONS=max_allocation_size_mb=64:allocator_may_return_null=0 ./build/fuzz/learnkit_fuzz_standalone --mutate 100000 test/format/*.lk.json test/fixtures/*.lk.json test/fixtures/*.model.*
 ```
 
 ## Rules that are easy to break
