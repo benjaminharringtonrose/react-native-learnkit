@@ -31,6 +31,7 @@
 #include "JsonValue.h"
 #include "Model.h"
 #include "Sha256.h"
+#include "Text.h"
 
 using namespace learnkit;
 
@@ -1426,6 +1427,63 @@ void testInspect() {
              "inspectModelFile: a missing file");
 }
 
+// Python's lower() and re word splitting, against test/text/cases.json
+// (written by Python: scripts/generate_text_cases.py).
+void testText(const std::string& formatDir) {
+  std::printf("text\n");
+  const std::string path = formatDir + "/../text/cases.json";
+  const std::string json = readFile(path);
+  const Value doc = parseJson(json.data(), json.size());
+  std::vector<std::string> versions;
+  for (size_t i = 0; i < doc["unicode"].size(); ++i) versions.push_back(doc["unicode"].at(i).string());
+  check(versions == text::unicodeVersions(), "cases.json covers the tables' Unicode versions");
+  check(text::unicodeIndex("16.0.0") == 4 && text::unicodeIndex("17.0.0") == -1 && text::unicodeIndex("") == -1,
+        "unicodeIndex");
+
+  const auto same = [](const std::vector<std::u32string>& got, const Value& want) {
+    if (got.size() != want.size()) return false;
+    for (size_t i = 0; i < got.size(); ++i) {
+      if (text::encodeUtf8(got[i]) != want.at(i).string()) return false;
+    }
+    return true;
+  };
+  const Value& cases = doc["cases"];
+  size_t bad = 0;
+  size_t olderChecked = 0;
+  for (int u = 0; u < static_cast<int>(versions.size()); ++u) {
+    for (size_t i = 0; i < cases.size(); ++i) {
+      const Value& c = cases.at(i);
+      // The newest Python's answers, unless this version's differ.
+      const Value* older = c.find("older") ? c["older"].find(versions[u]) : nullptr;
+      if (older) ++olderChecked;
+      const auto want = [&](const char* key) -> const Value& {
+        const Value* v = older ? older->find(key) : nullptr;
+        return v ? *v : c[key];
+      };
+      const std::u32string input = text::decodeUtf8(c["text"].string());
+      const std::u32string low = text::lower(input, u);
+      const bool ok = text::encodeUtf8(input) == c["text"].string() &&
+                      text::encodeUtf8(low) == want("lower").string() && same(text::words(low, 2, u), want("words2")) &&
+                      same(text::words(low, 1, u), want("words1"));
+      if (!ok && bad++ < 5) {
+        std::printf("  text case %zu, Unicode %s: lower '%s' (want '%s')\n", i, versions[u].c_str(),
+                    text::encodeUtf8(low).c_str(), want("lower").string().c_str());
+      }
+    }
+  }
+  check(bad == 0, std::to_string(bad) + " text cases differ from Python");
+  check(cases.size() > 3000 && olderChecked > 20, "text cases found, older versions included");
+
+  // Bytes that aren't UTF-8 become U+FFFD, which splits words.
+  const std::u32string broken =
+      text::decodeUtf8(std::string("ab\xff"
+                                   "cd\xc3(ef\xed\xa0\x80gh\xf0\x9f\x98",
+                                   18));
+  std::vector<std::string> got;
+  for (const auto& w : text::words(broken, 2, 4)) got.push_back(text::encodeUtf8(w));
+  check(got == std::vector<std::string>{"ab", "cd", "ef", "gh"}, "invalid UTF-8 splits words");
+}
+
 void testFixtures(const std::string& dir) {
   const auto files = fixtureFiles(dir);
   std::printf("fixtures (%zu in %s)\n", files.size(), dir.c_str());
@@ -1516,6 +1574,7 @@ int main(int argc, char** argv) {
       testIntegrity();
       testInspect();
       testFiles(first);
+      testText(first);
       if (argc >= 3) testFixtures(argv[2]);
     }
   } catch (const std::exception& e) {
