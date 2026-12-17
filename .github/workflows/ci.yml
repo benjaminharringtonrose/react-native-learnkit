@@ -43,13 +43,13 @@ jobs:
         run: |
           cmake -S test/fuzz -B build/fuzz
           cmake --build build/fuzz -j
-          ./build/fuzz/learnkit_fuzz_standalone --mutate 100000 --seed 1 test/format/*.lk.json test/fixtures/*.lk.json
-          ./build/fuzz/learnkit_fuzz_standalone --mutate 100000 test/format/*.lk.json test/fixtures/*.lk.json
+          ./build/fuzz/learnkit_fuzz_standalone --mutate 100000 --seed 1 test/format/*.lk.json test/fixtures/*.lk.json test/fixtures/*.model.*
+          ./build/fuzz/learnkit_fuzz_standalone --mutate 100000 test/format/*.lk.json test/fixtures/*.lk.json test/fixtures/*.model.*
       - name: libFuzzer, coverage-guided (3 minutes)
         run: |
           cmake -S test/fuzz -B build/libfuzzer -DLEARNKIT_LIBFUZZER=ON -DCMAKE_CXX_COMPILER=clang++
           cmake --build build/libfuzzer -j
-          mkdir -p corpus && cp test/format/*.lk.json test/fixtures/*.lk.json corpus/
+          mkdir -p corpus && cp test/format/*.lk.json test/fixtures/*.lk.json test/fixtures/*.model.* corpus/
           ./build/libfuzzer/learnkit_fuzz -max_total_time=180 -rss_limit_mb=2048 -malloc_limit_mb=64 -timeout=10 corpus/
       - name: Keep the input that failed
         if: failure()

@@ -656,10 +656,69 @@ const std::vector<std::string>& supportedSteps() {
   return steps;
 }
 
+namespace {
+
+size_t bomLength(const char* data, size_t size) {
+  const auto* bytes = reinterpret_cast<const unsigned char*>(data);
+  return size >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+}
+
+}  // namespace
+
+LibraryFormat libraryFormat(const char* data, size_t size) {
+  // UBJSON: an object whose first key's length marker follows '{' (in JSON
+  // only whitespace, '"' or '}' can).
+  if (size > 1 && data[0] == '{' && data[1] != 0 && std::strchr("iUIlL$#N", data[1])) {
+    return LibraryFormat::XGBoostUbjson;
+  }
+  const size_t start = bomLength(data, size);
+  if (size - start > 4 && std::memcmp(data + start, "tree", 4) == 0 &&
+      (data[start + 4] == '\n' || data[start + 4] == '\r')) {
+    return LibraryFormat::LightGBMText;
+  }
+  return LibraryFormat::None;
+}
+
+namespace {
+
+// The file as a learnkit document. XGBoost's and LightGBM's own model files
+// (XGBoost's JSON or UBJSON, LightGBM's text) become one: forest's formats.
+Value parseModelDocument(const char* data, size_t size) {
+  switch (libraryFormat(data, size)) {
+    case LibraryFormat::XGBoostUbjson:
+      try {
+        return xgboostDocument(parseUbjson(reinterpret_cast<const unsigned char*>(data), size));
+      } catch (const std::exception& e) {
+        fail(std::string("XGBoost UBJSON model: ") + e.what());
+      }
+    case LibraryFormat::LightGBMText: {
+      const size_t start = bomLength(data, size);
+      try {
+        return lightgbmDocument(std::string(data + start, size - start));
+      } catch (const std::exception& e) {
+        fail(std::string("LightGBM model: ") + e.what());
+      }
+    }
+    case LibraryFormat::None:
+      break;
+  }
+  Value root = parseJson(data, size);
+  if (root.isObject() && !root.find("format") && root.find("learner")) {
+    try {
+      return xgboostDocument(std::move(root));
+    } catch (const std::exception& e) {
+      fail(std::string("XGBoost model: ") + e.what());
+    }
+  }
+  return root;
+}
+
+}  // namespace
+
 std::shared_ptr<Model> loadModel(const char* data, size_t size, const std::string& expectedSha256) {
   checkSha256(data, size, expectedSha256);
   if (size == 0) fail("model file is empty");
-  Value root = parseJson(data, size);
+  Value root = parseModelDocument(data, size);
   if (!root.isObject()) fail("model file must be a JSON object");
   auto m = std::make_shared<Model>();
   readHeader(root, *m);

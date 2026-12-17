@@ -132,6 +132,12 @@ ColumnKind columnKind(FeatureType t);
 // Parses and validates a .lk.json document. Throws std::runtime_error.
 // With `expectedSha256` (64 hex digits), the bytes are checked against it
 // first, and a file with any other content is refused.
+// Which library model format the bytes start as, by their first bytes:
+// XGBoost UBJSON or LightGBM text (XGBoost JSON needs parsing to tell), or
+// None. loadModel() reads these as well as learnkit files.
+enum class LibraryFormat { None, XGBoostUbjson, LightGBMText };
+LibraryFormat libraryFormat(const char* data, size_t size);
+
 std::shared_ptr<Model> loadModel(const char* data, size_t size, const std::string& expectedSha256 = "");
 
 // The file path in `pathOrUri`: a plain path, or a file:// URI (as

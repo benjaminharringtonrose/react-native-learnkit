@@ -368,8 +368,10 @@ def fixtures():
     """(name, model, X, y, extra sample rows or None). Models are unfitted."""
     out = []
 
-    def add(name, model, data, extra=None, packed=False):
-        out.append((name, model, data, extra, packed))
+    # native: also save the fitted booster in its library's own format
+    # ("json" or "ubj" for XGBoost, "txt" for LightGBM) as <name>.model.<ext>.
+    def add(name, model, data, extra=None, packed=False, native=None):
+        out.append((name, model, data, extra, packed, native))
 
     # Scalers alone (transform) and in front of an estimator.
     add("standard_scaler", StandardScaler(), diabetes())
@@ -1136,15 +1138,16 @@ def fixtures():
 
     if xgboost is not None:
         xgb = dict(n_estimators=40, max_depth=4, random_state=0)
-        add("xgb_classifier_binary", xgboost.XGBClassifier(**xgb), cancer(), extra=with_nan)
-        add("xgb_classifier_multiclass", xgboost.XGBClassifier(**xgb), iris())
+        add("xgb_classifier_binary", xgboost.XGBClassifier(**xgb), cancer(), extra=with_nan, native="json")
+        add("xgb_classifier_multiclass", xgboost.XGBClassifier(**xgb), iris(), native="ubj")
         add("xgb_classifier_missing", xgboost.XGBClassifier(**xgb), with_missing())
-        add("xgb_regressor", xgboost.XGBRegressor(**xgb), diabetes(), extra=with_nan)
+        add("xgb_regressor", xgboost.XGBRegressor(**xgb), diabetes(), extra=with_nan, native="ubj")
         add("xgb_regressor_poisson", xgboost.XGBRegressor(objective="count:poisson", **xgb), diabetes())
         add("xgb_regressor_gamma", xgboost.XGBRegressor(objective="reg:gamma", **xgb), diabetes())
         add("xgb_regressor_logistic", xgboost.XGBRegressor(objective="reg:logistic", **xgb),
             (cancer()[0], cancer()[1] * 0.8 + 0.1))
-        add("xgb_classifier_dart", xgboost.XGBClassifier(booster="dart", rate_drop=0.2, **xgb), cancer())
+        add("xgb_classifier_dart", xgboost.XGBClassifier(booster="dart", rate_drop=0.2, **xgb), cancer(),
+            native="json")
         add("xgb_random_forest_classifier", xgboost.XGBRFClassifier(n_estimators=10, max_depth=4, random_state=0),
             iris())
         add("xgb_random_forest_regressor", xgboost.XGBRFRegressor(n_estimators=10, max_depth=4, random_state=0),
@@ -1155,20 +1158,21 @@ def fixtures():
         add("xgb_ordinal_churn", ordinal_churn(xgboost.XGBRegressor(**xgb)), churn_regression(), extra=unseen)
     if lightgbm is not None:
         lgb = dict(n_estimators=40, num_leaves=15, random_state=0, verbose=-1)
-        add("lgbm_classifier_binary", lightgbm.LGBMClassifier(**lgb), cancer(), extra=with_nan)
-        add("lgbm_classifier_multiclass", lightgbm.LGBMClassifier(**lgb), iris())
+        add("lgbm_classifier_binary", lightgbm.LGBMClassifier(**lgb), cancer(), extra=with_nan, native="txt")
+        add("lgbm_classifier_multiclass", lightgbm.LGBMClassifier(**lgb), iris(), native="txt")
         add("lgbm_classifier_multiclassova", lightgbm.LGBMClassifier(objective="multiclassova", **lgb), iris())
         add("lgbm_classifier_missing", lightgbm.LGBMClassifier(**lgb), with_missing())
         add("lgbm_classifier_zero_as_missing", lightgbm.LGBMClassifier(zero_as_missing=True, **lgb), with_missing(),
             extra=lambda X: X.iloc[:5].fillna(0.0) * 0)
         add("lgbm_classifier_no_missing", lightgbm.LGBMClassifier(use_missing=False, **lgb), cancer(), extra=with_nan)
-        add("lgbm_regressor", lightgbm.LGBMRegressor(**lgb), diabetes(), extra=with_nan)
+        add("lgbm_regressor", lightgbm.LGBMRegressor(**lgb), diabetes(), extra=with_nan, native="txt")
         add("lgbm_regressor_poisson", lightgbm.LGBMRegressor(objective="poisson", **lgb), diabetes())
         add("lgbm_regressor_sqrt", lightgbm.LGBMRegressor(reg_sqrt=True, **lgb), diabetes())
         add("lgbm_regressor_dart", lightgbm.LGBMRegressor(boosting_type="dart", **lgb), diabetes())
         add("lgbm_regressor_goss", lightgbm.LGBMRegressor(data_sample_strategy="goss", **lgb), diabetes())
         add("lgbm_random_forest",
-            lightgbm.LGBMRegressor(boosting_type="rf", bagging_freq=1, bagging_fraction=0.7, **lgb), diabetes())
+            lightgbm.LGBMRegressor(boosting_type="rf", bagging_freq=1, bagging_fraction=0.7, **lgb), diabetes(),
+            native="txt")
         add("lgbm_categorical", ordinal_churn(lightgbm.LGBMClassifier(categorical_feature=[0, 1, 2, 3], **lgb)), churn(),
             extra=unseen)
         add("lgbm_column_transformer", make_pipeline(churn_columns(), lightgbm.LGBMRegressor(**lgb)),
@@ -1197,20 +1201,24 @@ def fixtures():
 
 def generate(out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
-    for old in out_dir.glob("*.lk.json"):
+    for old in [*out_dir.glob("*.lk.json"), *out_dir.glob("*.model.*")]:
         old.unlink()
     names = []
     with warnings.catch_warnings():
         # Convergence warnings from the small max_iter defaults, and the
         # imputer's warning about the empty column, are expected here.
         warnings.simplefilter("ignore")
-        for name, model, (X, y), extra, packed in fixtures():
+        for name, model, (X, y), extra, packed, native in fixtures():
             final = model.steps[-1][1] if hasattr(model, "steps") else model
             model.fit(X, None if isinstance(final, (IsolationForest, LocalOutlierFactor, OneClassSVM)) else y)
             rows = sample_rows(model, X, extra(X) if extra else None)
             doc = export(model, out_dir / f"{name}.lk.json", sample=rows, packed=packed)
             if packed and doc["schema_version"] != 2:
                 raise SystemExit(f"{name}: nothing was packed")
+            if native:
+                path = str(out_dir / f"{name}.model.{native}")
+                booster = final.booster_ if hasattr(final, "booster_") else final.get_booster()
+                booster.save_model(path)
             names.append(name)
     return names
 

@@ -2060,6 +2060,65 @@ void testBoosters() {
       reg, "categorical threshold must be a whole number from 0 to 0", "a categorical split past cat_boundaries");
 }
 
+void testNativeModels() {
+  std::printf("native models\n");
+  // XGBoost's JSON as XGBoost saves it: a classifier named f0, f1, ...
+  auto xgb = load(xgbBooster("binary:logistic", "[5E-1]"));
+  check(xgb->task == Task::Classification && xgb->classes.size() == 2 && xgb->features.size() == 1 &&
+            xgb->features[0].name == "f0" && xgb->methods == std::vector<std::string>{"predict", "predict_proba"},
+        "an XGBoost JSON model loads as a classifier with XGBoost's feature names");
+  auto cls =
+      pipeline(1, "[{\"type\": \"XGBClassifier\", \"booster\": " + xgbBooster("binary:logistic", "[5E-1]") + "}]",
+               "{\"task\": \"classification\", \"classes\": [0, 1], \"methods\": [\"predict\", "
+               "\"predict_proba\"]}");
+  check(sameBits(runRows(*xgb, Method::PredictProba, {0, 1, nan}), runRows(*cls, Method::PredictProba, {0, 1, nan})),
+        "an XGBoost JSON model predicts as its exported form");
+  auto reg = load(xgbBooster("reg:squarederror", "5E-1"));
+  check(reg->task == Task::Regression && reg->methods == std::vector<std::string>{"predict"},
+        "an XGBoost regression objective loads as a regressor");
+  auto lgbm = load(lgbmText("regression", "2"));
+  check(lgbm->task == Task::Regression && lgbm->features.size() == 1 && lgbm->features[0].name == "Column_0",
+        "LightGBM text loads with LightGBM's feature names");
+  check(sameValues(runRows(*lgbm, Method::Predict, {0.5, 0.75}), {1, 2}), "LightGBM text predicts");
+  auto named = load(lgbmText("binary sigmoid:1", "2", "").replace(0, 5, "tree\nfeature_names=height\n"));
+  check(named->task == Task::Classification && named->features[0].name == "height",
+        "LightGBM text: a binary objective is a classifier, named from feature_names");
+
+  throwsWith([] { load("tree\nversion=v4\nmax_feature_idx=0\n\nTree=0\n"); },
+             "LightGBM model: the LightGBM model has no objective line", "LightGBM text without an objective");
+  throwsWith([] { load(lgbmText("regression", "2").replace(0, 5, "tree\nfeature_names=a b\n")); },
+             "the LightGBM model has 2 feature_names for 1 features", "LightGBM names that disagree with the count");
+  std::string wide = xgbBooster("reg:squarederror", "5E-1");
+  wide.replace(wide.find("\"num_feature\": \"1\""), 18, "\"num_feature\": \"100000\"");
+  throwsWith([&] { load(wide); }, "has 100000 features and no feature names; learnkit names at most 65536",
+             "an XGBoost model with too many unnamed features");
+  std::string badNames = xgbBooster("reg:squarederror", "5E-1");
+  badNames.replace(badNames.find("\"learner_model_param\""), 0, "\"feature_names\": [\"a\", \"b\"], ");
+  throwsWith([&] { load(badNames); }, "the XGBoost model has 2 feature_names for 1 features",
+             "XGBoost names that disagree with the count");
+  throwsWith([] { load("{\"learner\": {}}"); }, "XGBoost model: the XGBoost model has no",
+             "an XGBoost JSON without a model");
+  throwsWith([] { load("{\"steps\": []}"); }, "not a learnkit model file", "other JSON is still refused");
+
+  // UBJSON: a hand-written `{"learner": ...}` cut short, and lengths that
+  // claim more than the input holds.
+  const auto ubj = [](std::initializer_list<int> bytes) {
+    std::string out;
+    for (int b : bytes) out += static_cast<char>(b);
+    return out;
+  };
+  throwsWith([&] { load(ubj({'{', 'U', 7, 'l', 'e', 'a', 'r'})); }, "XGBoost UBJSON model: UBJSON parse error at byte",
+             "UBJSON cut short");
+  throwsWith([&] { load(ubj({'{', 'U', 1, 'a', '[', '$', 'Z', '#', 'l', 0x7f, 0xff, 0xff, 0xff})); },
+             "a container typed with no-byte values", "a UBJSON array of a billion nulls");
+  throwsWith([&] { load(ubj({'{', 'U', 1, 'a', '[', '$', 'd', '#', 'U', 200, 0, 0, 0, 0})); },
+             "a length past the end of the input", "a UBJSON numeric array longer than the input");
+  throwsWith([&] { load(ubj({'{', 'U', 1, 'a', 'S', 'L', 0, 0, 0, 0, 0, 0, 0, 9, 'x'})); },
+             "a length past the end of the input", "a UBJSON string longer than the input");
+  throwsWith([&] { load(ubj({'{', 'U', 1, 'a', 'Z', '}', 'x'})); }, "unexpected data after the document",
+             "bytes after a UBJSON document");
+}
+
 void testPacked() {
   std::printf("packed\n");
   const auto bytes = [](const std::string& b64) {
@@ -2157,11 +2216,53 @@ void testPacked() {
              "must be a whole number from 1 to 1", "rows without data");
 }
 
+// A fixture's model saved in its library's own format (`<name>.model.json`,
+// `.ubj` or `.txt`, beside the fixture): loaded as it is, it takes the same
+// features and gives the same bits as the exported fixture on its sample.
+void checkNativeFixture(const std::string& fixture, const std::string& native) {
+  const std::string name = native.substr(native.find_last_of('/') + 1);
+  const auto ref = load(readFile(fixture));
+  std::shared_ptr<Model> m;
+  try {
+    m = loadModelFile(native);
+  } catch (const std::exception& e) {
+    check(false, name + ": " + e.what());
+    return;
+  }
+  bool sameNames = m->numFeatures() == ref->numFeatures();
+  for (size_t i = 0; sameNames && i < m->numFeatures(); ++i) {
+    sameNames = m->features[i].name == ref->features[i].name;
+  }
+  check(sameNames, name + ": features named as the exported model's");
+  check(m->task == ref->task && m->methods == ref->methods && m->classes.size() == ref->classes.size() && !m->hasSample,
+        name + ": task, methods and classes as the exported model's");
+  const std::string bytes = readFile(native);
+  const ModelInfo info = inspectModel(bytes.data(), bytes.size());
+  check(info.supported() && info.task == taskName(m->task) && info.methods == m->methods &&
+            info.numFeatures == m->numFeatures() && !info.hasSample && info.bytes == bytes.size(),
+        name + ": inspectModel describes it" + (info.problems.empty() ? std::string() : ": " + info.problems[0]));
+  for (const SampleOutput& o : ref->sample.outputs) {
+    check(sameBits(runRows(*m, o.method, ref->sample.inputs), runRows(*ref, o.method, ref->sample.inputs)),
+          name + ": " + methodName(o.method) + " gives the exported model's bits");
+  }
+}
+
 void testFixtures(const std::string& dir) {
   const auto files = fixtureFiles(dir);
   std::printf("fixtures (%zu in %s)\n", files.size(), dir.c_str());
   check(!files.empty(), "fixtures found in " + dir);
   for (const auto& f : files) checkFixture(f);
+  size_t natives = 0;
+  for (const auto& f : files) {
+    const std::string stem = f.substr(0, f.size() - std::string(".lk.json").size());
+    for (const char* ext : {".model.json", ".model.ubj", ".model.txt"}) {
+      if (std::ifstream(stem + ext).good()) {
+        checkNativeFixture(f, stem + ext);
+        ++natives;
+      }
+    }
+  }
+  if (natives) std::printf("  %zu in the libraries' own formats\n", natives);
   // inspectModel agrees with a full load on every fixture.
   for (const auto& f : files) {
     const std::string text = readFile(f);
@@ -2257,6 +2358,7 @@ int main(int argc, char** argv) {
       testSvm();
       testMlp();
       testBoosters();
+      testNativeModels();
       if (argc >= 3) testFixtures(argv[2]);
     }
   } catch (const std::exception& e) {

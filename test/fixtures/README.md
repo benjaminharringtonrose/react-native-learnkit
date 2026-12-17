@@ -8,7 +8,10 @@ python scripts/generate_fixtures.py   # rewrites this directory
 ```
 
 Each `.lk.json` is a fitted model or pipeline with a parity sample: input rows
-and every output scikit-learn gave for them. `learnkit_test --fixtures` (part
+and every output scikit-learn gave for them. A few XGBoost and LightGBM
+fixtures also have their booster in the library's own format beside them
+(`<name>.model.json`, `.ubj` or `.txt`); the C++ tests load those directly and
+check they give the fixture's bits. `learnkit_test --fixtures` (part
 of `npm run test:cpp`) checks that the runtime reproduces them within the
 parity tolerance (docs/model-format.md), that transforms are bit-identical to
 sklearn, and that batch and single-row runs give the same bits. The JSI tests

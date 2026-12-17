@@ -63,6 +63,8 @@ Parameters and formulas for each step are in
 | Feature selectors: `VarianceThreshold`, `SelectKBest`, `SelectPercentile`, `SelectFpr`, `SelectFdr`, `SelectFwe`, `GenericUnivariateSelect`, `SelectFromModel`, `RFE`, `RFECV`, `SequentialFeatureSelector` | `transform` | v0.4 | supported |
 
 The XGBoost and LightGBM fixtures come from XGBoost 3.4 and LightGBM 4.7.
+Their own model files load too, without exporting: see
+[Loading models](loading-models.md#xgboost-and-lightgbm-files).
 
 In the app, each method is a camel-cased call with an `*Async` form:
 `predict`, `predictProba`, `decisionFunction`, `transform`, `scoreSamples`

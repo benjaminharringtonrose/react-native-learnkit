@@ -504,6 +504,250 @@ Value parseJson(const char* data, size_t size) {
 
 namespace {
 
+// UBJSON (https://ubjson.org), as XGBoost writes it for `.ubj` models.
+// Big-endian numbers; containers may declare a type ('$') and a count ('#').
+// Every count is checked against the bytes left before anything is sized by it.
+class UbjsonParser {
+ public:
+  UbjsonParser(const uint8_t* data, size_t size) : start_(data), p_(data), end_(data + size) {}
+
+  Value parseDocument() {
+    Value v = parseValue(0);
+    while (p_ < end_ && *p_ == 'N') ++p_;
+    if (p_ != end_) fail("unexpected data after the document");
+    return v;
+  }
+
+ private:
+  const uint8_t* start_;
+  const uint8_t* p_;
+  const uint8_t* end_;
+
+  [[noreturn]] void fail(const std::string& msg) const {
+    throw std::runtime_error("UBJSON parse error at byte " + std::to_string(offset()) + ": " + msg);
+  }
+  size_t offset() const { return static_cast<size_t>(p_ - start_); }
+  size_t left() const { return static_cast<size_t>(end_ - p_); }
+
+  void need(size_t n) const {
+    if (left() < n) fail("unexpected end of input");
+  }
+
+  uint8_t readByte() {
+    need(1);
+    return *p_++;
+  }
+
+  uint8_t readMarker() {
+    uint8_t m = readByte();
+    while (m == 'N') m = readByte();  // no-op
+    return m;
+  }
+
+  template <typename T>
+  T readBigEndian() {
+    need(sizeof(T));
+    uint8_t bytes[sizeof(T)];
+    for (size_t i = 0; i < sizeof(T); ++i) bytes[i] = p_[sizeof(T) - 1 - i];
+    p_ += sizeof(T);
+    T v;
+    std::memcpy(&v, bytes, sizeof(T));
+    return v;
+  }
+
+  static bool isNumericMarker(uint8_t m) {
+    return m == 'i' || m == 'U' || m == 'I' || m == 'l' || m == 'L' || m == 'd' || m == 'D';
+  }
+
+  static size_t widthOf(uint8_t m) {
+    switch (m) {
+      case 'i':
+      case 'U':
+        return 1;
+      case 'I':
+        return 2;
+      case 'l':
+      case 'd':
+        return 4;
+      default:
+        return 8;
+    }
+  }
+
+  double readNumber(uint8_t m) {
+    switch (m) {
+      case 'i':
+        return static_cast<double>(static_cast<int8_t>(readByte()));
+      case 'U':
+        return static_cast<double>(readByte());
+      case 'I':
+        return static_cast<double>(readBigEndian<int16_t>());
+      case 'l':
+        return static_cast<double>(readBigEndian<int32_t>());
+      case 'L':
+        return static_cast<double>(readBigEndian<int64_t>());
+      case 'd':
+        return static_cast<double>(readBigEndian<float>());
+      case 'D':
+        return readBigEndian<double>();
+      default:
+        fail("expected a number");
+    }
+  }
+
+  // A length or count: an integer no larger than the bytes left, since
+  // every element or character takes at least one byte.
+  size_t readLength() {
+    const uint8_t m = readMarker();
+    if (!isNumericMarker(m) || m == 'd' || m == 'D') fail("a length must be an integer");
+    int64_t n = 0;
+    switch (m) {
+      case 'i':
+        n = static_cast<int8_t>(readByte());
+        break;
+      case 'U':
+        n = readByte();
+        break;
+      case 'I':
+        n = readBigEndian<int16_t>();
+        break;
+      case 'l':
+        n = readBigEndian<int32_t>();
+        break;
+      default:
+        n = readBigEndian<int64_t>();
+        break;
+    }
+    if (n < 0) fail("negative length");
+    if (static_cast<uint64_t>(n) > left()) fail("a length past the end of the input");
+    return static_cast<size_t>(n);
+  }
+
+  std::string readStringBody() {
+    const size_t len = readLength();
+    std::string s(reinterpret_cast<const char*>(p_), len);
+    p_ += len;
+    return s;
+  }
+
+  Value parseValueOfType(uint8_t m, int depth) {
+    if (depth > kMaxDepth) fail("document nested too deeply");
+    switch (m) {
+      case 'Z':
+        return Value();
+      case 'T':
+        return Value(true);
+      case 'F':
+        return Value(false);
+      case 'i':
+      case 'U':
+      case 'I':
+      case 'l':
+      case 'L':
+      case 'd':
+      case 'D':
+        return Value(readNumber(m));
+      case 'H': {
+        const std::string s = readStringBody();
+        return Value(parseJson(s.data(), s.size()).number());
+      }
+      case 'C':
+        return Value(std::string(1, static_cast<char>(readByte())));
+      case 'S':
+        return Value(readStringBody());
+      case '[':
+        return parseArray(depth);
+      case '{':
+        return parseObject(depth);
+      default:
+        fail("unknown type marker");
+    }
+  }
+
+  Value parseValue(int depth) { return parseValueOfType(readMarker(), depth); }
+
+  // The optional "$type" and "#count" header of a container. A declared
+  // type must take bytes of its own, or a count could make values from nothing.
+  void readContainerHeader(uint8_t& type, size_t& count, bool& counted) {
+    type = 0;
+    count = 0;
+    counted = false;
+    if (p_ < end_ && *p_ == '$') {
+      ++p_;
+      type = readByte();
+      if (type == 'Z' || type == 'T' || type == 'F' || type == 'N') fail("a container typed with no-byte values");
+      if (readByte() != '#') fail("a typed container without a count");
+      count = readLength();
+      counted = true;
+    } else if (p_ < end_ && *p_ == '#') {
+      ++p_;
+      count = readLength();
+      counted = true;
+    }
+  }
+
+  Value parseArray(int depth) {
+    uint8_t type;
+    size_t count;
+    bool counted;
+    readContainerHeader(type, count, counted);
+    if (type != 0 && isNumericMarker(type)) {
+      // A typed numeric array, as XGBoost writes its node arrays.
+      if (count > left() / widthOf(type)) fail("a numeric array past the end of the input");
+      std::vector<double> nums;
+      nums.reserve(count);
+      for (size_t i = 0; i < count; ++i) nums.push_back(readNumber(type));
+      return Value::makeNumberArray(std::move(nums));
+    }
+    Value arr = Value::makeNumberArray({});
+    if (counted) {
+      for (size_t i = 0; i < count; ++i) {
+        pushArrayElement(arr, type ? parseValueOfType(type, depth + 1) : parseValue(depth + 1));
+      }
+      return arr;
+    }
+    while (true) {
+      const uint8_t m = readMarker();
+      if (m == ']') return arr;
+      pushArrayElement(arr, parseValueOfType(m, depth + 1));
+    }
+  }
+
+  Value parseObject(int depth) {
+    uint8_t type;
+    size_t count;
+    bool counted;
+    readContainerHeader(type, count, counted);
+    Value obj = Value::makeObject();
+    const auto readEntry = [&]() {
+      std::string key = readStringBody();
+      Value v = type ? parseValueOfType(type, depth + 1) : parseValue(depth + 1);
+      obj.mutableObject().emplace_back(std::move(key), std::move(v));
+    };
+    if (counted) {
+      for (size_t i = 0; i < count; ++i) readEntry();
+      return obj;
+    }
+    while (true) {
+      while (p_ < end_ && *p_ == 'N') ++p_;
+      need(1);
+      if (*p_ == '}') {
+        ++p_;
+        return obj;
+      }
+      readEntry();
+    }
+  }
+};
+
+}  // namespace
+
+Value parseUbjson(const uint8_t* data, size_t size) {
+  return UbjsonParser(data, size).parseDocument();
+}
+
+namespace {
+
 void writeNumber(double d, std::string& out) {
   if (!std::isfinite(d)) {
     out += "null";

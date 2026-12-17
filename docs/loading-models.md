@@ -35,6 +35,30 @@ const { model, error, loading } = useModelFromFile(fileUri);
 
 `useModel` reloads when `source` changes, so pass a stable value: an imported file or a memoized string, not an object built during render. `useModelFromFile` reloads when the path changes, and loads nothing for `null`, for example while a download is still running.
 
+## XGBoost and LightGBM files
+
+The same functions load a model in its library's own format, as `save_model` writes it, without exporting it first:
+
+| Library | File | Pass it as |
+|---|---|---|
+| XGBoost | `booster.save_model("model.json")` | the imported object, the text, or a file |
+| XGBoost | `booster.save_model("model.ubj")` (UBJSON) | an `ArrayBuffer` or a file |
+| LightGBM | `booster.save_model("model.txt")` | the text, an `ArrayBuffer` or a file |
+
+The format is told from the first bytes. The model loads as the scikit-learn wrapper would run it:
+
+- `binary:*` and `multi:*` objectives (LightGBM's `binary`, `multiclass`, `multiclassova`) load as classifiers with classes `0`, `1`, …: `predict` gives the class, `predictProba` the probabilities. Any other objective loads as a regressor.
+- Features are named as the library names them: the names it was trained with, otherwise XGBoost's `f0`, `f1`, … or LightGBM's `Column_0`, `Column_1`, …. A `Float64Array` row takes them in order.
+- The objectives and settings supported are the ones in [Supported models](supported-models.md). A categorical split reads the category's integer code.
+- The file has no parity sample, so `selfTest()` throws and the hooks skip it. Export with learnkit-export to get one, or to run the model behind scikit-learn preprocessing.
+
+```ts
+import xgbModel from './models/churn.json'; // booster.save_model("churn.json")
+
+const model = loadModel(xgbModel);
+model.predictProba([{ f0: 3, f1: 0.5 }]);
+```
+
 ## Bundling a model with the app
 
 Import the file and Metro bundles it as a JavaScript object:
