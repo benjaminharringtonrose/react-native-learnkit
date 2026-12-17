@@ -12,8 +12,8 @@ The usual way to run a scikit-learn model in a mobile app is to convert it to ON
 | | react-native-learnkit | onnxruntime-react-native 1.24.3 |
 |---|---|---|
 | Matches scikit-learn | identical on 1,000 rows | off by up to 0.015 in probability |
-| One row | **7.3 µs** | 565 µs |
-| 10,000 rows, async | 61 ms | **43 ms** |
+| One row | **6.1 µs** | 561 µs |
+| 10,000 rows, async | 52 ms | **49 ms** |
 | Load the 1 MB pipeline | 53 ms | 58 ms (+89 ms to decode the bundled bytes) |
 | Native code, arm64 | under 500 KB | 36.3 MB |
 | iOS | yes | its CocoaPod fails to install (see [Setup](#setup)) |
@@ -32,9 +32,9 @@ skl2onnx converts this pipeline in float32 only: ONNX Runtime has no float64 `Im
 
 ## Speed
 
-One row costs ONNX Runtime about 565 µs on a Pixel 7, mostly fixed overhead: building tensors and an async round trip. learnkit's sync call takes about 7 µs there, around 77× less.
+One row costs ONNX Runtime about 560 µs on a Pixel 7, mostly fixed overhead: building tensors and an async round trip. learnkit's sync call takes about 6 µs there, around 90× less.
 
-For batches, ONNX Runtime runs the forest in float32 across several threads. learnkit's async calls split a batch across a [worker pool](async-and-threads.md#worker-threads) in double precision, and take about 40% longer at 10,000 rows (61 ms against 43 ms).
+For batches, ONNX Runtime runs the forest in float32 across several threads. learnkit's async calls split a batch across a [worker pool](async-and-threads.md#worker-threads) in double precision, and take a little longer at 10,000 rows (52 ms against 49 ms).
 
 ## Size
 

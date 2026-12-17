@@ -158,6 +158,34 @@ export interface NativeLearnkitModel {
   dispose(): void;
 }
 
+/**
+ * A model's native object, for use inside a worklet: `LearnkitModel.worklet`.
+ * react-native-worklets passes it to a worklet's runtime as it is (a
+ * `LearnkitModel` would lose its methods on the way). Its methods are
+ * synchronous and give raw output: class indices from `predict`, flat
+ * row-major arrays. Shape it with `workletPredict` and the other `worklet*`
+ * functions, which give what the `LearnkitModel` methods give.
+ */
+export type WorkletModel = Pick<
+  NativeLearnkitModel,
+  | 'task'
+  | 'classes'
+  | 'featureNames'
+  | 'featureTypes'
+  | 'featureCategories'
+  | 'featureNamesOut'
+  | 'featureTypesOut'
+  | 'steps'
+  | 'methods'
+  | 'isDisposed'
+  | 'predict'
+  | 'predictProba'
+  | 'decisionFunction'
+  | 'transform'
+  | 'scoreSamples'
+  | 'apply'
+>;
+
 /** The raw object installed by the native module at `globalThis.__learnkit`. */
 export interface NativeLearnkit {
   readonly version: string;

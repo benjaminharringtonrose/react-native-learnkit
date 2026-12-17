@@ -391,7 +391,7 @@ function matrixOf(rows, names) {
   throws(function () { ct.apply([]); }, /this model has no apply/, 'apply where sklearn has none');
   asyncTests.push(rejects(api.loadModelAsync('nope'), /^\[react-native-learnkit\] /, 'wrapper loadModelAsync rejects'));
 
-  // Large batches: row objects are read 10,000 at a time, the work is split
+  // Large batches: row objects are read 2,500 at a time, the work is split
   // over threads, and the results are the sync call's bits.
   function repeatRows(rows, n) {
     var out = new Array(n);
@@ -401,7 +401,7 @@ function matrixOf(rows, names) {
   var ctRows = repeatRows(JSON.parse(readText(fixtureDir + 'column_transformer_logistic.lk.json')).sample.inputs, 25003);
   var ctSync = ct.predictProba(ctRows);
   asyncTests.push(ct.predictProbaAsync(ctRows).then(function (p) {
-    check(p.length === 25003 && sameBits(flatten(p), flatten(ctSync)), 'predictProbaAsync on 25,003 row objects (3 chunks)');
+    check(p.length === 25003 && sameBits(flatten(p), flatten(ctSync)), 'predictProbaAsync on 25,003 row objects (11 chunks)');
   }));
   asyncTests.push(ct.predictAsync(ctRows).then(function (p) {
     check(same(p, ct.predict(ctRows)), 'predictAsync labels across chunks');
@@ -435,6 +435,29 @@ function matrixOf(rows, names) {
   var rfSync = rf.predictProba(rfMatrix);
   asyncTests.push(rf.predictProbaAsync(rfMatrix).then(function (p) {
     check(sameBits(p, rfSync), 'predictProbaAsync on 9,001 rows over threads is bit-identical');
+  }));
+
+  // predictAsync on a large Float64Array: class labels, and values with the
+  // sync call's bits.
+  function repeatMatrix(m, width, rows) {
+    var out = new Float64Array(rows * width);
+    for (var i = 0; i < out.length; i++) out[i] = m[i % m.length];
+    return out;
+  }
+  var rfBig = repeatMatrix(rfMatrix, rf.featureNames.length, 45001);
+  var rfBigLabels = rf.predict(rfBig);
+  asyncTests.push(rf.predictAsync(rfBig).then(function (p) {
+    check(p.length === 45001 && same(p, rfBigLabels), 'predictAsync labels 45,001 rows');
+  }));
+  var rfReg = api.loadModel(JSON.parse(readText(fixtureDir + 'random_forest_regressor.lk.json')));
+  var rfRegRows = JSON.parse(readText(fixtureDir + 'random_forest_regressor.lk.json')).sample.inputs;
+  var rfRegMatrix = new Float64Array(flatten(rfRegRows.map(function (r) {
+    return rfReg.featureNames.map(function (n) { return r[n] === null ? NaN : r[n]; });
+  })));
+  var rfRegBig = repeatMatrix(rfRegMatrix, rfReg.featureNames.length, 45001);
+  var rfRegBigValues = rfReg.predict(rfRegBig);
+  asyncTests.push(rfReg.predictAsync(rfRegBig).then(function (p) {
+    check(p.length === 45001 && sameBits(p, rfRegBigValues), 'predictAsync values for 45,001 rows, same bits');
   }));
 })();
 
@@ -497,6 +520,125 @@ function matrixOf(rows, names) {
     var c = JSON.parse(r);
     check(c[0] > 0 && c[1] === true, 'dispose during worklet calls: ' + c[0] + ' ran first, then it saw dispose');
   }, function (e) { check(false, 'dispose during worklet calls threw: ' + e.message); }));
+})();
+
+// --- Worklet functions -----------------------------------------------------
+// The worklet* functions run in the worklet's runtime: the worklets Babel
+// plugin copies them there. Here the compiled module itself is evaluated in
+// the second runtime, and each result must equal the LearnkitModel method's
+// on the JS thread, for every output shape.
+(function () {
+  print('worklet functions');
+  var stubs = {
+    react: { useState: function () {}, useEffect: function () {} },
+    'react-native': { TurboModuleRegistry: { getEnforcing: function () { throw new Error('no'); } } },
+  };
+  var cache = {};
+  function req(name) {
+    if (stubs[name]) return stubs[name];
+    var path = LIB + '/' + name.replace(/^\.\//, '') + '.js';
+    if (!cache[path]) cache[path] = evalModule(path, req);
+    return cache[path];
+  }
+  var api = req('./index');
+  var workletSource = readText(LIB + '/worklet.js');
+
+  // Every function the module exports must be a worklet, or the plugin
+  // won't copy it (and what it calls) into the worklet's runtime.
+  var moduleSource = readText(LIB + '/../module/worklet.js');
+  var declared = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{/g) || [];
+  var marked = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{\s*'worklet';/g) || [];
+  check(declared.length === 10 && marked.length === declared.length,
+    'every worklet.ts function is a worklet (' + marked.length + ' of ' + declared.length + ')');
+  ['workletPredict', 'workletPredictProba', 'workletDecisionFunction', 'workletTransform', 'workletScoreSamples',
+    'workletApply'].forEach(function (name) {
+    check(typeof api[name] === 'function', name + ' is exported');
+  });
+
+  function plain(v) {
+    if (v instanceof Float64Array) return Array.from(v);
+    if (Array.isArray(v)) return v.map(plain);
+    return v;
+  }
+  // Runs `call` (an expression over W, the worklet module, and `model`, the
+  // native model) in a worklet runtime and compares it with `expected`.
+  function compare(name, lkModel, call, expected) {
+    var src = 'var exports = {}; (function (module, exports) {\n' + workletSource + '\n})({ exports: exports }, exports);' +
+      ' var W = exports; var v = ' + call + ';' +
+      ' function plain(v) { if (v instanceof Float64Array) return Array.from(v);' +
+      ' if (Array.isArray(v)) return v.map(plain); return v; }' +
+      ' return JSON.stringify([plain(v), v instanceof Float64Array]);';
+    asyncTests.push(new Promise(function (resolve) {
+      runInWorklet(lkModel.worklet, src, function (result, error) {
+        if (error !== null) {
+          check(false, name + ' threw in a worklet: ' + error);
+        } else {
+          var want = JSON.stringify([plain(expected), expected instanceof Float64Array]);
+          check(result === want, name + ' in a worklet matches the JS thread' +
+            (result === want ? '' : ' (got ' + result.slice(0, 200) + ', want ' + want.slice(0, 200) + ')'));
+        }
+        resolve();
+      });
+    }));
+  }
+  function fixture(name) {
+    var doc = JSON.parse(readText(FIXTURES + '/../fixtures/' + name + '.lk.json'));
+    return { model: api.loadModel(doc), rows: doc.sample.inputs };
+  }
+  function matrix(model, rows) {
+    var names = model.featureNames;
+    var out = new Float64Array(rows.length * names.length);
+    rows.forEach(function (row, r) {
+      names.forEach(function (n, j) { out[r * names.length + j] = row[n] === null ? NaN : row[n]; });
+    });
+    return out;
+  }
+
+  // Binary classifier with string labels: labels, probabilities, one
+  // decision score per row; Float64Array in, Float64Array out.
+  var bin = fixture('logistic_string_labels');
+  var binJson = JSON.stringify(bin.rows);
+  var binMatrix = matrix(bin.model, bin.rows);
+  compare('workletPredict (string labels)', bin.model, 'W.workletPredict(model, ' + binJson + ')',
+    bin.model.predict(bin.rows));
+  compare('workletPredictProba', bin.model, 'W.workletPredictProba(model, ' + binJson + ')',
+    bin.model.predictProba(bin.rows));
+  compare('workletPredictProba (Float64Array)', bin.model,
+    'W.workletPredictProba(model, new Float64Array(' + JSON.stringify(Array.from(binMatrix)) + '))',
+    bin.model.predictProba(binMatrix));
+  compare('workletDecisionFunction (binary)', bin.model, 'W.workletDecisionFunction(model, ' + binJson + ')',
+    bin.model.decisionFunction(bin.rows));
+
+  // Multiclass: a decision score per class.
+  var multi = fixture('logistic_multinomial');
+  compare('workletDecisionFunction (multiclass)', multi.model,
+    'W.workletDecisionFunction(model, ' + JSON.stringify(multi.rows) + ')', multi.model.decisionFunction(multi.rows));
+
+  // Regressor: values, no labels.
+  var reg = fixture('ridge');
+  compare('workletPredict (regressor)', reg.model, 'W.workletPredict(model, ' + JSON.stringify(reg.rows) + ')',
+    reg.model.predict(reg.rows));
+
+  // Transform with category strings out, and a numeric transform.
+  var strings = fixture('simple_imputer_strings');
+  compare('workletTransform (strings)', strings.model,
+    'W.workletTransform(model, ' + JSON.stringify(strings.rows) + ')', strings.model.transform(strings.rows));
+  var scaler = fixture('standard_scaler');
+  compare('workletTransform (numbers)', scaler.model,
+    'W.workletTransform(model, ' + JSON.stringify(scaler.rows) + ')', scaler.model.transform(scaler.rows));
+
+  var iso = fixture('isolation_forest');
+  compare('workletScoreSamples', iso.model, 'W.workletScoreSamples(model, ' + JSON.stringify(iso.rows) + ')',
+    iso.model.scoreSamples(iso.rows));
+  var tree = fixture('decision_tree_classifier');
+  compare('workletApply', tree.model, 'W.workletApply(model, ' + JSON.stringify(tree.rows) + ')',
+    tree.model.apply(tree.rows));
+
+  // model.worklet is the native object, and a disposed model refuses it.
+  var w = api.loadModel(classifierText);
+  check(typeof w.worklet.predict === 'function' && w.worklet.predictAsync !== undefined, 'model.worklet is the native model');
+  w.dispose();
+  throws(function () { return w.worklet; }, /model has been disposed/, 'model.worklet after dispose');
 })();
 
 Promise.all(asyncTests).then(

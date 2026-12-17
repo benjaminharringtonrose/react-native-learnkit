@@ -69,8 +69,8 @@ the device, with the same outputs as Python.
 
    Every path (one row or many, objects or `Float64Array`, sync or async)
    gives bit-identical numbers. Async calls split a large batch over a pool
-   of worker threads (one fewer than the cores, at most 4). More than 10,000
-   row objects are read 10,000 at a time with the event loop running in
+   of worker threads (one fewer than the cores, at most 4). More than 2,500
+   row objects are read 2,500 at a time with the event loop running in
    between, so don't change them until the promise settles.
 
    Ship a large model (more than about 1 MB) as a file rather than an

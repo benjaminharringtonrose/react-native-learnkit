@@ -1,14 +1,16 @@
 /**
  * react-native-learnkit in an Expo development build: useModel on a
  * ColumnTransformer pipeline, selfTest() on every parity fixture in the
- * repository, and loading from files (an asset, a written file), run once on
- * launch.
+ * repository, loading from files (an asset, a written file), and models in
+ * worklets (Worklets.tsx), run once on launch. The Worklets tab has a swipe
+ * classifier in a gesture callback and a camera frame processor.
  */
 import { Asset } from 'expo-asset';
 import { Directory, File, Paths } from 'expo-file-system';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import {
   loadModelAsync,
   loadModelFromFile,
@@ -21,6 +23,9 @@ import {
 } from 'react-native-learnkit';
 
 import churnFile from '../test/fixtures/column_transformer_logistic.lk.json';
+import lightFile from './models/light.lk.json';
+import swipeFile from './models/swipe.lk.json';
+import { checkWorklets, LightDemo, SwipeDemo, type WorkletChecks } from './Worklets';
 
 // Metro's require.context, which React Native's types don't declare.
 type RequireContext = { keys(): string[]; (key: string): unknown };
@@ -111,17 +116,65 @@ async function checkFiles(): Promise<FileChecks> {
 }
 
 export default function App() {
+  const [tab, setTab] = useState<'checks' | 'worklets'>('checks');
+  const swipe = useModel(swipeFile);
+  const light = useModel(lightFile);
+  return (
+    <GestureHandlerRootView style={styles.root}>
+      <StatusBar style="dark" />
+      <View style={styles.tabs}>
+        {(['checks', 'worklets'] as const).map(t => (
+          <Pressable key={t} onPress={() => setTab(t)} style={[styles.tab, tab === t && styles.tabOn]}>
+            <Text style={tab === t ? styles.tabTextOn : undefined}>{t === 'checks' ? 'Checks' : 'Worklets'}</Text>
+          </Pressable>
+        ))}
+      </View>
+      {/* Both stay mounted, so the launch checks run whichever tab is shown. */}
+      <View style={tab === 'checks' ? styles.root : styles.hidden}>
+        <Checks />
+      </View>
+      {tab === 'worklets' ? (
+        <View style={styles.worklets}>
+          <SwipeDemo model={swipe.model ?? null} />
+          <LightDemo model={light.model ?? null} />
+        </View>
+      ) : null}
+    </GestureHandlerRootView>
+  );
+}
+
+function Checks() {
   const { model, error } = useModel(churnFile);
   const [parity, setParity] = useState<Parity | null>(null);
   const [files, setFiles] = useState<FileChecks | null>(null);
+  const [worklets, setWorklets] = useState<WorkletChecks | null>(null);
   const fromFile = useModelFromFile(files?.writtenUri ?? null);
 
   useEffect(() => {
     checkParity()
       .then(setParity)
       .then(checkFiles)
-      .then(setFiles);
+      .then(setFiles)
+      .then(checkWorklets)
+      .then(setWorklets);
   }, []);
+
+  // A Release build on a phone doesn't show console.log: the results also go
+  // to Documents/learnkit-expo.json (xcrun devicectl device copy from ...).
+  useEffect(() => {
+    if (parity === null || files === null || worklets === null) return;
+    const summary = {
+      parity: `${parity.passed}/${parity.total}`,
+      files: `${files.results.filter(r => r.ok).length}/${files.results.length}`,
+      worklets: `${worklets.results.filter(r => r.ok).length}/${worklets.results.length}`,
+      failed: [
+        ...parity.failed,
+        ...files.results.filter(r => !r.ok).map(r => `${r.name}: ${r.detail}`),
+        ...worklets.results.filter(r => !r.ok).map(r => `${r.name}: ${r.detail}`),
+      ],
+    };
+    new File(Paths.document, 'learnkit-expo.json').write(JSON.stringify(summary));
+  }, [parity, files, worklets]);
 
   const row = {
     plan: 'pro',
@@ -136,7 +189,6 @@ export default function App() {
 
   return (
     <ScrollView contentContainerStyle={styles.content}>
-      <StatusBar style="dark" />
       <Text style={styles.title}>react-native-learnkit · Expo</Text>
       <Text style={styles.meta}>runtime {nativeVersion()}</Text>
 
@@ -181,6 +233,19 @@ export default function App() {
       </View>
 
       <View style={styles.card}>
+        <Text style={styles.cardTitle}>Worklets (UI and worker runtimes)</Text>
+        {worklets ? (
+          worklets.results.map(r => (
+            <Text key={r.name} style={r.ok ? styles.good : styles.bad}>
+              {r.ok ? '✓' : '✗'} {r.name}: {r.detail}
+            </Text>
+          ))
+        ) : (
+          <Text>waiting for the file checks…</Text>
+        )}
+      </View>
+
+      <View style={styles.card}>
         <Text style={styles.cardTitle}>Parity (selfTest on every fixture)</Text>
         {parity ? (
           <>
@@ -203,7 +268,14 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  content: { padding: 20, paddingTop: 70, gap: 14 },
+  root: { flex: 1 },
+  hidden: { display: 'none' },
+  tabs: { flexDirection: 'row', gap: 8, paddingTop: 60, paddingHorizontal: 20 },
+  tab: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 8, backgroundColor: '#E5E7EB' },
+  tabOn: { backgroundColor: '#111827' },
+  tabTextOn: { color: 'white', fontWeight: '700' },
+  worklets: { padding: 20, gap: 14 },
+  content: { padding: 20, paddingTop: 14, gap: 14 },
   title: { fontSize: 24, fontWeight: '800' },
   meta: { color: '#6B7280' },
   card: { backgroundColor: '#F3F4F6', borderRadius: 12, padding: 14, gap: 6 },

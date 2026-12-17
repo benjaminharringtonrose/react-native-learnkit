@@ -63,7 +63,8 @@ and bundles the app.
 ## Results
 
 Release builds, December 2026, median of three runs (ranges where runs
-spread):
+spread). The 9.9 MB load table is from v0.2; v0.3 changed batches and the
+JS-thread numbers, not loading.
 
 - **Pixel 7** (Android 16, Tensor G2): the Android numbers, learnkit and ONNX
   Runtime.
@@ -73,9 +74,9 @@ spread):
 | Measure | learnkit, Pixel 7 | learnkit, iPhone 17 | ONNX Runtime, Pixel 7 |
 |---|---|---|---|
 | Parity with scikit-learn, 1,000 rows | identical | identical | largest difference 0.015; 971 rows off by more than 1e-9 |
-| One row (`predictProbaOne` / `session.run`) | **7.3 µs** | **4.7 µs** | 565 µs |
-| 10,000 rows, async | 61 ms | 23 ms | 43 ms |
-| 10,000 rows, sync | 96 ms | 61 ms | (no sync API) |
+| One row (`predictProbaOne` / `session.run`) | **6.1 µs** | **4.4 µs** | 561 µs |
+| 10,000 rows, async | 52 ms | 18 ms | 49 ms |
+| 10,000 rows, sync | 90 ms | 58 ms | (no sync API) |
 | Load the churn pipeline (1 MB, imported object) | 53 ms | 32 ms | 58 ms, plus 89 ms to decode the bundled bytes |
 | Native code, arm64-v8a | 486 KB (`libappmodules.so`, which also holds the app's own native glue) | | 36.3 MB (`libonnxruntime.so`) |
 
@@ -97,16 +98,22 @@ work running the longest gap between ticks is 12 ms (Pixel 7) or 17 ms
 | Call | Pixel 7, longest gap | iPhone 17, longest gap |
 |---|---|---|
 | idle (no work) | 12 ms | 17 ms |
-| `predictProbaAsync`, row objects | 49 ms (42–55) | 19 ms |
-| `predictAsync`, 75-tree forest, `Float64Array` | 82 ms (31–116) | 20 ms |
+| `predictProbaAsync`, row objects | 12 ms (12–13) | 17 ms |
+| `predictAsync`, 75-tree forest, `Float64Array` | 17 ms (16–18) | 17 ms |
+
+In all, 100,000 row objects take 450 ms on the Pixel 7 and 184 ms on the
+iPhone; the forest on 100,000 rows takes 790 ms and 250 ms. In v0.2 the
+Pixel 7's longest gaps were 49 ms (row objects) and 82 ms (`Float64Array`).
+The benchmark notes each gap's start, and Hermes's garbage collections, to
+show where a stall comes from.
 
 ### Against the targets
 
-- **One row: met, about 77× faster than ONNX Runtime** on the Pixel 7. Most
+- **One row: met, about 92× faster than ONNX Runtime** on the Pixel 7. Most
   of ONNX Runtime's time per call is fixed cost: building tensors and an
   async round trip.
-- **Batches: behind.** ONNX Runtime's float32 kernels take 43 ms for 10,000
-  rows on the Pixel 7, learnkit's double-precision trees 61 ms.
+- **Batches: close.** ONNX Runtime's float32 kernels take 49 ms for 10,000
+  rows on the Pixel 7, learnkit's double-precision trees 52 ms.
 - **10 MB load: met on both phones**, from a file (97 ms and 30 ms) or a
   string. The first Pixel 7 run of v0.2 took about 400 ms: Android's
   `strtod` spends about 400 ns on each 17-digit number, which is most of a
@@ -115,9 +122,15 @@ work running the longest gap between ticks is 12 ms (Pixel 7) or 17 ms
   in fast_float), and checks every result against `strtod` in the tests.
   Loading from an imported object still misses on the Pixel 7, because the
   object is turned back into a string first. Ship large models as files.
-- **JS-thread blocking: met on the iPhone, missed on the Pixel 7.** The
-  emulator hid this. Reading 100,000 row objects or copying an 800,000-value
-  `Float64Array` on the JS thread costs 30–100 ms on the Pixel 7.
+- **JS-thread blocking: met on both phones** in v0.3 (v0.2 missed it on the
+  Pixel 7; the emulator had hidden it). Two things held the Pixel's JS
+  thread: reading 10,000 row objects at a time took 17–30 ms a chunk, and
+  `Array.from`, which Hermes runs slowly on typed arrays, took 36–94 ms to
+  turn 100,000 results into an array. Async calls now read 2,500 rows at a
+  time and let the event loop run after about 8 ms of reading, and results
+  are copied with a loop. A garbage collection can still pause the JS
+  thread for 20–40 ms in an app with a heap as large as this one's (it
+  holds the 9.9 MB model as an imported object).
 - **Native size: met** (under 500 KB).
 
 Measured outside the app, a 9.9 MB load takes 68 ms on the Pixel 7's fast

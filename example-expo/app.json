@@ -8,7 +8,10 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "dev.learnkit.expoexample"
+      "bundleIdentifier": "dev.learnkit.expoexample",
+      "infoPlist": {
+        "NSCameraUsageDescription": "The Worklets demo scores camera frames on the device to tell where the light is."
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -18,7 +21,10 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "dev.learnkit.expoexample"
+      "package": "dev.learnkit.expoexample",
+      "permissions": [
+        "android.permission.CAMERA"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"

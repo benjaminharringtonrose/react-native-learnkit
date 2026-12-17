@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+- Models in worklets: `model.worklet` is the native model, which a
+  Reanimated gesture callback or a VisionCamera frame processor can
+  capture, and `workletPredict`, `workletPredictProba`,
+  `workletDecisionFunction`, `workletTransform`, `workletScoreSamples` and
+  `workletApply` score with it on the worklet's thread, giving what the
+  `LearnkitModel` methods give. `LearnkitModel` shapes its outputs with the
+  same functions. New docs page: Worklets.
+- Async calls on large batches no longer hold the JS thread on Android. On a
+  Pixel 7, the longest JS-thread pause during an async call on 100,000 row
+  objects fell from 49 ms to 12 ms, and on a 100,000-row `Float64Array`
+  from 82 ms to 17 ms (an idle app shows 12 ms; medians of three runs).
+  Row objects are read 2,500 at a time, and after about 8 ms of reading the
+  call lets the event loop run; results are copied into JavaScript arrays
+  with a loop rather than `Array.from`, which Hermes runs slowly on typed
+  arrays. 10,000 rows got faster (Pixel 7 61 to 52 ms, iPhone 17 23 to
+  18 ms), and one row too (7.3 to 6.1 µs, 4.7 to 4.4 µs); 100,000 row
+  objects take longer in all on the Pixel 7 (about 450 ms rather than 320).
+- The benchmark app notes where each JS-thread pause falls and counts
+  Hermes's garbage collections.
+- The Expo example checks the worklet functions on Reanimated's UI runtime
+  and a worker runtime on launch, and has two demos: a swipe classifier in
+  a gesture callback, and a frame processor that tells where the light is.
+
 ## 0.2.0
 
 Models from anywhere: load a model from a file, including one the app

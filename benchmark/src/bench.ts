@@ -49,13 +49,19 @@ const us = (v: number) => `${v.toFixed(v < 10 ? 2 : 0)} µs`;
  * Runs `work` and records the longest gap between timer callbacks on the JS
  * thread meanwhile: how long the UI could not respond.
  */
-async function withStallMonitor<T>(work: () => Promise<T>): Promise<{ value: T; totalMs: number; maxStallMs: number }> {
+async function withStallMonitor<T>(
+  work: () => Promise<T>,
+): Promise<{ value: T; totalMs: number; maxStallMs: number; gaps: [number, number][]; gc: string }> {
   let running = true;
   let last = now();
   let maxStall = 0;
+  let start = 0;
+  // Gaps over a frame: [ms after the call started, length].
+  const gaps: [number, number][] = [];
   const tick = () => {
     const t = now();
     maxStall = Math.max(maxStall, t - last);
+    if (start > 0 && t - last > 16) gaps.push([last - start, t - last]);
     last = t;
     if (running) setTimeout(tick, 0);
   };
@@ -64,12 +70,33 @@ async function withStallMonitor<T>(work: () => Promise<T>): Promise<{ value: T; 
   await new Promise((r) => setTimeout(r, 20));
   last = now();
   maxStall = 0;
-  const start = now();
+  const gcBefore = gcStats();
+  start = now();
   const value = await work();
-  const totalMs = now() - start;
+  const end = now();
+  const gcAfter = gcStats();
+  const gc = gcBefore && gcAfter
+    ? `${gcAfter.count - gcBefore.count} GCs, ${(gcAfter.ms - gcBefore.ms).toFixed(0)} ms in GC`
+    : 'no GC stats';
+  const totalMs = end - start;
   running = false;
-  maxStall = Math.max(maxStall, now() - last);
-  return { value, totalMs, maxStallMs: maxStall };
+  maxStall = Math.max(maxStall, end - last);
+  if (end - last > 16) gaps.push([last - start, end - last]);
+  return { value, totalMs, maxStallMs: maxStall, gaps, gc };
+}
+
+/** Hermes's garbage collections so far and their total time, where it reports them. */
+function gcStats(): { count: number; ms: number } | null {
+  const stats = (globalThis as { HermesInternal?: { getInstrumentedStats?: () => Record<string, number> } })
+    .HermesInternal?.getInstrumentedStats?.();
+  if (!stats || typeof stats.js_numGCs !== 'number') return null;
+  return { count: stats.js_numGCs, ms: (stats.js_gcTime ?? 0) * 1000 };
+}
+
+/** Where the JS thread stalled: when the call returned, then each gap over a frame. */
+function stallPhases(returnedMs: number, r: { totalMs: number; gaps: [number, number][]; gc: string }): string {
+  const gaps = r.gaps.map(([at, len]) => `${at.toFixed(0)}+${len.toFixed(0)}`).join(', ') || 'none';
+  return `call returned at ${returnedMs.toFixed(1)} ms; settled at ${r.totalMs.toFixed(0)} ms; ${r.gc}; gaps over 16 ms (start+length): ${gaps}`;
 }
 
 // --- ONNX Runtime input -------------------------------------------------------
@@ -221,16 +248,39 @@ export async function runBenchmark(onSection: (s: Section) => void): Promise<Sec
   // between timer ticks with no work running.
   const idle = await withStallMonitor(() => new Promise((r) => setTimeout(r, 500)));
   const big = repeat(rows, 100_000);
-  const objects = await withStallMonitor(() => lk.predictProbaAsync(big));
+  let objectsReturned = 0;
+  const objects = await withStallMonitor(() => {
+    const t0 = now();
+    const p = lk.predictProbaAsync(big);
+    objectsReturned = now() - t0;
+    return p;
+  });
   const forest = loadModel(bigForestFile);
   const matrix = new Float64Array(100_000 * forest.featureNames.length).map(() => Math.random() * 4 - 2);
-  const typed = await withStallMonitor(() => forest.predictAsync(matrix));
+  let returned = 0;
+  const typed = await withStallMonitor(() => {
+    const t0 = now();
+    const p = forest.predictAsync(matrix);
+    returned = now() - t0;
+    return p;
+  });
+  const typedReturned = returned;
+  const typedProba = await withStallMonitor(() => {
+    const t0 = now();
+    // The native model's own predictAsync: a Float64Array back, with no
+    // shaping into a JavaScript array afterwards.
+    const native = forest.worklet as unknown as { predictAsync(m: Float64Array): Promise<Float64Array> };
+    const p = native.predictAsync(matrix);
+    returned = now() - t0;
+    return p;
+  });
   add({
     title: 'JS thread during an async call on 100,000 rows (target: under 16 ms)',
     measures: [
       { name: 'idle baseline (no work)', value: ms(idle.maxStallMs) },
-      { name: 'churn pipeline, row objects', value: ms(objects.maxStallMs), note: `of ${ms(objects.totalMs)} in all; read on the JS thread 10,000 rows at a time` },
-      { name: '75-tree forest, Float64Array', value: ms(typed.maxStallMs), note: `of ${ms(typed.totalMs)} in all; the array is copied on the JS thread` },
+      { name: 'churn pipeline, row objects', value: ms(objects.maxStallMs), note: `of ${ms(objects.totalMs)} in all; read on the JS thread 2,500 rows at a time; ${stallPhases(objectsReturned, objects)}` },
+      { name: '75-tree forest, Float64Array', value: ms(typed.maxStallMs), note: `of ${ms(typed.totalMs)} in all; ${stallPhases(typedReturned, typed)}` },
+      { name: '75-tree forest, Float64Array, native predictAsync (no shaping)', value: ms(typedProba.maxStallMs), note: `of ${ms(typedProba.totalMs)} in all; ${stallPhases(returned, typedProba)}` },
     ],
   });
   forest.dispose();
