@@ -200,6 +200,8 @@ def build_document(estimator, *, sample=None):
         # A pipeline of transformers runs transform only (PCA's
         # score_samples, a log-likelihood, isn't something the runtime computes).
         methods = ["transform"]
+    if type(final).__name__ == "VotingClassifier" and final.voting == "soft" and not final.flatten_transform:
+        methods.remove("transform")  # one 2-D array per member, not rows
     output = {"task": task, "methods": methods}
     if task == "classification":
         classes = _plain(final.classes_)

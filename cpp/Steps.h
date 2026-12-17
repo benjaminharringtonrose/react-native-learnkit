@@ -167,6 +167,10 @@ class Estimator : public StepBase {
   virtual bool predictScores(const double* x, std::vector<double>& out) const;
 };
 
+// The double nearest the float32 that numpy's astype(np.float32) gives
+// (infinite past float32's range).
+double toFloat32(double v);
+
 // Factories, one per step kind. Each reads the step's parameters from
 // `in.json`, checks them against the columns it receives, and throws
 // std::runtime_error naming the field at fault. The registry that maps
@@ -221,6 +225,17 @@ std::unique_ptr<Estimator> makeGradientBoostingRegressor(const StepInput& in);
 std::unique_ptr<Estimator> makeHistGradientBoostingClassifier(const StepInput& in);
 std::unique_ptr<Estimator> makeHistGradientBoostingRegressor(const StepInput& in);
 std::unique_ptr<Estimator> makeIsolationForest(const StepInput& in);
+
+// Ensembles.cpp. A pipeline held by another step (an ensemble's member):
+// runs `transformers` on a row, then `estimator`, checking each step's input
+// as the top-level pipeline does. `in` describes the columns it receives.
+std::unique_ptr<Estimator> makePipelineEstimator(const StepInput& in,
+                                                 std::vector<std::unique_ptr<Transformer>> transformers,
+                                                 std::unique_ptr<Estimator> estimator);
+std::unique_ptr<Estimator> makeVotingClassifier(const StepInput& in);
+std::unique_ptr<Estimator> makeVotingRegressor(const StepInput& in);
+std::unique_ptr<Estimator> makeStackingClassifier(const StepInput& in);
+std::unique_ptr<Estimator> makeStackingRegressor(const StepInput& in);
 
 // Clustering.cpp: KMeans, MiniBatchKMeans.
 std::unique_ptr<Estimator> makeKMeans(const StepInput& in);

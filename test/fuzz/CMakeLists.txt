@@ -25,6 +25,7 @@ set(LEARNKIT_CORE
   ${LEARNKIT_CPP}/Steps.cpp
   ${LEARNKIT_CPP}/Trees.cpp
   ${LEARNKIT_CPP}/Encoders.cpp
+  ${LEARNKIT_CPP}/Ensembles.cpp
   ${LEARNKIT_CPP}/NaiveBayes.cpp
   ${LEARNKIT_CPP}/Inference.cpp)
 find_package(Threads REQUIRED)

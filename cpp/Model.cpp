@@ -122,6 +122,10 @@ const std::vector<StepKind>& stepKinds() {
       {"IsolationForest", Role::AnomalyDetector, nullptr, makeIsolationForest},
       {"KMeans", Role::Clusterer, nullptr, makeKMeans},
       {"MiniBatchKMeans", Role::Clusterer, nullptr, makeKMeans},
+      {"VotingClassifier", Role::Classifier, nullptr, makeVotingClassifier},
+      {"VotingRegressor", Role::Regressor, nullptr, makeVotingRegressor},
+      {"StackingClassifier", Role::Classifier, nullptr, makeStackingClassifier},
+      {"StackingRegressor", Role::Regressor, nullptr, makeStackingRegressor},
       {"GaussianNB", Role::Classifier, nullptr, makeGaussianNB},
       {"MultinomialNB", Role::Classifier, nullptr, makeDiscreteNB},
       {"BernoulliNB", Role::Classifier, nullptr, makeDiscreteNB},
@@ -216,67 +220,82 @@ void checkKinds(const StepBase& step) {
   }
 }
 
+// A chain of steps read from a "steps" array: transformers, then at most one
+// estimator, last.
+struct Chain {
+  std::vector<std::string> types;
+  std::vector<std::unique_ptr<Transformer>> transformers;
+  std::unique_ptr<Estimator> estimator;
+};
+
+// Reads `path` + "steps" from `parent`. Steps are labelled `prefix` + "step i
+// (Type)"; an estimator must be for `task`, which `need` explains in messages
+// ("'output.task' is regression").
+Chain readChain(const Value& parent, const std::string& path, const std::string& prefix, std::vector<std::string> names,
+                std::vector<ColumnKind> kinds, StringTable& strings, size_t numClasses, Task task,
+                const std::string& need) {
+  const Value& steps = requireArray(parent, "steps", path);
+  if (steps.size() == 0) fail("'" + path + "steps' must not be empty");
+  Chain chain;
+  for (size_t i = 0; i < steps.size(); ++i) {
+    const std::string index = std::to_string(i);
+    const std::string stepPath = path + "steps[" + index + "].";
+    if (!elementIsObject(steps, i)) fail("'" + path + "steps[" + index + "]' must be an object");
+    const Value& json = steps.at(i);
+    const std::string type = requireString(json, "type", stepPath);
+    const std::string label = prefix + "step " + index + " (" + type + ")";
+    const StepKind* kind = findStepKind(type);
+    if (!kind) fail(label + " is not supported by this version of react-native-learnkit; see docs/supported-models.md");
+    if (chain.estimator) fail(label + " comes after the final estimator (" + chain.types.back() + ")");
+    StepInput in{json, stepPath, label, names, kinds, strings, numClasses};
+    if (kind->role == Role::Transformer) {
+      auto t = kind->transformer(in);
+      checkKinds(*t);
+      names = t->outputNames();
+      kinds = t->outputKinds();
+      chain.transformers.push_back(std::move(t));
+    } else {
+      const Task expected = kind->role == Role::Classifier  ? Task::Classification
+                            : kind->role == Role::Regressor ? Task::Regression
+                            : kind->role == Role::Clusterer ? Task::Clustering
+                                                            : Task::AnomalyDetection;
+      if (task != expected) fail(label + " is for " + taskName(expected) + " but " + need);
+      // A model that encodes its own categorical features (sklearn's
+      // `_preprocessor`) carries that ColumnTransformer as "preprocessor". It
+      // runs as part of this step, before the model.
+      const Value* pre = json.find("preprocessor");
+      if (pre && !pre->isNull()) {
+        if (!pre->isObject()) fail("'" + stepPath + "preprocessor' must be an object or null");
+        StepInput pin{*pre, stepPath + "preprocessor.", label + ", categorical encoding", names, kinds, strings, 0};
+        auto t = makeTransformer("ColumnTransformer", pin);
+        in.names = t->outputNames();
+        in.kinds = t->outputKinds();
+        chain.transformers.push_back(std::move(t));
+      }
+      chain.estimator = kind->estimator(in);
+      checkKinds(*chain.estimator);
+    }
+    chain.types.push_back(type);
+  }
+  return chain;
+}
+
 // Builds the pipeline. Runs after readOutput: classifiers need the classes.
 void readSteps(const Value& root, Model& m) {
-  const Value& steps = requireArray(root, "steps", "");
-  if (steps.size() == 0) fail("'steps' must not be empty");
   std::vector<std::string> names;
   std::vector<ColumnKind> kinds;
   for (const auto& f : m.features) {
     names.push_back(f.name);
     kinds.push_back(f.type == FeatureType::Category ? ColumnKind::String : ColumnKind::Number);
   }
-  for (size_t i = 0; i < steps.size(); ++i) {
-    const std::string index = std::to_string(i);
-    const std::string path = "steps[" + index + "].";
-    if (!elementIsObject(steps, i)) fail("'steps[" + index + "]' must be an object");
-    const Value& json = steps.at(i);
-    Step step;
-    step.type = requireString(json, "type", path);
-    const StepKind* kind = findStepKind(step.type);
-    if (!kind) {
-      fail("step " + index + " (" + step.type +
-           ") is not supported by this version of react-native-learnkit; see docs/supported-models.md");
-    }
-    if (m.estimator) {
-      fail("step " + index + " (" + step.type + ") comes after the final estimator (" + m.steps.back().type + ")");
-    }
-    StepInput in{json, path, "step " + index + " (" + step.type + ")", names, kinds, m.strings, m.classes.size()};
-    if (kind->role == Role::Transformer) {
-      auto t = kind->transformer(in);
-      checkKinds(*t);
-      names = t->outputNames();
-      kinds = t->outputKinds();
-      m.transformers.push_back(std::move(t));
-    } else {
-      const Task expected = kind->role == Role::Classifier  ? Task::Classification
-                            : kind->role == Role::Regressor ? Task::Regression
-                            : kind->role == Role::Clusterer ? Task::Clustering
-                                                            : Task::AnomalyDetection;
-      if (m.task != expected) {
-        fail("step " + index + " (" + step.type + ") is for " + taskName(expected) + " but 'output.task' is " +
-             taskName(m.task));
-      }
-      // A model that encodes its own categorical features (sklearn's
-      // `_preprocessor`) carries that ColumnTransformer as "preprocessor". It
-      // runs as part of this step, before the model.
-      const Value* pre = json.find("preprocessor");
-      if (pre && !pre->isNull()) {
-        if (!pre->isObject()) fail("'" + path + "preprocessor' must be an object or null");
-        StepInput pin{*pre, path + "preprocessor.", in.label + ", categorical encoding", names, kinds, m.strings, 0};
-        auto t = makeTransformer("ColumnTransformer", pin);
-        in.names = t->outputNames();
-        in.kinds = t->outputKinds();
-        m.transformers.push_back(std::move(t));
-      }
-      m.estimator = kind->estimator(in);
-      checkKinds(*m.estimator);
-    }
-    m.steps.push_back(std::move(step));
-  }
-  if (!m.estimator && m.task != Task::Transform) {
+  Chain chain = readChain(root, "", "", names, kinds, m.strings, m.classes.size(), m.task,
+                          "'output.task' is " + std::string(taskName(m.task)));
+  if (!chain.estimator && m.task != Task::Transform) {
     fail("'output.task' is " + std::string(taskName(m.task)) + " but the pipeline has no final estimator");
   }
+  for (auto& type : chain.types) m.steps.push_back(Step{std::move(type)});
+  m.transformers = std::move(chain.transformers);
+  m.estimator = std::move(chain.estimator);
 }
 
 // Every method the file declares must be one the runtime computes.
@@ -521,6 +540,15 @@ std::unique_ptr<Transformer> makeTransformer(const std::string& type, const Step
   auto t = kind->transformer(in);
   checkKinds(*t);
   return t;
+}
+
+std::unique_ptr<Estimator> readNestedPipeline(const Value& json, const std::string& path, const std::string& label,
+                                              const StepInput& in, Task task, const std::string& owner) {
+  Chain chain = readChain(json, path, label + ": ", in.names, in.kinds, in.strings, in.numClasses, task,
+                          owner + " needs " + taskName(task));
+  if (!chain.estimator) fail(label + " has no final estimator");
+  StepInput self{json, path, label, in.names, in.kinds, in.strings, in.numClasses};
+  return makePipelineEstimator(self, std::move(chain.transformers), std::move(chain.estimator));
 }
 
 const std::vector<std::string>& supportedSteps() {

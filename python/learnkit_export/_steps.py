@@ -128,6 +128,17 @@ def input_kinds(step):
         for c in selector_support(step):
             kinds[c] = "number"
         return kinds
+    if name in ENSEMBLES:
+        # Every member reads every column; a column is a category if any
+        # member's first step reads it as one.
+        kinds = ["number"] * step.n_features_in_
+        for _, member in ensemble_members(step):
+            steps = flatten(member)
+            inner = input_kinds(steps[0]) if steps else None
+            for j, k in enumerate(inner or []):
+                if k == "category":
+                    kinds[j] = "category"
+        return kinds
     if name == "ColumnTransformer":
         kinds = ["unused"] * step.n_features_in_  # build_document leaves these out
         for _, steps, columns in _column_transformer_branches(step):
@@ -173,6 +184,14 @@ def input_categories(steps):
             else:
                 out.append(None)
         return out
+    if name in ENSEMBLES:
+        out = [None] * first.n_features_in_
+        for _, member in ensemble_members(first):
+            inner = input_categories(flatten(member))
+            for j, cats in enumerate(inner or []):
+                if cats and out[j] is None:
+                    out[j] = cats
+        return out if any(out) else None
     if name == "ColumnTransformer":
         out = [None] * first.n_features_in_
         for _, branch, columns in _column_transformer_branches(first):
@@ -802,6 +821,121 @@ def _kmeans(step):
         "centers": [_floats(c, f"{name}.cluster_centers_") for c in centers],
         "center_norms": _floats(row_norms(centers, squared=True), f"{name} center norms"),
     }
+
+
+# ---------------------------------------------------------------------------
+# Ensembles: steps that hold whole pipelines ({"name", "steps"} each).
+# ---------------------------------------------------------------------------
+
+ENSEMBLES = ("VotingClassifier", "VotingRegressor", "StackingClassifier", "StackingRegressor")
+
+
+def _is_drop(est):
+    return isinstance(est, str) and est == "drop"
+
+
+def ensemble_members(step):
+    """(name, fitted estimator) per member that wasn't dropped, in order."""
+    if hasattr(step, "named_estimators_"):
+        pairs = [(n, e) for n, e in step.named_estimators_.items() if not _is_drop(e)]
+    else:
+        names = [n for n, e in step.estimators if not _is_drop(e)]
+        pairs = list(zip(names, step.estimators_))
+    if len(pairs) != len(step.estimators_):
+        raise ExportError(f"{type(step).__name__}: can't match its fitted estimators to their names")
+    return pairs
+
+
+def _nested_pipeline(owner, name, est, task, classes=None, labels=None):
+    """A member pipeline as {"name", "steps"}. A classifier member must use
+    the ensemble's encoded labels (0 to n - 1), as sklearn fits them; one
+    fitted on the original `labels` (a prefit stacking member) passes only
+    when the caller allows it."""
+    from sklearn.base import is_classifier, is_regressor
+
+    steps = flatten(est)
+    if not steps:
+        raise ExportError(f"{owner} estimator {name!r} has no steps")
+    docs = []
+    for k, inner in enumerate(steps):
+        fn = exporter_for(inner)
+        if fn is None:
+            raise ExportError(
+                f"{owner} estimator {name!r} step {k} ({type(inner).__name__}) is not supported by learnkit-export; "
+                f"supported steps: {', '.join(supported_steps())}"
+            )
+        docs.append(fn(inner))
+    final = steps[-1]
+    if task == "classification":
+        if not is_classifier(final):
+            raise ExportError(f"{owner} estimator {name!r} ({type(final).__name__}) is not a classifier")
+        got = np.asarray(final.classes_)
+        encoded = len(got) == classes and np.array_equal(got, np.arange(classes))
+        if not encoded and not (labels is not None and np.array_equal(got, np.asarray(labels))):
+            raise ExportError(
+                f"{owner} estimator {name!r} has classes {got.tolist()!r}, not the ensemble's encoded labels "
+                f"0 to {classes - 1}"
+            )
+    elif not is_regressor(final):
+        raise ExportError(f"{owner} estimator {name!r} ({type(final).__name__}) is not a regressor")
+    return {"name": str(name), "steps": docs}
+
+
+def _weights(step):
+    w = step._weights_not_none
+    return None if w is None else _floats(w, f"{type(step).__name__}.weights")
+
+
+@register("VotingClassifier")
+def _voting_classifier(step):
+    # soft: argmax of np.average(probas, axis=0, weights); hard: argmax of
+    # np.bincount(predictions, weights). Members were fitted on le_'s codes.
+    n = len(step.classes_)
+    members = [_nested_pipeline("VotingClassifier", name, est, "classification", n) for name, est in ensemble_members(step)]
+    return {"type": "VotingClassifier", "voting": step.voting, "weights": _weights(step), "estimators": members}
+
+
+@register("VotingRegressor")
+def _voting_regressor(step):
+    # np.average(predictions, axis=1, weights)
+    members = [_nested_pipeline("VotingRegressor", name, est, "regression") for name, est in ensemble_members(step)]
+    return {"type": "VotingRegressor", "weights": _weights(step), "estimators": members}
+
+
+def _stacking(step, task):
+    owner = type(step).__name__
+    methods = [m for m in step.stack_method_ if m != "drop"]
+    pairs = ensemble_members(step)
+    if len(methods) != len(pairs):
+        raise ExportError(f"{owner}: can't match stack_method_ to its estimators")
+    classes = len(step.classes_) if task == "classification" else None
+    members = []
+    for (name, est), method in zip(pairs, methods):
+        # A prefit member keeps its own labels; its probabilities and scores
+        # are in the same class order, but predict gives labels, not codes.
+        labels = step.classes_ if task == "classification" and method != "predict" else None
+        members.append(_nested_pipeline(owner, name, est, task, classes, labels))
+    final = _nested_pipeline(owner, "final_estimator", step.final_estimator_, task, classes)
+    del final["name"]
+    if step.passthrough and any(k == "category" for k in (input_kinds(step) or [])):
+        raise ExportError(f"{owner} passes its input through to the final estimator, which needs numbers")
+    return {
+        "type": owner,
+        "stack_methods": methods,
+        "passthrough": bool(step.passthrough),
+        "estimators": members,
+        "final_estimator": final,
+    }
+
+
+@register("StackingClassifier")
+def _stacking_classifier(step):
+    return _stacking(step, "classification")
+
+
+@register("StackingRegressor")
+def _stacking_regressor(step):
+    return _stacking(step, "regression")
 
 
 @register("IsolationForest")
