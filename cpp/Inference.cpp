@@ -20,37 +20,86 @@ namespace {
   throw std::runtime_error(msg);
 }
 
-// Runs the transformers on one row and prepares the estimator's input.
-const double* forwardRow(const Model& m, const double* x, std::vector<double>& a, std::vector<double>& b) {
-  const double* cur = x;
-  auto next = [&] { return (cur == a.data()) ? b.data() : a.data(); };
+// Buffers for one thread's rows: dense rows alternate between a and b,
+// sparse ones between s1 and s2.
+struct Scratch {
+  std::vector<double> a, b;
+  SparseRow s1, s2;
+  explicit Scratch(size_t width) : a(width), b(width) {}
+};
+
+// A row between steps: dense (`dense`, the step's input width) or sparse.
+struct RowRef {
+  const double* dense = nullptr;
+  const SparseRow* sparse = nullptr;
+};
+
+// Runs the transformers on one row and prepares the estimator's input. A
+// sparse row stays sparse through the steps that read one and is written out
+// densely before any other.
+RowRef forwardRow(const Model& m, const double* x, Scratch& sc) {
+  RowRef cur{x, nullptr};
+  auto nextDense = [&] { return (cur.dense == sc.a.data()) ? sc.b.data() : sc.a.data(); };
+  auto nextSparse = [&] { return (cur.sparse == &sc.s1) ? &sc.s2 : &sc.s1; };
+  auto densify = [&] {
+    double* out = nextDense();
+    cur.sparse->toDense(out);
+    cur = {out, nullptr};
+  };
   for (const auto& t : m.transformers) {
-    t->check(cur);
-    double* out = next();
-    t->transform(cur, out);
-    cur = out;
+    if (cur.sparse && !t->sparseInput()) densify();
+    if (cur.sparse) {
+      t->checkSparse(*cur.sparse);
+      SparseRow* out = nextSparse();
+      t->transformSparse(*cur.sparse, *out);
+      cur = {nullptr, out};
+    } else if (t->sparseOutput()) {
+      t->check(cur.dense);
+      SparseRow* out = nextSparse();
+      t->transformToSparse(cur.dense, *out);
+      cur = {nullptr, out};
+    } else {
+      t->check(cur.dense);
+      double* out = nextDense();
+      t->transform(cur.dense, out);
+      cur = {out, nullptr};
+    }
   }
   if (m.estimator) {
     const Estimator& e = *m.estimator;
-    const size_t width = e.inputWidth();
-    e.check(cur);
-    if (e.float32Input()) {
-      double* out = next();
-      for (size_t j = 0; j < width; ++j) out[j] = toFloat32(cur[j]);
-      cur = out;
+    if (cur.sparse && !e.sparseInput()) densify();
+    if (cur.sparse) {
+      e.checkSparse(*cur.sparse);
+      return cur;
     }
+    const size_t width = e.inputWidth();
+    e.check(cur.dense);
+    if (e.float32Input()) {
+      double* out = nextDense();
+      for (size_t j = 0; j < width; ++j) out[j] = toFloat32(cur.dense[j]);
+      cur = {out, nullptr};
+    }
+  } else if (cur.sparse) {
+    densify();  // a transform's output is dense
   }
   return cur;
 }
 
-// forwardRow(), with "row R: " in front of a step's ValueError. Returns the
-// row the estimator sees, which lives in `a` or `b` (or is `x` itself when
-// nothing changed it).
-const double* forward(const Model& m, const double* x, size_t row, std::vector<double>& a, std::vector<double>& b) {
+// forwardRow(), with "row R: " in front of a step's ValueError.
+RowRef forward(const Model& m, const double* x, size_t row, Scratch& sc) {
   try {
-    return forwardRow(m, x, a, b);
+    return forwardRow(m, x, sc);
   } catch (const ValueError& e) {
     fail("row " + std::to_string(row) + ": " + e.what());
+  }
+}
+
+// The estimator's method on a row from forward().
+void compute(const Estimator& e, Method method, const RowRef& z, double* out) {
+  if (z.sparse) {
+    e.computeSparse(method, *z.sparse, out);
+  } else {
+    e.compute(method, z.dense, out);
   }
 }
 
@@ -61,7 +110,7 @@ size_t maxWidth(const Model& m) {
 }
 
 // The last transformer's magnitude for row `x`: the tolerance scale of a
-// transform's output. Uses `a` and `b` as scratch.
+// transform's output. Runs the steps densely, in `a` and `b`.
 double transformMagnitude(const Model& m, const double* x, std::vector<double>& a, std::vector<double>& b) {
   const double* cur = x;
   for (size_t k = 0; k < m.transformers.size(); ++k) {
@@ -72,6 +121,14 @@ double transformMagnitude(const Model& m, const double* x, std::vector<double>& 
     cur = out;
   }
   return 1.0;
+}
+
+// Row `z` written out densely in `buffer` if it is sparse.
+const double* denseRow(const RowRef& z, std::vector<double>& buffer) {
+  if (!z.sparse) return z.dense;
+  buffer.resize(z.sparse->width);
+  z.sparse->toDense(buffer.data());
+  return buffer.data();
 }
 
 // Whether a classifier's predicted class `actual` and sklearn's `expected`
@@ -129,15 +186,14 @@ void runRows(const Model& m, Method method, const double* X, size_t begin, size_
   const CallStringsScope scope(strings);
   const size_t nf = m.numFeatures();
   const size_t width = outputWidth(m, method);
-  std::vector<double> a(maxWidth(m));
-  std::vector<double> b(a.size());
+  Scratch sc(maxWidth(m));
   for (size_t r = begin; r < end; ++r) {
-    const double* z = forward(m, X + r * nf, r, a, b);
+    const RowRef z = forward(m, X + r * nf, r, sc);
     double* o = out + r * width;
     if (method == Method::Transform && !m.estimator) {
-      std::copy(z, z + width, o);
+      std::copy(z.dense, z.dense + width, o);
     } else {
-      m.estimator->compute(method, z, o);
+      compute(*m.estimator, method, z, o);
     }
   }
 }
@@ -251,8 +307,8 @@ SelfTestResult selfTest(const Model& m) {
   const size_t nf = m.numFeatures();
   SelfTestResult result;
   result.rows = s.rows;
-  std::vector<double> a(maxWidth(m));
-  std::vector<double> b(a.size());
+  Scratch sc(maxWidth(m));
+  std::vector<double> zDense;  // a sparse row written out, for the tolerance scale
 
   auto record = [&](const SampleOutput& o, size_t row, size_t col, double expected, double actual) {
     ++result.failureCount;
@@ -265,12 +321,14 @@ SelfTestResult selfTest(const Model& m) {
     result.methods.push_back(methodName(o.method));
     std::vector<double> actual(o.width);
     for (size_t r = 0; r < s.rows; ++r) {
-      const double* z = forward(m, &s.inputs[r * nf], r, a, b);
+      // The same path as a call's rows, sparse rows included.
+      const RowRef zr = forward(m, &s.inputs[r * nf], r, sc);
       if (o.method == Method::Transform && !m.estimator) {
-        std::copy(z, z + o.width, actual.begin());
+        std::copy(zr.dense, zr.dense + o.width, actual.begin());
       } else {
-        m.estimator->compute(o.method, z, actual.data());
+        compute(*m.estimator, o.method, zr, actual.data());
       }
+      const double* z = denseRow(zr, zDense);
       const double* expected = &o.values[r * o.width];
       result.values += o.width;
       // Labels and clusters must match, unless the two are tied.
@@ -285,7 +343,7 @@ SelfTestResult selfTest(const Model& m) {
         scale = o.method == Method::Transform ? m.estimator->transformMagnitude(z) : m.estimator->magnitude(z);
       } else {
         // After `actual` is copied: this reuses a and b.
-        scale = transformMagnitude(m, &s.inputs[r * nf], a, b);
+        scale = transformMagnitude(m, &s.inputs[r * nf], sc.a, sc.b);
       }
       for (size_t k = 0; k < o.width; ++k) {
         if (!closeEnough(expected[k], actual[k], scale)) record(o, r, k, expected[k], actual[k]);

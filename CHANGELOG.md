@@ -11,6 +11,13 @@
   following the Unicode version of the Python that exported the model
   (Python 3.10 to 3.14). `export(..., text_feature=...)` names the input of
   a pipeline fitted on a list of strings.
+- Text: `TfidfVectorizer` and `TfidfTransformer` (`norm` l1, l2 or none,
+  `use_idf`, `smooth_idf`, `sublinear_tf`).
+- Sparse rows: a vectorizer's output stays as its nonzero values through
+  TF-IDF, the linear models and the discrete naive Bayes models, so a
+  message costs the work of its own words. A 50,000-term TF-IDF with
+  bigrams and a 20-class logistic regression scores one message in 7 µs on
+  an M-series Mac (627 µs written out in full), with the same bits.
 
 ## 0.6.0
 

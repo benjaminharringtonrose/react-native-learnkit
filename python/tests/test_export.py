@@ -681,3 +681,17 @@ def test_text_column_beside_others():
     ).fit(X, INTENTS)
     doc = build_document(good, sample=X)
     assert [f["type"] for f in doc["input"]["features"]] == ["text", "number"]
+
+
+def test_tfidf_is_written_with_its_weights():
+    from sklearn.feature_extraction.text import CountVectorizer, TfidfTransformer, TfidfVectorizer
+
+    pipe = make_pipeline(TfidfVectorizer(sublinear_tf=True, norm="l1"), LogisticRegression()).fit(TEXTS, INTENTS)
+    step = build_document(pipe)["steps"][0]
+    assert step["type"] == "TfidfVectorizer" and step["norm"] == "l1" and step["sublinear_tf"] is True
+    assert step["idf"] == list(pipe[0].idf_)
+    plain = make_pipeline(TfidfVectorizer(use_idf=False, norm=None), LogisticRegression()).fit(TEXTS, INTENTS)
+    assert build_document(plain)["steps"][0]["idf"] is None
+    counts = make_pipeline(CountVectorizer(), TfidfTransformer(), LogisticRegression()).fit(TEXTS, INTENTS)
+    assert [s["type"] for s in build_document(counts)["steps"]] == [
+        "CountVectorizer", "TfidfTransformer", "LogisticRegression"]

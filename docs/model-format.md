@@ -186,6 +186,14 @@ transformer selects are dropped (`remainder="drop"`); `"drop"` transformers
 and ones that select no columns are left out. A nested `Pipeline` is
 flattened into `steps`, and an identity `FunctionTransformer` is left out.
 
+A vectorizer's output is mostly zeros. The runtime keeps it as the
+nonzero values and their columns, as scikit-learn's sparse rows do, through
+the steps that can read that (`TfidfTransformer`, the linear models and the
+discrete naive Bayes models), and writes it out in full before any other
+step; the results are the same bits either way. A message scored by a
+50,000-term `TfidfVectorizer` and a linear model costs the work of its own
+words, not of the vocabulary.
+
 A vectorizer reads one text column, named as a string
 (`("text", CountVectorizer(), "message")`), as scikit-learn needs.
 
@@ -199,6 +207,8 @@ may carry them anyway (keys that aren't features are ignored).
 | `type` | Parameters | Transform |
 | --- | --- | --- |
 | `CountVectorizer` | `vocabulary` (the terms, in output column order: `vocabulary_` by index), `lowercase`, `token_pattern` (`"(?u)\\b\\w\\w+\\b"`, the default, or `"(?u)\\b\\w+\\b"`, with or without `(?u)`), `ngram_range` (`[min_n, max_n]`, 1 to 32), `stop_words` (the list `get_stop_words()` gives, or `null`), `binary`, `unicode_version` ([Text](#text)) | The text is lowercased (if `lowercase`), split into words of at least two characters (one, for `\\w+`), and the stop words are dropped. The terms are then the words (for `min_n` = 1) and every run of 2 to `max_n` words joined by a space, as `_word_ngrams` makes them. Each term in the vocabulary adds 1 to its column; `binary` sets every count above 0 to 1. Counts are exact |
+| `TfidfVectorizer` | `CountVectorizer`'s parameters, then `TfidfTransformer`'s | The counts, then `TfidfTransformer` |
+| `TfidfTransformer` | `idf` (`idf_`, one per column; `null` without `use_idf`), `norm` (`"l1"`, `"l2"` or `null`), `sublinear_tf` | On the row's nonzero values, in column order: `x = log(x); x += 1` (with `sublinear_tf`), then `x *= idf[j]`, then each value divided by the row's norm (`sum |x|` for `"l1"`, `sqrt(sum x * x)` for `"l2"`, each summed in column order); a row whose sum is 0 is left as it is. Exact without `sublinear_tf` and with `"l1"` or `null` |
 
 The exporter refuses what the runtime can't repeat: `analyzer` other than
 `"word"`, a custom `preprocessor` or `tokenizer`, `strip_accents`, and other
@@ -353,7 +363,9 @@ arithmetic has no fixed order: `Normalizer` with `"l1"` (numpy sums the row
 pairwise or in column order, depending on how the array is laid out in
 memory) or `"l2"` (numpy's `einsum`, whose SIMD order depends on the CPU),
 `PowerTransformer` (`log1p`, `expm1` and `log` differ in their last bits
-between maths libraries), and `PCA`, `IncrementalPCA` and `TruncatedSVD`
+between maths libraries), `TfidfTransformer` and `TfidfVectorizer` with
+`norm="l2"` or `sublinear_tf` (the compiled sum of squares may use fused
+multiply-adds; `log`, as above), and `PCA`, `IncrementalPCA` and `TruncatedSVD`
 (scikit-learn multiplies through BLAS, whose summation order depends on the
 library and CPU). Those match within the tolerance above, as does any
 pipeline that contains one. For the projections, `scale` is the size of the

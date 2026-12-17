@@ -1356,7 +1356,7 @@ def _preprocessor_steps(step):
 # Text
 # ---------------------------------------------------------------------------
 
-VECTORIZERS = ("CountVectorizer",)
+VECTORIZERS = ("CountVectorizer", "TfidfVectorizer")
 
 # The token patterns the runtime splits text with: scikit-learn's default and
 # its one-letter variant. In Python 3 a str pattern is Unicode with or without (?u).
@@ -1429,6 +1429,33 @@ def _count_vectorizer(step):
         "binary": bool(step.binary),
         "vocabulary": _vocabulary(step),
     }
+
+
+def _tfidf_weights(step, name):
+    """TfidfTransformer's settings: idf_ (with use_idf), norm, sublinear_tf."""
+    if step.norm not in (None, "l1", "l2"):
+        raise ExportError(f"{name}(norm={step.norm!r}) is not supported: use 'l1', 'l2' or None")
+    return {
+        "idf": _floats(step.idf_, f"{name}.idf_") if step.use_idf else None,
+        "norm": step.norm,
+        "sublinear_tf": bool(step.sublinear_tf),
+    }
+
+
+@register("TfidfVectorizer")
+def _tfidf_vectorizer(step):
+    return {
+        "type": "TfidfVectorizer",
+        **_word_analyzer(step),
+        "binary": bool(step.binary),
+        "vocabulary": _vocabulary(step),
+        **_tfidf_weights(step, "TfidfVectorizer"),
+    }
+
+
+@register("TfidfTransformer")
+def _tfidf_transformer(step):
+    return {"type": "TfidfTransformer", **_tfidf_weights(step, "TfidfTransformer")}
 
 
 # ---------------------------------------------------------------------------

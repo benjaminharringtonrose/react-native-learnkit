@@ -1538,6 +1538,34 @@ void testVectorizer() {
              "reads one text column, but it receives 2 columns", "two columns");
 }
 
+// TfidfTransformer on counts, by hand: sublinear_tf, idf, then l1 or l2
+// over the row's stored values; a row of zeros stays zeros.
+void testTfidf() {
+  std::printf("tfidf\n");
+  const auto model = [](const std::string& fields) {
+    return withFeatures({{"a", "number"}, {"b", "number"}, {"c", "number"}},
+                        "[{\"type\": \"TfidfTransformer\", " + fields + "}]", kTransform);
+  };
+  auto l1 = model("\"idf\": [1, 2, 4], \"norm\": \"l1\", \"sublinear_tf\": false");
+  check(sameBits(runRows(*l1, Method::Transform, {2, 0, 1, 0, 0, 0}), {2.0 / 6.0, 0, 4.0 / 6.0, 0, 0, 0}),
+        "TfidfTransformer: x * idf, then l1; a zero row stays zero");
+  auto l2 = model("\"idf\": null, \"norm\": \"l2\", \"sublinear_tf\": true");
+  const double t = std::log(4.0) + 1.0;
+  const double n = std::sqrt(t * t + 1.0);
+  check(sameBits(runRows(*l2, Method::Transform, {4, 1, 0}), {t / n, 1.0 / n, 0}),
+        "TfidfTransformer: log(x) + 1, no idf, then l2");
+  auto none = model("\"idf\": [1, 2, 4], \"norm\": null, \"sublinear_tf\": false");
+  check(sameBits(runRows(*none, Method::Transform, {1, 1, 1}), {1, 2, 4}), "no norm");
+  throwsWith([&] { model("\"idf\": [1, 2], \"norm\": \"l1\", \"sublinear_tf\": false"); }, "steps[0].idf",
+             "idf of the wrong length");
+  throwsWith([&] { model("\"idf\": [1, 2, 4], \"norm\": \"max\", \"sublinear_tf\": false"); },
+             "'steps[0].norm' must be 'l1', 'l2' or null", "an unknown norm");
+  throwsWith([&] { model("\"idf\": [1, null, 4], \"norm\": \"l1\", \"sublinear_tf\": false"); },
+             "'steps[0].idf' must hold finite numbers", "a missing idf");
+  throwsWith([&] { runRows(*l1, Method::Transform, {1, nan, 1}); }, "'b' is missing (null or NaN)",
+             "TfidfTransformer refuses missing values");
+}
+
 void testFixtures(const std::string& dir) {
   const auto files = fixtureFiles(dir);
   std::printf("fixtures (%zu in %s)\n", files.size(), dir.c_str());
@@ -1630,6 +1658,7 @@ int main(int argc, char** argv) {
       testFiles(first);
       testText(first);
       testVectorizer();
+      testTfidf();
       if (argc >= 3) testFixtures(argv[2]);
     }
   } catch (const std::exception& e) {
