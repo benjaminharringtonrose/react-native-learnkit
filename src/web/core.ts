@@ -52,7 +52,10 @@ export function coreRun(
     encoded.push(encoder.encode(strings[i] as string));
     total += (encoded[i] as Uint8Array).length;
   }
-  var out = new Float64Array(rows * width);
+  // A ragged method (radius_neighbors) gives rows of their own lengths,
+  // which the module keeps for lk_packed().
+  var ragged = lk._lk_ragged(method) === 1;
+  var out = new Float64Array(ragged ? 0 : rows * width);
   var pX = lk._malloc((X.length > 0 ? X.length : 1) * 8);
   var pOut = lk._malloc((out.length > 0 ? out.length : 1) * 8);
   var pText = lk._malloc(total > 0 ? total : 1);
@@ -69,7 +72,12 @@ export function coreRun(
     if (!lk._lk_run(handle, method, pX, rows, pText, pLengths, encoded.length, pOut)) {
       throw new Error(lk.UTF8ToString(lk._lk_error()));
     }
-    out.set(lk.HEAPF64.subarray(pOut / 8, pOut / 8 + out.length));
+    if (ragged) {
+      var packed = lk._lk_packed() / 8;
+      out = lk.HEAPF64.slice(packed, packed + lk._lk_packed_size());
+    } else {
+      out.set(lk.HEAPF64.subarray(pOut / 8, pOut / 8 + out.length));
+    }
   } finally {
     lk._free(pX);
     lk._free(pOut);

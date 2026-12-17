@@ -59,6 +59,7 @@ async function runChecks(api, files, cold) {
   var inverseTested = 0;
   var pathsTested = 0;
   var neighborsTested = 0;
+  var radiusTested = 0;
   for (var i = 0; i < names.length; i++) {
     var name = names[i];
     if (!/\.lk\.json$/.test(name)) continue;
@@ -127,6 +128,27 @@ async function runChecks(api, files, cold) {
         name + ': kneighbors matches scikit-learn, sync and async');
       neighborsTested++;
     }
+    if (expectedDoc.radius_neighbors) {
+      // As kneighbors above; a row's count must match.
+      var rInputs = JSON.parse(files.text('fixtures/' + name)).sample.inputs;
+      var within = model.radiusNeighbors(rInputs);
+      var withinAsync = await model.radiusNeighborsAsync(rInputs);
+      var radiusAgrees = expectedDoc.radius_neighbors.every(function (row, r) {
+        var n = row[0];
+        var d = within.distances[r];
+        if (d.length !== n) return false;
+        for (var j = 0; j < n; j++) {
+          if (!(Math.abs(row[1 + j] - d[j]) <= 1e-9 * Math.abs(row[1 + j]) + 1e-4)) return false;
+          if (row[1 + n + j] === within.indices[r][j]) continue;
+          var tied = d.some(function (v, jj) { return jj !== j && Math.abs(v - d[j]) <= 1e-4; });
+          if (!tied) return false;
+        }
+        return true;
+      });
+      check(radiusAgrees && JSON.stringify(withinAsync) === JSON.stringify(within),
+        name + ': radiusNeighbors matches scikit-learn, sync and async');
+      radiusTested++;
+    }
     if (expectedDoc.decision_path) {
       // The runtime's layout: each tree's path in a slot padded with -1.
       var pathInputs = JSON.parse(files.text('fixtures/' + name)).sample.inputs;
@@ -184,6 +206,7 @@ async function runChecks(api, files, cold) {
   check(tested > 200, 'ran the fixtures (' + tested + ')');
   check(expectedTested >= 60, 'checked predictLogProba on the fixtures that have it (' + expectedTested + ')');
   check(neighborsTested >= 12, 'checked kneighbors on the fixtures that have it (' + neighborsTested + ')');
+  check(radiusTested >= 12, 'checked radiusNeighbors on the fixtures that have it (' + radiusTested + ')');
   check(pathsTested >= 16, 'checked decisionPath on the fixtures that have it (' + pathsTested + ')');
   check(inverseTested >= 25, 'checked inverseTransform on the fixtures that have it (' + inverseTested + ')');
 

@@ -13,9 +13,9 @@ export type ClassLabel = string | number;
 
 /**
  * scikit-learn method names a model offers. A model file declares all but
- * `predict_log_proba`, `inverse_transform` and `decision_path`, which the
- * runtime offers wherever scikit-learn has them, and `kneighbors`, which only
- * a `NearestNeighbors` file declares.
+ * `predict_log_proba`, `inverse_transform`, `decision_path` and
+ * `radius_neighbors`, which the runtime offers wherever scikit-learn has
+ * them, and `kneighbors`, which only a `NearestNeighbors` file declares.
  */
 export type SklearnMethod =
   | 'predict'
@@ -27,7 +27,8 @@ export type SklearnMethod =
   | 'predict_log_proba'
   | 'inverse_transform'
   | 'decision_path'
-  | 'kneighbors';
+  | 'kneighbors'
+  | 'radius_neighbors';
 
 /**
  * The top of a `.lk.json` file, as Metro gives it to you when you import the
@@ -161,6 +162,17 @@ export interface KNeighborsRow {
 }
 
 /**
+ * `radiusNeighbors`' output, as scikit-learn's
+ * `radius_neighbors(X, sort_results=True)`: per row, every stored (training)
+ * point within the radius, nearest first, and their indices; a row's lists
+ * may be empty.
+ */
+export type RadiusNeighbors = KNeighbors;
+
+/** `radiusNeighborsOne`'s output: one row's points within the radius. */
+export type RadiusNeighborsRow = KNeighborsRow;
+
+/**
  * Native `transform` output when some output columns hold category strings:
  * in those columns, `values` holds an index into `strings` (NaN for missing).
  */
@@ -174,7 +186,8 @@ export type AsyncMethod =
   | 'apply'
   | 'predictLogProba'
   | 'decisionPath'
-  | 'kneighbors';
+  | 'kneighbors'
+  | 'radiusNeighbors';
 
 export interface NativeTransformOutput {
   readonly values: Float64Array;
@@ -258,6 +271,8 @@ export interface NativeLearnkitModel {
   decisionPath(input: Rows): Float64Array;
   /** Row-major: per row, the k distances, then the k indices. */
   kneighbors(input: Rows): Float64Array;
+  /** Per row, its own length: [count, count distances, count indices]. */
+  radiusNeighbors(input: Rows): Float64Array;
   selfTest(): SelfTestResult;
   /** The async methods are absent only outside React Native (no JS-thread dispatcher). */
   predictAsync?(input: Rows): Promise<Float64Array>;
@@ -270,6 +285,7 @@ export interface NativeLearnkitModel {
   inverseTransformAsync?(input: Float64Array): Promise<Float64Array | NativeTransformOutput>;
   decisionPathAsync?(input: Rows): Promise<Float64Array>;
   kneighborsAsync?(input: Rows): Promise<Float64Array>;
+  radiusNeighborsAsync?(input: Rows): Promise<Float64Array>;
   selfTestAsync?(): Promise<SelfTestResult>;
   dispose(): void;
 }
@@ -305,6 +321,7 @@ export type WorkletModel = Pick<
   | 'inverseTransform'
   | 'decisionPath'
   | 'kneighbors'
+  | 'radiusNeighbors'
 >;
 
 /** The raw object installed by the native module at `globalThis.__learnkit`. */

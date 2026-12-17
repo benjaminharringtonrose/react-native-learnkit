@@ -760,8 +760,9 @@ function matrixOf(rows, names) {
   });
   var nnDoc = fixtureDoc('nearest_neighbors_brute_scaled');
   var nn = api.loadModel(nnDoc);
-  check(nn.task === 'neighbors' && nn.classes === undefined && JSON.stringify(nn.methods) === '["kneighbors"]',
-    'NearestNeighbors: task neighbors, kneighbors only');
+  check(nn.task === 'neighbors' && nn.classes === undefined &&
+    JSON.stringify(nn.methods) === '["kneighbors","radius_neighbors"]',
+    'NearestNeighbors: task neighbors, kneighbors and radius_neighbors');
   check(nn.selfTest().passed, 'NearestNeighbors: selfTest');
   var nnOut = nn.kneighbors(nnDoc.sample.inputs);
   check(sameNeighbors(nnDoc.sample.outputs.kneighbors, nnOut), 'NearestNeighbors: kneighbors matches its sample');
@@ -780,9 +781,56 @@ function matrixOf(rows, names) {
     check(JSON.stringify(o) === JSON.stringify(nnOut), 'kneighborsAsync: as sync');
   }));
   throws(function () { nn.predict(nnDoc.sample.inputs); },
-    /^\[react-native-learnkit\] this model has no predict \(it supports: kneighbors\)/, 'NearestNeighbors has no predict');
+    /^\[react-native-learnkit\] this model has no predict \(it supports: kneighbors, radius_neighbors\)/,
+    'NearestNeighbors has no predict');
   throws(function () { scalerModel.kneighbors(scalerDoc.sample.inputs); },
     /^\[react-native-learnkit\] this model has no kneighbors/, 'a scaler has no kneighbors');
+
+  // radius_neighbors: the runtime adds it for the radius models and
+  // NearestNeighbors, checked against scikit-learn's from the
+  // .expected.json (nearest first, as sort_results=True), with
+  // sameNeighbors' tolerance. A row's lists may be empty.
+  function sameRadius(want, got) {
+    return want.length === got.distances.length && want.every(function (row, r) {
+      var n = row[0];
+      if (got.distances[r].length !== n) return false;
+      return sameNeighbors([row.slice(1)], { distances: [got.distances[r]], indices: [got.indices[r]] });
+    });
+  }
+  ['nearest_neighbors_brute_scaled', 'radius_classifier_distance', 'radius_regressor'].forEach(function (name) {
+    var doc = fixtureDoc(name);
+    var m = api.loadModel(doc);
+    var want = JSON.parse(readText(FIXTURES + '/../fixtures/' + name + '.expected.json')).radius_neighbors;
+    var got = m.radiusNeighbors(doc.sample.inputs);
+    check(m.methods.indexOf('radius_neighbors') >= 0 && sameRadius(want, got),
+      name + ': radiusNeighbors matches scikit-learn');
+  });
+  var radiusOut = nn.radiusNeighbors(nnDoc.sample.inputs);
+  var radiusRaw = nn.native.radiusNeighbors(nnDoc.sample.inputs);
+  var sizes = radiusOut.distances.map(function (d) { return d.length; });
+  check(sizes.some(function (n) { return n === 0; }) && sizes.some(function (n) { return n > 10; }) &&
+    radiusRaw.length === sizes.reduce(function (a, n) { return a + 1 + 2 * n; }, 0) && radiusRaw[0] === sizes[0] &&
+    radiusRaw[1 + sizes[0]] === radiusOut.indices[0][0],
+    'radiusNeighbors: native rows are [count, distances, indices], each at its own length');
+  check(radiusOut.distances.every(function (d) {
+    return d.every(function (v, j) { return j === 0 || d[j - 1] <= v; });
+  }), 'radiusNeighbors: nearest first');
+  check(JSON.stringify(nn.radiusNeighborsOne(nnDoc.sample.inputs[2])) ===
+    JSON.stringify({ distances: radiusOut.distances[2], indices: radiusOut.indices[2] }), 'radiusNeighborsOne');
+  check(JSON.stringify(nn.radiusNeighbors(nnMatrix)) === JSON.stringify(radiusOut),
+    'radiusNeighbors: a Float64Array gives the same');
+  check(JSON.stringify(nn.radiusNeighbors([])) === JSON.stringify({ distances: [], indices: [] }),
+    'radiusNeighbors: no rows');
+  // Over 1,000 rows: chunked, and over the worker pool; the same rows.
+  var manyRows = [];
+  for (var mr = 0; mr < 2500; mr++) manyRows.push(nnDoc.sample.inputs[mr % nnDoc.sample.inputs.length]);
+  var manySync = nn.radiusNeighbors(manyRows);
+  asyncTests.push(nn.radiusNeighborsAsync(manyRows).then(function (o) {
+    check(JSON.stringify(o) === JSON.stringify(manySync) && o.distances.length === 2500,
+      'radiusNeighborsAsync: 2,500 rows as sync');
+  }));
+  throws(function () { api.loadModel(fixtureDoc('knn_classifier')).radiusNeighbors(nnDoc.sample.inputs); },
+    /^\[react-native-learnkit\] this model has no radius_neighbors/, 'a KNeighborsClassifier has no radiusNeighbors');
 
   var kbinsDoc = fixtureDoc('kbins_ordinal_quantile');
   throws(function () {
@@ -1112,10 +1160,11 @@ function matrixOf(rows, names) {
   var moduleSource = readText(LIB + '/../module/worklet.js');
   var declared = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{/g) || [];
   var marked = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{\s*'worklet';/g) || [];
-  check(declared.length === 18 && marked.length === declared.length,
+  check(declared.length === 20 && marked.length === declared.length,
     'every worklet.ts function is a worklet (' + marked.length + ' of ' + declared.length + ')');
   ['workletPredict', 'workletPredictProba', 'workletDecisionFunction', 'workletTransform', 'workletScoreSamples',
-    'workletApply', 'workletPredictLogProba', 'workletInverseTransform', 'workletDecisionPath', 'workletKNeighbors'].forEach(function (name) {
+    'workletApply', 'workletPredictLogProba', 'workletInverseTransform', 'workletDecisionPath', 'workletKNeighbors',
+    'workletRadiusNeighbors'].forEach(function (name) {
     check(typeof api[name] === 'function', name + ' is exported');
   });
 
@@ -1215,6 +1264,8 @@ function matrixOf(rows, names) {
   var near = fixture('nearest_neighbors_manhattan');
   compare('workletKNeighbors', near.model, 'W.workletKNeighbors(model, ' + JSON.stringify(near.rows) + ')',
     near.model.kneighbors(near.rows));
+  compare('workletRadiusNeighbors', near.model, 'W.workletRadiusNeighbors(model, ' + JSON.stringify(near.rows) + ')',
+    near.model.radiusNeighbors(near.rows));
   var multi = fixture('multi_output_forest');
   compare('workletPredict (multi-output)', multi.model, 'W.workletPredict(model, ' + JSON.stringify(multi.rows) + ')',
     multi.model.predict(multi.rows));

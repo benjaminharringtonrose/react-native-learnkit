@@ -136,10 +136,12 @@ A loaded model. Rows are `Rows`: an array of row objects, or a `Float64Array` of
 | `decisionPathOne(row)` | `number[][]` | |
 | `kneighbors(rows)` | `KNeighbors` | `{ distances, indices }`: per row, the `n_neighbors` nearest training points, nearest first: `KNeighbors*`, `LocalOutlierFactor`, `NearestNeighbors`; see [Predicting](predicting.md#kneighbors) |
 | `kneighborsOne(row)` | `KNeighborsRow` | `{ distances, indices }` for one row |
+| `radiusNeighbors(rows)` | `RadiusNeighbors` | `{ distances, indices }`: per row, every training point within the model's radius, nearest first (maybe none): `RadiusNeighbors*`, `NearestNeighbors`; see [Predicting](predicting.md#radiusneighbors) |
+| `radiusNeighborsOne(row)` | `RadiusNeighborsRow` | `{ distances, indices }` for one row |
 | `selfTest()` | `SelfTestResult` | see [Checking parity](checking-parity.md) |
 | `dispose()` | `void` | frees native memory now; later calls throw |
 
-Each of `predict`, `predictProba`, `predictLogProba`, `decisionFunction`, `transform`, `inverseTransform`, `scoreSamples`, `apply`, `decisionPath`, `kneighbors` and `selfTest` has an `*Async` form that returns a promise and computes off the JS thread. See [Async and threads](async-and-threads.md).
+Each of `predict`, `predictProba`, `predictLogProba`, `decisionFunction`, `transform`, `inverseTransform`, `scoreSamples`, `apply`, `decisionPath`, `kneighbors`, `radiusNeighbors` and `selfTest` has an `*Async` form that returns a promise and computes off the JS thread. See [Async and threads](async-and-threads.md).
 
 A method the model doesn't have throws `this model has no <method> (it supports: ...)`.
 
@@ -168,7 +170,7 @@ All read-only.
 
 ## Worklet functions
 
-`workletPredict`, `workletPredictProba`, `workletPredictLogProba`, `workletDecisionFunction`, `workletTransform`, `workletInverseTransform`, `workletScoreSamples`, `workletApply`, `workletDecisionPath` and `workletKNeighbors` take a `WorkletModel` (`model.worklet`) and rows, and give what the `LearnkitModel` method of the same name gives. They are worklets: call them inside a Reanimated or VisionCamera worklet, on its thread. See [Worklets](worklets.md).
+`workletPredict`, `workletPredictProba`, `workletPredictLogProba`, `workletDecisionFunction`, `workletTransform`, `workletInverseTransform`, `workletScoreSamples`, `workletApply`, `workletDecisionPath`, `workletKNeighbors` and `workletRadiusNeighbors` take a `WorkletModel` (`model.worklet`) and rows, and give what the `LearnkitModel` method of the same name gives. They are worklets: call them inside a Reanimated or VisionCamera worklet, on its thread. See [Worklets](worklets.md).
 
 ```ts
 const label = workletPredict(model.worklet, [row])[0];
@@ -190,12 +192,14 @@ type InverseRows = ReadonlyArray<ReadonlyArray<number | null>> | Float64Array; /
 
 interface KNeighbors { distances: number[][]; indices: number[][] } // per row, nearest first
 interface KNeighborsRow { distances: number[]; indices: number[] }
+type RadiusNeighbors = KNeighbors;       // a row's arrays may be empty
+type RadiusNeighborsRow = KNeighborsRow;
 
 type Task = 'classification' | 'regression' | 'anomaly_detection' | 'transform' | 'clustering' | 'neighbors';
 type FeatureType = 'number' | 'category' | 'text'; // text: a document, as a string
 type SklearnMethod =
   | 'predict' | 'predict_proba' | 'decision_function' | 'transform' | 'score_samples' | 'apply'
-  | 'predict_log_proba' | 'inverse_transform' | 'decision_path' // added by the runtime
+  | 'predict_log_proba' | 'inverse_transform' | 'decision_path' | 'radius_neighbors' // added by the runtime
   | 'kneighbors'; // added by the runtime, but listed by NearestNeighbors files
 
 interface SelfTestResult {

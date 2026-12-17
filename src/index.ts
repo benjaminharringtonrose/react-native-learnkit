@@ -20,6 +20,7 @@ export {
   workletPredict,
   workletPredictProba,
   workletPredictLogProba,
+  workletRadiusNeighbors,
   workletScoreSamples,
   workletTransform,
 } from './worklet';
@@ -38,6 +39,8 @@ export type {
   ModelMetadata,
   ModelSource,
   Prediction,
+  RadiusNeighbors,
+  RadiusNeighborsRow,
   Row,
   Rows,
   SelfTestFailure,

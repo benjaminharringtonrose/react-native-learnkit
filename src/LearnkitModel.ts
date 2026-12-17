@@ -6,6 +6,8 @@ import type {
   InverseRows,
   KNeighbors,
   KNeighborsRow,
+  RadiusNeighbors,
+  RadiusNeighborsRow,
   ModelMetadata,
   NativeLearnkitModel,
   NativeTransformOutput,
@@ -23,6 +25,7 @@ import {
   inverseRows,
   labelsOf,
   neighborsOf,
+  radiusNeighborsOf,
   pathsOf,
   shapeRows,
   toArray,
@@ -403,6 +406,35 @@ export class LearnkitModel {
     // Per row [distances, indices], so that chunks join as rows do.
     const rows = await this.runAsync('kneighbors', input, (part, out) => {
       const n = neighborsOf(out as Float64Array, this.rowCount(part));
+      return n.distances.map((d, r) => [d, n.indices[r] as number[]]);
+    });
+    return { distances: rows.map((r) => r[0] as number[]), indices: rows.map((r) => r[1] as number[]) };
+  }
+
+  // --- radius_neighbors ------------------------------------------------------
+
+  /**
+   * scikit-learn's `radius_neighbors`, for `RadiusNeighborsClassifier`,
+   * `RadiusNeighborsRegressor` and `NearestNeighbors` (after any
+   * preprocessing steps): per row, every stored (training) point within the
+   * model's radius, nearest first, as `radius_neighbors(X,
+   * sort_results=True)` gives them. A row's lists may be empty.
+   */
+  radiusNeighbors(input: Rows): RadiusNeighbors {
+    return radiusNeighborsOf(this.live().radiusNeighbors(input));
+  }
+
+  /** `radiusNeighbors` for one row. */
+  radiusNeighborsOne(row: Row): RadiusNeighborsRow {
+    const { distances, indices } = this.radiusNeighbors([row]);
+    return { distances: distances[0] as number[], indices: indices[0] as number[] };
+  }
+
+  /** `radiusNeighbors` off the JS thread; see "Async calls" above. */
+  async radiusNeighborsAsync(input: Rows): Promise<RadiusNeighbors> {
+    // Per row [distances, indices], so that chunks join as rows do.
+    const rows = await this.runAsync('radiusNeighbors', input, (_, out) => {
+      const n = radiusNeighborsOf(out as Float64Array);
       return n.distances.map((d, r) => [d, n.indices[r] as number[]]);
     });
     return { distances: rows.map((r) => r[0] as number[]), indices: rows.map((r) => r[1] as number[]) };

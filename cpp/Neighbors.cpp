@@ -2,7 +2,8 @@
 // RadiusNeighborsClassifier, RadiusNeighborsRegressor,
 // LocalOutlierFactor(novelty=True) and NearestNeighbors. The k-neighbours
 // models also give kneighbors: the k nearest stored points' distances and
-// indices.
+// indices; the radius models and NearestNeighbors give radius_neighbors:
+// every stored point within the radius, nearest first.
 //
 // Brute force over the stored training points, whatever algorithm sklearn
 // used to find them (its trees give the same neighbours). Distances are
@@ -98,6 +99,7 @@ class Neighbors : public Estimator {
         fail("'" + in.path + "radius' must be a finite number of at least 0");
       }
       reducedRadius_ = toReduced(radiusValue_);
+      setQueryRadius(radiusValue_);
     } else {
       k_ = static_cast<size_t>(
           wholeNumber(number(in.json, "n_neighbors", in.path), in.path + "n_neighbors", 1, static_cast<int64_t>(n_)));
@@ -112,9 +114,16 @@ class Neighbors : public Estimator {
     }
   }
 
-  bool supports(Method m) const final { return (m == Method::KNeighbors && !radius_) || ownSupports(m); }
-  size_t width(Method m) const final { return m == Method::KNeighbors ? 2 * k_ : ownWidth(m); }
+  bool supports(Method m) const final {
+    return (m == Method::KNeighbors && !radius_) || (m == Method::RadiusNeighbors && hasQueryRadius_) || ownSupports(m);
+  }
+  size_t width(Method m) const final {
+    if (m == Method::KNeighbors) return 2 * k_;
+    if (m == Method::RadiusNeighbors) return 1 + 2 * n_;
+    return ownWidth(m);
+  }
   void compute(Method m, const double* x, double* out) const final {
+    if (m == Method::RadiusNeighbors) return radiusNeighbors(x, out);
     if (m != Method::KNeighbors) return ownCompute(m, x, out);
     // The k nearest, nearest first; points at the same distance by index.
     const std::vector<Hit>& hits = neighbours(x);
@@ -130,19 +139,38 @@ class Neighbors : public Estimator {
   // another order (or, at the k-th place, be other points). An index
   // scikit-learn gives in place of ours is the same answer when that point
   // is as near as ours; a distance, when the two agree as the metric allows.
+  // radius_neighbors likewise. Its counts may differ by points on the
+  // radius, which scikit-learn's distances may put on either side: when
+  // they do only by such points, scikit-learn's list is taken, with this
+  // runtime's distances to its points.
   void alignOutput(Method m, const double* x, const double* expected, double* actual) const override {
-    if (m != Method::KNeighbors) return;
-    const double xs = size(x);
-    const double xNorm = metric_ == Metric::Cosine ? euclideanNorm(x) : 0;
-    for (size_t j = 0; j < k_; ++j) {
-      const double e = expected[k_ + j];
-      if (e != actual[k_ + j] && e >= 0 && e < static_cast<double>(n_) && e == std::floor(e)) {
-        const auto i = static_cast<size_t>(e);
-        if (sameDistance(distanceOf(reducedDistance(x, xNorm, i)), actual[j], xs, sizes_[i])) actual[k_ + j] = e;
+    if (m == Method::KNeighbors) return alignNeighbours(x, k_, expected, actual);
+    if (m != Method::RadiusNeighbors) return;
+    if (expected[0] != actual[0] && !(expected[0] >= 0 && expected[0] <= static_cast<double>(n_))) return;
+    if (expected[0] != actual[0]) {
+      const auto ce = static_cast<size_t>(expected[0]), ca = static_cast<size_t>(actual[0]);
+      std::vector<char> inExpected(n_, 0), inActual(n_, 0);
+      for (size_t j = 0; j < ce; ++j) {
+        const double e = expected[1 + ce + j];
+        if (!(e >= 0 && e < static_cast<double>(n_) && e == std::floor(e))) return;
+        inExpected[static_cast<size_t>(e)] = 1;
       }
-      const auto i = static_cast<size_t>(actual[k_ + j]);
-      if (sameDistance(expected[j], actual[j], xs, sizes_[i])) actual[j] = expected[j];
+      for (size_t j = 0; j < ca; ++j) inActual[static_cast<size_t>(actual[1 + ca + j])] = 1;
+      const double xs = size(x);
+      const double xNorm = metric_ == Metric::Cosine ? euclideanNorm(x) : 0;
+      for (size_t i = 0; i < n_; ++i) {
+        if (inExpected[i] == inActual[i]) continue;
+        if (!closeEnough(reducedDistance(x, xNorm, i), reducedQueryRadius_, xs + sizes_[i])) return;
+      }
+      actual[0] = expected[0];
+      for (size_t j = 0; j < ce; ++j) {
+        const auto i = static_cast<size_t>(expected[1 + ce + j]);
+        actual[1 + j] = distanceOf(reducedDistance(x, xNorm, i));
+        actual[1 + ce + j] = static_cast<double>(i);
+      }
+      std::fill(actual + 1 + 2 * ce, actual + 1 + 2 * n_, 0.0);
     }
+    alignNeighbours(x, static_cast<size_t>(actual[0]), expected + 1, actual + 1);
   }
 
   // A row is unsettled when sklearn's own distances may not be accurate
@@ -189,6 +217,12 @@ class Neighbors : public Estimator {
   }
 
  protected:
+  // The radius radius_neighbors uses (the model's own, or NearestNeighbors').
+  void setQueryRadius(double radius) {
+    hasQueryRadius_ = true;
+    reducedQueryRadius_ = toReduced(radius);
+  }
+
   // The model's own methods, beside kneighbors.
   virtual bool ownSupports(Method m) const { return m == Method::Predict; }
   virtual size_t ownWidth(Method) const { return 1; }
@@ -208,6 +242,42 @@ class Neighbors : public Estimator {
     if (metric_ == Metric::Euclidean) return std::fabs(a * a - b * b) <= 16 * eps * (xs + ys);
     if (metric_ == Metric::Cosine) return std::fabs(a - b) <= 16 * eps * static_cast<double>(inputWidth());
     return false;
+  }
+
+  // Aligns n neighbours laid out as n distances, then n indices (see
+  // alignOutput()).
+  void alignNeighbours(const double* x, size_t n, const double* expected, double* actual) const {
+    const double xs = size(x);
+    const double xNorm = metric_ == Metric::Cosine ? euclideanNorm(x) : 0;
+    for (size_t j = 0; j < n; ++j) {
+      const double e = expected[n + j];
+      if (e != actual[n + j] && e >= 0 && e < static_cast<double>(n_) && e == std::floor(e)) {
+        const auto i = static_cast<size_t>(e);
+        if (sameDistance(distanceOf(reducedDistance(x, xNorm, i)), actual[j], xs, sizes_[i])) actual[n + j] = e;
+      }
+      const auto i = static_cast<size_t>(actual[n + j]);
+      if (sameDistance(expected[j], actual[j], xs, sizes_[i])) actual[j] = expected[j];
+    }
+  }
+
+  // radius_neighbors: [count, the distances nearest first (ties by index),
+  // their indices], then zeros to the width, as scikit-learn's
+  // radius_neighbors(X, sort_results=True).
+  void radiusNeighbors(const double* x, double* out) const {
+    std::vector<Hit>& hits = tlHits;
+    allDistances(x, hits);
+    size_t kept = 0;
+    for (const Hit& h : hits) {
+      if (h.reduced <= reducedQueryRadius_) hits[kept++] = h;
+    }
+    hits.resize(kept);
+    std::sort(hits.begin(), hits.end(), before);
+    out[0] = static_cast<double>(kept);
+    for (size_t j = 0; j < kept; ++j) {
+      out[1 + j] = distanceOf(hits[j].reduced);
+      out[1 + kept + j] = static_cast<double>(hits[j].index);
+    }
+    std::fill(out + 1 + 2 * kept, out + 1 + 2 * n_, 0.0);
   }
 
   // The neighbours of x: the k nearest, nearest first (ties by index), or
@@ -246,6 +316,8 @@ class Neighbors : public Estimator {
   size_t k_ = 0;
   bool distanceWeights_ = false;
   double radiusValue_ = 0;
+  bool hasQueryRadius_ = false;
+  double reducedQueryRadius_ = 0;
 
  protected:  // and to LocalOutlierFactor
   double euclideanNorm(const double* y) const {
@@ -538,17 +610,18 @@ class LocalOutlierFactor : public Neighbors {
   double offset_ = 0;
 };
 
-// NearestNeighbors: the stored points, the metric and n_neighbors, for
-// kneighbors. Its "radius" is for radius_neighbors, which this runtime
-// doesn't offer yet.
+// NearestNeighbors: the stored points, the metric, n_neighbors (for
+// kneighbors) and radius (for radius_neighbors).
 class NearestNeighbors : public Neighbors {
  public:
-  explicit NearestNeighbors(const StepInput& in) : Neighbors(in, false, false) {}
+  explicit NearestNeighbors(const StepInput& in) : Neighbors(in, false, false) {
+    const double radius = number(in.json, "radius", in.path);
+    if (!(radius >= 0 && std::isfinite(radius))) fail("'" + in.path + "radius' must be a finite number of at least 0");
+    setQueryRadius(radius);
+  }
 
   bool isClassifier() const override { return false; }
   double magnitude(const double*) const override { return 1; }
-  // Its only output is the neighbours, whose ties alignOutput() settles.
-  bool unsettled(const double*) const override { return false; }
 
  protected:
   bool ownSupports(Method) const override { return false; }

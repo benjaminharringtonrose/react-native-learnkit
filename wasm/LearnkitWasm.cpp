@@ -40,6 +40,7 @@ constexpr const char* kVersion = LEARNKIT_VERSION;
 
 std::string g_error;
 std::string g_text;  // the last string handed out
+std::vector<double> g_packed;  // a ragged method's rows from the last lk_run
 std::map<int, std::shared_ptr<Model>> g_models;
 int g_next = 1;
 
@@ -47,7 +48,7 @@ int g_next = 1;
 constexpr Method kMethods[] = {Method::Predict,      Method::PredictProba, Method::DecisionFunction, Method::Transform,
                                Method::ScoreSamples, Method::Apply,        Method::PredictLogProba,
                                Method::InverseTransform, Method::DecisionPath,
-                               Method::KNeighbors};
+                               Method::KNeighbors, Method::RadiusNeighbors};
 
 const char* give(std::string s) {
   g_text = std::move(s);
@@ -258,6 +259,19 @@ EMSCRIPTEN_KEEPALIVE int lk_width(int handle, int method) {
   return static_cast<int>(outputWidth(*m, which));
 }
 
+// Whether `method`'s rows have lengths of their own (radius_neighbors):
+// lk_run then leaves them for lk_packed() rather than writing `out`.
+EMSCRIPTEN_KEEPALIVE int lk_ragged(int method) {
+  return method >= 0 && method < static_cast<int>(sizeof kMethods / sizeof kMethods[0]) && isRagged(kMethods[method])
+             ? 1
+             : 0;
+}
+
+// A ragged method's rows from the last lk_run, one after another, each
+// [count, distances, indices]; valid until the next lk_run.
+EMSCRIPTEN_KEEPALIVE const double* lk_packed() { return g_packed.data(); }
+EMSCRIPTEN_KEEPALIVE size_t lk_packed_size() { return g_packed.size(); }
+
 // Runs `method` over `rows` rows of X into `out` (rows * lk_width values).
 // In X, a category or text feature's cell holds an index into the call's
 // strings (`count` of them, `lengths[i]` bytes each, one after another in
@@ -292,6 +306,12 @@ EMSCRIPTEN_KEEPALIVE int lk_run(int handle, int method, double* X, size_t rows, 
           v = ids[i];
         }
       }
+    }
+    if (isRagged(which)) {
+      // Rows of their own lengths: lk_packed() and lk_packed_size() give
+      // them; `out` isn't written.
+      g_packed = rows > 0 ? runRagged(m, which, X, rows, &rowStrings) : std::vector<double>();
+      return 1;
     }
     if (rows > 0) run(m, which, X, rows, out, &rowStrings);
     if (which == Method::Transform || which == Method::InverseTransform) {

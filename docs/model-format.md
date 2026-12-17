@@ -77,6 +77,7 @@ Some of scikit-learn's methods are computed from what a file already holds, so f
 | `predict_log_proba` (0.11) | the final step is `GaussianNB`, `MultinomialNB`, `BernoulliNB` or `ComplementNB` | `jll - logsumexp(jll)`, scikit-learn's own formula, from the joint log likelihood `predict_proba` uses |
 | `inverse_transform` (0.11) | a pipeline of transformers, each with an inverse (below), whose `transform` writes numbers only | each step's inverse, last step first, as scikit-learn's `Pipeline.inverse_transform` runs them |
 | `kneighbors` (0.11) | the final step is `KNeighborsClassifier`, `KNeighborsRegressor` or `LocalOutlierFactor`, after any other steps | the `n_neighbors` nearest stored points, as [Nearest neighbours](#nearest-neighbours) finds them |
+| `radius_neighbors` (0.11) | the final step is `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` or `NearestNeighbors`, after any other steps | every stored point within `radius`, as [Nearest neighbours](#nearest-neighbours) finds them |
 | `decision_path` (0.11) | the final step is `DecisionTreeClassifier`, `DecisionTreeRegressor`, `RandomForestClassifier`, `RandomForestRegressor`, `ExtraTreesClassifier` or `ExtraTreesRegressor`, after any other steps | the nodes each tree's walk visits, as `predict` walks it |
 
 `decision_path` gives, per row, each tree's path: its node ids (scikit-learn's numbering, as `apply`'s) from the root, 0, to the leaf. scikit-learn returns a sparse indicator matrix over every tree's nodes (and, for a forest, each tree's first column); the runtime writes the nodes the indicator marks instead, which holds the same information. In a `Float64Array`, each tree has a slot of its depth + 1 values, the path then `-1`s, the trees side by side.
@@ -438,7 +439,7 @@ trees find the same neighbours.
 | `KNeighborsClassifier`, `RadiusNeighborsClassifier` | `points` (`_fit_X`, one row per training point), `labels` (each point's class index), `metric`, `p` (`minkowski` only), `weights` (`"uniform"` or `"distance"`), `n_neighbors` or `radius`; `RadiusNeighborsClassifier` also `outlier_class` (the class index of `outlier_label_`, or `null`) | `predict_proba`: each neighbour adds its weight to its class, nearest first, then the row is divided by its sum (numpy's). `predict`: the class with the largest total, the first on a tie. A radius row with no neighbours is `outlier_class` (probability 1), or a `ValueError` when it is `null`, as in scikit-learn |
 | `KNeighborsRegressor`, `RadiusNeighborsRegressor` | `points`, `targets` (each point's target), `metric`, `p`, `weights`, `n_neighbors` or `radius` | `predict`: the neighbours' targets averaged (numpy's mean), or weighted by their weights (`sum(y * w) / sum(w)`). A radius row with no neighbours is NaN (`null`), as in scikit-learn with float targets (with integer targets scikit-learn casts its NaN to an integer, whose value depends on the platform) |
 
-| `NearestNeighbors` (task `neighbors`, 0.11) | `points`, `metric`, `p`, `n_neighbors`, `radius` (for `radius_neighbors`, which the runtime doesn't offer yet) | `kneighbors` only |
+| `NearestNeighbors` (task `neighbors`, 0.11) | `points`, `metric`, `p`, `n_neighbors`, `radius` (a number of at least 0) | `kneighbors`, and `radius_neighbors`, which the runtime adds |
 | `LocalOutlierFactor` (`novelty=True`) | `points`, `metric`, `p`, `n_neighbors` (`n_neighbors_`), `k_distance` (each point's distance to its `n_neighbors`-th neighbour, `_distances_fit_X_[:, -1]`), `lrd` (each point's local reachability density, `_lrd`), `offset` (`offset_`) | `score_samples`: over the row's neighbours `i`, nearest first, `reach_i = max(d_i, k_distance[i])`; the row's density is `1 / (mean(reach) + 1e-10)` and its score `-mean(lrd[i] / density)` (numpy's means). `decision_function`: `score - offset`. `predict`: -1 below 0, else 1 |
 
 The neighbours of a row are the `n_neighbors` nearest points, the lower
@@ -486,6 +487,16 @@ few times smaller). An index matches when it is scikit-learn's, or when the
 point scikit-learn lists there is at a matching distance from the row:
 points at the same distance can come in another order, or, at the
 `n_neighbors`-th place, be other points.
+
+`radius_neighbors` (`RadiusNeighbors*`, `NearestNeighbors`) gives, per row,
+every stored point within `radius` (distance `<= radius`), nearest first,
+points at the same distance by index, as scikit-learn's
+`radius_neighbors(X, sort_results=True)`; a row may have none. Rows have
+lengths of their own: in a `Float64Array`, each row is its count `c`, its
+`c` distances, then its `c` indices, and the next row follows. Distances
+and indices match as for `kneighbors`; a row's count matches when it is
+scikit-learn's, or when the two differ only by points within the tolerance
+of `radius` (which scikit-learn's distances may put on either side).
 
 ### Ensembles
 

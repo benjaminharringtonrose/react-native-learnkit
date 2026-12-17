@@ -47,6 +47,17 @@
 - The parity rule for neighbour distances allows for scikit-learn's BLAS
   (Euclidean and cosine distances with brute force), and for points at
   the same distance listed in another order.
+- `radiusNeighbors` (and `radiusNeighborsOne`, `radiusNeighborsAsync`,
+  `workletRadiusNeighbors`): scikit-learn's `radius_neighbors`, for
+  `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` and
+  `NearestNeighbors`, after any preprocessing. Per row, every training
+  point within the model's radius, nearest first (as
+  `radius_neighbors(X, sort_results=True)`), as `{ distances, indices }`;
+  a row may have none. The runtime adds it, so files from any exporter get
+  it. Its rows have lengths of their own: natively each is
+  `[count, distances, indices]`, packed one after another, so a batch
+  costs only its neighbours' memory. CI checks it against scikit-learn on
+  12 fixtures.
 - Compatibility in CI: `test/compat` holds model files written by every
   released learnkit-export, 0.1.0 to 0.10.0 (92 models: pipelines with
   category strings, trees, boosting, naive Bayes, anomaly detection,

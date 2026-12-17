@@ -96,7 +96,7 @@ from sklearn.svm import SVC, SVR, LinearSVC, NuSVC, NuSVR, OneClassSVM
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from learnkit_export import export
-from learnkit_export._export import kneighbors_output
+from learnkit_export._export import kneighbors_output, radius_neighbors_output
 
 # XGBoost and LightGBM are optional: without them their fixtures are left out.
 # On macOS XGBoost needs an OpenMP runtime: `brew install libomp`, or point
@@ -1153,16 +1153,19 @@ def fixtures():
     neighbours("local_outlier_factor_cosine", LocalOutlierFactor(n_neighbors=15, metric="cosine", novelty=True),
                diabetes())
 
-    # NearestNeighbors: kneighbors alone (task "neighbors"). Every metric,
-    # trees and brute force (Euclidean and cosine through BLAS), and iris's
-    # duplicate rows for points at the same distance.
+    # NearestNeighbors: kneighbors and radius_neighbors (task "neighbors").
+    # Every metric, trees and brute force (Euclidean and cosine through
+    # BLAS), iris's duplicate rows for points at the same distance, and
+    # radii that take a few to a few dozen points.
     neighbours("nearest_neighbors", NearestNeighbors(), iris())
     neighbours("nearest_neighbors_brute_scaled",
-               make_pipeline(StandardScaler(), NearestNeighbors(n_neighbors=8, algorithm="brute")), cancer(), far=30.0)
-    neighbours("nearest_neighbors_brute_raw", NearestNeighbors(n_neighbors=3, algorithm="brute"), cancer())
-    neighbours("nearest_neighbors_cosine", NearestNeighbors(n_neighbors=4, metric="cosine"), diabetes())
+               make_pipeline(StandardScaler(), NearestNeighbors(n_neighbors=8, radius=4.0, algorithm="brute")),
+               cancer(), far=30.0)
+    neighbours("nearest_neighbors_brute_raw", NearestNeighbors(n_neighbors=3, radius=150.0, algorithm="brute"),
+               cancer())
+    neighbours("nearest_neighbors_cosine", NearestNeighbors(n_neighbors=4, metric="cosine", radius=0.3), diabetes())
     neighbours("nearest_neighbors_manhattan", NearestNeighbors(n_neighbors=6, metric="manhattan", radius=0.5), iris())
-    neighbours("nearest_neighbors_minkowski_p3", NearestNeighbors(n_neighbors=5, p=3), diabetes())
+    neighbours("nearest_neighbors_minkowski_p3", NearestNeighbors(n_neighbors=5, p=3, radius=0.08), diabetes())
     neighbours("nearest_neighbors_chebyshev", NearestNeighbors(n_neighbors=7, metric="chebyshev"), iris())
 
     # Kernel SVMs (libsvm; BLAS dot products, so within the tolerance).
@@ -1264,7 +1267,7 @@ def fixtures():
         messages(), extra=unseen_text, packed=True)
     neighbours("packed_knn_classifier", make_pipeline(StandardScaler(), KNeighborsClassifier(weights="distance")),
                cancer(), packed=True)
-    neighbours("packed_nearest_neighbors", make_pipeline(StandardScaler(), NearestNeighbors(n_neighbors=4)), cancer(),
+    neighbours("packed_nearest_neighbors", make_pipeline(StandardScaler(), NearestNeighbors(n_neighbors=4, radius=3.0)), cancer(),
                packed=True)
     return out
 
@@ -1346,6 +1349,8 @@ def expected_outputs(model, rows, doc):
         out["decision_path"] = paths
     if doc["steps"][-1]["type"] in ("KNeighborsClassifier", "KNeighborsRegressor", "LocalOutlierFactor"):
         out["kneighbors"] = kneighbors_output(model, rows).tolist()
+    if doc["steps"][-1]["type"] in ("RadiusNeighborsClassifier", "RadiusNeighborsRegressor", "NearestNeighbors"):
+        out["radius_neighbors"] = radius_neighbors_output(model, rows)
     for method in EXTRA_METHODS:
         if hasattr(model, method):
             values = np.asarray(getattr(model, method)(rows), dtype=float)
