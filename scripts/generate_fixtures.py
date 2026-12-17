@@ -702,6 +702,9 @@ def fixtures():
     add("power_yeo_johnson", PowerTransformer(), with_missing())
     add("power_yeo_johnson_raw", PowerTransformer(standardize=False), diabetes(), extra=lambda X: X.iloc[:4] * -20)
     add("power_box_cox_logistic", make_pipeline(PowerTransformer(method="box-cox"), LogisticRegression(max_iter=1000)), iris())
+    # On their own, for inverse_transform (scipy's inv_boxcox).
+    add("power_box_cox", PowerTransformer(method="box-cox"), iris())
+    add("power_box_cox_raw", PowerTransformer(method="box-cox", standardize=False), iris())
 
     # TargetEncoder: binary, multiclass and continuous targets.
     cats = ["plan", "region", "device"]
@@ -914,6 +917,9 @@ def fixtures():
     # Feature selectors: the columns they keep. A leading selector's dropped
     # columns are left out of the file.
     add("variance_threshold", VarianceThreshold(threshold=0.5), with_missing())
+    # Without missing values, so scikit-learn's inverse_transform (which
+    # refuses NaN) runs: the dropped columns come back as zeros there.
+    add("variance_threshold_scaler", make_pipeline(VarianceThreshold(threshold=0.5), StandardScaler()), cancer())
     add("select_k_best_logistic", make_pipeline(SelectKBest(k=6), StandardScaler(), LogisticRegression()), cancer())
     add(
         "select_from_model",
@@ -1208,12 +1214,55 @@ def fixtures():
 EXTRA_METHODS = ("predict_log_proba",)
 
 
-def expected_outputs(model, rows):
+def _cell(v):
+    # A category comes back as its string; missing (None or NaN) as null.
+    if v is None or (isinstance(v, (float, np.floating)) and np.isnan(v)):
+        return None
+    if isinstance(v, str):
+        return v
+    return float(v)
+
+
+def _inverse_input(model, rows):
+    # transform's output, as the sample holds it: the input inverse_transform
+    # is checked on. None where the runtime has no inverse_transform though
+    # scikit-learn has one: text vectorizers (their inverse gives term
+    # lists) and encoders with infrequent categories.
+    steps = [s for _, s in model.steps] if hasattr(model, "steps") else [model]
+    for step in steps:
+        if isinstance(step, (CountVectorizer, TfidfVectorizer)):
+            return None
+        if getattr(step, "infrequent_categories_", None) and any(c is not None for c in step.infrequent_categories_):
+            return None
+    Xt = model.transform(rows)
+    return Xt.toarray() if hasattr(Xt, "toarray") else np.asarray(Xt)
+
+
+def expected_outputs(model, rows, doc):
     out = {}
     for method in EXTRA_METHODS:
         if hasattr(model, method):
             values = np.asarray(getattr(model, method)(rows), dtype=float)
             out[method] = [[None if np.isnan(v) else float(v) for v in row] for row in values.reshape(len(values), -1)]
+    # inverse_transform, of scikit-learn's transform output for the sample.
+    # SimpleImputer has the method but raises without add_indicator.
+    if hasattr(model, "inverse_transform") and hasattr(model, "transform"):
+        Xt = _inverse_input(model, rows)
+        if Xt is not None:
+            try:
+                values = model.inverse_transform(Xt)
+            except ValueError:
+                values = None
+            if values is not None:
+                values = values.toarray() if hasattr(values, "toarray") else np.asarray(values, dtype=object)
+                values = values.reshape(len(values), -1)
+                # The file's features: a leading selector's dropped columns
+                # are left out of it (and are zeros in scikit-learn's output).
+                features = [f["name"] for f in doc["input"]["features"]]
+                if len(features) != values.shape[1]:
+                    names = list(model.feature_names_in_)
+                    values = values[:, [names.index(f) for f in features]]
+                out["inverse_transform"] = [[_cell(v) for v in row] for row in values]
     return out
 
 
@@ -1231,7 +1280,7 @@ def generate(out_dir):
             model.fit(X, None if isinstance(final, (IsolationForest, LocalOutlierFactor, OneClassSVM)) else y)
             rows = sample_rows(model, X, extra(X) if extra else None)
             doc = export(model, out_dir / f"{name}.lk.json", sample=rows, packed=packed)
-            expected = expected_outputs(model, rows)
+            expected = expected_outputs(model, rows, doc)
             if expected:
                 (out_dir / f"{name}.expected.json").write_text(json.dumps(expected, separators=(",", ":")) + "\n")
             if packed and doc["schema_version"] != 2:

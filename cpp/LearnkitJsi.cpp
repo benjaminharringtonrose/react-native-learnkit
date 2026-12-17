@@ -110,13 +110,19 @@ void readRowObject(jsi::Runtime& rt, const jsi::Object& row, size_t r, const Mod
 
 // Reads prediction input: an array of row objects keyed by feature name, or a
 // Float64Array of rows * numFeatures values in feature order (NaN = missing).
+// inverse_transform's is a Float64Array of rows * transform's columns.
 // A Float64Array is read in place unless `copy` is set.
-Input readInput(jsi::Runtime& rt, const Model& m, const jsi::Value& v, bool copy) {
-  const size_t nf = m.numFeatures();
+Input readInput(jsi::Runtime& rt, const Model& m, Method method, const jsi::Value& v, bool copy) {
+  const bool inverse = method == Method::InverseTransform;
+  const size_t nf = inputWidth(m, method);
   Input in;
   in.strings = std::make_shared<RowStrings>(m.strings);
   if (v.isObject()) {
     jsi::Object obj = v.asObject(rt);
+    if (inverse && !isInstanceOf(rt, obj, "Float64Array")) {
+      throwJs(rt, "inverse_transform takes a Float64Array of rows * " + std::to_string(nf) +
+                      " values (transform's output columns)");
+    }
     if (obj.isArray(rt)) {
       jsi::Array arr = obj.asArray(rt);
       in.rows = arr.size(rt);
@@ -135,7 +141,7 @@ Input readInput(jsi::Runtime& rt, const Model& m, const jsi::Value& v, bool copy
       return in;
     }
     if (isInstanceOf(rt, obj, "Float64Array")) {
-      if (m.hasCategories()) {
+      if (!inverse && m.hasCategories()) {
         for (const auto& f : m.features) {
           if (f.type != FeatureType::Number) {
             throwJs(rt, "this model has " + std::string(f.type == FeatureType::Text ? "text" : "category") +
@@ -147,7 +153,7 @@ Input readInput(jsi::Runtime& rt, const Model& m, const jsi::Value& v, bool copy
       const size_t length = static_cast<size_t>(obj.getProperty(rt, "length").asNumber());
       if (length % nf != 0) {
         throwJs(rt, "Float64Array length " + std::to_string(length) + " is not a multiple of the model's " +
-                        std::to_string(nf) + " features");
+                        std::to_string(nf) + (inverse ? " transform output columns" : " features"));
       }
       in.rows = length / nf;
       if (length == 0) return in;
@@ -169,6 +175,10 @@ Input readInput(jsi::Runtime& rt, const Model& m, const jsi::Value& v, bool copy
               "use a Float64Array: scikit-learn computes in the precision of its input, so float32 rows would "
               "not match it");
     }
+  }
+  if (inverse) {
+    throwJs(rt, "inverse_transform takes a Float64Array of rows * " + std::to_string(nf) +
+                    " values (transform's output columns)");
   }
   throwJs(rt, "input must be an array of row objects or a Float64Array");
 }
@@ -235,16 +245,24 @@ constexpr MethodBinding kMethods[] = {
     {"scoreSamples", "scoreSamplesAsync", Method::ScoreSamples},
     {"apply", "applyAsync", Method::Apply},
     {"predictLogProba", "predictLogProbaAsync", Method::PredictLogProba},
+    {"inverseTransform", "inverseTransformAsync", Method::InverseTransform},
 };
 
-// The result of a method: its Float64Array, except for a transform whose
-// output has columns of category strings. That one is { values, strings }:
-// in those columns, `values` holds an index into `strings` (NaN for
-// missing), so the wrapper can give the strings back.
+// The result of a method: its Float64Array, except for a transform or
+// inverse_transform whose output has columns of category strings. That one
+// is { values, strings }: in those columns, `values` holds an index into
+// `strings` (NaN for missing), so the wrapper can give the strings back.
 jsi::Value methodResult(jsi::Runtime& rt, const Model& m, Method method, const RowStrings& rowStrings,
                         jsi::Object values, double* data, size_t rows) {
-  if (method != Method::Transform) return values;
-  const std::vector<ColumnKind> kinds = transformKinds(m);
+  if (method != Method::Transform && method != Method::InverseTransform) return values;
+  std::vector<ColumnKind> kinds;
+  if (method == Method::Transform) {
+    kinds = transformKinds(m);
+  } else {
+    for (const auto& f : m.features) {
+      kinds.push_back(f.type == FeatureType::Number ? ColumnKind::Number : ColumnKind::String);
+    }
+  }
   bool any = false;
   for (ColumnKind k : kinds) any = any || k != ColumnKind::Number;
   if (!any) return values;
@@ -556,10 +574,10 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
     std::shared_ptr<Model> m = requireModel(rt);
     checkMethod(rt, *m, method);
     if (count < 1) throwJs(rt, std::string(methodName(method)) + " requires an input");
-    Input in = readInput(rt, *m, args[0], false);
+    Input in = readInput(rt, *m, method, args[0], false);
     double* out = nullptr;
     jsi::Object result = makeFloat64Array(rt, in.rows * outputWidth(*m, method), out);
-    if (in.data != in.owned.data()) in = readInput(rt, *m, args[0], false);  // the allocation may move buffers
+    if (in.data != in.owned.data()) in = readInput(rt, *m, method, args[0], false);  // the allocation may move buffers
     try {
       if (in.rows > 0) run(*m, method, in.data, in.rows, out, in.strings.get());
     } catch (const std::exception& e) {
@@ -579,7 +597,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
     std::shared_ptr<Model> m = requireModel(rt);
     checkMethod(rt, *m, method);
     if (count < 1) throwJs(rt, std::string(methodName(method)) + " requires an input");
-    auto in = std::make_shared<Input>(readInput(rt, *m, args[0], true));
+    auto in = std::make_shared<Input>(readInput(rt, *m, method, args[0], true));
     JsDispatcher dispatcher = dispatcher_;
     return makePromise(rt, [m, method, in, dispatcher](jsi::Runtime&, std::shared_ptr<Deferred> d) {
       runInBackground<std::vector<double>>(

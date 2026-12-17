@@ -56,6 +56,7 @@ async function runChecks(api, files, cold) {
   var names = files.list();
   var tested = 0;
   var expectedTested = 0;
+  var inverseTested = 0;
   for (var i = 0; i < names.length; i++) {
     var name = names[i];
     if (!/\.lk\.json$/.test(name)) continue;
@@ -73,11 +74,35 @@ async function runChecks(api, files, cold) {
     );
     tested++;
 
-    // Methods a file doesn't carry (predict_log_proba): scikit-learn's
-    // outputs are in <name>.expected.json, with -Infinity for log(0).
+    // Methods a file doesn't carry (predict_log_proba, inverse_transform):
+    // scikit-learn's outputs are in <name>.expected.json, with -Infinity for
+    // log(0) and a category feature's value as its string.
     var expectedName = name.replace(/\.lk\.json$/, '.expected.json');
-    if (names.indexOf(expectedName) >= 0) {
-      var expectedDoc = JSON.parse(files.text('fixtures/' + expectedName).replace(/-Infinity/g, '"-inf"'));
+    var expectedDoc = names.indexOf(expectedName) >= 0
+      ? JSON.parse(files.text('fixtures/' + expectedName).replace(/-Infinity/g, '"-inf"'))
+      : {};
+    if (expectedDoc.inverse_transform) {
+      var sample = JSON.parse(files.text('fixtures/' + name)).sample;
+      var restored = model.inverseTransform(sample.outputs.transform);
+      var restoredAsync = await model.inverseTransformAsync(sample.outputs.transform);
+      var wrong = 0;
+      expectedDoc.inverse_transform.forEach(function (row, r) {
+        model.featureNames.forEach(function (f, j) {
+          var want = row[j];
+          var got = restored[r][f];
+          var ok = model.featureTypes[j] !== 'number'
+            ? got === want
+            : want === null
+              ? Number.isNaN(got)
+              : want === got || Math.abs(want - got) <= 1e-9 * Math.max(Math.abs(want), Math.abs(got)) + 1e-9;
+          if (!ok) wrong++;
+        });
+      });
+      check(wrong === 0 && JSON.stringify(restoredAsync) === JSON.stringify(restored),
+        name + ': inverseTransform matches scikit-learn, sync and async (' + wrong + ' values differ)');
+      inverseTested++;
+    }
+    if (expectedDoc.predict_log_proba) {
       var inputs = JSON.parse(files.text('fixtures/' + name)).sample.inputs;
       var logProba = model.predictLogProba(inputs);
       var bad = 0;
@@ -116,6 +141,7 @@ async function runChecks(api, files, cold) {
   }
   check(tested > 200, 'ran the fixtures (' + tested + ')');
   check(expectedTested >= 60, 'checked predictLogProba on the fixtures that have it (' + expectedTested + ')');
+  check(inverseTested >= 25, 'checked inverseTransform on the fixtures that have it (' + inverseTested + ')');
 
   // The wrapper on the web: row objects, category strings, transform strings.
   var churn = api.loadModel(files.text('fixtures/column_transformer_logistic.lk.json'));
@@ -146,6 +172,50 @@ async function runChecks(api, files, cold) {
     },
     /this model has no score_samples \(it supports: /,
     'a method the model lacks',
+  );
+  throws(
+    function () {
+      churn.inverseTransform([[1]]);
+    },
+    /^\[react-native-learnkit\] this model has no inverse_transform \(it supports: /,
+    'inverseTransform where there is none',
+  );
+  var scaler = api.loadModel(files.text('fixtures/standard_scaler.lk.json'));
+  throws(
+    function () {
+      scaler.inverseTransform([[1]]);
+    },
+    /^\[react-native-learnkit\] row 0 must be an array of \d+ numbers \(transform's output columns\)/,
+    'inverseTransform: a row of the wrong width',
+  );
+  throws(
+    function () {
+      scaler.worklet.inverseTransform(new Float64Array(scaler.featureNamesOut.length + 1));
+    },
+    /^\[react-native-learnkit\] Float64Array length \d+ is not a multiple of the model's \d+ transform output columns/,
+    'native inverseTransform: a Float64Array of the wrong length',
+  );
+  throws(
+    function () {
+      scaler.worklet.inverseTransform([[1]]);
+    },
+    /^\[react-native-learnkit\] inverse_transform takes a Float64Array of rows \* \d+ values/,
+    'native inverseTransform takes only a Float64Array',
+  );
+  var scaledRows = scaler.transform(JSON.parse(files.text('fixtures/standard_scaler.lk.json')).sample.inputs);
+  var scaledMatrix = new Float64Array([].concat.apply([], scaledRows));
+  var restoredMatrix = scaler.inverseTransform(scaledMatrix);
+  check(
+    restoredMatrix instanceof Float64Array && sameBits(restoredMatrix, await scaler.inverseTransformAsync(scaledMatrix)),
+    'inverseTransform on a Float64Array, sync and async',
+  );
+  var kbins = api.loadModel(files.text('fixtures/kbins_ordinal_quantile.lk.json'));
+  throws(
+    function () {
+      kbins.inverseTransform([kbins.featureNamesOut.map(function () { return 99; })]);
+    },
+    /^\[react-native-learnkit\] row 0: '[^']+' has bin 99 but step 0 \(KBinsDiscretizer\) has bins 0 to \d+/,
+    'inverseTransform: a bin out of range',
   );
 
   var encoder = api.loadModel(files.text('fixtures/simple_imputer_strings.lk.json'));

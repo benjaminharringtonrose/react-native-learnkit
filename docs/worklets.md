@@ -45,6 +45,7 @@ function SwipePad() {
 | `workletPredictLogProba(native, rows)` | `model.predictLogProba(rows)` |
 | `workletDecisionFunction(native, rows)` | `model.decisionFunction(rows)` |
 | `workletTransform(native, rows)` | `model.transform(rows)` |
+| `workletInverseTransform(native, rows)` | `model.inverseTransform(rows)` |
 | `workletScoreSamples(native, rows)` | `model.scoreSamples(rows)` |
 | `workletApply(native, rows)` | `model.apply(rows)` |
 

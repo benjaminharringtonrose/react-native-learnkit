@@ -30,7 +30,7 @@ A model without a sample (`model.hasSample` is `false`) throws `model has no par
 - **After a download**, before the first use of a model fetched at runtime.
 - **In CI on real devices**, if you run builds on a device farm. The [example app](example-apps.md) has a launch argument that runs the check on start and logs the result.
 
-`selfTest()` covers the methods the file lists. `predict_log_proba`, which the runtime adds (see [Methods the runtime adds](model-format.md#methods-the-runtime-adds)), isn't in a sample; CI checks it against scikit-learn on every fixture that has it.
+`selfTest()` covers the methods the file lists. `predict_log_proba` and `inverse_transform`, which the runtime adds (see [Methods the runtime adds](model-format.md#methods-the-runtime-adds)), aren't in a sample; CI checks them against scikit-learn on every fixture that has them.
 
 It takes about as long as predicting the sample's rows, so it is fine to run in a release build. The sample adds roughly 100 bytes per row and method to the file.
 

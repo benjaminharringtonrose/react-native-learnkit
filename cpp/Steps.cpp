@@ -50,6 +50,18 @@ class StandardScaler : public Transformer {
     }
   }
 
+  // X *= scale_; X += mean_.
+  bool hasInverse() const override { return true; }
+  InverseInput inverseInput() const override { return InverseInput::AllowNaN; }
+  void inverseTransform(const double* in, double* out) const override {
+    for (size_t j = 0; j < inputWidth(); ++j) {
+      double v = in[j];
+      if (!scale_.empty()) v *= scale_[j];
+      if (!mean_.empty()) v += mean_[j];
+      out[j] = v;
+    }
+  }
+
  private:
   std::vector<double> mean_;
   std::vector<double> scale_;
@@ -92,6 +104,18 @@ class MinMaxScaler : public Transformer {
     }
   }
 
+  // X -= min_; X /= scale_ (clipping isn't undone, as in scikit-learn).
+  bool hasInverse() const override { return true; }
+  InverseInput inverseInput() const override { return InverseInput::AllowNaN; }
+  void inverseTransform(const double* in, double* out) const override {
+    for (size_t j = 0; j < inputWidth(); ++j) {
+      double v = in[j];
+      v -= min_[j];
+      v /= scale_[j];
+      out[j] = v;
+    }
+  }
+
  private:
   std::vector<double> scale_;
   std::vector<double> min_;
@@ -128,6 +152,13 @@ class MaxAbsScaler : public Transformer {
     }
   }
 
+  // X *= scale_.
+  bool hasInverse() const override { return true; }
+  InverseInput inverseInput() const override { return InverseInput::AllowNaN; }
+  void inverseTransform(const double* in, double* out) const override {
+    for (size_t j = 0; j < inputWidth(); ++j) out[j] = in[j] * scale_[j];
+  }
+
  private:
   std::vector<double> scale_;
   bool clip_ = false;
@@ -151,6 +182,18 @@ class RobustScaler : public Transformer {
       double v = in[j];
       if (!center_.empty()) v -= center_[j];
       if (!scale_.empty()) v /= scale_[j];
+      out[j] = v;
+    }
+  }
+
+  // X *= scale_; X += center_.
+  bool hasInverse() const override { return true; }
+  InverseInput inverseInput() const override { return InverseInput::AllowNaN; }
+  void inverseTransform(const double* in, double* out) const override {
+    for (size_t j = 0; j < inputWidth(); ++j) {
+      double v = in[j];
+      if (!scale_.empty()) v *= scale_[j];
+      if (!center_.empty()) v += center_[j];
       out[j] = v;
     }
   }
@@ -218,6 +261,7 @@ class SimpleImputer : public Transformer {
       }
     }
     const Value& indicator = member(json, "indicator", path);
+    addIndicator_ = !indicator.isNull();
     if (!indicator.isNull()) {
       if (!indicator.isArray()) fail("'" + path + "indicator' must be an array of column indices or null");
       for (size_t i = 0; i < indicator.size(); ++i) {
@@ -246,10 +290,29 @@ class SimpleImputer : public Transformer {
     for (size_t j : indicator_) out[k++] = isMissing(in[j]) ? 1.0 : 0.0;
   }
 
+  // scikit-learn has one with add_indicator=True: the imputed values go back
+  // to their columns, and a column flagged missing becomes missing_values.
+  // scikit-learn finds the columns it dropped as those flagged in every row
+  // of the call; this step knows them (keep_), so a row gives the same
+  // answer in any batch. The two differ only for a call whose rows all flag
+  // a kept column, where scikit-learn shifts the columns.
+  bool hasInverse() const override { return addIndicator_; }
+  InverseInput inverseInput() const override { return InverseInput::Any; }  // scikit-learn checks nothing
+  void inverseTransform(const double* in, double* out) const override {
+    std::fill(out, out + inputWidth(), 0.0);
+    size_t k = 0;
+    for (size_t j : keep_) out[j] = in[k++];
+    for (size_t j : indicator_) {
+      const double flag = in[k++];
+      if (flag != 0) out[j] = missing_;  // NaN counts as set, as numpy's astype(bool)
+    }
+  }
+
  private:
   bool isMissing(double v) const { return missingIsNaN_ ? std::isnan(v) : v == missing_; }
 
   double missing_ = 0;
+  bool addIndicator_ = false;
   bool missingIsNaN_ = true;
   bool missingIsString_ = false;
   std::vector<double> statistics_;
@@ -523,13 +586,15 @@ const char* methodName(Method m) {
       return "apply";
     case Method::PredictLogProba:
       return "predict_log_proba";
+    case Method::InverseTransform:
+      return "inverse_transform";
   }
   return "unknown";
 }
 
 bool methodFromName(const std::string& name, Method* out) {
   for (Method m : {Method::Predict, Method::PredictProba, Method::DecisionFunction, Method::Transform,
-                   Method::ScoreSamples, Method::Apply, Method::PredictLogProba}) {
+                   Method::ScoreSamples, Method::Apply, Method::PredictLogProba, Method::InverseTransform}) {
     if (name == methodName(m)) {
       *out = m;
       return true;
@@ -663,6 +728,22 @@ void Transformer::transformToSparse(const double*, SparseRow&) const {
 
 void Transformer::transformSparse(const SparseRow&, SparseRow&) const {
   throw std::logic_error(label() + " doesn't read sparse rows");
+}
+
+void Transformer::checkInverse(const double* in) const {
+  const InverseInput accepts = inverseInput();
+  if (accepts == InverseInput::Any) return;
+  for (size_t j = 0; j < outputWidth(); ++j) {
+    const double v = in[j];
+    if (std::isfinite(v) || (std::isnan(v) && accepts == InverseInput::AllowNaN)) continue;
+    throw ValueError("'" + outputNames()[j] + "' is " + (std::isnan(v) ? "missing (NaN)" : "infinite") + ", and " +
+                     label() + "'s inverse_transform " +
+                     (accepts == InverseInput::AllowNaN ? "takes no infinite values" : "needs finite values"));
+  }
+}
+
+void Transformer::inverseTransform(const double*, double*) const {
+  throw std::logic_error(label() + " has no inverse_transform");
 }
 
 void Estimator::computeSparse(Method, const SparseRow&, double*) const {

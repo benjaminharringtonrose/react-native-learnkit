@@ -103,6 +103,9 @@ struct Model {
   // `methods` (deriveMethods()).
   enum class LogProba { None, LogOfProba, Own };
   LogProba logProba = LogProba::None;
+  // Whether it has inverse_transform: a pipeline of transformers, each with
+  // an inverse (Transformer::hasInverse()), whose transform writes numbers.
+  bool inverse = false;
   // The category strings the steps know. Input strings become their ids
   // (inputValue()).
   StringTable strings;

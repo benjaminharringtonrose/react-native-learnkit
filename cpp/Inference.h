@@ -24,10 +24,15 @@ namespace learnkit {
 // Whether the model computes `m` (scikit-learn would have the method).
 bool supports(const Model& model, Method m);
 
+// Values per row that `m` reads: the model's features, or for
+// inverse_transform, transform's output columns.
+size_t inputWidth(const Model& model, Method m);
+
 // Values per row that `m` writes: 1 for predict (the class index for a
 // classifier, the value for a regressor), one per class for predict_proba,
 // the decision width for decision_function (1 for binary classifiers), the
-// pipeline's output columns for transform.
+// pipeline's output columns for transform, the features for
+// inverse_transform (a category feature's value as a string id).
 size_t outputWidth(const Model& model, Method m);
 
 // transform's output columns: their names and kinds. A pipeline of

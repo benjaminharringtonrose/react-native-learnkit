@@ -64,7 +64,7 @@ each other, and both check `schema_version`.
 | `output.task` | string | yes | `classification`, `regression`, `anomaly_detection`, `transform` or `clustering`. It must agree with the final step: a classifier, a regressor, an anomaly detector (`IsolationForest`), a clusterer (`KMeans`), or none (`transform`) |
 | `output.classes` | array | classifiers only | `classes_` of the final estimator, strings or numbers |
 | `output.targets` | number | no | Values `predict` gives per row, 1 when absent. More than 1 only for regression, and it must match the final step (a `MultiOutputRegressor` with that many estimators) |
-| `output.methods` | array | yes | Methods the model supports: any of `predict`, `predict_proba`, `decision_function`, `transform`, `score_samples`, `apply`. The runtime refuses a file that lists a method it can't compute for the model. A file doesn't list `predict_log_proba`: the runtime offers it where scikit-learn has it, from the final step's class and `predict_proba` ([Methods the runtime adds](#methods-the-runtime-adds)) |
+| `output.methods` | array | yes | Methods the model supports: any of `predict`, `predict_proba`, `decision_function`, `transform`, `score_samples`, `apply`. The runtime refuses a file that lists a method it can't compute for the model. A file doesn't list `predict_log_proba` or `inverse_transform`: the runtime offers them where scikit-learn has them ([Methods the runtime adds](#methods-the-runtime-adds)) |
 | `sample` | object | no | Parity sample: `inputs` (rows keyed by feature name, every feature present, `null` for missing) and `outputs` (one array per method, one entry per input row, shaped as scikit-learn returns them; an entry may be nested, as `GradientBoosting*.apply`'s stages × trees, and is read in row-major order). `selfTest()` runs it |
 
 ## Methods the runtime adds
@@ -75,8 +75,27 @@ Some of scikit-learn's methods are computed from what a file already holds, so f
 |---|---|---|
 | `predict_log_proba` (0.11) | the file lists `predict_proba`, and the final step is `LogisticRegression`, `SGDClassifier`, `DecisionTreeClassifier`, `ExtraTreeClassifier`, `RandomForestClassifier`, `ExtraTreesClassifier`, `GradientBoostingClassifier`, `MLPClassifier`, `SVC` or `NuSVC` | `log(predict_proba)` per value, as scikit-learn's `np.log(self.predict_proba(X))` (`log(0)` is `-inf`) |
 | `predict_log_proba` (0.11) | the final step is `GaussianNB`, `MultinomialNB`, `BernoulliNB` or `ComplementNB` | `jll - logsumexp(jll)`, scikit-learn's own formula, from the joint log likelihood `predict_proba` uses |
+| `inverse_transform` (0.11) | a pipeline of transformers, each with an inverse (below), whose `transform` writes numbers only | each step's inverse, last step first, as scikit-learn's `Pipeline.inverse_transform` runs them |
 
-The repository checks them against scikit-learn on every fixture that has them (`test/fixtures/*.expected.json`), within the [parity rule](#parity).
+`inverse_transform` reads rows of `transform`'s output and writes the model's features. Each step's inverse is scikit-learn's, in the same order of operations, and takes what scikit-learn's `check_array` lets in (the scalers, `PowerTransformer` and `OrdinalEncoder` take NaN; none takes an infinity but `SimpleImputer`, which checks nothing):
+
+| Step | Inverse |
+|---|---|
+| `StandardScaler`, `RobustScaler` | `x = x * scale`, then `x = x + mean` (`center`), each when present. Bit-identical |
+| `MinMaxScaler` | `x = x - min`, then `x = x / scale`. Clipping isn't undone. Bit-identical |
+| `MaxAbsScaler` | `x = x * scale`. Bit-identical |
+| `PowerTransformer` | the standardizing undone as `StandardScaler`'s, then scipy's `inv_boxcox` (`exp(log1p(lambda * x) / lambda)`, `exp(x)` for lambda 0) or scikit-learn's Yeo-Johnson inverse (`np.power`) |
+| `KBinsDiscretizer` | for `"onehot"`, each block's first largest column (a block of zeros is an error); the bin, truncated to an integer, becomes its centre `(edges[b + 1] + edges[b]) * 0.5`, rounded to float32 when `float32`. A bin outside the column's bins is an error |
+| `OneHotEncoder` | each block's first largest column gives its category; a block of zeros gives the dropped category, or missing with `handle_unknown` other than `"error"`, or is an error. Not with infrequent categories (a column several categories set), where scikit-learn gives `"infrequent_sklearn"` |
+| `OrdinalEncoder` | the missing category's code gives it back (missing), `unknown_value` gives missing, and any other code, truncated, is the category at that index. A code outside the categories is an error. Not with infrequent categories |
+| `SimpleImputer` | only with `indicator` (`add_indicator=True`): the values back in their columns, a column flagged missing becomes missing, a dropped column 0. scikit-learn takes the columns flagged in every row of a call to be the dropped ones; the runtime knows them, so a row's answer doesn't depend on its batch. The two differ only when every row of a call flags a column that was kept, or leaves a dropped one unflagged |
+| `VarianceThreshold`, `Select*`, `GenericUnivariateSelect`, `RFE`, `RFECV`, `SequentialFeatureSelector` | the kept columns back in place, 0 in the others. A leading selector's dropped columns aren't features of the file, so they aren't in the output |
+| `PCA`, `IncrementalPCA` | `x[j] = sum over i of y[i] * components[i][j]`, then `+ mean[j]`; whitened, each component times `inverse_scale[i]` first. Within the parity tolerance (BLAS). Needs `mean` (files from 0.11) |
+| `TruncatedSVD` | `x[j] = sum over i of y[i] * components[i][j]`. Within the parity tolerance |
+
+The other transformers have no `inverse_transform` in scikit-learn (`Binarizer`, `Normalizer`, `PolynomialFeatures`, `ColumnTransformer`, `TargetEncoder`, `TfidfTransformer`, `HashingVectorizer`, the clusterers' distances). The text vectorizers have one that returns each row's terms, which the runtime doesn't offer.
+
+The repository checks them against scikit-learn on every fixture that has them (`test/fixtures/*.expected.json`), within the [parity rule](#parity); `inverse_transform` on scikit-learn's `transform` output for the sample.
 
 ## Numbers
 
@@ -182,7 +201,7 @@ on the machine (see [Parity](#parity)).
 | `KBinsDiscretizer` | `bin_edges` (per column: `bin_edges_[j]`, at least two, increasing), `encode` (`"ordinal"`, or `"onehot"` for `"onehot"` and `"onehot-dense"`), `float32` (`dtype=np.float32`) | `bin` = the number of inner edges (`bin_edges[j][1:-1]`) at or below `x`, as `np.searchsorted(..., side="right")`; `x` is rounded to float32 first when `float32`. `"ordinal"` writes `bin`; `"onehot"` writes `len(bin_edges[j]) - 1` columns with a 1 at `bin` |
 | `PolynomialFeatures` | `terms` (scikit-learn's full output, column by column: `[-1, -1]` the bias, `[-1, j]` input column `j`, `[k, j]` term `k` (an earlier one) times input column `j`), `output` (the terms written, in order) | Each term in order, as scikit-learn builds it from lower-degree products; then the `output` terms |
 | `PowerTransformer` | `method` (`"yeo-johnson"` or `"box-cox"`), `lambdas` (per column), `mean`, `scale` (per column, the internal `StandardScaler`'s, or both `null` when `standardize=False`) | Yeo-Johnson as scipy writes it: for `x >= 0`, `log1p(x)` when `abs(l) < DBL_EPSILON`, else `expm1(l * log1p(x)) / l`; for `x < 0`, `-expm1((2 - l) * log1p(-x)) / (2 - l)`, or `-log1p(-x)` when `abs(l - 2) <= DBL_EPSILON`. Box-Cox: `log(x)` when `abs(l) < 1e-19`, else `expm1(l * log(x)) / l`. Then `x = x - mean`, `x = x / scale` |
-| `PCA`, `IncrementalPCA` | `components` (`components_`: one row per output column, one value per input column), `offset` (`mean_ @ components_.T`, as scikit-learn subtracts it), `scale` (`sqrt(explained_variance_)`, at least `DBL_EPSILON`, when `whiten=True`; else `null`) | `y[i] = sum(x * components[i])`, then `y[i] = y[i] - offset[i]`, then `y[i] = y[i] / scale[i]` when `scale` |
+| `PCA`, `IncrementalPCA` | `components` (`components_`: one row per output column, one value per input column), `offset` (`mean_ @ components_.T`, as scikit-learn subtracts it), `scale` (`sqrt(explained_variance_)`, at least `DBL_EPSILON`, when `whiten=True`; else `null`); for `inverse_transform` (0.11, optional: older files have no `inverse_transform`), `mean` (`mean_`) and `inverse_scale` (`sqrt(explained_variance_)` when `whiten=True`, else `null`) | `y[i] = sum(x * components[i])`, then `y[i] = y[i] - offset[i]`, then `y[i] = y[i] / scale[i]` when `scale` |
 | `TruncatedSVD` | `components` | `y[i] = sum(x * components[i])` |
 | `VarianceThreshold`, `SelectKBest`, `SelectPercentile`, `SelectFpr`, `SelectFdr`, `SelectFwe`, `GenericUnivariateSelect`, `SelectFromModel`, `RFE`, `RFECV`, `SequentialFeatureSelector` | `support` (the input columns kept, as `get_support(indices=True)` gives them: increasing, at least one), `allow_nan` (the selector's `allow_nan` tag) | The kept columns, in order. NaN and infinities pass through when `allow_nan`, and are refused otherwise, as in scikit-learn |
 

@@ -23,9 +23,20 @@ namespace learnkit {
 class Value;
 
 // The scikit-learn methods the runtime computes.
-// PredictLogProba is never in a file's output.methods: the runtime offers it
-// wherever scikit-learn has it (Model::logProba).
-enum class Method { Predict, PredictProba, DecisionFunction, Transform, ScoreSamples, Apply, PredictLogProba };
+// PredictLogProba and InverseTransform are never in a file's output.methods:
+// the runtime offers them wherever scikit-learn has them (Model::logProba,
+// Model::inverse). InverseTransform reads transform's output columns and
+// writes the model's features.
+enum class Method {
+  Predict,
+  PredictProba,
+  DecisionFunction,
+  Transform,
+  ScoreSamples,
+  Apply,
+  PredictLogProba,
+  InverseTransform
+};
 
 // scikit-learn's name for `m`, e.g. "predict_proba".
 const char* methodName(Method m);
@@ -233,6 +244,25 @@ class Transformer : public StepBase {
   virtual void transformToSparse(const double* in, SparseRow& out) const;
   virtual bool sparseInput() const { return false; }
   virtual void transformSparse(const SparseRow& in, SparseRow& out) const;
+
+  // inverse_transform, as scikit-learn's: maps outputWidth() values back to
+  // inputWidth(), a category column's value as its id (in the model's
+  // StringTable) or number. hasInverse() says whether the step has one with
+  // its settings; inverseTransform() is called only then. May throw
+  // ValueError (an index out of range). inverseExact() and
+  // inverseMagnitude() are exact() and magnitude() for it.
+  // inverseInput() is what scikit-learn's check_array lets in;
+  // checkInverse() throws ValueError for a value it doesn't.
+  enum class InverseInput { Finite, AllowNaN, Any };
+  virtual bool hasInverse() const { return false; }
+  virtual InverseInput inverseInput() const { return InverseInput::Finite; }
+  void checkInverse(const double* in) const;
+  virtual void inverseTransform(const double* in, double* out) const;
+  virtual bool inverseExact() const { return true; }
+  virtual double inverseMagnitude(const double* in) const {
+    (void)in;
+    return 1.0;
+  }
 
   // The output columns: names (for messages) and kinds.
   const ColumnNames& outputNames() const { return outputNames_; }

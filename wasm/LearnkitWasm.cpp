@@ -45,7 +45,8 @@ int g_next = 1;
 
 // The methods, numbered as src/web/ numbers them.
 constexpr Method kMethods[] = {Method::Predict,      Method::PredictProba, Method::DecisionFunction, Method::Transform,
-                               Method::ScoreSamples, Method::Apply,        Method::PredictLogProba};
+                               Method::ScoreSamples, Method::Apply,        Method::PredictLogProba,
+                               Method::InverseTransform};
 
 const char* give(std::string s) {
   g_text = std::move(s);
@@ -259,9 +260,11 @@ EMSCRIPTEN_KEEPALIVE int lk_width(int handle, int method) {
 // Runs `method` over `rows` rows of X into `out` (rows * lk_width values).
 // In X, a category or text feature's cell holds an index into the call's
 // strings (`count` of them, `lengths[i]` bytes each, one after another in
-// `text`), or NaN for missing; X is rewritten in place. A transform with
-// category columns writes, in those columns, an index into the strings
-// lk_result_strings() then gives. Returns 1, or 0 (and lk_error).
+// `text`), or NaN for missing; X is rewritten in place. inverse_transform's
+// X holds transform's output columns (numbers). A transform or
+// inverse_transform with category columns writes, in those columns, an
+// index into the strings lk_result_strings() then gives. Returns 1, or 0
+// (and lk_error).
 EMSCRIPTEN_KEEPALIVE int lk_run(int handle, int method, double* X, size_t rows, const char* text,
                                 const uint32_t* lengths, size_t count, double* out) {
   g_text = "[]";
@@ -270,7 +273,7 @@ EMSCRIPTEN_KEEPALIVE int lk_run(int handle, int method, double* X, size_t rows, 
     const Model& m = *model(handle);
     const Method which = kMethods[method];
     RowStrings rowStrings(m.strings);
-    if (count > 0) {
+    if (count > 0 && which != Method::InverseTransform) {
       std::vector<double> ids(count);
       size_t at = 0;
       for (size_t i = 0; i < count; ++i) {
@@ -290,8 +293,15 @@ EMSCRIPTEN_KEEPALIVE int lk_run(int handle, int method, double* X, size_t rows, 
       }
     }
     if (rows > 0) run(m, which, X, rows, out, &rowStrings);
-    if (which == Method::Transform) {
-      const std::vector<ColumnKind> kinds = transformKinds(m);
+    if (which == Method::Transform || which == Method::InverseTransform) {
+      std::vector<ColumnKind> kinds;
+      if (which == Method::Transform) {
+        kinds = transformKinds(m);
+      } else {
+        for (const auto& f : m.features) {
+          kinds.push_back(f.type == FeatureType::Number ? ColumnKind::Number : ColumnKind::String);
+        }
+      }
       const size_t width = kinds.size();
       std::vector<std::string> outStrings;
       std::unordered_map<double, double> index;
@@ -318,7 +328,8 @@ EMSCRIPTEN_KEEPALIVE int lk_run(int handle, int method, double* X, size_t rows, 
   }
 }
 
-// The strings a transform's category columns index, as a JSON array.
+// The strings a transform's (or inverse_transform's) category columns
+// index, as a JSON array.
 EMSCRIPTEN_KEEPALIVE const char* lk_result_strings() { return g_text.c_str(); }
 
 EMSCRIPTEN_KEEPALIVE const char* lk_self_test(int handle) {

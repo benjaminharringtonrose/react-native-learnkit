@@ -20,6 +20,7 @@
 #include <fstream>
 #include <functional>
 #include <random>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -96,7 +97,7 @@ std::shared_ptr<Model> pipeline(size_t numFeatures, const std::string& steps, co
 }
 
 std::vector<double> runRows(const Model& m, Method method, const std::vector<double>& X) {
-  const size_t rows = X.size() / m.numFeatures();
+  const size_t rows = X.size() / inputWidth(m, method);
   std::vector<double> out(rows * outputWidth(m, method));
   run(m, method, X.data(), rows, out.data());
   return out;
@@ -770,6 +771,136 @@ std::shared_ptr<Model> withFeatures(const std::vector<std::pair<std::string, std
   return load(doc(kHeader, f + "]", steps, output));
 }
 
+// inverse_transform: each step's inverse, last step first; what each refuses;
+// and the models that don't have one.
+void testInverse() {
+  std::printf("inverse_transform\n");
+  const double nan = std::nan("");
+  const Method inv = Method::InverseTransform;
+  auto scaled = pipeline(2,
+                         "[{\"type\": \"StandardScaler\", \"mean\": [1, 2], \"scale\": [2, 4]},"
+                         " {\"type\": \"MaxAbsScaler\", \"scale\": [0.5, 2], \"clip\": false}]",
+                         kTransform);
+  check(supports(*scaled, inv) && inputWidth(*scaled, inv) == 2 && outputWidth(*scaled, inv) == 2 &&
+            same(scaled->methods, {"transform", "inverse_transform"}),
+        "a pipeline of scalers has inverse_transform");
+  check(sameValues(runRows(*scaled, inv, {2, 1, nan, 0}), {3, 10, nan, 2}),
+        "inverse_transform runs the last step's inverse first; the scalers pass NaN");
+  check(sameValues(runRows(*scaled, inv, runRows(*scaled, Method::Transform, {3, 10})), {3, 10}),
+        "inverse_transform undoes transform");
+  throwsWith([&] { runRows(*scaled, inv, {1, 1, INFINITY, 0}); },
+             "row 1: 'x0' is infinite, and step 1 (MaxAbsScaler)'s inverse_transform takes no infinite values",
+             "the scalers refuse infinities");
+  check(inspectModel(doc(kHeader, "[{\"name\": \"x\", \"type\": \"number\"}]",
+                         "[{\"type\": \"MaxAbsScaler\", \"scale\": [2], \"clip\": false}]", kTransform)
+                         .c_str(),
+                     doc(kHeader, "[{\"name\": \"x\", \"type\": \"number\"}]",
+                         "[{\"type\": \"MaxAbsScaler\", \"scale\": [2], \"clip\": false}]", kTransform)
+                         .size())
+                .methods == std::vector<std::string>{"transform"},
+        "inspectModel leaves inverse_transform out");
+
+  auto withEstimator = pipeline(1,
+                                "[{\"type\": \"MaxAbsScaler\", \"scale\": [2], \"clip\": false},"
+                                " {\"type\": \"LinearRegression\", \"coef\": [2], \"intercept\": 1}]",
+                                "{\"task\": \"regression\", \"methods\": [\"predict\"]}");
+  check(!supports(*withEstimator, inv), "a pipeline ending in an estimator has no inverse_transform");
+  throwsWith([&] { runRows(*withEstimator, inv, {1}); }, "this model has no inverse_transform (it supports: predict)",
+             "inverse_transform where there is none");
+
+  auto kbins = pipeline(1,
+                        "[{\"type\": \"KBinsDiscretizer\", \"bin_edges\": [[0, 1, 3]], \"encode\": \"ordinal\","
+                        " \"float32\": false}]",
+                        kTransform);
+  check(sameValues(runRows(*kbins, inv, {0, 1, 1.9}), {0.5, 2, 2}), "KBinsDiscretizer: bin centres, bins truncated");
+  throwsWith([&] { runRows(*kbins, inv, {2}); }, "'x0' has bin 2 but step 0 (KBinsDiscretizer) has bins 0 to 1",
+             "KBinsDiscretizer: a bin out of range");
+  throwsWith([&] { runRows(*kbins, inv, {nan}); },
+             "'x0' is missing (NaN), and step 0 (KBinsDiscretizer)'s inverse_transform needs finite values",
+             "KBinsDiscretizer refuses NaN");
+  auto kbinsHot = pipeline(1,
+                           "[{\"type\": \"KBinsDiscretizer\", \"bin_edges\": [[0, 1, 3]], \"encode\": \"onehot\","
+                           " \"float32\": false}]",
+                           kTransform);
+  check(sameValues(runRows(*kbinsHot, inv, {0, 1, 0.3, 0.2}), {2, 0.5}), "KBinsDiscretizer onehot: the largest");
+  throwsWith([&] { runRows(*kbinsHot, inv, {0, 0}); }, "one-hot block of step 0 (KBinsDiscretizer) is all zeros",
+             "KBinsDiscretizer onehot: an empty block");
+
+  auto imputer = pipeline(3,
+                          "[{\"type\": \"SimpleImputer\", \"missing_values\": null, \"statistics\": [1, null, 3],"
+                          " \"keep_empty_features\": false, \"indicator\": [0, 1]}]",
+                          kTransform);
+  check(sameValues(runRows(*imputer, inv, {1, 3, 1, 0, 7, 8, 0, 1}), {nan, 0, 3, 7, nan, 8}),
+        "SimpleImputer: values back in their columns, flagged ones missing");
+  auto noIndicator = pipeline(1,
+                              "[{\"type\": \"SimpleImputer\", \"missing_values\": null, \"statistics\": [1],"
+                              " \"keep_empty_features\": false, \"indicator\": null}]",
+                              kTransform);
+  check(!supports(*noIndicator, inv), "SimpleImputer without add_indicator has no inverse_transform");
+
+  auto pca = pipeline(2,
+                      "[{\"type\": \"PCA\", \"components\": [[0.6, 0.8]], \"offset\": [0], \"scale\": null,"
+                      " \"mean\": [1, 2], \"inverse_scale\": null}]",
+                      kTransform);
+  check(sameValues(runRows(*pca, inv, {5}), {4, 6}), "PCA: x @ components + mean");
+  throwsWith([&] { runRows(*pca, inv, {nan}); }, "'pca0' is missing (NaN), and step 0 (PCA)'s inverse_transform",
+             "PCA refuses NaN");
+  auto oldPca =
+      pipeline(2, "[{\"type\": \"PCA\", \"components\": [[0.6, 0.8]], \"offset\": [0], \"scale\": null}]", kTransform);
+  check(!supports(*oldPca, inv), "a PCA from a file before 0.11 (no mean) has no inverse_transform");
+  throwsWith(
+      [&] {
+        pipeline(2,
+                 "[{\"type\": \"PCA\", \"components\": [[0.6, 0.8]], \"offset\": [0], \"scale\": [2],"
+                 " \"mean\": [1, 2]}]",
+                 kTransform);
+      },
+      "inverse_scale' is needed with 'mean' and 'scale'", "a whitened PCA with a mean needs inverse_scale");
+
+  auto selector = pipeline(3, "[{\"type\": \"SelectKBest\", \"support\": [0, 2], \"allow_nan\": false}]", kTransform);
+  check(sameValues(runRows(*selector, inv, {4, 5}), {4, 0, 5}), "a selector: zeros in the dropped columns");
+
+  const std::string ordinal =
+      "[{\"type\": \"OrdinalEncoder\", \"categories\": [[\"free\", \"pro\", null]], \"codes\": [[0, 1, -1]],"
+      " \"unknown_error\": false, \"unknown_value\": 9}]";
+  auto ord = withFeatures({{"plan", "category"}}, ordinal, kTransform);
+  const double free = ord->categoryValue("free"), pro = ord->categoryValue("pro");
+  check(sameValues(runRows(*ord, inv, {1, 0, -1, 9, 0.7}), {pro, free, nan, nan, free}),
+        "OrdinalEncoder: categories, the missing one's code, unknown_value (missing), codes truncated");
+  throwsWith([&] { runRows(*ord, inv, {3}); }, "'plan' has code 3, which no category of step 0 (OrdinalEncoder) has",
+             "OrdinalEncoder: a code out of range");
+
+  auto dropFirst = withFeatures({{"plan", "category"}},
+                                "[{\"type\": \"OneHotEncoder\", \"categories\": [[\"free\", \"pro\", \"team\"]],"
+                                " \"widths\": [2], \"columns\": [[null, 0, 1]], \"unknown\": [null],"
+                                " \"unknown_error\": true}]",
+                                kTransform);
+  const double team = dropFirst->categoryValue("team");
+  check(sameValues(runRows(*dropFirst, inv, {1, 0, 0, 1, 0, 0, 0.2, 0.7}),
+                   {dropFirst->categoryValue("pro"), team, dropFirst->categoryValue("free"), team}),
+        "OneHotEncoder: the largest column's category; an empty block is the dropped one");
+  const std::string strict =
+      "[{\"type\": \"OneHotEncoder\", \"categories\": [[\"free\", \"pro\"]], \"widths\": [2], \"columns\": [[0, 1]],"
+      " \"unknown\": [null], \"unknown_error\": ";
+  throwsWith([&] { runRows(*withFeatures({{"plan", "category"}}, strict + "true}]", kTransform), inv, {0, 0}); },
+             "'plan' can't be inverted: its one-hot block of step 0 (OneHotEncoder) is all zeros, and its "
+             "handle_unknown is 'error'",
+             "OneHotEncoder: an empty block with handle_unknown='error'");
+  const auto ignore = withFeatures({{"plan", "category"}}, strict + "false}]", kTransform);
+  check(sameValues(runRows(*ignore, inv, {0, 0}), {nan}), "OneHotEncoder: an empty block is missing with 'ignore'");
+  auto infrequent = withFeatures({{"plan", "category"}},
+                                 "[{\"type\": \"OneHotEncoder\", \"categories\": [[\"free\", \"pro\", \"team\"]],"
+                                 " \"widths\": [2], \"columns\": [[0, 1, 1]], \"unknown\": [null],"
+                                 " \"unknown_error\": false}]",
+                                 kTransform);
+  check(!supports(*infrequent, inv), "OneHotEncoder with infrequent categories has no inverse_transform");
+  auto strings = withFeatures({{"plan", "category"}},
+                              "[{\"type\": \"SimpleImputer\", \"missing_values\": null, \"statistics\": [\"free\"],"
+                              " \"keep_empty_features\": false, \"indicator\": [0]}]",
+                              kTransform);
+  check(!supports(*strings, inv), "no inverse_transform for a transform that writes strings");
+}
+
 void testCategories() {
   std::printf("categories\n");
   const std::string onehot =
@@ -1257,16 +1388,25 @@ bool exactTransform(const Model& m) {
   return true;
 }
 
+bool exactInverse(const Model& m) {
+  for (const auto& t : m.transformers) {
+    if (!t->inverseExact()) return false;
+  }
+  return true;
+}
+
 // Adds a fixture's outputs for the methods the runtime offers beyond the
-// file's (predict_log_proba), from <name>.expected.json beside it (written by
-// scripts/generate_fixtures.py), to its sample, so selfTest and the batch
-// checks below cover them. The file format can't carry them: a runtime
-// before 0.11 refuses a sample naming a method it doesn't know.
-// Returns whether there was one.
-bool addExpectedOutputs(const std::string& path, Model& m) {
+// file's (predict_log_proba, inverse_transform), from <name>.expected.json
+// beside it (written by scripts/generate_fixtures.py), to its sample, so
+// selfTest and the batch checks below cover them. The file format can't
+// carry them: a runtime before 0.11 refuses a sample naming a method it
+// doesn't know. A category in inverse_transform's output is its string.
+// Returns the methods it added.
+std::set<std::string> addExpectedOutputs(const std::string& path, Model& m) {
   const std::string expectedPath = path.substr(0, path.size() - std::string(".lk.json").size()) + ".expected.json";
+  std::set<std::string> added;
   std::ifstream probe(expectedPath);
-  if (!probe) return false;
+  if (!probe) return added;
   const std::string text = readFile(expectedPath);
   const Value doc = parseJson(text.data(), text.size());
   // Python's json writes log(0) as -Infinity, which parseJson reads.
@@ -1279,20 +1419,28 @@ bool addExpectedOutputs(const std::string& path, Model& m) {
       const Value& row = rows.at(r);
       if (row.size() != o.width) throw std::runtime_error(expectedPath + ": " + name + " width");
       for (size_t k = 0; k < row.size(); ++k) {
-        const bool missing = row.type() == Value::Type::Array && row.at(k).isNull();
-        o.values.push_back(missing ? std::nan("") : row.numberAt(k));
+        const Value* cell = row.type() == Value::Type::Array ? &row.at(k) : nullptr;
+        if (cell && cell->isNull()) {
+          o.values.push_back(std::nan(""));
+        } else if (cell && cell->isString()) {
+          o.values.push_back(m.categoryValue(cell->string()));
+        } else {
+          o.values.push_back(row.numberAt(k));
+        }
       }
     }
     m.sample.outputs.push_back(std::move(o));
+    added.insert(name);
   }
-  return true;
+  return added;
 }
 
 // Checks one fixture: selfTest passes, and every method gives the same bits
 // for the whole sample as a batch as for each row on its own. Exact
 // transforms must match sklearn to the bit, not just within tolerance.
 // `generated`: the fixture comes from scripts/generate_fixtures.py, which
-// writes an .expected.json wherever the runtime offers predict_log_proba.
+// writes an .expected.json wherever the runtime offers predict_log_proba or
+// inverse_transform.
 void checkFixture(const std::string& path, bool generated) {
   const std::string name = path.substr(path.find_last_of('/') + 1);
   std::shared_ptr<Model> m;
@@ -1304,15 +1452,39 @@ void checkFixture(const std::string& path, bool generated) {
   }
   check(m->hasSample && m->sample.rows > 0, name + ": has a sample");
   if (!m->hasSample) return;
-  bool expected = false;
+  std::set<std::string> expected;
   try {
     expected = addExpectedOutputs(path, *m);
   } catch (const std::exception& e) {
     check(false, name + ": " + e.what());
     return;
   }
-  const bool derived = m->logProba != Model::LogProba::None;
-  if (generated) check(expected == derived, name + ": an .expected.json exactly where predict_log_proba is offered");
+  size_t uncovered = 0;  // methods the runtime adds that the sample lacks
+  for (const auto& [method, offered] :
+       {std::pair<Method, bool>{Method::PredictLogProba, m->logProba != Model::LogProba::None},
+        {Method::InverseTransform, m->inverse}}) {
+    const bool has = expected.count(methodName(method)) > 0;
+    if (offered && !has) ++uncovered;
+    if (!generated) continue;
+    if (method == Method::InverseTransform && offered && !has) {
+      // scikit-learn refused the sample's transform output (NaN, which
+      // most inverses don't take): so must the runtime.
+      const SampleOutput* t = nullptr;
+      for (const SampleOutput& o : m->sample.outputs) {
+        if (o.method == Method::Transform) t = &o;
+      }
+      bool refused = false;
+      try {
+        if (t) runRows(*m, method, t->values);
+      } catch (const std::exception&) {
+        refused = true;
+      }
+      check(refused, name + ": inverse_transform refuses what scikit-learn's refused");
+      continue;
+    }
+    check(has == offered, name + ": scikit-learn's " + methodName(method) + " exactly where the runtime offers it (" +
+                              (offered ? "offered" : "not offered") + ")");
+  }
   const SelfTestResult st = selfTest(*m);
   check(st.passed, name + ": selfTest (" + std::to_string(st.failureCount) + " of " + std::to_string(st.values) +
                        " values differ)");
@@ -1320,20 +1492,26 @@ void checkFixture(const std::string& path, bool generated) {
     std::printf("    %s row %zu col %zu: expected %.17g, got %.17g\n", f.method.c_str(), f.row, f.column, f.expected,
                 f.actual);
   }
-  check(st.methods.size() == m->methods.size() - (derived && !expected ? 1 : 0), name + ": sample covers every method");
+  check(st.methods.size() == m->methods.size() - uncovered, name + ": sample covers every method");
   // Rows that sklearn's rounding can't settle (neighbours tied at the cut-off)
   // aren't compared; most must be.
   size_t sampleValues = 0;
   for (const SampleOutput& o : m->sample.outputs) sampleValues += o.width * m->sample.rows;
   check(st.values * 4 >= sampleValues, name + ": selfTest compares at least a quarter of the sample");
 
-  const size_t nf = m->numFeatures();
   const Sample& s = m->sample;
+  const SampleOutput* transformed = nullptr;
   for (const SampleOutput& o : s.outputs) {
-    const std::vector<double> batch = runRows(*m, o.method, s.inputs);
+    if (o.method == Method::Transform) transformed = &o;
+  }
+  for (const SampleOutput& o : s.outputs) {
+    // inverse_transform reads scikit-learn's transform output.
+    const std::vector<double>& inputs = o.method == Method::InverseTransform ? transformed->values : s.inputs;
+    const size_t nf = inputWidth(*m, o.method);
+    const std::vector<double> batch = runRows(*m, o.method, inputs);
     std::vector<double> single;
     for (size_t r = 0; r < s.rows; ++r) {
-      std::vector<double> row(s.inputs.begin() + r * nf, s.inputs.begin() + (r + 1) * nf);
+      std::vector<double> row(inputs.begin() + r * nf, inputs.begin() + (r + 1) * nf);
       std::vector<double> out = runRows(*m, o.method, row);
       single.insert(single.end(), out.begin(), out.end());
     }
@@ -1343,13 +1521,16 @@ void checkFixture(const std::string& path, bool generated) {
     if (o.method == Method::Transform && exactTransform(*m)) {
       check(sameValues(batch, o.values), name + ": transform is bit-identical to sklearn");
     }
+    if (o.method == Method::InverseTransform && exactInverse(*m)) {
+      check(sameValues(batch, o.values), name + ": inverse_transform is bit-identical to sklearn");
+    }
 
     // The sample repeated into a batch big enough for 4 threads: the same
     // bits as one thread.
     const size_t rows = 4 * kMinRowsPerThread + 7;
     std::vector<double> X(rows * nf);
     for (size_t r = 0; r < rows; ++r) {
-      std::copy_n(s.inputs.begin() + (r % s.rows) * nf, nf, X.begin() + r * nf);
+      std::copy_n(inputs.begin() + (r % s.rows) * nf, nf, X.begin() + r * nf);
     }
     const size_t width = outputWidth(*m, o.method);
     std::vector<double> one(rows * width), four(rows * width);
@@ -2356,8 +2537,12 @@ void testFixtures(const std::string& dir, bool generated) {
     const auto m = load(text);
     std::vector<std::string> types;
     for (const auto& s : m->steps) types.push_back(s.type);
+    // inverse_transform depends on the steps' settings, which inspectModel
+    // doesn't read.
+    std::vector<std::string> methods = m->methods;
+    methods.erase(std::remove(methods.begin(), methods.end(), "inverse_transform"), methods.end());
     const bool same = info.supported() && info.steps == types && info.task == taskName(m->task) &&
-                      info.methods == m->methods && info.numFeatures == m->numFeatures() &&
+                      info.methods == methods && info.numFeatures == m->numFeatures() &&
                       info.hasSample == m->hasSample && info.schemaVersion == m->schemaVersion &&
                       info.exporterVersion == m->exporterVersion && info.bytes == text.size();
     check(same,
@@ -2534,6 +2719,7 @@ int main(int argc, char** argv) {
       testSteps();
       testTrees();
       testCategories();
+      testInverse();
       testRunErrors();
       testErrors();
       testIntegrity();

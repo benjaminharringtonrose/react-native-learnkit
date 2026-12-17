@@ -103,6 +103,7 @@ const METHODS = [
   'scoreSamples',
   'apply',
   'predictLogProba',
+  'inverseTransform',
 ] as const;
 type MethodName = (typeof METHODS)[number];
 
@@ -139,7 +140,17 @@ function kindOf(v: unknown): string {
   return 'an object';
 }
 
-function readInput(info: Info, input: unknown): Input {
+function readInput(info: Info, input: unknown, method: MethodName): Input {
+  if (method === 'inverseTransform') {
+    // Transform's output columns, as numbers.
+    const width = (info.featureNamesOut ?? []).length;
+    const what = `inverse_transform takes a Float64Array of rows * ${width} values (transform's output columns)`;
+    if (!(input instanceof Float64Array)) fail(what);
+    if (input.length % width !== 0) {
+      fail(`Float64Array length ${input.length} is not a multiple of the model's ${width} transform output columns`);
+    }
+    return { X: input, rows: input.length / width, strings: [] };
+  }
   const nf = info.featureNames.length;
   if (Array.isArray(input)) {
     const rows = input.length;
@@ -209,6 +220,7 @@ const SKLEARN_NAMES = [
   'score_samples',
   'apply',
   'predict_log_proba',
+  'inverse_transform',
 ];
 
 // What a model holds in the module, on the page and in the worker. A model
@@ -327,6 +339,9 @@ class WebModel {
   predictLogProba(input: Rows): Float64Array {
     return this.run('predictLogProba', input) as Float64Array;
   }
+  inverseTransform(input: Float64Array): Float64Array | NativeTransformOutput {
+    return this.run('inverseTransform', input);
+  }
   predictAsync(input: Rows): Promise<Float64Array> {
     return this.runAsync('predict', input) as Promise<Float64Array>;
   }
@@ -347,6 +362,9 @@ class WebModel {
   }
   predictLogProbaAsync(input: Rows): Promise<Float64Array> {
     return this.runAsync('predictLogProba', input) as Promise<Float64Array>;
+  }
+  inverseTransformAsync(input: Float64Array): Promise<Float64Array | NativeTransformOutput> {
+    return this.runAsync('inverseTransform', input);
   }
 
   selfTest(): SelfTestResult {
@@ -416,7 +434,7 @@ class WebModel {
       );
     }
     if (input === undefined) fail(`${method} requires an input`);
-    return readInput(this.info, input);
+    return readInput(this.info, input, method);
   }
 
   private run(method: MethodName, input: Rows): Float64Array | NativeTransformOutput {
@@ -451,7 +469,13 @@ class WebModel {
   }
 
   private output(method: MethodName, out: Float64Array, strings: string): Float64Array | NativeTransformOutput {
-    if (method === 'transform' && (this.info.featureTypesOut ?? []).some((t) => t !== 'number')) {
+    const types =
+      method === 'transform'
+        ? this.info.featureTypesOut
+        : method === 'inverseTransform'
+          ? this.info.featureTypes
+          : undefined;
+    if ((types ?? []).some((t) => t !== 'number')) {
       return { values: out, strings: JSON.parse(strings) as string[] };
     }
     return out;

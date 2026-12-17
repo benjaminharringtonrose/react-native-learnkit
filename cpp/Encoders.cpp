@@ -59,6 +59,7 @@ class CategoryIndex {
         if (nan_ >= 0) fail("'" + item + "' repeats the missing-value category (null)");
         nan_ = static_cast<int>(k);
         texts_.push_back("nan");
+        values_.push_back(std::nan(""));
         continue;
       } else if (v.at(k).isString()) {
         checkKind(ColumnKind::String, kind, item, column);
@@ -72,6 +73,7 @@ class CategoryIndex {
         fail("'" + item + "' must be a string, a number or null");
       }
       texts_.push_back(text);
+      values_.push_back(key);
       entries_.emplace_back(key, static_cast<int>(k));
     }
     std::sort(entries_.begin(), entries_.end());
@@ -84,6 +86,8 @@ class CategoryIndex {
 
   size_t size() const { return size_; }
   const std::string& text(size_t k) const { return texts_[k]; }
+  // Category k as a column holds it: a string's id, a number, or NaN.
+  double value(size_t k) const { return values_[k]; }
 
   // The index of value `v`, or -1 for a value not in the list.
   int find(double v) const {
@@ -102,6 +106,7 @@ class CategoryIndex {
   size_t size_ = 0;
   std::vector<std::pair<double, int>> entries_;  // sorted by key
   std::vector<std::string> texts_;               // per category, for names
+  std::vector<double> values_;                   // per category
   int nan_ = -1;                                 // index of the null category
 };
 
@@ -226,6 +231,60 @@ class OneHotEncoder : public Transformer {
     }
   }
 
+  // scikit-learn's: per block, the category of its first largest column;
+  // a block summing to 0 gives the dropped category, or missing (None) with
+  // handle_unknown="ignore", or is an error. Not with infrequent categories
+  // (a column several categories set), where scikit-learn gives
+  // "infrequent_sklearn".
+  bool hasInverse() const override {
+    for (size_t j = 0; j < widths_.size(); ++j) {
+      if (unknown_[j] >= 0) return false;
+      std::vector<int> seen(widths_[j], 0);
+      for (int c : columns_[j]) {
+        if (c >= 0 && seen[static_cast<size_t>(c)]++) return false;
+      }
+    }
+    return true;
+  }
+  void inverseTransform(const double* in, double* out) const override {
+    for (size_t j = 0; j < widths_.size(); ++j) {
+      const size_t w = widths_[j];
+      int dropped = -1;
+      std::vector<int> categoryOf(w, -1);
+      for (size_t k = 0; k < cats_[j].size(); ++k) {
+        const int c = columns_[j][k];
+        if (c < 0) {
+          dropped = static_cast<int>(k);
+        } else {
+          categoryOf[static_cast<size_t>(c)] = static_cast<int>(k);
+        }
+      }
+      double sum = 0;
+      for (size_t c = 0; c < w; ++c) sum += in[c];
+      if (w == 0 || sum == 0) {
+        if (dropped >= 0) {
+          out[j] = cats_[j].value(static_cast<size_t>(dropped));
+        } else if (!unknownError_) {
+          out[j] = std::nan("");
+        } else {
+          throw ValueError("'" + inputNames()[j] + "' can't be inverted: its one-hot block of " + label() +
+                           " is all zeros, and its handle_unknown is 'error'");
+        }
+      } else {
+        size_t best = 0;
+        for (size_t c = 0; c < w; ++c) {
+          if (std::isnan(in[c])) {  // numpy's argmax stops at the first NaN
+            best = c;
+            break;
+          }
+          if (in[c] > in[best]) best = c;
+        }
+        out[j] = cats_[j].value(static_cast<size_t>(categoryOf[best]));
+      }
+      in += w;
+    }
+  }
+
  private:
   std::vector<CategoryIndex> cats_;
   std::vector<size_t> widths_;
@@ -272,6 +331,45 @@ class OrdinalEncoder : public Transformer {
       } else {
         out[j] = unknownValue_;
       }
+    }
+  }
+
+  // scikit-learn's: the missing category's code (encoded_missing_value)
+  // gives it back; unknown_value gives missing (None); any other code k,
+  // truncated to an integer, gives category k. Not with infrequent
+  // categories (codes that aren't the category's index). A code outside the
+  // categories is an error (numpy would wrap a negative one).
+  bool hasInverse() const override {
+    for (size_t j = 0; j < codes_.size(); ++j) {
+      const int missing = cats_[j].find(std::nan(""));
+      for (size_t k = 0; k < codes_[j].size(); ++k) {
+        if (static_cast<int>(k) != missing && codes_[j][k] != static_cast<double>(k)) return false;
+      }
+    }
+    return true;
+  }
+  InverseInput inverseInput() const override { return InverseInput::AllowNaN; }
+  void inverseTransform(const double* in, double* out) const override {
+    for (size_t j = 0; j < codes_.size(); ++j) {
+      const double code = in[j];
+      const int missing = cats_[j].find(std::nan(""));
+      if (missing >= 0) {
+        const double m = codes_[j][static_cast<size_t>(missing)];
+        if (code == m || (std::isnan(code) && std::isnan(m))) {
+          out[j] = std::nan("");
+          continue;
+        }
+      }
+      if (!unknownError_ && (code == unknownValue_ || (std::isnan(code) && std::isnan(unknownValue_)))) {
+        out[j] = std::nan("");
+        continue;
+      }
+      const double k = std::trunc(code);
+      if (!(k >= 0 && k < static_cast<double>(cats_[j].size()))) {
+        throw ValueError("'" + inputNames()[j] + "' has code " + formatNumber(code) + ", which no category of " +
+                         label() + " has");
+      }
+      out[j] = cats_[j].value(static_cast<size_t>(k));
     }
   }
 

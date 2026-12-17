@@ -163,6 +163,34 @@ void computeModel(const Model& m, Method method, const RowRef& z, double* out) {
   compute(*m.estimator, method, z, out);
 }
 
+// inverse_transform on one row: the transformers' inverses, last step
+// first, through sc's buffers into `out`. A step's ValueError gets "row R: ".
+void inverseRow(const Model& m, const double* x, size_t row, Scratch& sc, double* out) {
+  try {
+    const double* cur = x;
+    for (size_t k = m.transformers.size(); k-- > 0;) {
+      double* next = k == 0 ? out : (cur == sc.a.v.data() ? sc.b : sc.a).overwrite(sc.width);
+      m.transformers[k]->checkInverse(cur);
+      m.transformers[k]->inverseTransform(cur, next);
+      cur = next;
+    }
+  } catch (const ValueError& e) {
+    fail("row " + std::to_string(row) + ": " + e.what());
+  }
+}
+
+// The tolerance scale of inverse_transform's output for row `x`: the first
+// step's inverseMagnitude(), on what the later steps' inverses give it.
+double inverseMagnitude(const Model& m, const double* x, Scratch& sc) {
+  const double* cur = x;
+  for (size_t k = m.transformers.size(); k-- > 1;) {
+    double* next = (cur == sc.a.v.data() ? sc.b : sc.a).overwrite(sc.width);
+    m.transformers[k]->inverseTransform(cur, next);
+    cur = next;
+  }
+  return m.transformers[0]->inverseMagnitude(cur);
+}
+
 size_t maxWidth(const Model& m) {
   size_t w = m.numFeatures();
   for (const auto& t : m.transformers) w = std::max(w, t->outputWidth());
@@ -205,13 +233,20 @@ bool tiedClasses(const Estimator& e, const double* z, size_t expected, size_t ac
 }  // namespace
 
 bool supports(const Model& m, Method method) {
+  if (method == Method::InverseTransform) return m.inverse;
   if (method == Method::Transform && !m.estimator) return !m.transformers.empty();
   if (method == Method::PredictLogProba) return m.logProba != Model::LogProba::None;
   return m.estimator && m.estimator->supports(method);
 }
 
+size_t inputWidth(const Model& m, Method method) {
+  if (method == Method::InverseTransform && m.inverse) return m.transformers.back()->outputWidth();
+  return m.numFeatures();
+}
+
 size_t outputWidth(const Model& m, Method method) {
   if (!supports(m, method)) return 0;
+  if (method == Method::InverseTransform) return m.numFeatures();
   if (method == Method::Transform && !m.estimator) return m.transformers.back()->outputWidth();
   if (method == Method::PredictLogProba && m.logProba == Model::LogProba::LogOfProba) {
     return m.estimator->width(Method::PredictProba);
@@ -248,9 +283,13 @@ void checkSupported(const Model& m, Method method) {
 void runRows(const Model& m, Method method, const double* X, size_t begin, size_t end, double* out,
              const CallStrings* strings) {
   const CallStringsScope scope(strings);
-  const size_t nf = m.numFeatures();
+  const size_t nf = inputWidth(m, method);
   const size_t width = outputWidth(m, method);
   Scratch sc(maxWidth(m));
+  if (method == Method::InverseTransform) {
+    for (size_t r = begin; r < end; ++r) inverseRow(m, X + r * nf, r, sc, out + r * width);
+    return;
+  }
   for (size_t r = begin; r < end; ++r) {
     const RowRef z = forward(m, X + r * nf, r, sc);
     double* o = out + r * width;
@@ -384,6 +423,25 @@ SelfTestResult selfTest(const Model& m) {
   for (const SampleOutput& o : s.outputs) {
     result.methods.push_back(methodName(o.method));
     std::vector<double> actual(o.width);
+    if (o.method == Method::InverseTransform) {
+      // Of scikit-learn's transform output, from the sample.
+      const SampleOutput* t = nullptr;
+      for (const SampleOutput& other : s.outputs) {
+        if (other.method == Method::Transform) t = &other;
+      }
+      if (!t) fail("the parity sample has inverse_transform but no transform output to invert");
+      for (size_t r = 0; r < s.rows; ++r) {
+        const double* x = &t->values[r * t->width];
+        inverseRow(m, x, r, sc, actual.data());
+        const double* expected = &o.values[r * o.width];
+        result.values += o.width;
+        const double scale = inverseMagnitude(m, x, sc);
+        for (size_t k = 0; k < o.width; ++k) {
+          if (!closeEnough(expected[k], actual[k], scale)) record(o, r, k, expected[k], actual[k]);
+        }
+      }
+      continue;
+    }
     for (size_t r = 0; r < s.rows; ++r) {
       // The same path as a call's rows, sparse rows included.
       const RowRef zr = forward(m, &s.inputs[r * nf], r, sc);

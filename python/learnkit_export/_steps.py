@@ -388,6 +388,12 @@ def _pca(step):
         "components": _components(step, name),
         "offset": _floats(offset[0], f"{name} offset"),
         "scale": _optional_floats(scale, f"{name} scale"),
+        # For inverse_transform (0.11): X @ components_ + mean_, the components
+        # times sqrt(explained_variance_) first when whiten. Runtimes before
+        # 0.11 ignore the fields.
+        "mean": _floats(step.mean_, f"{name}.mean_"),
+        "inverse_scale": _optional_floats(np.sqrt(step.explained_variance_) if step.whiten else None,
+                                          f"{name} sqrt(explained_variance_)"),
     }
 
 
