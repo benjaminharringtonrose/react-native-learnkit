@@ -1,6 +1,22 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
+
+Every method: models now offer the rest of what scikit-learn offers on
+the supported models, so code ported from Python finds the method it
+calls. The runtime adds the new methods from a model's final step, so
+files written by any earlier exporter get them too.
+
+Upgrading:
+
+- The file format is unchanged: files written for 0.10 load in 0.11, and
+  CI now loads files from every released exporter. A `NearestNeighbors`
+  file (a new step) needs this runtime.
+- **Re-export `OneVsRestClassifier` models fitted with scikit-learn 1.6
+  or 1.7** to get the fix for tied classes (below): the exporter writes
+  the fields the runtime needs to follow those versions.
+- learnkit-export 0.11.0 has changes of its own: `NearestNeighbors`,
+  `PCA`'s `mean` for `inverse_transform`, and the exporter fixes below.
 
 - `predictLogProba` (and `predictLogProbaOne`, `predictLogProbaAsync`,
   `workletPredictLogProba`): scikit-learn's `predict_log_proba`, on every
