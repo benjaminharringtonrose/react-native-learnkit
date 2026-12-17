@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
+
+More of the pipelines people write: 22 more scikit-learn classes, from
+feature selectors to PCA, and a new task, clustering.
 
 - `Binarizer` and `Normalizer` (`"l1"`, `"l2"`, `"max"`).
 - `KBinsDiscretizer` (every strategy, ordinal or one-hot), `PolynomialFeatures`
@@ -27,6 +30,16 @@
   differ between maths libraries. Every other transform is still
   bit-identical. A transform's tolerance now scales with the size of the
   terms behind it, as an estimator's does.
+- `transform` also runs on a final estimator (a clusterer's distances), and
+  `featureNamesOut` / `featureTypesOut` describe its columns.
+- The loader checks a sample's cluster numbers, as it checks class labels
+  (the fuzzer found an out-of-range one reaching the self-test).
+
+The file format's schema version is unchanged (1): files written for 0.3
+load in 0.4. A file that uses a step or task new in 0.4 is refused by 0.3
+with its usual "not supported" or "must be one of" message, naming it.
+learnkit-export 0.4.0 exports every new step, and writes `clustering` as
+the task for a final clusterer.
 
 ## 0.3.0
 
