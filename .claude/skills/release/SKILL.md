@@ -114,6 +114,20 @@ the reliable check. For a stronger check, install both into a scratch
 directory (`npm pack react-native-learnkit@<version>`, and
 `pip download learnkit-export==<version> --no-deps`).
 
+### The new version's compatibility files
+
+Once learnkit-export is on PyPI, export files with it into
+`test/compat/<version>/`, so the runtime's tests keep loading what this
+exporter writes (a Python test fails until the folder is there):
+
+```sh
+.venv/bin/python scripts/generate_compat_files.py <version>
+npm run test:cpp
+```
+
+Commit the folder on a branch and open a small PR ("Compatibility files for
+<version>").
+
 ## 6. Plan doc
 
 The plan doc is the Claude Doc linked in the project memory (the "MVP plan

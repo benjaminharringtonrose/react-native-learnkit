@@ -12,6 +12,7 @@
 #include <dirent.h>
 
 #include <algorithm>
+#include <cctype>
 #include <clocale>
 #include <cmath>
 #include <cstdio>
@@ -2512,11 +2513,36 @@ void testFiles(const std::string& dir) {
   throwsWith([&] { loadModelFile(dir); }, "model file '" + dir + "'", "a directory");
 }
 
+// test/compat/<version>/: files written by each released learnkit-export
+// (scripts/generate_compat_files.py), checked as fixtures are, so a runtime
+// change that breaks a file apps already ship fails here.
+void testCompat(const std::string& dir) {
+  std::vector<std::string> versions;
+  DIR* d = opendir(dir.c_str());
+  if (!d) throw std::runtime_error("cannot open " + dir);
+  while (dirent* e = readdir(d)) {
+    const std::string name = e->d_name;
+    if (!name.empty() && std::isdigit(static_cast<unsigned char>(name[0]))) versions.push_back(name);
+  }
+  closedir(d);
+  std::sort(versions.begin(), versions.end());
+  std::printf("compat (%zu exporter versions in %s)\n", versions.size(), dir.c_str());
+  check(versions.size() >= 11, "files from every released exporter, 0.1.0 onwards");
+  for (const auto& version : versions) {
+    const std::string sub = dir + "/" + version;
+    for (const auto& f : fixtureFiles(sub)) {
+      const auto m = load(readFile(f));
+      check(m->exporterVersion == version, f + ": written by learnkit-export " + version);
+    }
+    testFixtures(sub, false);  // no .expected.json: the runtime's added methods go unchecked here
+  }
+}
+
 int main(int argc, char** argv) {
   if (argc < 2) {
     std::fprintf(stderr,
-                 "usage: learnkit_test <test/format dir> [<fixtures dir> [<library dir>]] | --fixtures <dir> | "
-                 "--library <dir> | --load <file>...\n");
+                 "usage: learnkit_test <test/format dir> [<fixtures dir> [<library dir> [<compat dir>]]] | "
+                 "--fixtures <dir> | --library <dir> | --load <file>...\n");
     return 2;
   }
   const std::string first = argv[1];
@@ -2552,6 +2578,7 @@ int main(int argc, char** argv) {
       testNativeModels();
       if (argc >= 3) testFixtures(argv[2], true);
       if (argc >= 4) testLibrary(argv[3], true);
+      if (argc >= 5) testCompat(argv[4]);
     }
   } catch (const std::exception& e) {
     std::printf("  FAIL: uncaught exception: %s\n", e.what());

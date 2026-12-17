@@ -45,6 +45,18 @@ def test_versions_match_the_runtime():
     assert pkg["version"] == learnkit_export.__version__
 
 
+def test_compat_files_from_every_released_exporter():
+    # test/compat/<version>/ (scripts/generate_compat_files.py) holds files from
+    # every release in the changelog but the current one, which isn't on PyPI
+    # until its release finishes: add its folder after each release.
+    import re
+
+    current = json.loads((ROOT / "package.json").read_text())["version"]
+    released = set(re.findall(r"^## (\d+\.\d+\.\d+)\s*$", (ROOT / "CHANGELOG.md").read_text(), flags=re.M))
+    missing = sorted(v for v in released - {current} if not list((ROOT / "test" / "compat" / v).glob("*.lk.json")))
+    assert not missing, f"no test/compat files for {missing}: run scripts/generate_compat_files.py"
+
+
 def test_refuses_unsupported_steps_by_name():
     X, y = iris_frame()
     pipe = make_pipeline(StandardScaler(), FastICA(n_components=2, random_state=0), LogisticRegression(max_iter=500)).fit(X, y)

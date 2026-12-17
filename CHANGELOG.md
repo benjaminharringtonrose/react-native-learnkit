@@ -12,6 +12,13 @@
   `inspectModel` do. CI checks it against scikit-learn on the 61 fixtures
   that have it (`test/fixtures/*.expected.json`), on iOS, Android, the web
   and in a worklet.
+- Compatibility in CI: `test/compat` holds model files written by every
+  released learnkit-export, 0.1.0 to 0.10.0 (92 models: pipelines with
+  category strings, trees, boosting, naive Bayes, anomaly detection,
+  ensembles, text, neighbours, SVMs, MLPs, XGBoost and LightGBM, packed
+  arrays), and the C++ tests load and parity-check every one
+  (`scripts/generate_compat_files.py` writes them, one exporter version at
+  a time).
 
 ## 0.10.0
 
