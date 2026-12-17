@@ -50,4 +50,6 @@ The rule in full, with how each estimator defines `scale`, is in [Model file for
 
 ## In CI
 
+Files from older exporters keep working: `test/compat` holds models written by every released learnkit-export, 0.1.0 onwards, each with its sample, and CI loads and checks every one, so a new runtime never refuses or changes a file an app already ships.
+
 The repository has parity fixtures for every supported step: about 80 small fitted models covering parameters, edge values, missing values and unknown categories. CI regenerates them with each scikit-learn version from 1.6 to 1.10 and checks them in the C++ tests (once more split over four threads) and through the JSI bindings in Hermes. The example apps run the same check on iOS and Android; CI builds them, and the check on a simulator or device is run by hand. See [Testing and contributing](contributing.md).

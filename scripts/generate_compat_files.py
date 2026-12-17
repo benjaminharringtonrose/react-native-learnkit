@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""Writes test/compat/<version>/: model files exported by each released
+learnkit-export, each with a parity sample, so the runtime's tests load what
+every exporter ever wrote (learnkit_test's fourth argument).
+
+    python scripts/generate_compat_files.py            # versions without a folder yet
+    python scripts/generate_compat_files.py 0.11.0     # one version (after its release)
+
+Each version runs in a throwaway environment (`uv run --with
+learnkit-export==<version>`), with scikit-learn 1.10. A version exports the
+models it supports; the rest are skipped, so a version's folder shows what it
+could write. The files are committed and not regenerated: they stand for the
+files apps already ship. The released versions are the CHANGELOG's headings.
+
+Run it with the repository's Python (.venv/bin/python): macOS's system
+Python sets __PYVENV_LAUNCHER__, which breaks uv's environments.
+"""
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "test" / "compat"
+SKLEARN = "1.10.0"
+
+
+def released_versions():
+    text = (ROOT / "CHANGELOG.md").read_text()
+    versions = re.findall(r"^## (\d+\.\d+\.\d+)\s*$", text, flags=re.M)
+    return sorted(set(versions), key=lambda v: tuple(int(p) for p in v.split(".")))
+
+
+def run_version(version):
+    out = OUT / version
+    out.mkdir(parents=True, exist_ok=True)
+    with_boosters = tuple(int(p) for p in version.split(".")) >= (0, 9, 0)
+    cmd = ["uv", "run", "--no-project", "--python", "3.12", "--with", f"learnkit-export=={version}",
+           "--with", f"scikit-learn=={SKLEARN}", "--with", "pandas"]
+    if with_boosters:
+        cmd += ["--with", "xgboost", "--with", "lightgbm"]
+    cmd += ["python", str(Path(__file__).resolve()), "--write", str(out)]
+    # Outside the repository, so uv doesn't use its .venv.
+    env = {k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "__PYVENV_LAUNCHER__")}
+    subprocess.run(cmd, check=True, cwd=tempfile.gettempdir(), env={**env, "PYTHONWARNINGS": "ignore"})
+
+
+# --- inside the version's environment -----------------------------------------
+
+
+def models():
+    """(name, model, X, y) for each model; X and y are small and fixed."""
+    import numpy as np
+    import pandas as pd
+    from sklearn.compose import ColumnTransformer
+    from sklearn.datasets import load_diabetes, load_iris
+    from sklearn.ensemble import (GradientBoostingRegressor, IsolationForest, RandomForestClassifier,
+                                  VotingClassifier)
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.impute import SimpleImputer
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.naive_bayes import GaussianNB
+    from sklearn.neighbors import KNeighborsClassifier
+    from sklearn.neural_network import MLPClassifier
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import OneHotEncoder, StandardScaler
+    from sklearn.svm import SVC
+    from sklearn.tree import DecisionTreeClassifier
+
+    iris = load_iris(as_frame=True)
+    Xi, yi = iris.data, iris.target
+    diabetes = load_diabetes(as_frame=True)
+    Xd, yd = diabetes.data, diabetes.target
+
+    rng = np.random.RandomState(3)
+    n = 300
+    churn = pd.DataFrame({
+        "plan": rng.choice(["basic", "pro", "team"], n),
+        "region": rng.choice(["us", "eu", "apac"], n),
+        "age": rng.randint(18, 80, n).astype(float),
+        "spend": rng.gamma(2.0, 20.0, n),
+    })
+    churn.loc[rng.rand(n) < 0.1, "spend"] = np.nan
+    yc = ((churn["plan"] == "basic") & (churn["spend"].fillna(0) < 40) | (rng.rand(n) < 0.15)).astype(int)
+    churn_pipe = make_pipeline(
+        ColumnTransformer([
+            ("cat", OneHotEncoder(handle_unknown="ignore"), ["plan", "region"]),
+            ("num", make_pipeline(SimpleImputer(strategy="median"), StandardScaler()), ["age", "spend"]),
+        ]),
+        LogisticRegression(max_iter=1000),
+    )
+
+    texts = [f"{a} {b} order {i % 7}" for i, (a, b) in enumerate(zip(
+        rng.choice(["where", "refund", "late", "great", "broken"], 200),
+        rng.choice(["is", "my", "please", "thanks", "again"], 200)))]
+    yt = [int(t.split()[0] in ("where", "late")) for t in texts]
+
+    out = [
+        ("churn_column_transformer_logistic", churn_pipe, churn, yc),
+        ("iris_random_forest", RandomForestClassifier(n_estimators=8, max_depth=4, random_state=0), Xi, yi),
+        ("iris_gaussian_nb", GaussianNB(), Xi, yi),
+        ("diabetes_gradient_boosting", GradientBoostingRegressor(n_estimators=20, max_depth=3, random_state=0),
+         Xd, yd),
+        ("diabetes_imputer_scaler", make_pipeline(SimpleImputer(), StandardScaler()), Xd, None),
+        ("diabetes_isolation_forest", IsolationForest(n_estimators=16, random_state=0), Xd, None),
+        ("iris_voting", VotingClassifier([("lr", LogisticRegression(max_iter=1000)),
+                                          ("tree", DecisionTreeClassifier(max_depth=3, random_state=0))],
+                                         voting="soft"), Xi, yi),
+        ("messages_tfidf_logistic", make_pipeline(TfidfVectorizer(ngram_range=(1, 2)), LogisticRegression()),
+         texts, yt),
+        ("iris_knn", make_pipeline(StandardScaler(), KNeighborsClassifier(n_neighbors=5)), Xi, yi),
+        ("iris_svc", make_pipeline(StandardScaler(), SVC(probability=True, random_state=0)), Xi, yi),
+        ("iris_mlp", make_pipeline(StandardScaler(), MLPClassifier(hidden_layer_sizes=(8,), max_iter=500,
+                                                                   random_state=0)), Xi, yi),
+    ]
+    try:
+        import lightgbm
+        import xgboost
+        out += [
+            ("iris_xgboost", xgboost.XGBClassifier(n_estimators=10, max_depth=3, random_state=0), Xi, yi),
+            ("diabetes_lightgbm", lightgbm.LGBMRegressor(n_estimators=10, num_leaves=8, random_state=0,
+                                                         verbose=-1), Xd, yd),
+        ]
+    except ImportError:
+        pass
+    return out
+
+
+def load_openmp():
+    """XGBoost and LightGBM load OpenMP from Homebrew's folder on macOS.
+    scikit-learn's wheel has a copy; uv doesn't pass DYLD_* on to the
+    environment's Python, so this restarts it once with DYLD_LIBRARY_PATH set.
+    Before learnkit_export, which imports them."""
+    if sys.platform != "darwin" or os.environ.get("LEARNKIT_COMPAT_OPENMP") == "1":
+        return
+    import sklearn
+
+    dylibs = Path(sklearn.__file__).parent / ".dylibs"
+    if dylibs.exists():
+        env = {**os.environ, "DYLD_LIBRARY_PATH": str(dylibs), "LEARNKIT_COMPAT_OPENMP": "1"}
+        os.execve(sys.executable, [sys.executable, *sys.argv], env)
+
+
+def write(out_dir):
+    import inspect
+    import warnings
+
+    load_openmp()
+
+    import learnkit_export
+    from learnkit_export import export
+
+    warnings.simplefilter("ignore")
+    out_dir = Path(out_dir)
+    version = learnkit_export.__version__
+    packs = "packed" in inspect.signature(export).parameters
+    written, skipped = [], []
+    for name, model, X, y in models():
+        model.fit(X, y) if y is not None else model.fit(X)
+        sample = X[::15][:12] if isinstance(X, list) else X.iloc[::15][:12]
+        variants = [(name, {})]
+        if packs and name == "iris_knn":
+            variants.append((name + "_packed", {"packed": True}))
+        for file_name, options in variants:
+            try:
+                export(model, out_dir / f"{file_name}.lk.json", sample=sample, **options)
+                written.append(file_name)
+            except Exception as e:  # what this version can't export
+                skipped.append(f"{file_name} ({type(e).__name__})")
+    print(f"learnkit-export {version}: wrote {len(written)}, skipped {len(skipped)}: {', '.join(skipped) or '-'}")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("versions", nargs="*", help="versions to write (default: released ones without a folder)")
+    parser.add_argument("--write", metavar="DIR", help=argparse.SUPPRESS)  # inside a version's environment
+    args = parser.parse_args(argv)
+    if args.write:
+        write(args.write)
+        return 0
+    versions = args.versions or [v for v in released_versions() if not (OUT / v).exists()]
+    for v in versions:
+        run_version(v)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

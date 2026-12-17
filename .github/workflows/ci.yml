@@ -24,12 +24,12 @@ jobs:
         run: |
           cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON
           cmake --build build/asan -j
-          ./build/asan/learnkit_test test/format test/fixtures test/library
+          ./build/asan/learnkit_test test/format test/fixtures test/library test/compat
       - name: C++ tests (TSan)
         run: |
           cmake -S test/cpp -B build/tsan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_TSAN=ON
           cmake --build build/tsan -j
-          ./build/tsan/learnkit_test test/format test/fixtures test/library
+          ./build/tsan/learnkit_test test/format test/fixtures test/library test/compat
 
   web:
     name: Web (WebAssembly in Node and headless Chrome)
@@ -71,8 +71,8 @@ jobs:
         run: |
           cmake -S test/fuzz -B build/fuzz
           cmake --build build/fuzz -j
-          ./build/fuzz/learnkit_fuzz_standalone --mutate 100000 --seed 1 test/format/*.lk.json test/fixtures/*.lk.json test/fixtures/*.model.* test/library/*.json test/library/*.ubj test/library/*.txt
-          ./build/fuzz/learnkit_fuzz_standalone --mutate 100000 test/format/*.lk.json test/fixtures/*.lk.json test/fixtures/*.model.* test/library/*.json test/library/*.ubj test/library/*.txt
+          ./build/fuzz/learnkit_fuzz_standalone --mutate 100000 --seed 1 test/format/*.lk.json test/fixtures/*.lk.json test/fixtures/*.model.* test/library/*.json test/library/*.ubj test/library/*.txt test/compat/*/*.lk.json
+          ./build/fuzz/learnkit_fuzz_standalone --mutate 100000 test/format/*.lk.json test/fixtures/*.lk.json test/fixtures/*.model.* test/library/*.json test/library/*.ubj test/library/*.txt test/compat/*/*.lk.json
       - name: libFuzzer, coverage-guided (3 minutes)
         run: |
           cmake -S test/fuzz -B build/libfuzzer -DLEARNKIT_LIBFUZZER=ON -DCMAKE_CXX_COMPILER=clang++
