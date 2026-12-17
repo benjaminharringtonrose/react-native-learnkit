@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
+
+Models built from other models: ensembles, one-vs-rest and one-vs-one,
+calibration, target transforms and multi-output regression, with members
+that are whole pipelines.
 
 - Ensembles: `VotingClassifier` (soft and hard, with weights),
   `VotingRegressor`, `StackingClassifier` and `StackingRegressor` (any
@@ -20,6 +24,10 @@
   row (`model.predict<number[]>(rows)` in TypeScript), and the new
   `targets` property says how many. The file gains `output.targets`;
   files without it load as before.
+
+The file format is unchanged (`schema_version` 1): files written for 0.4
+load in 0.5. A file that uses one of the new steps needs the 0.5 runtime;
+0.4 refuses it by name.
 
 ## 0.4.0
 
