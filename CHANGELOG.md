@@ -43,6 +43,57 @@
   (`scripts/generate_compat_files.py` writes them, one exporter version at
   a time).
 
+Fixes (from a review of the whole library; each has a test that failed
+before):
+
+- Wrong outputs:
+  - `TransformedTargetRegressor` with `StandardScaler(with_mean=False)`
+    added the target's mean back.
+  - `OneVsRestClassifier` from scikit-learn 1.6 or 1.7 picks the last of
+    tied classes, and 1.6 gives NaN probabilities for a row summing to 0.
+    The exporter now writes `ties` and `zero_sum` for those versions, and
+    the runtime follows them. Re-export such a model to get the fix.
+  - Sparse rows (the TF-IDF steps) could read stale values left by an
+    earlier dense step of a different width.
+  - A `SimpleImputer` with a numeric `missing_values` matched a string
+    column's values (an unseen category became the most frequent one).
+  - Unknown values of numeric categories above 2^53 were encoded as the
+    largest category.
+  - Under a locale with a decimal comma (an app that calls `setlocale`),
+    `metadata` was invalid JSON, and XGBoost and LightGBM model files read
+    numbers wrongly.
+- Async calls:
+  - `dispose()` during a call now waits for the call to finish instead of
+    breaking it (class indices instead of labels, or a rejection).
+  - `predictAsync(row)` with a single row object rejects as the sync call
+    throws, instead of resolving to `[]`.
+  - On the web, a Content Security Policy that blocks the worker made
+    async calls fail, then hang; they now run on the page.
+  - `ready()` now rejects when the WebAssembly module fails to
+    instantiate, instead of never settling.
+  - Changing `useModel`'s `selfTest` option no longer disposes the model
+    that render returns.
+  - A call still running when the app reloads no longer destroys its
+    promise off the JS thread.
+- Checks:
+  - `selfTest()` no longer fails good ensembles with k-NN members (they
+    pass on their members' tied rows).
+  - `sha256: ''` is refused instead of skipping the check.
+  - `featureCategories` keys work for feature names outside ASCII.
+  - `inspectModel` accepts a file with a UTF-8 byte order mark, as the
+    loader does.
+- Exporter:
+  - It refuses what computes in float32 (a float32 `TfidfVectorizer` or
+    `CountVectorizer`, a linear model fitted on float32 data).
+  - A float32 sample is read as float64.
+  - Boolean columns go in the sample as 0 and 1.
+  - A `DataFrame` sample for a model fitted on an array is taken by
+    position.
+  - It refuses an estimator in the middle of a pipeline, and a column
+    read both as text and as categories.
+  - A string column a `ColumnTransformer` passes through to an encoder is
+    typed as categories, so the file loads.
+
 ## 0.10.0
 
 Every platform: the same models, with the same results, on the web.
