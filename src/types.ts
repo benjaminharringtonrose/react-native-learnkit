@@ -11,14 +11,18 @@ export type FeatureType = 'number' | 'category' | 'text';
 /** A class label as scikit-learn stores it in `classes_`. */
 export type ClassLabel = string | number;
 
-/** scikit-learn method names a model file can declare. */
+/**
+ * scikit-learn method names a model offers. A model file declares all but
+ * `predict_log_proba`, which the runtime offers wherever scikit-learn has it.
+ */
 export type SklearnMethod =
   | 'predict'
   | 'predict_proba'
   | 'decision_function'
   | 'transform'
   | 'score_samples'
-  | 'apply';
+  | 'apply'
+  | 'predict_log_proba';
 
 /**
  * The top of a `.lk.json` file, as Metro gives it to you when you import the
@@ -133,7 +137,14 @@ export type TransformValue = number | string | null;
  * in those columns, `values` holds an index into `strings` (NaN for missing).
  */
 /** @internal The native methods that have an `*Async` form taking rows. */
-export type AsyncMethod = 'predict' | 'predictProba' | 'decisionFunction' | 'transform' | 'scoreSamples' | 'apply';
+export type AsyncMethod =
+  | 'predict'
+  | 'predictProba'
+  | 'decisionFunction'
+  | 'transform'
+  | 'scoreSamples'
+  | 'apply'
+  | 'predictLogProba';
 
 export interface NativeTransformOutput {
   readonly values: Float64Array;
@@ -203,6 +214,8 @@ export interface NativeLearnkitModel {
   scoreSamples(input: Rows): Float64Array;
   /** Row-major, one leaf index per tree. */
   apply(input: Rows): Float64Array;
+  /** Row-major, `classes.length` values per row. */
+  predictLogProba(input: Rows): Float64Array;
   selfTest(): SelfTestResult;
   /** The async methods are absent only outside React Native (no JS-thread dispatcher). */
   predictAsync?(input: Rows): Promise<Float64Array>;
@@ -211,6 +224,7 @@ export interface NativeLearnkitModel {
   transformAsync?(input: Rows): Promise<Float64Array | NativeTransformOutput>;
   scoreSamplesAsync?(input: Rows): Promise<Float64Array>;
   applyAsync?(input: Rows): Promise<Float64Array>;
+  predictLogProbaAsync?(input: Rows): Promise<Float64Array>;
   selfTestAsync?(): Promise<SelfTestResult>;
   dispose(): void;
 }
@@ -242,6 +256,7 @@ export type WorkletModel = Pick<
   | 'transform'
   | 'scoreSamples'
   | 'apply'
+  | 'predictLogProba'
 >;
 
 /** The raw object installed by the native module at `globalThis.__learnkit`. */

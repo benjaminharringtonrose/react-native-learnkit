@@ -55,6 +55,7 @@ async function runChecks(api, files, cold) {
   // every method with scikit-learn's outputs by the format's parity rule).
   var names = files.list();
   var tested = 0;
+  var expectedTested = 0;
   for (var i = 0; i < names.length; i++) {
     var name = names[i];
     if (!/\.lk\.json$/.test(name)) continue;
@@ -71,6 +72,26 @@ async function runChecks(api, files, cold) {
       name + ': selfTest (' + r.failureCount + ' failures, first ' + JSON.stringify(r.failures[0] || null) + ')',
     );
     tested++;
+
+    // Methods a file doesn't carry (predict_log_proba): scikit-learn's
+    // outputs are in <name>.expected.json, with -Infinity for log(0).
+    var expectedName = name.replace(/\.lk\.json$/, '.expected.json');
+    if (names.indexOf(expectedName) >= 0) {
+      var expectedDoc = JSON.parse(files.text('fixtures/' + expectedName).replace(/-Infinity/g, '"-inf"'));
+      var inputs = JSON.parse(files.text('fixtures/' + name)).sample.inputs;
+      var logProba = model.predictLogProba(inputs);
+      var bad = 0;
+      expectedDoc.predict_log_proba.forEach(function (row, r) {
+        row.forEach(function (e, k) {
+          var want = e === '-inf' ? -Infinity : e;
+          var got = logProba[r][k];
+          var close = want === got || Math.abs(want - got) <= 1e-9 * Math.max(Math.abs(want), Math.abs(got)) + 1e-9;
+          if (!close) bad++;
+        });
+      });
+      check(bad === 0, name + ': predictLogProba matches scikit-learn (' + bad + ' values differ)');
+      expectedTested++;
+    }
 
     // The library's own file gives the same bits as the export.
     var nativeName = names.filter(function (n) {
@@ -94,6 +115,7 @@ async function runChecks(api, files, cold) {
     model.dispose();
   }
   check(tested > 200, 'ran the fixtures (' + tested + ')');
+  check(expectedTested >= 60, 'checked predictLogProba on the fixtures that have it (' + expectedTested + ')');
 
   // The wrapper on the web: row objects, category strings, transform strings.
   var churn = api.loadModel(files.text('fixtures/column_transformer_logistic.lk.json'));

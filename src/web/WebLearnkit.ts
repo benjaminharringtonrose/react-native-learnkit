@@ -95,7 +95,15 @@ function rangeArg(range: unknown, name: string): [number, number] | undefined {
 }
 
 // The methods, numbered as lk_width and lk_run number them.
-const METHODS = ['predict', 'predictProba', 'decisionFunction', 'transform', 'scoreSamples', 'apply'] as const;
+const METHODS = [
+  'predict',
+  'predictProba',
+  'decisionFunction',
+  'transform',
+  'scoreSamples',
+  'apply',
+  'predictLogProba',
+] as const;
 type MethodName = (typeof METHODS)[number];
 
 interface Info {
@@ -193,7 +201,15 @@ function readInput(info: Info, input: unknown): Input {
 
 // The methods' scikit-learn names, for the message when a model lacks one
 // (as the core words it).
-const SKLEARN_NAMES = ['predict', 'predict_proba', 'decision_function', 'transform', 'score_samples', 'apply'];
+const SKLEARN_NAMES = [
+  'predict',
+  'predict_proba',
+  'decision_function',
+  'transform',
+  'score_samples',
+  'apply',
+  'predict_log_proba',
+];
 
 // What a model holds in the module, on the page and in the worker. A model
 // that is collected frees both, as the JSI host object frees its model.
@@ -308,6 +324,9 @@ class WebModel {
   apply(input: Rows): Float64Array {
     return this.run('apply', input) as Float64Array;
   }
+  predictLogProba(input: Rows): Float64Array {
+    return this.run('predictLogProba', input) as Float64Array;
+  }
   predictAsync(input: Rows): Promise<Float64Array> {
     return this.runAsync('predict', input) as Promise<Float64Array>;
   }
@@ -325,6 +344,9 @@ class WebModel {
   }
   applyAsync(input: Rows): Promise<Float64Array> {
     return this.runAsync('apply', input) as Promise<Float64Array>;
+  }
+  predictLogProbaAsync(input: Rows): Promise<Float64Array> {
+    return this.runAsync('predictLogProba', input) as Promise<Float64Array>;
   }
 
   selfTest(): SelfTestResult {

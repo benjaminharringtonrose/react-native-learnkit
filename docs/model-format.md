@@ -64,8 +64,19 @@ each other, and both check `schema_version`.
 | `output.task` | string | yes | `classification`, `regression`, `anomaly_detection`, `transform` or `clustering`. It must agree with the final step: a classifier, a regressor, an anomaly detector (`IsolationForest`), a clusterer (`KMeans`), or none (`transform`) |
 | `output.classes` | array | classifiers only | `classes_` of the final estimator, strings or numbers |
 | `output.targets` | number | no | Values `predict` gives per row, 1 when absent. More than 1 only for regression, and it must match the final step (a `MultiOutputRegressor` with that many estimators) |
-| `output.methods` | array | yes | Methods the model supports: any of `predict`, `predict_proba`, `decision_function`, `transform`, `score_samples`, `apply`. The runtime refuses a file that lists a method it can't compute for the model |
+| `output.methods` | array | yes | Methods the model supports: any of `predict`, `predict_proba`, `decision_function`, `transform`, `score_samples`, `apply`. The runtime refuses a file that lists a method it can't compute for the model. A file doesn't list `predict_log_proba`: the runtime offers it where scikit-learn has it, from the final step's class and `predict_proba` ([Methods the runtime adds](#methods-the-runtime-adds)) |
 | `sample` | object | no | Parity sample: `inputs` (rows keyed by feature name, every feature present, `null` for missing) and `outputs` (one array per method, one entry per input row, shaped as scikit-learn returns them; an entry may be nested, as `GradientBoosting*.apply`'s stages × trees, and is read in row-major order). `selfTest()` runs it |
+
+## Methods the runtime adds
+
+Some of scikit-learn's methods are computed from what a file already holds, so files don't list them and their outputs aren't in a sample: a runtime that predates them refuses a file naming a method it doesn't know. Any file, from any exporter version, gets them in a runtime that has them.
+
+| Method | Where | How |
+|---|---|---|
+| `predict_log_proba` (0.11) | the file lists `predict_proba`, and the final step is `LogisticRegression`, `SGDClassifier`, `DecisionTreeClassifier`, `ExtraTreeClassifier`, `RandomForestClassifier`, `ExtraTreesClassifier`, `GradientBoostingClassifier`, `MLPClassifier`, `SVC` or `NuSVC` | `log(predict_proba)` per value, as scikit-learn's `np.log(self.predict_proba(X))` (`log(0)` is `-inf`) |
+| `predict_log_proba` (0.11) | the final step is `GaussianNB`, `MultinomialNB`, `BernoulliNB` or `ComplementNB` | `jll - logsumexp(jll)`, scikit-learn's own formula, from the joint log likelihood `predict_proba` uses |
+
+The repository checks them against scikit-learn on every fixture that has them (`test/fixtures/*.expected.json`), within the [parity rule](#parity).
 
 ## Numbers
 

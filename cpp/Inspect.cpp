@@ -1,6 +1,7 @@
 // Core file: C++17.
 #include "Inspect.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -425,6 +426,12 @@ ModelInfo inspectModel(const char* data, size_t size) {
     if (!knownMethods().count(m)) info.problems.push_back("method '" + m + "' isn't one this runtime knows");
   }
   if (!sawSteps || info.steps.empty()) info.problems.push_back("'steps' must list at least one step");
+  // As the loader adds it (deriveMethods() in Model.cpp).
+  if (!info.steps.empty() &&
+      std::find(info.methods.begin(), info.methods.end(), "predict_proba") != info.methods.end() &&
+      logProbaFor(info.steps.back()) != Model::LogProba::None) {
+    info.methods.push_back(methodName(Method::PredictLogProba));
+  }
   const auto& supported = supportedSteps();
   const std::unordered_set<std::string> known(supported.begin(), supported.end());
   std::set<std::string> seen;

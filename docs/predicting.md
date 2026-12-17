@@ -5,7 +5,7 @@ group: Guides
 
 # Predicting
 
-Each scikit-learn method the model has is a camel-cased method in JavaScript: `predict`, `predictProba`, `decisionFunction`, `transform`, `scoreSamples` and `apply`. Each takes rows in one of two shapes, and has an `*Async` form (see [Async and threads](async-and-threads.md)).
+Each scikit-learn method the model has is a camel-cased method in JavaScript: `predict`, `predictProba`, `predictLogProba`, `decisionFunction`, `transform`, `scoreSamples` and `apply`. Each takes rows in one of two shapes, and has an `*Async` form (see [Async and threads](async-and-threads.md)).
 
 ## Input shapes
 
@@ -45,6 +45,7 @@ A row takes a few microseconds, so these are fine to call on every keystroke or 
 |---|---|---|
 | `predict` | a label per row (from `classes`), or a number for a regressor; `1` / `-1` for `IsolationForest`; an array of `targets` numbers for a multi-output regressor | the same, as an array |
 | `predictProba` | an array per row, one probability per class in the order of `classes` | `rows × classes.length` values |
+| `predictLogProba` | as `predictProba`, with the log of each probability | `rows × classes.length` values |
 | `decisionFunction` | a number per row for a binary classifier or an `IsolationForest`; an array per row (one per class) otherwise | `rows × width` values |
 | `transform` | an array per row: numbers, and strings (or `null`) in string columns | `rows × width` values |
 | `scoreSamples` | a number per row | `rows` values |
@@ -53,6 +54,12 @@ A row takes a few microseconds, so these are fine to call on every keystroke or 
 A multi-output regressor (`targets` above 1) predicts several values per row. TypeScript can't know that from the file, so name the type: `model.predict<number[]>(rows)` gives `number[][]`, and `predictOne<number[]>(row)` gives `number[]`.
 
 The shapes follow scikit-learn. Calling a method the model doesn't have throws, naming the methods it does have: `this model has no predict_proba (it supports: predict, decision_function)`.
+
+## `predictLogProba`
+
+`predictLogProba` is scikit-learn's `predict_log_proba`, on the models where scikit-learn has it: `LogisticRegression`, `SGDClassifier` (with a loss that gives probabilities), the decision trees and forests, `GradientBoostingClassifier`, `MLPClassifier`, `SVC` and `NuSVC` (with `probability=True`), and the naive Bayes models. `model.methods` lists `predict_log_proba` when the model has it, whichever exporter version wrote the file: the runtime offers it from the model's final step, and files don't list it.
+
+It is computed as scikit-learn computes it: the log of `predictProba`, so a probability of 0 gives `-Infinity`, as in numpy; for naive Bayes, the joint log likelihood minus its log-sum-exp, so a tiny probability keeps its log (say `-812.4`) where `Math.log(predictProba)` would give `-Infinity`.
 
 ## `transform`
 

@@ -62,7 +62,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   size_t rows = 0;
   const std::vector<double> X = rowsFor(*m, &rows);
   for (Method method : {Method::Predict, Method::PredictProba, Method::DecisionFunction, Method::Transform,
-                        Method::ScoreSamples, Method::Apply}) {
+                        Method::ScoreSamples, Method::Apply, Method::PredictLogProba}) {
     if (!learnkit::supports(*m, method)) continue;
     std::vector<double> out(rows * learnkit::outputWidth(*m, method));
     for (size_t r = 0; r < rows; ++r) {

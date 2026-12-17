@@ -96,6 +96,13 @@ struct Model {
   // pipeline of transformers only, whose task is "transform").
   std::vector<std::unique_ptr<Transformer>> transformers;
   std::unique_ptr<Estimator> estimator;
+  // How predict_log_proba is computed, from the final step's scikit-learn
+  // class: None where scikit-learn has none, LogOfProba for its
+  // np.log(predict_proba(X)), Own where the estimator computes it (naive
+  // Bayes: jll - logsumexp(jll)). Files never list it; the loader adds it to
+  // `methods` (deriveMethods()).
+  enum class LogProba { None, LogOfProba, Own };
+  LogProba logProba = LogProba::None;
   // The category strings the steps know. Input strings become their ids
   // (inputValue()).
   StringTable strings;
@@ -174,6 +181,10 @@ const std::vector<std::string>& supportedSteps();
 // Whether `type` is a step kind this runtime runs as an estimator (not a
 // transformer).
 bool isEstimatorStep(const std::string& type);
+
+// How scikit-learn computes predict_log_proba for a model whose final step is
+// of `finalType` (given it has predict_proba).
+Model::LogProba logProbaFor(const std::string& finalType);
 
 // The sklearn method names a file may list in output.methods.
 const std::unordered_set<std::string>& knownMethods();

@@ -365,6 +365,18 @@ void checkMethods(const Model& m) {
   }
 }
 
+// The methods the runtime offers beyond the file's: predict_log_proba where
+// scikit-learn has it for the final step's class (and the model has
+// predict_proba, which SVC and SGDClassifier have only with some settings).
+void deriveMethods(Model& m) {
+  if (!m.estimator || m.steps.empty() || !m.estimator->supports(Method::PredictProba)) return;
+  const Model::LogProba kind = logProbaFor(m.steps.back().type);
+  if (kind == Model::LogProba::None) return;
+  if (kind == Model::LogProba::Own && !m.estimator->supports(Method::PredictLogProba)) return;
+  m.logProba = kind;
+  m.methods.push_back(methodName(Method::PredictLogProba));
+}
+
 void readOutput(const Value& root, Model& m) {
   const Value& output = requireObject(root, "output", "");
   m.task = parseTask(requireString(output, "task", "output."));
@@ -715,6 +727,23 @@ Value parseModelDocument(const char* data, size_t size) {
 
 }  // namespace
 
+Model::LogProba logProbaFor(const std::string& finalType) {
+  static const std::unordered_set<std::string> logOfProba = {"LogisticRegression",
+                                                             "SGDClassifier",
+                                                             "DecisionTreeClassifier",
+                                                             "ExtraTreeClassifier",
+                                                             "RandomForestClassifier",
+                                                             "ExtraTreesClassifier",
+                                                             "GradientBoostingClassifier",
+                                                             "MLPClassifier",
+                                                             "SVC",
+                                                             "NuSVC"};
+  static const std::unordered_set<std::string> own = {"GaussianNB", "MultinomialNB", "BernoulliNB", "ComplementNB"};
+  if (logOfProba.count(finalType)) return Model::LogProba::LogOfProba;
+  if (own.count(finalType)) return Model::LogProba::Own;
+  return Model::LogProba::None;
+}
+
 std::shared_ptr<Model> loadModel(const char* data, size_t size, const std::string& expectedSha256) {
   checkSha256(data, size, expectedSha256);
   if (size == 0) fail("model file is empty");
@@ -731,6 +760,7 @@ std::shared_ptr<Model> loadModel(const char* data, size_t size, const std::strin
   readOutput(root, *m);
   readSteps(root, *m);
   checkMethods(*m);
+  deriveMethods(*m);
   readSample(root, *m);
   return m;
 }

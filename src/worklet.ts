@@ -111,6 +111,15 @@ export function workletPredictProba(model: WorkletModel, input: Rows): number[][
   return shapeRows(input, model.predictProba(input), false) as number[][] | Float64Array;
 }
 
+/** `predictLogProba` inside a worklet, shaped as `LearnkitModel.predictLogProba`. */
+export function workletPredictLogProba(model: WorkletModel, rows: ReadonlyArray<Row>): number[][];
+export function workletPredictLogProba(model: WorkletModel, matrix: Float64Array): Float64Array;
+export function workletPredictLogProba(model: WorkletModel, input: Rows): number[][] | Float64Array;
+export function workletPredictLogProba(model: WorkletModel, input: Rows): number[][] | Float64Array {
+  'worklet';
+  return shapeRows(input, model.predictLogProba(input), false) as number[][] | Float64Array;
+}
+
 /** `decisionFunction` inside a worklet, shaped as `LearnkitModel.decisionFunction`. */
 export function workletDecisionFunction(model: WorkletModel, rows: ReadonlyArray<Row>): DecisionValues;
 export function workletDecisionFunction(model: WorkletModel, matrix: Float64Array): Float64Array;

@@ -55,7 +55,7 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `test/fuzz/` | Loader fuzzing: `fuzz_load.cpp` (load, then run every claimed method), `standalone_main.cpp` (replay and JSON-aware mutations where libFuzzer is missing); CI runs both |
 | `test/format/` | Hand-written format test files (not generated) |
 | `test/library/` | react-native-forest's test models, saved by XGBoost and LightGBM themselves, with the libraries' outputs (`*.expected.json`); `scripts/generate_library_fixtures.py` writes them, and `learnkit_test` checks every one (`--library DIR` alone) |
-| `test/fixtures/` | Parity fixtures from `scripts/generate_fixtures.py` (sklearn 1.10); never hand-edit, regenerate |
+| `test/fixtures/` | Parity fixtures from `scripts/generate_fixtures.py` (sklearn 1.10); never hand-edit, regenerate. `<name>.expected.json` holds scikit-learn's outputs for the methods the runtime adds beyond a file's (`predict_log_proba`, `deriveMethods()` in `cpp/Model.cpp`): a file can't list them, since older runtimes refuse unknown methods. `learnkit_test` adds them to the sample; the JSI and web checks read them too |
 | `docs/` | The documentation site's pages (front matter `title`, `group`), including `model-format.md` (the file spec) and `supported-models.md`; `docs/site/` holds its CSS and JS. `npm run docs:build` (`scripts/build-docs.mjs`) builds `build/docs/index.html` and fails on broken links; `.github/workflows/docs.yml` publishes it to GitHub Pages from `main` |
 
 ## Commands
