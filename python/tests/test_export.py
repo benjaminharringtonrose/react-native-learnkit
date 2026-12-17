@@ -382,3 +382,35 @@ def test_sklearn_version_warning():
     for version in ("1.5.2", "1.11.0", "2.0.0"):
         with pytest.warns(UserWarning, match=f"tested with scikit-learn 1.6 to 1.10, and this is {version}"):
             _check_sklearn_version(version)
+
+
+def test_leading_selector_leaves_dropped_columns_out():
+    from sklearn.feature_selection import SelectKBest
+
+    X, y = iris_frame()
+    model = make_pipeline(SelectKBest(k=2), LogisticRegression(max_iter=500)).fit(X, y)
+    doc = build_document(model, sample=X.iloc[:5])
+    kept = list(X.columns[model[0].get_support()])
+    assert [f["name"] for f in doc["input"]["features"]] == kept
+    assert doc["steps"][0] == {"type": "SelectKBest", "support": [0, 1], "allow_nan": False}
+
+
+def test_selector_in_a_branch_keeps_every_branch_column():
+    from sklearn.compose import ColumnTransformer
+    from sklearn.feature_selection import SelectKBest
+
+    X, y = iris_frame()
+    ct = ColumnTransformer([("pick", SelectKBest(k=1), [0, 1, 2]), ("rest", "passthrough", [3])])
+    model = make_pipeline(ct, LogisticRegression(max_iter=500)).fit(X, y)
+    doc = build_document(model)
+    assert [f["name"] for f in doc["input"]["features"]] == list(X.columns)
+
+
+def test_refuses_a_selector_that_keeps_nothing():
+    from sklearn.feature_selection import VarianceThreshold
+
+    X = pd.DataFrame({"a": [1.0, 1.0, 1.0], "b": [2.0, 2.0, 2.0]})
+    selector = VarianceThreshold().fit(X.assign(a=[1.0, 2.0, 3.0]))
+    selector.variances_ = np.zeros(2)  # as if every column were constant
+    with pytest.raises(ExportError, match="keeps no columns"):
+        build_document(selector)

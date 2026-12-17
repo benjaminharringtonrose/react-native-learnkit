@@ -37,6 +37,15 @@ from sklearn.ensemble import (
 )
 from sklearn.compose import ColumnTransformer, make_column_transformer
 from sklearn.impute import SimpleImputer
+from sklearn.feature_selection import (
+    RFE,
+    GenericUnivariateSelect,
+    SelectFromModel,
+    SelectKBest,
+    SelectPercentile,
+    SequentialFeatureSelector,
+    VarianceThreshold,
+)
 from sklearn.linear_model import (
     ElasticNet,
     Lasso,
@@ -49,6 +58,8 @@ from sklearn.linear_model import (
 from sklearn.naive_bayes import BernoulliNB, ComplementNB, GaussianNB, MultinomialNB
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import (
+    Binarizer,
+    Normalizer,
     MaxAbsScaler,
     MinMaxScaler,
     OneHotEncoder,
@@ -537,6 +548,56 @@ def fixtures():
     add("multinomial_nb", MultinomialNB(alpha=0.5), counts())
     add("bernoulli_nb", BernoulliNB(binarize=1.5), counts())
     add("complement_nb", ComplementNB(), counts())
+
+    # Binarizer and Normalizer. Zero rows show the zero-norm rule.
+    zeros = lambda X: X.iloc[:3] * 0
+    add("binarizer", Binarizer(threshold=0.01), diabetes(), extra=zeros)
+    add("binarizer_bernoulli_nb", make_pipeline(Binarizer(threshold=1.0), BernoulliNB()), counts())
+    add("normalizer_l2", Normalizer(), cancer(), extra=zeros)
+    add("normalizer_l1", Normalizer(norm="l1"), diabetes(), extra=zeros)
+    add("normalizer_max", Normalizer(norm="max"), diabetes(), extra=zeros)
+    add("normalizer_logistic", make_pipeline(Normalizer(), LogisticRegression(max_iter=1000)), iris())
+
+    # Feature selectors: the columns they keep. A leading selector's dropped
+    # columns are left out of the file.
+    add("variance_threshold", VarianceThreshold(threshold=0.5), with_missing())
+    add("select_k_best_logistic", make_pipeline(SelectKBest(k=6), StandardScaler(), LogisticRegression()), cancer())
+    add(
+        "select_from_model",
+        make_pipeline(
+            StandardScaler(),
+            SelectFromModel(LinearSVC(penalty="l1", dual=False, C=0.05, random_state=0)),
+            LogisticRegression(),
+        ),
+        cancer(),
+    )
+    add(
+        "select_from_model_allows_nan",
+        make_pipeline(
+            SelectFromModel(RandomForestClassifier(n_estimators=10, random_state=0), max_features=3, threshold=-np.inf),
+            HistGradientBoostingClassifier(max_iter=10, random_state=0),
+        ),
+        with_missing(),
+    )
+    add("rfe", make_pipeline(StandardScaler(), RFE(LinearSVC(random_state=0), n_features_to_select=5), Ridge()), diabetes())
+    add(
+        "sequential_feature_selector",
+        make_pipeline(SequentialFeatureSelector(LinearRegression(), n_features_to_select=3, cv=2), LinearRegression()),
+        diabetes(),
+    )
+    add(
+        "select_percentile_in_column_transformer",
+        make_pipeline(
+            ColumnTransformer(
+                [
+                    ("num", make_pipeline(StandardScaler(), SelectPercentile(percentile=50)), [0, 1, 2, 3, 4, 5]),
+                    ("rest", GenericUnivariateSelect(mode="k_best", param=2), [6, 7, 8, 9]),
+                ]
+            ),
+            Ridge(),
+        ),
+        diabetes(),
+    )
 
     # Whole pipelines with missing values.
     add(

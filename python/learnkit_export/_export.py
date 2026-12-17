@@ -83,18 +83,22 @@ def _input_schema(estimator, steps):
     return {"features": features}, dropped
 
 
-def _renumber_columns(ct_doc, dropped):
-    """Renumbers a ColumnTransformer's column indices for an input without
-    the `dropped` columns."""
+def _renumber_columns(step_doc, dropped):
+    """Renumbers the column indices of a leading ColumnTransformer or
+    feature selector for an input without the `dropped` columns."""
     if not dropped:
         return
     gone = set(dropped)
+    if "support" in step_doc:
+        lists = [step_doc["support"]]
+    else:
+        lists = [t["columns"] for t in step_doc["transformers"]]
     index = {}
-    for j in range(max(c for t in ct_doc["transformers"] for c in t["columns"]) + 1):
+    for j in range(max(c for cols in lists for c in cols) + 1):
         if j not in gone:
             index[j] = len(index)
-    for t in ct_doc["transformers"]:
-        t["columns"] = [index[c] for c in t["columns"]]
+    for cols in lists:
+        cols[:] = [index[c] for c in cols]
 
 
 def _task(final):

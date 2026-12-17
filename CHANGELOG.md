@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- `Binarizer` and `Normalizer` (`"l1"`, `"l2"`, `"max"`).
+- Fitted feature selectors: `VarianceThreshold`, `SelectKBest`,
+  `SelectPercentile`, `SelectFpr`, `SelectFdr`, `SelectFwe`,
+  `GenericUnivariateSelect`, `SelectFromModel`, `RFE`, `RFECV` and
+  `SequentialFeatureSelector`, each written as the columns it keeps. As a
+  pipeline's first step, a selector's dropped columns are left out of the
+  file, so the app doesn't supply them.
+- The parity rule says which transforms are exact. `Normalizer` with
+  `"l1"` or `"l2"` matches scikit-learn within the tolerance rather than to
+  the bit, because numpy's own order for those sums depends on the machine;
+  every other transform is still bit-identical.
+
 ## 0.3.0
 
 Worklets and frame processors: score rows inside a Reanimated gesture

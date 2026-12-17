@@ -115,6 +115,10 @@ class Transformer : public StepBase {
   bool acceptsMissing() const override { return true; }
   // `in` and `out` do not overlap. May throw ValueError.
   virtual void transform(const double* in, double* out) const = 0;
+  // Whether the output is bit-identical to sklearn's. False where sklearn's
+  // own order of operations depends on the machine (SIMD or BLAS sums): the
+  // output then matches within the parity tolerance.
+  virtual bool exact() const { return true; }
   // The output columns: names (for messages) and kinds.
   const std::vector<std::string>& outputNames() const { return outputNames_; }
   const std::vector<ColumnKind>& outputKinds() const { return outputKinds_; }
@@ -173,6 +177,13 @@ std::unique_ptr<Transformer> makeSimpleImputer(const StepInput& in);
 std::unique_ptr<Transformer> makeOneHotEncoder(const StepInput& in);
 std::unique_ptr<Transformer> makeOrdinalEncoder(const StepInput& in);
 std::unique_ptr<Transformer> makeColumnTransformer(const StepInput& in);
+
+// Preprocessing.cpp
+std::unique_ptr<Transformer> makeBinarizer(const StepInput& in);
+std::unique_ptr<Transformer> makeNormalizer(const StepInput& in);
+// VarianceThreshold, SelectKBest, SelectFromModel, RFE and the other
+// fitted selectors: the columns they keep.
+std::unique_ptr<Transformer> makeFeatureSelector(const StepInput& in);
 
 // Linear regressors: LinearRegression, Ridge, Lasso, ElasticNet, SGDRegressor.
 std::unique_ptr<Estimator> makeLinearRegressor(const StepInput& in);

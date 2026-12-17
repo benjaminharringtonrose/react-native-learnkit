@@ -7,6 +7,7 @@ set(CMAKE_VERBOSE_MAKEFILE on)
 add_library(react-native-learnkit STATIC
   ${CMAKE_CURRENT_LIST_DIR}/JsonValue.cpp
   ${CMAKE_CURRENT_LIST_DIR}/Model.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/Preprocessing.cpp
   ${CMAKE_CURRENT_LIST_DIR}/Steps.cpp
   ${CMAKE_CURRENT_LIST_DIR}/Trees.cpp
   ${CMAKE_CURRENT_LIST_DIR}/Encoders.cpp

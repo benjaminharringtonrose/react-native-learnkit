@@ -31,6 +31,8 @@ Parameters and formulas for each step are in
 | `OneHotEncoder`, `OrdinalEncoder` (string and number categories; `drop`, infrequent categories, every `handle_unknown`) | `transform` | M3 | supported |
 | `ColumnTransformer` (`remainder` `"drop"`, `"passthrough"` or a transformer) | all | M3 | supported |
 | `GaussianNB`, `BernoulliNB`, `MultinomialNB`, `ComplementNB` | `predict`, `predict_proba` | M3 | supported |
+| `Binarizer`, `Normalizer` (`"l1"`, `"l2"`, `"max"`) | `transform` | v0.4 | supported |
+| Feature selectors: `VarianceThreshold`, `SelectKBest`, `SelectPercentile`, `SelectFpr`, `SelectFdr`, `SelectFwe`, `GenericUnivariateSelect`, `SelectFromModel`, `RFE`, `RFECV`, `SequentialFeatureSelector` | `transform` | v0.4 | supported |
 
 In the app, each method is a camel-cased call with an `*Async` form:
 `predict`, `predictProba`, `decisionFunction`, `transform`, `scoreSamples`
@@ -42,6 +44,10 @@ Tree models take missing values and infinities exactly where the fitted
 scikit-learn model does: `HistGradientBoosting*` and `IsolationForest` take both,
 `DecisionTree*` and the forests take NaN when the scikit-learn version supports it,
 `GradientBoosting*` takes neither.
+
+A feature selector is written as the columns it keeps. When it is the
+pipeline's first step, the columns it drops are left out of the file, so
+an app doesn't supply them.
 
 Category features take strings in row objects; a `Float64Array` can't hold
 them. A string the model never saw follows the encoder's `handle_unknown`.
