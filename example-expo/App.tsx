@@ -25,6 +25,7 @@ import {
 import churnFile from '../test/fixtures/column_transformer_logistic.lk.json';
 import lightFile from './models/light.lk.json';
 import swipeFile from './models/swipe.lk.json';
+import { Updates } from './Updates';
 import { checkWorklets, LightDemo, SwipeDemo, type WorkletChecks } from './Worklets';
 
 // Metro's require.context, which React Native's types don't declare.
@@ -116,16 +117,20 @@ async function checkFiles(): Promise<FileChecks> {
 }
 
 export default function App() {
-  const [tab, setTab] = useState<'checks' | 'worklets'>('checks');
+  const [tab, setTab] = useState<'checks' | 'worklets' | 'updates'>(
+    process.env.EXPO_PUBLIC_LEARNKIT_UPDATES_AUTORUN === '1' ? 'updates' : 'checks',
+  );
   const swipe = useModel(swipeFile);
   const light = useModel(lightFile);
   return (
     <GestureHandlerRootView style={styles.root}>
       <StatusBar style="dark" />
       <View style={styles.tabs}>
-        {(['checks', 'worklets'] as const).map(t => (
+        {(['checks', 'worklets', 'updates'] as const).map(t => (
           <Pressable key={t} onPress={() => setTab(t)} style={[styles.tab, tab === t && styles.tabOn]}>
-            <Text style={tab === t ? styles.tabTextOn : undefined}>{t === 'checks' ? 'Checks' : 'Worklets'}</Text>
+            <Text style={tab === t ? styles.tabTextOn : undefined}>
+              {t === 'checks' ? 'Checks' : t === 'worklets' ? 'Worklets' : 'Updates'}
+            </Text>
           </Pressable>
         ))}
       </View>
@@ -139,6 +144,7 @@ export default function App() {
           <LightDemo model={light.model ?? null} />
         </View>
       ) : null}
+      {tab === 'updates' ? <Updates /> : null}
     </GestureHandlerRootView>
   );
 }

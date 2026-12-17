@@ -42,3 +42,6 @@ yarn-error.*
 
 # expo export output
 build/
+
+# model versions for the Updates tab (scripts/train_update_models.py)
+/updates

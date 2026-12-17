@@ -10,7 +10,11 @@
       "supportsTablet": true,
       "bundleIdentifier": "dev.learnkit.expoexample",
       "infoPlist": {
-        "NSCameraUsageDescription": "The Worklets demo scores camera frames on the device to tell where the light is."
+        "NSCameraUsageDescription": "The Worklets demo scores camera frames on the device to tell where the light is.",
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        },
+        "NSLocalNetworkUsageDescription": "The Updates demo downloads model files from a computer on your network."
       }
     },
     "android": {
@@ -31,7 +35,15 @@
     },
     "scheme": "learnkitexpo",
     "plugins": [
-      "expo-asset"
+      "expo-asset",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ]
     ]
   }
 }
