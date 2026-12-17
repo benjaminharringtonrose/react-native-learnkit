@@ -5,7 +5,9 @@
 - XGBoost and LightGBM: `XGBClassifier`, `XGBRegressor`, `XGBRFClassifier`,
   `XGBRFRegressor`, `LGBMClassifier` and `LGBMRegressor` run on the phone,
   alone or last in a scikit-learn pipeline, and match the libraries exactly:
-  XGBoost's float32 arithmetic is repeated as XGBoost does it. The step
+  XGBoost's float32 arithmetic is repeated as XGBoost does it. (XGBoost's
+  own builds differ by a float32 rounding on DART models, so those match
+  within one rounding per tree.) The step
   carries the library's own model (XGBoost's JSON, LightGBM's model text),
   trimmed to what the runtime reads. The evaluator comes from
   react-native-forest. Missing

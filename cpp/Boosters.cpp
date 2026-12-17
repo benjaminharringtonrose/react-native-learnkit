@@ -824,7 +824,12 @@ class Booster : public Estimator {
       if (!m_.treeWeights.empty()) v *= m_.treeWeights[t];
       s[m_.treeGroups[t]] += std::fabs(v);
     }
-    return *std::max_element(s.begin(), s.end());
+    const double largest = *std::max_element(s.begin(), s.end());
+    if (!m_.xgboost || m_.treeWeights.empty()) return largest;
+    // XGBoost DART: XGBoost's own builds differ by up to one float32 rounding
+    // (2^-24 of the sum) per tree, fused multiply-add or not. As a scale for
+    // the 1e-12 term of the parity rule, that's this much.
+    return largest * static_cast<double>(m_.numTrees()) * (0x1p-24 / 1e-12);
   }
 
  private:
@@ -842,9 +847,12 @@ class Booster : public Estimator {
         if (m_.treeWeights.empty()) {
           a += v;
         } else {
-          // DART: the weighted leaf is added in double, then rounded.
-          const double w = static_cast<double>(static_cast<float>(m_.treeWeights[t]));
-          a = static_cast<float>(static_cast<double>(a) + static_cast<double>(v) * w);
+          // DART: a += leaf * weight in float32, as XGBoost's source has it
+          // (and its x86-64 builds compute it). Its arm64 builds fuse the two
+          // into one rounding, so magnitude() allows for that.
+          const float w = static_cast<float>(m_.treeWeights[t]);
+          const float weighted = v * w;
+          a += weighted;
         }
       }
       transformXGBoost(acc, out);
