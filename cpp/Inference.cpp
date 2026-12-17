@@ -49,7 +49,9 @@ struct DenseBuffer {
     if (sparseOnly) {
       for (size_t j : stored) d[j] = 0.0;
     } else {
-      std::fill(d, d + row.width, 0.0);
+      // All of it, not row.width: after this it counts as zeros but at
+      // `stored`, and a wider sparse row may use it next.
+      std::fill(v.begin(), v.end(), 0.0);
     }
     for (size_t k = 0; k < row.index.size(); ++k) d[row.index[k]] = row.value[k];
     stored = row.index;

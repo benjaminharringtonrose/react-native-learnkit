@@ -54,6 +54,7 @@ from sklearn.feature_selection import (
     SelectPercentile,
     SequentialFeatureSelector,
     VarianceThreshold,
+    f_regression,
 )
 from sklearn.linear_model import (
     ElasticNet,
@@ -177,6 +178,14 @@ def numpy_regression():
     X = rng.normal(size=(300, 5)) * [1, 10, 100, 0.1, 1000]
     y = X @ [0.5, -0.2, 0.03, 4.0, 0.001] + rng.normal(size=300)
     return X, y
+
+
+def sparse_counts():
+    """Non-negative values, about half of them 0: rows the TF-IDF steps keep
+    sparse."""
+    rng = np.random.default_rng(6)
+    X = rng.random((200, 6)) * (rng.random((200, 6)) > 0.5)
+    return X, X @ [1, 2, 3, 4, 5, 6] + rng.random(200)
 
 
 def diabetes_missing():
@@ -1047,6 +1056,12 @@ def fixtures():
                       TfidfTransformer(sublinear_tf=True),
                       SGDClassifier(random_state=0)),
         messages(), extra=unseen_text)
+    # Two sparse steps of different widths, each before a dense one: the
+    # dense buffer a sparse row is written into must be all zeros.
+    add("sparse_widths",
+        make_pipeline(SelectKBest(f_regression, k=3), Binarizer(threshold=0.3), TfidfTransformer(), PolynomialFeatures(),
+                      TfidfTransformer(), StandardScaler(with_mean=False)),
+        sparse_counts())
     # The default 2^20 columns, written out in full for the tree.
     add("hashing_default_tree", make_pipeline(HashingVectorizer(), DecisionTreeClassifier(max_depth=6, random_state=0)),
         messages(), extra=unseen_text)
