@@ -16,6 +16,7 @@ from sklearn.decomposition import FastICA
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge, SGDClassifier
+from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor, RadiusNeighborsClassifier, RadiusNeighborsRegressor
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import LinearSVC
@@ -782,5 +783,68 @@ def test_runtime_reads_packed_files(tmp_path):
         model.fit(data.data, data.target)
         doc = export(model, tmp_path / f"{name}.lk.json", sample=data.data.iloc[::25], packed=True)
         assert doc["schema_version"] == 2, name
+    result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_neighbors_documents():
+    X, y = load_iris(return_X_y=True)
+    doc = build_document(KNeighborsClassifier(n_neighbors=4, p=3, weights="distance").fit(X, y))
+    step = doc["steps"][0]
+    assert step["metric"] == "minkowski" and step["p"] == 3.0 and step["weights"] == "distance"
+    assert step["n_neighbors"] == 4 and len(step["points"]) == 150 and step["labels"][:2] == [0, 0]
+    # p 1, 2 and infinity are written as the named metrics.
+    for p, metric in [(1, "manhattan"), (2, "euclidean"), (math.inf, "chebyshev")]:
+        assert build_document(KNeighborsClassifier(p=p).fit(X, y))["steps"][0]["metric"] == metric
+    radius = build_document(RadiusNeighborsClassifier(radius=1.0, outlier_label="most_frequent").fit(X, y))
+    assert radius["steps"][0]["radius"] == 1.0 and radius["steps"][0]["outlier_class"] == 0
+    assert build_document(RadiusNeighborsClassifier().fit(X, y))["steps"][0]["outlier_class"] is None
+    reg = build_document(KNeighborsRegressor(metric="cosine").fit(X, X[:, 0]))["steps"][0]
+    assert reg["metric"] == "cosine" and reg["targets"][:2] == [5.1, 4.9] and "labels" not in reg
+
+
+@pytest.mark.parametrize(
+    "model, message",
+    [
+        (KNeighborsClassifier(weights=lambda d: d), "weights="),
+        (KNeighborsClassifier(metric="haversine", algorithm="brute"), "metric='haversine'"),
+        (KNeighborsClassifier(p=0.5, algorithm="brute"), "p >= 1"),
+        (KNeighborsClassifier(metric="minkowski", metric_params={"w": np.ones(4)}), "metric_params"),
+        (RadiusNeighborsClassifier(outlier_label="nowhere"), "not one of the classes"),
+    ],
+)
+def test_neighbors_refusals(model, message):
+    X, y = load_iris(return_X_y=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        model.fit(X, y.astype(str) if isinstance(model, RadiusNeighborsClassifier) else y)
+    with pytest.raises(ExportError, match=re.escape(message)):
+        build_document(model)
+
+
+def test_neighbors_refuse_float32_and_several_targets():
+    X, y = load_iris(return_X_y=True)
+    with pytest.raises(ExportError, match="float32"):
+        build_document(KNeighborsRegressor().fit(X.astype(np.float32), y))
+    with pytest.raises(ExportError, match="several targets"):
+        build_document(KNeighborsRegressor().fit(X, np.column_stack([y, y])))
+    with pytest.raises(ExportError, match="several targets"):
+        build_document(KNeighborsClassifier().fit(X, np.column_stack([y, y])))
+
+
+def test_runtime_runs_neighbors(tmp_path):
+    binary = ROOT / "build" / "test" / "learnkit_test"
+    if not binary.exists():
+        pytest.skip("run `npm run test:cpp` first to build the C++ tests")
+    X, y = load_breast_cancer(return_X_y=True)
+    models = {
+        "knn": make_pipeline(StandardScaler(), KNeighborsClassifier(weights="distance")),
+        "radius": make_pipeline(StandardScaler(), RadiusNeighborsRegressor(radius=5.0, weights="distance")),
+    }
+    for name, model in models.items():
+        # Float targets: with integer ones, scikit-learn's NaN for a row with
+        # no neighbours is cast to an integer.
+        model.fit(X[::2], y[::2].astype(float))
+        export(model, tmp_path / f"{name}.lk.json", sample=X[1::10], packed=True)
     result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr

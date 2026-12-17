@@ -1279,6 +1279,11 @@ void checkFixture(const std::string& path) {
                 f.actual);
   }
   check(st.methods.size() == m->methods.size(), name + ": sample covers every method");
+  // Rows that sklearn's rounding can't settle (neighbours tied at the cut-off)
+  // aren't compared; most must be.
+  size_t sampleValues = 0;
+  for (const SampleOutput& o : m->sample.outputs) sampleValues += o.width * m->sample.rows;
+  check(st.values * 4 >= sampleValues, name + ": selfTest compares at least a quarter of the sample");
 
   const size_t nf = m->numFeatures();
   const Sample& s = m->sample;
@@ -1405,10 +1410,10 @@ void testInspect() {
   const ModelInfo future = inspect(doc(
       kHeader, "[{\"name\": \"x\", \"type\": \"number\"}]",
       "[{\"type\": \"QuantileTransformer\", \"quantiles\": [[0, 1]]}, {\"type\": \"VotingRegressor\", \"estimators\": "
-      "[{\"name\": \"a\", \"steps\": [{\"type\": \"KNeighborsRegressor\", \"fit_X\": [[1]]}]}]}]"));
+      "[{\"name\": \"a\", \"steps\": [{\"type\": \"GaussianProcessRegressor\", \"fit_X\": [[1]]}]}]}]"));
   check(!future.supported() && future.steps == std::vector<std::string>{"QuantileTransformer", "VotingRegressor"} &&
-            future.unsupportedSteps == std::vector<std::string>{"QuantileTransformer", "KNeighborsRegressor"} &&
-            has(future, "this runtime can't run QuantileTransformer, KNeighborsRegressor; upgrade"),
+            future.unsupportedSteps == std::vector<std::string>{"QuantileTransformer", "GaussianProcessRegressor"} &&
+            has(future, "this runtime can't run QuantileTransformer, GaussianProcessRegressor; upgrade"),
         "inspect names unsupported steps, nested ones too");
   check(has(inspect(doc("\"format\": \"learnkit\", \"schema_version\": 99")),
             "schema_version 99 but this runtime reads up to"),
@@ -1600,6 +1605,137 @@ void testTfidf() {
              "'steps[0].idf' must hold finite numbers", "a missing idf");
   throwsWith([&] { runRows(*l1, Method::Transform, {1, nan, 1}); }, "'b' is missing (null or NaN)",
              "TfidfTransformer refuses missing values");
+}
+
+void testNeighbors() {
+  std::printf("neighbors\n");
+  const std::string two =
+      "{\"task\": \"classification\", \"classes\": [\"a\", \"b\"], \"methods\": [\"predict\", "
+      "\"predict_proba\"]}";
+  const std::string reg = "{\"task\": \"regression\", \"methods\": [\"predict\"]}";
+  const auto knc = [&](const std::string& fields) {
+    return pipeline(1, "[{\"type\": \"KNeighborsClassifier\", " + fields + "}]", two);
+  };
+  const std::string line = "\"points\": [[0], [1], [2], [10]], \"labels\": [0, 0, 1, 1], \"metric\": \"euclidean\"";
+  auto uniform = knc(line + ", \"weights\": \"uniform\", \"n_neighbors\": 3");
+  check(sameValues(runRows(*uniform, Method::Predict, {0, 10}), {0, 1}), "KNeighborsClassifier predict");
+  check(sameValues(runRows(*uniform, Method::PredictProba, {0}), {2.0 / 3.0, 1.0 / 3.0}), "a vote per neighbour");
+  auto distance = knc(line + ", \"weights\": \"distance\", \"n_neighbors\": 3");
+  check(sameValues(runRows(*distance, Method::PredictProba, {0}), {1, 0}),
+        "a neighbour at distance 0 takes all the weight");
+  check(sameValues(runRows(*distance, Method::PredictProba, {0.5}),
+                   {4.0 / 4.6666666666666667, 0.6666666666666666 / 4.6666666666666667}),
+        "weights 1 / distance");
+  auto tie =
+      knc("\"points\": [[0], [2]], \"labels\": [1, 0], \"metric\": \"euclidean\", \"weights\": \"uniform\","
+          " \"n_neighbors\": 1");
+  check(sameValues(runRows(*tie, Method::Predict, {1}), {1}), "a tie goes to the lower index");
+  check(tie->estimator->unsettled(std::vector<double>{1}.data()) &&
+            !tie->estimator->unsettled(std::vector<double>{0.5}.data()),
+        "a tie at the k-th neighbour between labels is unsettled");
+  auto sameLabel =
+      knc("\"points\": [[0], [2]], \"labels\": [1, 1], \"metric\": \"euclidean\","
+          " \"weights\": \"uniform\", \"n_neighbors\": 1");
+  check(!sameLabel->estimator->unsettled(std::vector<double>{1}.data()), "a tie within one label is settled");
+
+  auto cosine = pipeline(2,
+                         "[{\"type\": \"KNeighborsClassifier\", \"points\": [[1, 0], [0, 1]], \"labels\": [0, 1],"
+                         " \"metric\": \"cosine\", \"weights\": \"uniform\", \"n_neighbors\": 1}]",
+                         two);
+  check(sameValues(runRows(*cosine, Method::Predict, {20, 1, 0.1, 3}), {0, 1}), "cosine distance ignores length");
+  auto manhattan = pipeline(2,
+                            "[{\"type\": \"KNeighborsClassifier\", \"points\": [[0, 0], [3, 3]], \"labels\": [0, 1],"
+                            " \"metric\": \"manhattan\", \"weights\": \"uniform\", \"n_neighbors\": 1}]",
+                            two);
+  check(sameValues(runRows(*manhattan, Method::Predict, {2.9, 0.5, 1.4, 1.4}), {1, 0}), "manhattan distance");
+  auto chebyshev = pipeline(2,
+                            "[{\"type\": \"KNeighborsClassifier\", \"points\": [[0, 0], [3, 3]], \"labels\": [0, 1],"
+                            " \"metric\": \"chebyshev\", \"weights\": \"uniform\", \"n_neighbors\": 1}]",
+                            two);
+  check(sameValues(runRows(*chebyshev, Method::Predict, {2.9, 0.5, 1.4, 1.4}), {1, 0}), "chebyshev distance");
+
+  const std::string targets = "\"points\": [[0], [1], [2], [3]], \"targets\": [1, 2, 3, 4], \"metric\": \"euclidean\"";
+  auto knr = pipeline(1,
+                      "[{\"type\": \"KNeighborsRegressor\", " + targets +
+                          ", \"weights\": \"uniform\", "
+                          "\"n_neighbors\": 2}]",
+                      reg);
+  check(sameValues(runRows(*knr, Method::Predict, {0.25}), {1.5}), "KNeighborsRegressor: the mean");
+  auto knrd = pipeline(1,
+                       "[{\"type\": \"KNeighborsRegressor\", " + targets +
+                           ", \"weights\": \"distance\", "
+                           "\"n_neighbors\": 2}]",
+                       reg);
+  check(sameValues(runRows(*knrd, Method::Predict, {0.25}), {1.25}), "KNeighborsRegressor: weighted by 1 / distance");
+
+  auto rnr = pipeline(1,
+                      "[{\"type\": \"RadiusNeighborsRegressor\", " + targets +
+                          ", \"weights\": \"uniform\", "
+                          "\"radius\": 1}]",
+                      reg);
+  check(sameValues(runRows(*rnr, Method::Predict, {0}), {1.5}), "the radius includes points on it");
+  check(std::isnan(runRows(*rnr, Method::Predict, {50})[0]), "no point within the radius: NaN");
+  check(rnr->estimator->unsettled(std::vector<double>{4}.data()), "a point on the radius is unsettled");
+
+  const auto rnc = [&](const std::string& outlier) {
+    return pipeline(1,
+                    "[{\"type\": \"RadiusNeighborsClassifier\", " + line +
+                        ", \"weights\": \"uniform\", \"radius\": 1.5, \"outlier_class\": " + outlier + "}]",
+                    two);
+  };
+  auto withOutlier = rnc("1");
+  check(sameValues(runRows(*withOutlier, Method::Predict, {0.5, 50}), {0, 1}), "an outlier gets outlier_class");
+  check(sameValues(runRows(*withOutlier, Method::PredictProba, {50}), {0, 1}), "an outlier's probabilities");
+  auto noOutlier = rnc("null");
+  throwsWith([&] { runRows(*noOutlier, Method::Predict, {0, 50}); },
+             "no training point lies within radius 1.5 of this row, and step 0 (RadiusNeighborsClassifier) "
+             "has no outlier_label",
+             "no neighbours and no outlier label");
+
+  const auto bad = [&](const std::string& fields, const std::string& message, const std::string& what) {
+    throwsWith([&] { knc(fields); }, message, what);
+  };
+  bad("\"labels\": [0], \"metric\": \"euclidean\", \"weights\": \"uniform\", \"n_neighbors\": 1", "steps[0].points",
+      "no points");
+  bad("\"points\": [], \"labels\": [], \"metric\": \"euclidean\", \"weights\": \"uniform\", \"n_neighbors\": 1",
+      "'steps[0].points' must be a non-empty array", "empty points");
+  bad("\"points\": [[0, 1]], \"labels\": [0], \"metric\": \"euclidean\", \"weights\": \"uniform\", \"n_neighbors\": 1",
+      "steps[0].points", "points of the wrong width");
+  bad("\"points\": [[null]], \"labels\": [0], \"metric\": \"euclidean\", \"weights\": \"uniform\", \"n_neighbors\": 1",
+      "'steps[0].points' must hold finite numbers", "a missing point value");
+  bad(line + ", \"weights\": \"uniform\", \"n_neighbors\": 5", "steps[0].n_neighbors", "more neighbours than points");
+  bad(line + ", \"weights\": \"uniform\", \"n_neighbors\": 0", "steps[0].n_neighbors", "no neighbours");
+  bad("\"points\": [[0]], \"labels\": [2], \"metric\": \"euclidean\", \"weights\": \"uniform\", \"n_neighbors\": 1",
+      "steps[0].labels", "a label past the classes");
+  bad("\"points\": [[0], [1]], \"labels\": [0], \"metric\": \"euclidean\", \"weights\": \"uniform\","
+      " \"n_neighbors\": 1",
+      "steps[0].labels", "too few labels");
+  bad("\"points\": [[0]], \"labels\": [0], \"metric\": \"haversine\", \"weights\": \"uniform\", \"n_neighbors\": 1",
+      "'steps[0].metric' must be 'euclidean', 'manhattan', 'chebyshev', 'minkowski' or 'cosine' (got 'haversine')",
+      "an unknown metric");
+  bad("\"points\": [[0]], \"labels\": [0], \"metric\": \"minkowski\", \"p\": 0.5, \"weights\": \"uniform\","
+      " \"n_neighbors\": 1",
+      "'steps[0].p' must be a finite number of at least 1", "p below 1");
+  bad("\"points\": [[0]], \"labels\": [0], \"metric\": \"euclidean\", \"weights\": \"gaussian\", \"n_neighbors\": 1",
+      "'steps[0].weights' must be 'uniform' or 'distance' (got 'gaussian')", "unknown weights");
+  throwsWith([&] { rnc("2"); }, "steps[0].outlier_class", "an outlier class past the classes");
+  throwsWith(
+      [&] {
+        pipeline(1,
+                 "[{\"type\": \"RadiusNeighborsRegressor\", " + targets +
+                     ", \"weights\": \"uniform\", "
+                     "\"radius\": -1}]",
+                 reg);
+      },
+      "'steps[0].radius' must be a finite number of at least 0", "a negative radius");
+  throwsWith(
+      [&] {
+        pipeline(1,
+                 "[{\"type\": \"KNeighborsRegressor\", \"points\": [[0]], \"targets\": [null], \"metric\": "
+                 "\"euclidean\", \"weights\": \"uniform\", \"n_neighbors\": 1}]",
+                 reg);
+      },
+      "'steps[0].targets' must hold finite numbers", "a missing target");
 }
 
 void testPacked() {
@@ -1794,6 +1930,7 @@ int main(int argc, char** argv) {
       testTfidf();
       testHashing();
       testPacked();
+      testNeighbors();
       if (argc >= 3) testFixtures(argv[2]);
     }
   } catch (const std::exception& e) {

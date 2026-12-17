@@ -63,7 +63,7 @@ interface ModelInfo {
 }
 ```
 
-What the file at `path` is, and whether this runtime can run it, without loading it. It reads the header fields and the step types, and skips the rest (trees, coefficients, the sample) without parsing it, so it is several times cheaper than loading. `problems` says, in the loader's words, why this runtime can't run the file: a newer `schema_version`, a step it lacks (`this runtime can't run KNeighborsClassifier; upgrade react-native-learnkit`), an unknown task or method, or text that isn't JSON. A file with no problems should load, but its contents are only checked when it does.
+What the file at `path` is, and whether this runtime can run it, without loading it. It reads the header fields and the step types, and skips the rest (trees, coefficients, the sample) without parsing it, so it is several times cheaper than loading. `problems` says, in the loader's words, why this runtime can't run the file: a newer `schema_version`, a step it lacks (`this runtime can't run GaussianProcessClassifier; upgrade react-native-learnkit`), an unknown task or method, or text that isn't JSON. A file with no problems should load, but its contents are only checked when it does.
 
 It throws only when the file can't be read.
 

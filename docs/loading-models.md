@@ -90,7 +90,7 @@ Before switching to a downloaded model, [`inspectModelFile`](api-reference.md#in
 ```ts
 const info = await inspectModelFileAsync(file.uri);
 if (!info.supported) {
-  // e.g. "this runtime can't run KNeighborsClassifier; upgrade react-native-learnkit"
+  // e.g. "this runtime can't run GaussianProcessClassifier; upgrade react-native-learnkit"
   log(`model ${info.metadata?.version} needs a newer app: ${info.problems.join('; ')}`);
   return; // keep the current model
 }

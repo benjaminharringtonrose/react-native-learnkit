@@ -1,0 +1,429 @@
+// Nearest neighbours: KNeighborsClassifier, KNeighborsRegressor,
+// RadiusNeighborsClassifier, RadiusNeighborsRegressor.
+//
+// Brute force over the stored training points, whatever algorithm sklearn
+// used to find them (its trees give the same neighbours). Distances are
+// computed directly, term by term in column order: for most metrics that is
+// what sklearn computes, and for the Euclidean and cosine distances, which
+// sklearn's brute force takes through BLAS (|x|^2 - 2 x.y + |y|^2), it is the
+// exact value sklearn approximates. Where that approximation can change the
+// answer (two neighbours at the same distance, a point on the radius, a
+// neighbour too close for its weight 1/d to be known), unsettled() says so,
+// and selfTest() doesn't compare that row (docs/model-format.md, "Parity").
+//
+// Core file: C++17.
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <limits>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "Inference.h"
+#include "JsonValue.h"
+#include "Params.h"
+#include "Steps.h"
+
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+
+namespace learnkit {
+
+namespace {
+
+using namespace params;
+
+enum class Metric { Euclidean, Manhattan, Chebyshev, Minkowski, Cosine };
+
+// The stored points may be very many; one row's distances to them are kept
+// per thread rather than allocated on every call.
+struct Hit {
+  double reduced;  // the metric's reduced distance (Euclidean: squared)
+  size_t index;
+};
+thread_local std::vector<Hit> tlHits;
+
+bool before(const Hit& a, const Hit& b) {
+  return a.reduced < b.reduced || (a.reduced == b.reduced && a.index < b.index);
+}
+
+class Neighbors : public Estimator {
+ public:
+  Neighbors(const StepInput& in, bool radius) : Estimator(in), radius_(radius) {
+    const size_t w = in.width();
+    const Value& points = member(in.json, "points", in.path);
+    if (!points.isArray() || points.size() == 0) fail("'" + in.path + "points' must be a non-empty array of rows");
+    n_ = points.size();
+    points_ = matrix(in.json, "points", in.path, n_, w);
+    for (double v : points_) {
+      if (!std::isfinite(v)) fail("'" + in.path + "points' must hold finite numbers");
+    }
+
+    const std::string& metric = string(in.json, "metric", in.path);
+    if (metric == "euclidean") {
+      metric_ = Metric::Euclidean;
+    } else if (metric == "manhattan") {
+      metric_ = Metric::Manhattan;
+    } else if (metric == "chebyshev") {
+      metric_ = Metric::Chebyshev;
+    } else if (metric == "minkowski") {
+      metric_ = Metric::Minkowski;
+      p_ = number(in.json, "p", in.path);
+      if (!(p_ >= 1 && std::isfinite(p_))) fail("'" + in.path + "p' must be a finite number of at least 1");
+    } else if (metric == "cosine") {
+      metric_ = Metric::Cosine;
+    } else {
+      fail("'" + in.path + "metric' must be 'euclidean', 'manhattan', 'chebyshev', 'minkowski' or 'cosine' (got '" +
+           metric + "')");
+    }
+
+    const std::string& weights = string(in.json, "weights", in.path);
+    if (weights == "distance") {
+      distanceWeights_ = true;
+    } else if (weights != "uniform") {
+      fail("'" + in.path + "weights' must be 'uniform' or 'distance' (got '" + weights + "')");
+    }
+
+    if (radius_) {
+      radiusValue_ = number(in.json, "radius", in.path);
+      if (!(radiusValue_ >= 0 && std::isfinite(radiusValue_))) {
+        fail("'" + in.path + "radius' must be a finite number of at least 0");
+      }
+      reducedRadius_ = toReduced(radiusValue_);
+    } else {
+      k_ = static_cast<size_t>(
+          wholeNumber(number(in.json, "n_neighbors", in.path), in.path + "n_neighbors", 1, static_cast<int64_t>(n_)));
+    }
+
+    // Per point: its norm (cosine) and the size of its terms, for tolerances.
+    norms_.resize(n_);
+    sizes_.resize(n_);
+    for (size_t i = 0; i < n_; ++i) {
+      norms_[i] = euclideanNorm(&points_[i * w]);
+      sizes_[i] = size(&points_[i * w]);
+    }
+  }
+
+  bool supports(Method m) const override { return m == Method::Predict; }
+  size_t width(Method) const override { return 1; }
+
+  // A row is unsettled when sklearn's own distances may not be accurate
+  // enough to settle it: the k-th and (k+1)-th nearest points tied within
+  // the tolerance, a point on the radius, or (with weights="distance", for
+  // the distances sklearn takes through BLAS) a neighbour so close that the
+  // error in its distance shows in its weight.
+  bool unsettled(const double* x) const override {
+    std::vector<Hit>& hits = tlHits;
+    allDistances(x, hits);
+    const double xs = size(x);
+    const auto tied = [&](double a, double b, size_t i) { return closeEnough(a, b, xs + sizes_[i]); };
+    if (radius_) {
+      for (const Hit& h : hits) {
+        if (tied(h.reduced, reducedRadius_, h.index)) return true;
+      }
+    } else if (k_ < n_) {
+      std::partial_sort(hits.begin(), hits.begin() + static_cast<std::ptrdiff_t>(k_ + 1), hits.end(), before);
+      if (tied(hits[k_ - 1].reduced, hits[k_].reduced, hits[k_].index)) {
+        // Points tied with the k-th may be taken in another order; that
+        // changes nothing when they all give the same answer.
+        std::sort(hits.begin(), hits.end(), before);
+        const double cut = hits[k_ - 1].reduced;
+        const Hit* first = nullptr;
+        for (const Hit& h : hits) {
+          if (!tied(h.reduced, cut, h.index) && !tied(cut, h.reduced, h.index)) continue;
+          if (!first) {
+            first = &h;
+          } else if (!sameAnswer(first->index, h.index)) {
+            return true;
+          }
+        }
+      }
+      hits.resize(k_);
+    }
+    if (distanceWeights_ && (metric_ == Metric::Euclidean || metric_ == Metric::Cosine)) {
+      for (const Hit& h : hits) {
+        if (radius_ && h.reduced > reducedRadius_) continue;
+        const double floor = metric_ == Metric::Euclidean ? 1e-5 * (xs + sizes_[h.index]) : 1e-5;
+        if (h.reduced < floor) return true;
+      }
+    }
+    return false;
+  }
+
+ protected:
+  // Whether stored points i and j vote for the same class or hold the same
+  // target.
+  virtual bool sameAnswer(size_t i, size_t j) const = 0;
+
+  // The neighbours of x: the k nearest, nearest first (ties by index), or
+  // every point within the radius, in index order, as sklearn lists them.
+  const std::vector<Hit>& neighbours(const double* x) const {
+    std::vector<Hit>& hits = tlHits;
+    allDistances(x, hits);
+    if (radius_) {
+      size_t kept = 0;
+      for (const Hit& h : hits) {
+        if (h.reduced <= reducedRadius_) hits[kept++] = h;
+      }
+      hits.resize(kept);
+    } else {
+      std::partial_sort(hits.begin(), hits.begin() + static_cast<std::ptrdiff_t>(k_), hits.end(), before);
+      hits.resize(k_);
+    }
+    return hits;
+  }
+
+  // sklearn's _get_weights: 1 / d, or, when any neighbour is at distance 0,
+  // 1 for those and 0 for the rest. Empty for uniform weights.
+  void weightsOf(const std::vector<Hit>& hits, std::vector<double>& w) const {
+    w.clear();
+    if (!distanceWeights_) return;
+    bool zero = false;
+    for (const Hit& h : hits) zero = zero || distanceOf(h.reduced) == 0;
+    for (const Hit& h : hits) {
+      const double d = distanceOf(h.reduced);
+      w.push_back(zero ? (d == 0 ? 1.0 : 0.0) : 1.0 / d);
+    }
+  }
+
+  bool radius_;
+  size_t n_ = 0;
+  size_t k_ = 0;
+  bool distanceWeights_ = false;
+  double radiusValue_ = 0;
+
+ private:
+  double euclideanNorm(const double* y) const {
+    double s = 0;
+    for (size_t j = 0; j < inputWidth(); ++j) s += y[j] * y[j];
+    return std::sqrt(s);
+  }
+
+  // The size of a row's terms in the reduced distance, for tolerances.
+  double size(const double* y) const {
+    const size_t w = inputWidth();
+    double s = 0;
+    for (size_t j = 0; j < w; ++j) {
+      const double a = std::fabs(y[j]);
+      switch (metric_) {
+        case Metric::Euclidean:
+          s += a * a;
+          break;
+        case Metric::Manhattan:
+          s += a;
+          break;
+        case Metric::Chebyshev:
+          s = std::max(s, a);
+          break;
+        case Metric::Minkowski:
+          s += std::pow(a, p_);
+          break;
+        case Metric::Cosine:
+          s = 1;
+          break;
+      }
+    }
+    return s;
+  }
+
+  double toReduced(double d) const {
+    if (metric_ == Metric::Euclidean) return d * d;
+    if (metric_ == Metric::Minkowski) return std::pow(d, p_);
+    return d;
+  }
+
+  double distanceOf(double reduced) const {
+    if (metric_ == Metric::Euclidean) return std::sqrt(reduced);
+    if (metric_ == Metric::Minkowski) return std::pow(reduced, 1.0 / p_);
+    return reduced;
+  }
+
+  double reducedDistance(const double* x, double xNorm, size_t i) const {
+    const size_t w = inputWidth();
+    const double* y = &points_[i * w];
+    double s = 0;
+    switch (metric_) {
+      case Metric::Euclidean:
+        for (size_t j = 0; j < w; ++j) {
+          const double d = x[j] - y[j];
+          s += d * d;
+        }
+        return s;
+      case Metric::Manhattan:
+        for (size_t j = 0; j < w; ++j) s += std::fabs(x[j] - y[j]);
+        return s;
+      case Metric::Chebyshev:
+        for (size_t j = 0; j < w; ++j) s = std::max(s, std::fabs(x[j] - y[j]));
+        return s;
+      case Metric::Minkowski:
+        for (size_t j = 0; j < w; ++j) s += std::pow(std::fabs(x[j] - y[j]), p_);
+        return s;
+      case Metric::Cosine: {
+        // 1 - (x / |x|) . (y / |y|), clipped to [0, 2]; a zero vector stays
+        // zero (sklearn's normalize), so its distance to anything is 1.
+        const double nx = xNorm == 0 ? 1 : xNorm;
+        const double ny = norms_[i] == 0 ? 1 : norms_[i];
+        for (size_t j = 0; j < w; ++j) s += (x[j] / nx) * (y[j] / ny);
+        return std::min(2.0, std::max(0.0, 1 - s));
+      }
+    }
+    return s;
+  }
+
+  void allDistances(const double* x, std::vector<Hit>& hits) const {
+    const double xNorm = metric_ == Metric::Cosine ? euclideanNorm(x) : 0;
+    hits.resize(n_);
+    for (size_t i = 0; i < n_; ++i) hits[i] = {reducedDistance(x, xNorm, i), i};
+  }
+
+  std::vector<double> points_, norms_, sizes_;
+  Metric metric_ = Metric::Euclidean;
+  double p_ = 2;
+  double reducedRadius_ = 0;
+};
+
+class NeighborsClassifier : public Neighbors {
+ public:
+  NeighborsClassifier(const StepInput& in, bool radius) : Neighbors(in, radius), numClasses_(in.numClasses) {
+    const std::vector<int64_t> labels =
+        integers(in.json, "labels", in.path, n_, 0, static_cast<int64_t>(numClasses_) - 1);
+    labels_.assign(labels.begin(), labels.end());
+    if (radius) {
+      const Value& o = member(in.json, "outlier_class", in.path);
+      if (!o.isNull()) {
+        outlierClass_ =
+            static_cast<int64_t>(wholeNumber(number(in.json, "outlier_class", in.path), in.path + "outlier_class", 0,
+                                             static_cast<int64_t>(numClasses_) - 1));
+      }
+    }
+  }
+
+  bool isClassifier() const override { return true; }
+  bool supports(Method m) const override { return m == Method::Predict || m == Method::PredictProba; }
+  size_t width(Method m) const override { return m == Method::PredictProba ? numClasses_ : 1; }
+  double magnitude(const double*) const override { return 1; }
+
+  void compute(Method m, const double* x, double* out) const override {
+    std::vector<double> votes(numClasses_);
+    const bool none = vote(x, votes.data());
+    if (m == Method::Predict) {
+      // The class with the most votes, the first on a tie (sklearn's mode,
+      // weighted_mode and argmax all pick the smallest class index).
+      size_t best = 0;
+      for (size_t c = 1; c < numClasses_; ++c) {
+        if (votes[c] > votes[best]) best = c;
+      }
+      out[0] = static_cast<double>(none ? static_cast<size_t>(outlierClass_) : best);
+      return;
+    }
+    normalize(votes.data(), out);
+  }
+
+  bool sameAnswer(size_t i, size_t j) const override { return labels_[i] == labels_[j]; }
+
+  bool predictScores(const double* x, std::vector<double>& out) const override {
+    std::vector<double> votes(numClasses_);
+    vote(x, votes.data());
+    out.resize(numClasses_);
+    normalize(votes.data(), out.data());
+    return true;
+  }
+
+ private:
+  // Adds each neighbour's weight to its class, nearest first. Returns true
+  // for a radius row with no neighbours, whose votes are then the outlier
+  // class's.
+  bool vote(const double* x, double* votes) const {
+    const std::vector<Hit>& hits = neighbours(x);
+    if (hits.empty()) {
+      if (outlierClass_ < 0) {
+        char r[32];
+        std::snprintf(r, sizeof r, "%.17g", radiusValue_);
+        throw ValueError("no training point lies within radius " + std::string(r) + " of this row, and " + label() +
+                         " has no outlier_label to give it (as in scikit-learn)");
+      }
+      votes[outlierClass_] = 1;
+      return true;
+    }
+    std::vector<double> w;
+    weightsOf(hits, w);
+    for (size_t i = 0; i < hits.size(); ++i) votes[labels_[hits[i].index]] += w.empty() ? 1.0 : w[i];
+    return false;
+  }
+
+  // votes / their sum (numpy's sum over the classes).
+  void normalize(const double* votes, double* out) const {
+    double total = numpySum(votes, numClasses_);
+    if (total == 0) total = 1;
+    for (size_t c = 0; c < numClasses_; ++c) out[c] = votes[c] / total;
+  }
+
+  size_t numClasses_;
+  std::vector<size_t> labels_;
+  int64_t outlierClass_ = -1;
+};
+
+class NeighborsRegressor : public Neighbors {
+ public:
+  NeighborsRegressor(const StepInput& in, bool radius) : Neighbors(in, radius) {
+    targets_ = numbers(in.json, "targets", in.path, n_);
+    for (double v : targets_) {
+      if (!std::isfinite(v)) fail("'" + in.path + "targets' must hold finite numbers");
+    }
+  }
+
+  bool isClassifier() const override { return false; }
+
+  // The mean of the neighbours' targets (numpy's mean), or their average
+  // weighted by 1 / distance. NaN for a radius row with no neighbours.
+  void compute(Method, const double* x, double* out) const override {
+    const std::vector<Hit>& hits = neighbours(x);
+    if (hits.empty()) {
+      out[0] = std::numeric_limits<double>::quiet_NaN();
+      return;
+    }
+    std::vector<double> y(hits.size());
+    for (size_t i = 0; i < hits.size(); ++i) y[i] = targets_[hits[i].index];
+    std::vector<double> w;
+    weightsOf(hits, w);
+    if (w.empty()) {
+      out[0] = numpySum(y.data(), y.size()) / static_cast<double>(y.size());
+      return;
+    }
+    double num = 0;
+    for (size_t i = 0; i < y.size(); ++i) num += y[i] * w[i];
+    out[0] = num / numpySum(w.data(), w.size());
+  }
+
+  bool sameAnswer(size_t i, size_t j) const override { return targets_[i] == targets_[j]; }
+
+  // The largest target among the neighbours: the mean is a sum of them.
+  double magnitude(const double* x) const override {
+    double best = 0;
+    for (const Hit& h : neighbours(x)) best = std::max(best, std::fabs(targets_[h.index]));
+    return best;
+  }
+
+ private:
+  std::vector<double> targets_;
+};
+
+}  // namespace
+
+std::unique_ptr<Estimator> makeKNeighborsClassifier(const StepInput& in) {
+  return std::make_unique<NeighborsClassifier>(in, false);
+}
+std::unique_ptr<Estimator> makeRadiusNeighborsClassifier(const StepInput& in) {
+  return std::make_unique<NeighborsClassifier>(in, true);
+}
+std::unique_ptr<Estimator> makeKNeighborsRegressor(const StepInput& in) {
+  return std::make_unique<NeighborsRegressor>(in, false);
+}
+std::unique_ptr<Estimator> makeRadiusNeighborsRegressor(const StepInput& in) {
+  return std::make_unique<NeighborsRegressor>(in, true);
+}
+
+}  // namespace learnkit

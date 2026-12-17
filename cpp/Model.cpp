@@ -135,6 +135,10 @@ const std::vector<StepKind>& stepKinds() {
       {"MultinomialNB", Role::Classifier, nullptr, makeDiscreteNB},
       {"BernoulliNB", Role::Classifier, nullptr, makeDiscreteNB},
       {"ComplementNB", Role::Classifier, nullptr, makeDiscreteNB},
+      {"KNeighborsClassifier", Role::Classifier, nullptr, makeKNeighborsClassifier},
+      {"KNeighborsRegressor", Role::Regressor, nullptr, makeKNeighborsRegressor},
+      {"RadiusNeighborsClassifier", Role::Classifier, nullptr, makeRadiusNeighborsClassifier},
+      {"RadiusNeighborsRegressor", Role::Regressor, nullptr, makeRadiusNeighborsRegressor},
   };
   return kinds;
 }

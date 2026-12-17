@@ -3,7 +3,7 @@ title: Model file format
 group: Reference
 ---
 
-# Model file format (`.lk.json`, schema version 1)
+# Model file format (`.lk.json`, schema version 2)
 
 A `.lk.json` file is a fitted scikit-learn model or `Pipeline`, written by
 `learnkit-export` and read by the C++ runtime (`cpp/Model.cpp`). It is
@@ -334,6 +334,45 @@ first on a tie; `predict_proba` is `exp(jll - logsumexp(jll))`.
 | `GaussianNB` | `class_log_prior` (`log(class_prior_)`), `norm` (`-0.5 * sum(log(2 pi var_))` per class), `theta`, `var` (one row per class) | `jll_k = class_log_prior_k + (norm_k - 0.5 * sum_j (x_j - theta_kj)^2 / var_kj)`, the sum taken as numpy's `np.sum` takes it, so it matches scikit-learn bit for bit |
 | `MultinomialNB`, `BernoulliNB`, `ComplementNB` | `coef` (one row per class), `intercept` (one per class), `binarize` (`BernoulliNB`'s threshold, else `null`) | `jll_k = sum_j x_j * coef_kj + intercept_k`, with `x_j` first mapped to 1 when above `binarize`, else 0. `coef` is `feature_log_prob_` (`BernoulliNB`: `feature_log_prob_ - log(1 - exp(feature_log_prob_))`); `intercept` is `class_log_prior_` (`BernoulliNB`: plus that log term summed; `ComplementNB`: 0) |
 
+### Nearest neighbours
+
+The step holds the training points, and the runtime searches all of them
+for each row (brute force), whatever `algorithm` scikit-learn used: its
+trees find the same neighbours.
+
+| `type` | Parameters | Output |
+| --- | --- | --- |
+| `KNeighborsClassifier`, `RadiusNeighborsClassifier` | `points` (`_fit_X`, one row per training point), `labels` (each point's class index), `metric`, `p` (`minkowski` only), `weights` (`"uniform"` or `"distance"`), `n_neighbors` or `radius`; `RadiusNeighborsClassifier` also `outlier_class` (the class index of `outlier_label_`, or `null`) | `predict_proba`: each neighbour adds its weight to its class, nearest first, then the row is divided by its sum (numpy's). `predict`: the class with the largest total, the first on a tie. A radius row with no neighbours is `outlier_class` (probability 1), or a `ValueError` when it is `null`, as in scikit-learn |
+| `KNeighborsRegressor`, `RadiusNeighborsRegressor` | `points`, `targets` (each point's target), `metric`, `p`, `weights`, `n_neighbors` or `radius` | `predict`: the neighbours' targets averaged (numpy's mean), or weighted by their weights (`sum(y * w) / sum(w)`). A radius row with no neighbours is NaN (`null`), as in scikit-learn with float targets (with integer targets scikit-learn casts its NaN to an integer, whose value depends on the platform) |
+
+The neighbours of a row are the `n_neighbors` nearest points, the lower
+index first on a tie, or every point at a distance up to and including
+`radius`. `metric` is one of:
+
+- `euclidean`: `sqrt(sum (x - y)^2)`;
+- `manhattan`: `sum |x - y|`;
+- `chebyshev`: `max |x - y|`;
+- `minkowski`: `(sum |x - y|^p)^(1 / p)`, `p >= 1` (the exporter writes `p` 1, 2 and infinity as the three above);
+- `cosine`: `1 - sum (x / |x|) (y / |y|)`, clipped to `[0, 2]` (a zero row keeps norm 1, as scikit-learn's `normalize` leaves it).
+
+Each is summed over the columns in order. `"distance"` weights are `1 / d`;
+when any neighbour is at distance 0, those neighbours get weight 1 and the
+others 0 (scikit-learn's `_get_weights`).
+
+scikit-learn's brute force computes the Euclidean and cosine distances
+through BLAS (`|x|^2 - 2 x.y + |y|^2`), so its distances differ from the
+exact ones in their last bits, and a point can even be off by a little more
+than zero from itself. Where that can change the answer, the row is
+*unsettled* and `selfTest()` doesn't compare it: two points that give
+different answers (classes or targets) tied within the tolerance at the
+`n_neighbors`-th place, a point within the tolerance of `radius`, or, with
+`"distance"` weights and the Euclidean or cosine metric, a neighbour closer
+than `1e-5` (squared, relative to `sum(x * x) + sum(y * y)`), whose weight
+scikit-learn's rounding decides. Distances are compared with `scale` set to
+the size of their terms (`sum x^2 + sum y^2`, `sum |x| + sum |y|`, ...).
+Other rows match within the tolerance: `scale` is 1 for probabilities and
+the largest neighbour target for a regressor.
+
 ### Ensembles
 
 An ensemble holds whole pipelines. Each member is `{"name", "steps"}`, its
@@ -387,7 +426,9 @@ for a boosting model, of `|init| + sum |leaf term|` over the leaves the row
 reaches; for a forest regressor, `sum |leaf|`; for naive Bayes, the largest
 over classes of the summed `jll` terms) and 1 for transforms and
 probabilities averaged from trees. Labels must match exactly, except where the decisions
-of the two classes are equal within that tolerance. `selfTest()`, the C++
+of the two classes are equal within that tolerance. A row whose answer
+scikit-learn's own rounding decides (a nearest-neighbours tie; see
+[Nearest neighbours](#nearest-neighbours)) isn't compared. `selfTest()`, the C++
 tests and the parity fixtures (`test/fixtures`) all use this rule.
 
 Transforms are also **exact**: bit-identical to scikit-learn, which the
