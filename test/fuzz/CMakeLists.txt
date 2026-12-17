@@ -19,6 +19,7 @@ set(LEARNKIT_CPP ${CMAKE_CURRENT_SOURCE_DIR}/../../cpp)
 set(LEARNKIT_CORE
   ${LEARNKIT_CPP}/JsonValue.cpp
   ${LEARNKIT_CPP}/Model.cpp
+  ${LEARNKIT_CPP}/Decomposition.cpp
   ${LEARNKIT_CPP}/Preprocessing.cpp
   ${LEARNKIT_CPP}/Steps.cpp
   ${LEARNKIT_CPP}/Trees.cpp

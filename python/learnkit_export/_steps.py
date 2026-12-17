@@ -339,6 +339,41 @@ def _power_transformer(step):
     }
 
 
+def _components(step, name):
+    comps = np.asarray(step.components_)
+    if comps.dtype != np.float64:
+        raise ExportError(
+            f"{name} was fitted on {comps.dtype} data; scikit-learn then projects in {comps.dtype}, which the runtime "
+            "doesn't repeat. Fit it on float64 data"
+        )
+    return [_floats(row, f"{name}.components_") for row in comps]
+
+
+@register("PCA", "IncrementalPCA")
+def _pca(step):
+    # transform: x @ components_.T - mean_ @ components_.T, then / scale when
+    # whiten. The offset is the product sklearn subtracts on every call.
+    name = type(step).__name__
+    comps = np.asarray(step.components_)
+    offset = np.reshape(step.mean_, (1, -1)) @ comps.T
+    scale = None
+    if step.whiten:
+        scale = np.sqrt(step.explained_variance_)
+        scale[scale < np.finfo(scale.dtype).eps] = np.finfo(scale.dtype).eps
+    return {
+        "type": name,
+        "components": _components(step, name),
+        "offset": _floats(offset[0], f"{name} offset"),
+        "scale": _optional_floats(scale, f"{name} scale"),
+    }
+
+
+@register("TruncatedSVD")
+def _truncated_svd(step):
+    # transform: x @ components_.T
+    return {"type": "TruncatedSVD", "components": _components(step, "TruncatedSVD")}
+
+
 SELECTORS = (
     "VarianceThreshold",
     "SelectKBest",

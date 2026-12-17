@@ -36,6 +36,7 @@ from sklearn.ensemble import (
     RandomForestRegressor,
 )
 from sklearn.compose import ColumnTransformer, make_column_transformer
+from sklearn.decomposition import PCA, IncrementalPCA, TruncatedSVD
 from sklearn.impute import SimpleImputer
 from sklearn.feature_selection import (
     RFE,
@@ -623,6 +624,22 @@ def fixtures():
         ),
         churn_regression(),
         extra=unseen,
+    )
+
+    # Projections (within the parity tolerance: BLAS sums in its own order).
+    add("pca", PCA(n_components=4), diabetes())
+    add("pca_whiten_raw_scale", PCA(n_components=3, whiten=True), cancer())
+    add("pca_logistic", make_pipeline(StandardScaler(), PCA(n_components=5), LogisticRegression(max_iter=1000)), cancer())
+    add("pca_full_svd_ridge", make_pipeline(PCA(n_components=0.95, svd_solver="full"), Ridge()), diabetes())
+    add("incremental_pca", IncrementalPCA(n_components=2, batch_size=50), iris())
+    add("truncated_svd", TruncatedSVD(n_components=3, random_state=0), diabetes())
+    add(
+        "truncated_svd_in_column_transformer",
+        make_pipeline(
+            ColumnTransformer([("svd", TruncatedSVD(n_components=2, random_state=0), [0, 1, 2, 3, 4]), ("keep", "passthrough", [5, 6])]),
+            Ridge(),
+        ),
+        diabetes(),
     )
 
     # Feature selectors: the columns they keep. A leading selector's dropped

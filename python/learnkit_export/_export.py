@@ -192,6 +192,10 @@ def build_document(estimator, *, sample=None):
     final = steps[-1]
     task = _task(final)
     methods = [m for m in METHODS if hasattr(estimator, m)]
+    if task == "transform":
+        # A pipeline of transformers runs transform only (PCA's
+        # score_samples, a log-likelihood, isn't something the runtime computes).
+        methods = ["transform"]
     output = {"task": task, "methods": methods}
     if task == "classification":
         classes = _plain(final.classes_)

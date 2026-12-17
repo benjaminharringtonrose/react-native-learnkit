@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 import sklearn
 from sklearn.datasets import load_iris
-from sklearn.decomposition import PCA
+from sklearn.decomposition import FastICA
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge, SGDClassifier
 from sklearn.pipeline import make_pipeline
@@ -37,8 +37,8 @@ def test_versions_match_the_runtime():
 
 def test_refuses_unsupported_steps_by_name():
     X, y = iris_frame()
-    pipe = make_pipeline(StandardScaler(), PCA(n_components=2), LogisticRegression(max_iter=500)).fit(X, y)
-    with pytest.raises(UnsupportedStepError, match=r"step 1 \(PCA\) is not supported"):
+    pipe = make_pipeline(StandardScaler(), FastICA(n_components=2, random_state=0), LogisticRegression(max_iter=500)).fit(X, y)
+    with pytest.raises(UnsupportedStepError, match=r"step 1 \(FastICA\) is not supported"):
         export(pipe)
 
 
@@ -326,11 +326,11 @@ def test_refuses_boolean_categories():
 
 def test_unsupported_step_inside_column_transformer():
     from sklearn.compose import make_column_transformer
-    from sklearn.decomposition import PCA
+    from sklearn.decomposition import FastICA
 
     X, y = churn_frame()
-    ct = make_column_transformer((PCA(n_components=1), ["age", "tier"]))
-    with pytest.raises(ExportError, match="ColumnTransformer transformer 'pca' step 0 \\(PCA\\) is not supported"):
+    ct = make_column_transformer((FastICA(n_components=1, random_state=0), ["age", "tier"]))
+    with pytest.raises(ExportError, match="ColumnTransformer transformer 'fastica' step 0 \\(FastICA\\) is not supported"):
         build_document(make_pipeline(ct, LogisticRegression()).fit(X, y))
 
 
@@ -440,3 +440,19 @@ def test_target_encoder_reads_string_categories():
     assert doc["input"]["features"] == [{"name": "city", "type": "category", "categories": ["a", "b", "c"]}]
     enc = doc["steps"][0]
     assert len(enc["unknown"]) == 3 and len(enc["encodings"][0][0]) == 3
+
+
+def test_refuses_a_pca_fitted_on_float32():
+    from sklearn.decomposition import PCA
+
+    X = np.random.default_rng(2).normal(size=(40, 4)).astype(np.float32)
+    with pytest.raises(ExportError, match="fitted on float32 data"):
+        build_document(PCA(n_components=2).fit(X))
+
+
+def test_a_transformer_pipeline_exports_transform_only():
+    from sklearn.decomposition import PCA
+
+    X, _ = iris_frame()
+    doc = build_document(make_pipeline(StandardScaler(), PCA(n_components=2)).fit(X))
+    assert doc["output"]["methods"] == ["transform"]

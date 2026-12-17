@@ -124,6 +124,8 @@ on the machine (see [Parity](#parity)).
 | `KBinsDiscretizer` | `bin_edges` (per column: `bin_edges_[j]`, at least two, increasing), `encode` (`"ordinal"`, or `"onehot"` for `"onehot"` and `"onehot-dense"`), `float32` (`dtype=np.float32`) | `bin` = the number of inner edges (`bin_edges[j][1:-1]`) at or below `x`, as `np.searchsorted(..., side="right")`; `x` is rounded to float32 first when `float32`. `"ordinal"` writes `bin`; `"onehot"` writes `len(bin_edges[j]) - 1` columns with a 1 at `bin` |
 | `PolynomialFeatures` | `terms` (scikit-learn's full output, column by column: `[-1, -1]` the bias, `[-1, j]` input column `j`, `[k, j]` term `k` (an earlier one) times input column `j`), `output` (the terms written, in order) | Each term in order, as scikit-learn builds it from lower-degree products; then the `output` terms |
 | `PowerTransformer` | `method` (`"yeo-johnson"` or `"box-cox"`), `lambdas` (per column), `mean`, `scale` (per column, the internal `StandardScaler`'s, or both `null` when `standardize=False`) | Yeo-Johnson as scipy writes it: for `x >= 0`, `log1p(x)` when `abs(l) < DBL_EPSILON`, else `expm1(l * log1p(x)) / l`; for `x < 0`, `-expm1((2 - l) * log1p(-x)) / (2 - l)`, or `-log1p(-x)` when `abs(l - 2) <= DBL_EPSILON`. Box-Cox: `log(x)` when `abs(l) < 1e-19`, else `expm1(l * log(x)) / l`. Then `x = x - mean`, `x = x / scale` |
+| `PCA`, `IncrementalPCA` | `components` (`components_`: one row per output column, one value per input column), `offset` (`mean_ @ components_.T`, as scikit-learn subtracts it), `scale` (`sqrt(explained_variance_)`, at least `DBL_EPSILON`, when `whiten=True`; else `null`) | `y[i] = sum(x * components[i])`, then `y[i] = y[i] - offset[i]`, then `y[i] = y[i] / scale[i]` when `scale` |
+| `TruncatedSVD` | `components` | `y[i] = sum(x * components[i])` |
 | `VarianceThreshold`, `SelectKBest`, `SelectPercentile`, `SelectFpr`, `SelectFdr`, `SelectFwe`, `GenericUnivariateSelect`, `SelectFromModel`, `RFE`, `RFECV`, `SequentialFeatureSelector` | `support` (the input columns kept, as `get_support(indices=True)` gives them: increasing, at least one), `allow_nan` (the selector's `allow_nan` tag) | The kept columns, in order. NaN and infinities pass through when `allow_nan`, and are refused otherwise, as in scikit-learn |
 
 `Binarizer`, `Normalizer`, `KBinsDiscretizer` and `PolynomialFeatures` refuse
@@ -272,9 +274,16 @@ parity fixtures check. The exception is a step whose scikit-learn
 arithmetic has no fixed order: `Normalizer` with `"l1"` (numpy sums the row
 pairwise or in column order, depending on how the array is laid out in
 memory) or `"l2"` (numpy's `einsum`, whose SIMD order depends on the CPU),
-and `PowerTransformer` (`log1p`, `expm1` and `log` differ in their last bits
-between maths libraries). Those match within the tolerance above, as does
-any pipeline that contains one. Every other transform listed on this page is exact.
+`PowerTransformer` (`log1p`, `expm1` and `log` differ in their last bits
+between maths libraries), and `PCA`, `IncrementalPCA` and `TruncatedSVD`
+(scikit-learn multiplies through BLAS, whose summation order depends on the
+library and CPU). Those match within the tolerance above, as does any
+pipeline that contains one. For the projections, `scale` is the size of the
+terms behind the output, `sum |x * components[i]|` plus `|offset[i]|`,
+divided by `scale[i]` when whitening.
+
+A pipeline of transformers is exported with `transform` only, even where
+scikit-learn has more (`PCA.score_samples`). Every other transform listed on this page is exact.
 
 ## Compatibility
 

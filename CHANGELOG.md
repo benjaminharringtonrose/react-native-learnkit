@@ -7,6 +7,9 @@
   (including `interaction_only` and a `(min, max)` degree), `PowerTransformer`
   (Yeo-Johnson and Box-Cox) and `TargetEncoder` (binary, multiclass and
   continuous targets, string or number categories).
+- `PCA`, `IncrementalPCA` (with or without `whiten`) and `TruncatedSVD`,
+  matching scikit-learn within the parity tolerance (it projects through
+  BLAS). A pipeline of transformers is exported with `transform` only.
 - Fitted feature selectors: `VarianceThreshold`, `SelectKBest`,
   `SelectPercentile`, `SelectFpr`, `SelectFdr`, `SelectFwe`,
   `GenericUnivariateSelect`, `SelectFromModel`, `RFE`, `RFECV` and
@@ -14,10 +17,12 @@
   pipeline's first step, a selector's dropped columns are left out of the
   file, so the app doesn't supply them.
 - The parity rule says which transforms are exact. `Normalizer` with
-  `"l1"` or `"l2"` and `PowerTransformer` match scikit-learn within the
-  tolerance rather than to the bit: numpy's order for those sums depends on
-  the machine, and `log1p`/`expm1` differ between maths libraries. Every
-  other transform is still bit-identical.
+  `"l1"` or `"l2"`, `PowerTransformer` and the projections match
+  scikit-learn within the tolerance rather than to the bit: numpy's and
+  BLAS's order for those sums depends on the machine, and `log1p`/`expm1`
+  differ between maths libraries. Every other transform is still
+  bit-identical. A transform's tolerance now scales with the size of the
+  terms behind it, as an estimator's does.
 
 ## 0.3.0
 
