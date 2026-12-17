@@ -8,7 +8,10 @@
 // One worker serves every model, a call at a time. Where a worker can't be
 // made (no Worker, or a Content-Security-Policy without blob: in
 // worker-src), startWorker() gives undefined and the *Async calls run on the
-// page.
+// page. A browser may report a refused worker only later, as an error event,
+// so the worker says when it has started, and startWorker() resolves then:
+// with undefined if an error comes first. A worker that fails after that is
+// dropped too (onDead), and later calls run on the page.
 import { coreInstantiate, coreLoad, coreRun, coreSelfTest } from './core';
 import glue from './learnkit-wasm-glue';
 
@@ -37,6 +40,7 @@ function workerMain(
   var lk: Parameters<typeof coreRun>[0];
   var ready: Promise<void> | undefined;
   var handles: Record<number, number> = {};
+  scope.postMessage({ id: 0 }); // started
   scope.onmessage = function (e) {
     var m = e.data as { type: string; module?: WebAssembly.Module };
     if (m.type === 'init') {
@@ -86,11 +90,11 @@ export interface WorkerClient {
   send(request: Unnumbered<Request>, transfer?: Transferable[]): Promise<Reply>;
 }
 
-export function startWorker(compiled: WebAssembly.Module): WorkerClient | undefined {
+export function startWorker(compiled: WebAssembly.Module, onDead: () => void): Promise<WorkerClient | undefined> {
   const W = (globalThis as { Worker?: new (url: string) => Worker }).Worker;
   const Blobs = (globalThis as { Blob?: typeof Blob }).Blob;
   const URLs = (globalThis as { URL?: typeof URL }).URL;
-  if (!W || !Blobs || !URLs || typeof URLs.createObjectURL !== 'function') return undefined;
+  if (!W || !Blobs || !URLs || typeof URLs.createObjectURL !== 'function') return Promise.resolve(undefined);
   const source =
     glue +
     '\n;(' +
@@ -102,27 +106,16 @@ export function startWorker(compiled: WebAssembly.Module): WorkerClient | undefi
   try {
     worker = new W(URLs.createObjectURL(new Blobs([source], { type: 'text/javascript' })));
   } catch {
-    return undefined; // e.g. a Content-Security-Policy that refuses blob: workers
+    return Promise.resolve(undefined); // e.g. a Content-Security-Policy that refuses blob: workers
   }
   let next = 1;
+  let dead = false;
   const pending = new Map<number, { resolve: (r: Reply) => void; reject: (e: Error) => void }>();
-  worker.onmessage = (e: MessageEvent<Reply>) => {
-    const p = pending.get(e.data.id);
-    if (!p) return;
-    pending.delete(e.data.id);
-    if (e.data.error !== undefined) p.reject(new Error(e.data.error));
-    else p.resolve(e.data);
-  };
-  worker.onerror = (e: ErrorEvent) => {
-    const error = new Error('the Web Worker failed: ' + (e.message || 'unknown error'));
-    for (const p of pending.values()) p.reject(error);
-    pending.clear();
-  };
-  worker.postMessage({ type: 'init', module: compiled });
-  return {
+  const client: WorkerClient = {
     send(request, transfer = []) {
       const id = next++;
       return new Promise<Reply>((resolve, reject) => {
+        if (dead) return reject(new Error('the Web Worker failed'));
         pending.set(id, { resolve, reject });
         worker.postMessage({ ...request, id }, transfer);
         if (request.type === 'free') {
@@ -132,4 +125,29 @@ export function startWorker(compiled: WebAssembly.Module): WorkerClient | undefi
       });
     },
   };
+  return new Promise((started) => {
+    let up = false;
+    worker.onmessage = (e: MessageEvent<Reply>) => {
+      if (e.data.id === 0) {
+        up = true;
+        started(client);
+        return;
+      }
+      const p = pending.get(e.data.id);
+      if (!p) return;
+      pending.delete(e.data.id);
+      if (e.data.error !== undefined) p.reject(new Error(e.data.error));
+      else p.resolve(e.data);
+    };
+    worker.onerror = (e: ErrorEvent) => {
+      dead = true;
+      worker.terminate();
+      onDead();
+      if (!up) return started(undefined);
+      const error = new Error('the Web Worker failed: ' + (e.message || 'unknown error'));
+      for (const p of pending.values()) p.reject(error);
+      pending.clear();
+    };
+    worker.postMessage({ type: 'init', module: compiled });
+  });
 }

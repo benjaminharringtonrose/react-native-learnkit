@@ -44,10 +44,16 @@ export function webReady(): Promise<void> {
 }
 
 // The worker, started by the first async call: undefined where none can be
-// made (the calls then run on the page).
-let worker: WorkerClient | undefined | null = null;
-function workerClient(): WorkerClient | undefined {
-  if (worker === null) worker = compiled ? startWorker(compiled) : undefined;
+// made or it has failed (the calls then run on the page).
+let worker: Promise<WorkerClient | undefined> | null = null;
+function workerClient(): Promise<WorkerClient | undefined> {
+  if (worker === null) {
+    worker = compiled
+      ? startWorker(compiled, () => {
+          worker = Promise.resolve(undefined);
+        })
+      : Promise.resolve(undefined);
+  }
   return worker;
 }
 
@@ -243,7 +249,7 @@ const registry = Finalizers ? new Finalizers(freeHandles) : undefined;
 
 function freeHandles(h: Handles): void {
   if (h.main) wasm?._lk_free(h.main);
-  if (h.key && worker) void worker.send({ type: 'free', key: h.key });
+  if (h.key && worker) void worker.then((client) => client?.send({ type: 'free', key: h.key }));
   h.main = 0;
   h.key = 0;
 }
@@ -386,7 +392,7 @@ class WebModel {
 
   async selfTestAsync(): Promise<SelfTestResult> {
     this.live();
-    const client = workerClient();
+    const client = await workerClient();
     if (!client) return this.selfTest();
     await this.loadInWorker(client);
     try {
@@ -459,7 +465,7 @@ class WebModel {
 
   private async runAsync(method: MethodName, input: Rows): Promise<Float64Array | NativeTransformOutput> {
     const { X, rows, strings } = this.prepare(method, input);
-    const client = workerClient();
+    const client = await workerClient();
     if (!client) return this.run(method, input);
     // The worker gets its own copy: the caller's array stays theirs.
     const copy = X === input ? X.slice() : X;
@@ -547,7 +553,7 @@ export const webLearnkit: NativeLearnkit = {
   async loadModelAsync(source, sha256, iterationRange) {
     const a = loadArgs(source, sha256, iterationRange, 'loadModelAsync');
     await webReady();
-    const client = workerClient();
+    const client = await workerClient();
     if (!client) return loadOnPage(a);
     // Parsed in the worker; the page loads it only if a sync call needs it.
     const key = nextKey++;

@@ -340,6 +340,23 @@ async function runChecks(api, files, cold) {
     await call;
     check(order[0] === 'timer', 'a large async call runs in the Web Worker, not on the page (' + order.join(', ') + ')');
   }
+  // dispose() while async calls run: they finish normally (in the worker),
+  // and later calls throw. A first predictAsync gives labels.
+  var during = await api.loadModelAsync(forestText);
+  var someRows = JSON.parse(forestText).sample.inputs;
+  var labelsWanted = JSON.stringify(forest.predict(someRows));
+  var inFlight = [during.predictAsync(someRows), during.predictProbaAsync(big)];
+  during.dispose();
+  check(during.isDisposed, 'dispose during async calls: isDisposed at once');
+  try {
+    var finished = await Promise.all(inFlight);
+    check(JSON.stringify(finished[0]) === labelsWanted && finished[1].length === asyncBits.length,
+      'dispose during async calls: they finish normally, with labels');
+  } catch (e) {
+    check(false, 'dispose during async calls rejected: ' + e.message);
+  }
+  await rejects(forest.predictAsync(someRows[0]), /input must be an array of row objects or a Float64Array/,
+    'predictAsync(row) rejects, as predict(row) throws');
   forest.dispose();
   await rejects(forest.predictAsync(big), /model has been disposed/, 'an async call on a disposed model');
 
