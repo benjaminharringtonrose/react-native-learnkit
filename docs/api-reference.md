@@ -16,12 +16,15 @@ function loadModel(source: ModelSource, options?: LoadOptions): LearnkitModel;
 
 interface LoadOptions {
   sha256?: string; // 64 hex digits
+  iterationRange?: readonly [number, number]; // XGBoost and LightGBM: rounds [begin, end)
 }
 ```
 
 Parses a model on the JS thread. `source` is an imported `.lk.json` object, the file's text, or its bytes as an `ArrayBuffer`. Throws if the file isn't a valid model.
 
 With `sha256`, every loader checks the bytes first and refuses a file with any other content: `the file's SHA-256 is …, not the expected …`. It can't check an imported object, which is no longer the file's bytes, so that combination throws.
+
+With `iterationRange`, a model whose final step is XGBoost or LightGBM keeps only boosting rounds `[begin, end)`, as XGBoost's `iteration_range=(begin, end)` (LightGBM's `start_iteration=begin, num_iteration=end - begin`); every method then uses those trees. The file's parity sample, computed with all of them, is dropped. A range outside the model's rounds, or on any other model, throws.
 
 ### `loadModelAsync(source, options?)`
 
@@ -72,7 +75,7 @@ It throws only when the file can't be read.
 ```ts
 function useModel(
   source: ModelSource | null | undefined,
-  options?: { selfTest?: boolean }, // default false
+  options?: { selfTest?: boolean; iterationRange?: readonly [number, number] }, // selfTest defaults to false
 ): {
   model: LearnkitModel | undefined; // the model in use
   error: Error | undefined; // why the last load failed
@@ -87,7 +90,7 @@ A React hook that loads `source` with `loadModelAsync`. When `source` changes, t
 ```ts
 function useModelFromFile(
   path: string | null | undefined,
-  options?: { sha256?: string; selfTest?: boolean }, // selfTest defaults to true
+  options?: { sha256?: string; selfTest?: boolean; iterationRange?: readonly [number, number] }, // selfTest defaults to true
 ): { model: LearnkitModel | undefined; error: Error | undefined; loading: boolean };
 ```
 

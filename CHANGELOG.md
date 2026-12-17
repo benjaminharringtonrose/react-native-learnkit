@@ -24,6 +24,18 @@
   (XGBoost's `output_margin=True`, LightGBM's `raw_score=True`), and `apply`,
   the leaf each tree reaches (XGBoost's `apply`, LightGBM's
   `pred_leaf=True`), exported files and the libraries' own alike.
+- The libraries' own files cover every objective react-native-forest ran:
+  ranking (`rank:pairwise`, `rank:ndcg`, `rank:map`, `lambdarank`,
+  `rank_xendcg`) and `survival:cox` as regressors, `binary:logitraw` as a
+  regressor giving the margin, `binary:hinge` and `multi:softmax` as
+  classifiers without `predictProba`, several targets (multi-quantile
+  regression, sorted as XGBoost sorts them), and XGBoost JSON from before
+  3.0, which writes booleans for `default_left`. Forest's 51 test models are
+  in `test/library` and checked by the C++ tests.
+- `iterationRange: [begin, end]`, a load option (and a `useModel` /
+  `useModelFromFile` option): an XGBoost or LightGBM model keeps only those
+  boosting rounds, as XGBoost's `iteration_range`. The parity sample is
+  dropped, since it was computed with every round.
 
 ## 0.8.0
 

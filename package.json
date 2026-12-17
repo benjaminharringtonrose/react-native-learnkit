@@ -22,7 +22,7 @@
     "build": "rm -rf lib && tsc -p tsconfig.build.json --declaration --declarationDir lib/typescript && tsc -p tsconfig.build.json --module node16 --moduleResolution node16 --outDir lib/commonjs",
     "typecheck": "tsc --noEmit",
     "test": "npm run test:cpp && npm run test:jsi && npm run test:python",
-    "test:cpp": "cmake -S test/cpp -B build/test -DCMAKE_BUILD_TYPE=Release && cmake --build build/test -j && ./build/test/learnkit_test test/format test/fixtures",
+    "test:cpp": "cmake -S test/cpp -B build/test -DCMAKE_BUILD_TYPE=Release && cmake --build build/test -j && ./build/test/learnkit_test test/format test/fixtures test/library",
     "test:jsi": "scripts/test-jsi.sh",
     "test:python": "cd python && python -m pytest -q",
     "prepare": "npm run build",

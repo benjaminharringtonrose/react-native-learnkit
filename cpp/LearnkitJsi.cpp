@@ -606,6 +606,31 @@ std::string expectedHash(jsi::Runtime& rt, const jsi::Value* args, size_t count,
   return args[1].asString(rt).utf8(rt);
 }
 
+// The iterationRange load option (the third argument): [begin, end] of a
+// boosted model's rounds, or none.
+struct Rounds {
+  bool given = false;
+  double begin = 0, end = 0;
+  void apply(Model& m) const {
+    if (given) keepIterations(m, begin, end);
+  }
+};
+
+Rounds iterationRangeArg(jsi::Runtime& rt, const jsi::Value* args, size_t count, const char* name) {
+  Rounds r;
+  if (count < 3 || args[2].isUndefined() || args[2].isNull()) return r;
+  const std::string what = std::string(name) + "() takes iterationRange as [begin, end]";
+  if (!args[2].isObject() || !args[2].asObject(rt).isArray(rt)) throwJs(rt, what);
+  const jsi::Array a = args[2].asObject(rt).asArray(rt);
+  if (a.size(rt) != 2) throwJs(rt, what);
+  const jsi::Value b = a.getValueAtIndex(rt, 0), e = a.getValueAtIndex(rt, 1);
+  if (!b.isNumber() || !e.isNumber()) throwJs(rt, what);
+  r.given = true;
+  r.begin = b.asNumber();
+  r.end = e.asNumber();
+  return r;
+}
+
 jsi::Value infoObject(jsi::Runtime& rt, const ModelInfo& info) {
   jsi::Object o(rt);
   o.setProperty(rt, "bytes", jsi::Value(static_cast<double>(info.bytes)));
@@ -651,9 +676,11 @@ void installLearnkit(jsi::Runtime& rt, JsDispatcher dispatcher) {
         if (count < 1) throwJs(rt, "loadModel() requires a model source");
         const std::string text = readModelSource(rt, args[0]);
         const std::string hash = expectedHash(rt, args, count, "loadModel");
+        const Rounds rounds = iterationRangeArg(rt, args, count, "loadModel");
         std::shared_ptr<Model> m;
         try {
           m = loadModel(text.data(), text.size(), hash);
+          rounds.apply(*m);
         } catch (const std::exception& e) {
           throwJs(rt, e.what());
         }
@@ -669,10 +696,16 @@ void installLearnkit(jsi::Runtime& rt, JsDispatcher dispatcher) {
                            // Copied on the JS thread: the JS value can't be touched off it.
                            auto text = std::make_shared<std::string>(readModelSource(rt, args[0]));
                            std::string hash = expectedHash(rt, args, count, "loadModelAsync");
-                           return makePromise(rt, [dispatcher, text, hash](jsi::Runtime&, std::shared_ptr<Deferred> d) {
+                           const Rounds rounds = iterationRangeArg(rt, args, count, "loadModelAsync");
+                           return makePromise(rt, [dispatcher, text, hash, rounds](jsi::Runtime&,
+                                                                                   std::shared_ptr<Deferred> d) {
                              runInBackground<std::shared_ptr<Model>>(
                                  dispatcher, std::move(d),
-                                 [text, hash]() { return loadModel(text->data(), text->size(), hash); },
+                                 [text, hash, rounds]() {
+                                   auto m = loadModel(text->data(), text->size(), hash);
+                                   rounds.apply(*m);
+                                   return m;
+                                 },
                                  [dispatcher](jsi::Runtime& rt, std::shared_ptr<Model>& m) {
                                    return wrapModel(rt, m, dispatcher);
                                  });
@@ -689,9 +722,11 @@ void installLearnkit(jsi::Runtime& rt, JsDispatcher dispatcher) {
                        if (count < 1 || !args[0].isString()) throwJs(rt, "loadModelFromFile() requires a file path");
                        const std::string path = args[0].asString(rt).utf8(rt);
                        const std::string hash = expectedHash(rt, args, count, "loadModelFromFile");
+                       const Rounds rounds = iterationRangeArg(rt, args, count, "loadModelFromFile");
                        std::shared_ptr<Model> m;
                        try {
                          m = loadModelFile(path, hash);
+                         rounds.apply(*m);
                        } catch (const std::exception& e) {
                          throwJs(rt, e.what());
                        }
@@ -708,9 +743,16 @@ void installLearnkit(jsi::Runtime& rt, JsDispatcher dispatcher) {
                            }
                            auto path = std::make_shared<std::string>(args[0].asString(rt).utf8(rt));
                            std::string hash = expectedHash(rt, args, count, "loadModelFromFileAsync");
-                           return makePromise(rt, [dispatcher, path, hash](jsi::Runtime&, std::shared_ptr<Deferred> d) {
+                           const Rounds rounds = iterationRangeArg(rt, args, count, "loadModelFromFileAsync");
+                           return makePromise(rt, [dispatcher, path, hash, rounds](jsi::Runtime&,
+                                                                                   std::shared_ptr<Deferred> d) {
                              runInBackground<std::shared_ptr<Model>>(
-                                 dispatcher, std::move(d), [path, hash]() { return loadModelFile(*path, hash); },
+                                 dispatcher, std::move(d),
+                                 [path, hash, rounds]() {
+                                   auto m = loadModelFile(*path, hash);
+                                   rounds.apply(*m);
+                                   return m;
+                                 },
                                  [dispatcher](jsi::Runtime& rt, std::shared_ptr<Model>& m) {
                                    return wrapModel(rt, m, dispatcher);
                                  });

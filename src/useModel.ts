@@ -14,6 +14,8 @@ export interface UseModelOptions {
    * for `useModelFromFile`.
    */
   selfTest?: boolean;
+  /** Boosting rounds to use (see `LoadOptions.iterationRange`). */
+  iterationRange?: readonly [number, number];
 }
 
 export interface UseModelFromFileOptions extends UseModelOptions {
@@ -42,7 +44,11 @@ export interface UseModelFromFileOptions extends UseModelOptions {
  * ```
  */
 export function useModel(source: ModelSource | null | undefined, options?: UseModelOptions): UseModelResult {
-  return useSlot(source, (s: ModelSource) => loadModelAsync(s), options?.selfTest ?? false, []);
+  const range = options?.iterationRange;
+  return useSlot(source, (s: ModelSource) => loadModelAsync(s, { iterationRange: range }), options?.selfTest ?? false, [
+    range?.[0],
+    range?.[1],
+  ]);
 }
 
 /**
@@ -67,7 +73,13 @@ export function useModelFromFile(
   options?: UseModelFromFileOptions,
 ): UseModelResult {
   const sha256 = options?.sha256;
-  return useSlot(path, (p: string) => loadModelFromFileAsync(p, { sha256 }), options?.selfTest ?? true, [sha256]);
+  const range = options?.iterationRange;
+  return useSlot(
+    path,
+    (p: string) => loadModelFromFileAsync(p, { sha256, iterationRange: range }),
+    options?.selfTest ?? true,
+    [sha256, range?.[0], range?.[1]],
+  );
 }
 
 function useSlot<K>(

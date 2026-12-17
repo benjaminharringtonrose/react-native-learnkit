@@ -45,3 +45,23 @@ def test_committed_fixtures_cover_every_fixture():
     committed = {p.name[: -len(".lk.json")] for p in files}
     names = {f[0] for f in load_generator().fixtures()}
     assert names <= committed, f"regenerate test/fixtures: missing {sorted(names - committed)}"
+
+
+def test_runtime_matches_fresh_library_models(tmp_path):
+    """react-native-forest's models (scripts/generate_library_fixtures.py),
+    trained with the installed XGBoost and LightGBM and loaded as they save
+    them: the runtime gives the libraries' predict, raw scores and leaves."""
+    if not BINARY.exists():
+        pytest.skip("run `npm run test:cpp` first to build the C++ tests")
+    try:
+        import lightgbm  # noqa: F401
+        import xgboost  # noqa: F401
+    except Exception as e:  # ImportError, or no OpenMP runtime on macOS
+        pytest.skip(f"xgboost and lightgbm aren't usable here: {e}")
+    spec = importlib.util.spec_from_file_location("generate_library_fixtures",
+                                                  ROOT / "scripts" / "generate_library_fixtures.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.main(tmp_path)
+    result = subprocess.run([str(BINARY), "--library", str(tmp_path)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr

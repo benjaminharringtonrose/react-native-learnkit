@@ -47,11 +47,13 @@ The same functions load a model in its library's own format, as `save_model` wri
 
 The format is told from the first bytes. The model loads as the scikit-learn wrapper would run it:
 
-- `binary:*` and `multi:*` objectives (LightGBM's `binary`, `multiclass`, `multiclassova`) load as classifiers with classes `0`, `1`, …: `predict` gives the class, `predictProba` the probabilities. Any other objective loads as a regressor.
+- `binary:*` and `multi:*` objectives (LightGBM's `binary`, `multiclass`, `multiclassova`) load as classifiers with classes `0`, `1`, …: `predict` gives the class, `predictProba` the probabilities. `binary:hinge` and `multi:softmax` predict classes only, so they have no `predictProba`. `binary:logitraw` predicts the margin itself, so it loads as a regressor, as does any other objective: ranking (`rank:*`, `lambdarank`, `rank_xendcg`) gives the scores, `survival:cox` the hazard ratio, and a model with several targets (several quantiles, say) one value per target.
 - `decisionFunction` gives the raw scores (XGBoost's `output_margin=True`, LightGBM's `raw_score=True`) and `apply` the leaf each tree reaches (XGBoost's `apply`, LightGBM's `pred_leaf=True`), for classifiers and regressors.
 - Features are named as the library names them: the names it was trained with, otherwise XGBoost's `f0`, `f1`, … or LightGBM's `Column_0`, `Column_1`, …. A `Float64Array` row takes them in order.
 - The objectives and settings supported are the ones in [Supported models](supported-models.md). A categorical split reads the category's integer code.
 - The file has no parity sample, so `selfTest()` throws and the hooks skip it. Export with learnkit-export to get one, or to run the model behind scikit-learn preprocessing.
+- To use only some boosting rounds, load with `{ iterationRange: [begin, end] }` (XGBoost's `iteration_range`); this works for exported models too.
+- Every model in react-native-forest's test suite loads and matches the library: forest's 51 models (every objective forest ran, legacy XGBoost JSON with boolean fields included) are in `test/library`, and the C++ tests check each one.
 
 ```ts
 import xgbModel from './models/churn.json'; // booster.save_model("churn.json")

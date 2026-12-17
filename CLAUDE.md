@@ -47,10 +47,11 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `example/` | React Native 0.89 app (SPM on iOS); `scripts/train_models.py` writes its models; `learnkitexample://parity` (Android) or launch argument `-LearnkitParity YES` (iOS) runs `selfTest()` on every fixture |
 | `example-expo/` | Expo SDK 58 development build (CocoaPods); runs the parity check, the `loadModelFromFile` checks (an asset, a written file) and the worklet checks (UI and worker runtimes) on launch; a Worklets tab with a gesture and a VisionCamera frame-processor demo (`scripts/train_worklet_models.py` writes their models); a Messages tab with a text classifier scored as you type (`scripts/train_message_model.py`), also checked on launch; native folders come from `expo prebuild` and aren't committed |
 | `benchmark/` | Expo app comparing the churn pipeline with onnxruntime-react-native, plus the v0.1 targets and v0.7's (one message through a 20,000-term TF-IDF classifier); `npm run models` writes its models (not committed); results (Pixel 7, iPhone 17) in its README. ONNX Runtime is Android only (its CocoaPod's host has a bad TLS certificate); on iOS the ONNX measures are skipped, and results are also written to `Documents/learnkit-bench.json` |
-| `test/cpp/` | Core tests (`learnkit_test <dir>`, or `--load <files>`) |
+| `test/cpp/` | Core tests (`learnkit_test <format dir> <fixtures dir> [library dir]`, `--fixtures`, `--library`, or `--load <files>`) |
 | `test/jsi/` | Hermes host (`jsi_host.cpp`) running `jsi_test.js` against the bindings and `lib/commonjs` |
 | `test/fuzz/` | Loader fuzzing: `fuzz_load.cpp` (load, then run every claimed method), `standalone_main.cpp` (replay and JSON-aware mutations where libFuzzer is missing); CI runs both |
 | `test/format/` | Hand-written format test files (not generated) |
+| `test/library/` | react-native-forest's test models, saved by XGBoost and LightGBM themselves, with the libraries' outputs (`*.expected.json`); `scripts/generate_library_fixtures.py` writes them, and `learnkit_test` checks every one (`--library DIR` alone) |
 | `test/fixtures/` | Parity fixtures from `scripts/generate_fixtures.py` (sklearn 1.10); never hand-edit, regenerate |
 | `docs/` | The documentation site's pages (front matter `title`, `group`), including `model-format.md` (the file spec) and `supported-models.md`; `docs/site/` holds its CSS and JS. `npm run docs:build` (`scripts/build-docs.mjs`) builds `build/docs/index.html` and fails on broken links; `.github/workflows/docs.yml` publishes it to GitHub Pages from `main` |
 
@@ -69,12 +70,12 @@ npm run build        # lib/module, lib/commonjs, lib/typescript
 npm run docs:build   # build/docs/index.html
 
 # Sanitizers (CI runs this)
-cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON && cmake --build build/asan -j && ./build/asan/learnkit_test test/format test/fixtures
-cmake -S test/cpp -B build/tsan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_TSAN=ON && cmake --build build/tsan -j && ./build/tsan/learnkit_test test/format test/fixtures
+cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON && cmake --build build/asan -j && ./build/asan/learnkit_test test/format test/fixtures test/library
+cmake -S test/cpp -B build/tsan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_TSAN=ON && cmake --build build/tsan -j && ./build/tsan/learnkit_test test/format test/fixtures test/library
 LEARNKIT_TSAN=ON scripts/test-jsi.sh  # JSI tests under TSan (one model from two runtimes on two threads)
 
 # Loader fuzzing (ASan + UBSan; a failing input is left in fuzz-crash.lk.json)
-cmake -S test/fuzz -B build/fuzz && cmake --build build/fuzz -j && ASAN_OPTIONS=max_allocation_size_mb=64:allocator_may_return_null=0 ./build/fuzz/learnkit_fuzz_standalone --mutate 100000 test/format/*.lk.json test/fixtures/*.lk.json test/fixtures/*.model.*
+cmake -S test/fuzz -B build/fuzz && cmake --build build/fuzz -j && ASAN_OPTIONS=max_allocation_size_mb=64:allocator_may_return_null=0 ./build/fuzz/learnkit_fuzz_standalone --mutate 100000 test/format/*.lk.json test/fixtures/*.lk.json test/fixtures/*.model.* test/library/*.json test/library/*.ubj test/library/*.txt
 ```
 
 ## Rules that are easy to break
