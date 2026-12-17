@@ -1259,12 +1259,18 @@ def _decision_paths(model, rows, doc):
     else:
         ptr = [0, indicator.shape[1]]
     indicator = indicator.tocsr()
+    leaves = np.asarray(final.apply(Xt)).reshape(indicator.shape[0], len(trees))
     paths = []
     for r in range(indicator.shape[0]):
         nodes = sorted(indicator.indices[indicator.indptr[r]:indicator.indptr[r + 1]])
         row = []
         for t, tree in enumerate(trees):
             path = [int(n - ptr[t]) for n in nodes if ptr[t] <= n < ptr[t + 1]]
+            if path[-1] != leaves[r][t]:
+                # Before scikit-learn 1.8, decision_path sent a missing value
+                # the other way from apply and predict; the runtime follows
+                # predict, as scikit-learn does since.
+                return None
             row += path + [-1] * (tree.tree_.max_depth + 1 - len(path))
         paths.append(row)
     return paths

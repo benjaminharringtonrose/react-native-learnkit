@@ -1520,6 +1520,9 @@ void checkFixture(const std::string& path, bool generated) {
       check(refused, name + ": inverse_transform refuses what scikit-learn's refused");
       continue;
     }
+    // scikit-learn before 1.8 routes missing values in decision_path apart
+    // from predict; the generator leaves those paths out.
+    if (method == Method::DecisionPath && offered && !has) continue;
     check(has == offered, name + ": scikit-learn's " + methodName(method) + " exactly where the runtime offers it (" +
                               (offered ? "offered" : "not offered") + ")");
   }
