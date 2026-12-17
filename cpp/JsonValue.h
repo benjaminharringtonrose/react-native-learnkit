@@ -66,6 +66,8 @@ class Value {
   // Builders (used by the parsers).
   std::vector<Value>& mutableArray() { return array_; }
   std::vector<double>& mutableNumbers() { return numbers_; }
+  // A NumberArray's numbers, without a copy.
+  const std::vector<double>& numberArray() const { return numbers_; }
   std::vector<std::pair<std::string, Value>>& mutableObject() { return object_; }
   void convertToGenericArray();
 

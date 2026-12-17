@@ -29,19 +29,30 @@ import { labelsOf, shapeRows, toArray, transformRows } from './worklet';
  * `dispose()` to free it earlier.
  */
 /**
- * Rows of objects an async call reads at a time. On a Pixel 7, reading
- * 10,000 rows of the churn pipeline took 17-30 ms of the JS thread, more than
- * a frame; 2,500 keep each read under one.
+ * Rows of objects an async call reads first, before it knows how fast this
+ * model's rows read on this phone. Later chunks are sized for
+ * CHUNK_TARGET_MS of reading at the slowest rate seen so far, between
+ * MIN_CHUNK and MAX_CHUNK rows. On a Pixel 7 a fixed 2,500 rows came to take
+ * 20-30 ms to read (under 8 ms when v0.3 was measured), and the rate swings
+ * 2-3x from one chunk to the next, so the slowest rate is the estimate.
+ * Shaping a chunk's results when they arrive costs about as much as reading
+ * it, so MAX_CHUNK bounds that too. Measured on a Pixel 7 (v0.8): chunks of
+ * up to 2,000 rows for 3 ms within an 8 ms budget left 29 ms gaps; these
+ * values, 20 ms (12 ms idle).
  */
-const ROW_CHUNK = 2_500;
+const FIRST_CHUNK = 500;
+const MIN_CHUNK = 100;
+const MAX_CHUNK = 1_000;
+const CHUNK_TARGET_MS = 2;
 
 /**
  * JS-thread time an async call spends reading chunks back to back before it
- * lets the event loop run. Yielding after every chunk instead cost a frame
- * per chunk on iOS, where setTimeout(0) waits for the next frame: 10,000
- * rows went from 23 ms to 57 ms on an iPhone 17.
+ * lets the event loop run; it yields before a chunk that wouldn't fit.
+ * Yielding after every chunk instead cost a frame per chunk on iOS, where
+ * setTimeout(0) waits for the next frame: 10,000 rows went from 23 ms to
+ * 57 ms on an iPhone 17.
  */
-const READ_BUDGET_MS = 8;
+const READ_BUDGET_MS = 6;
 
 /**
  * Milliseconds from a monotonic clock where there is one. Through globalThis:
@@ -372,10 +383,10 @@ export class LearnkitModel {
   /**
    * Runs a native async method and shapes its output with `finish`. Row
    * objects can only be read on the JS thread, so a large array of them goes
-   * in chunks of ROW_CHUNK rows, yielding to the event loop whenever reading
-   * has taken READ_BUDGET_MS; each chunk computes while the next is read, and
-   * is shaped when it
-   * arrives. The chunks' results are joined in order, and an error names its
+   * in chunks sized from how long the previous chunk took to read, yielding
+   * to the event loop before a chunk that would take reading past
+   * READ_BUDGET_MS; each chunk computes while the next is read, and is
+   * shaped when it arrives. The chunks' results are joined in order, and an error names its
    * row by its index in the whole array.
    */
   private async runAsync<T extends ArrayLike<unknown>>(
@@ -389,18 +400,26 @@ export class LearnkitModel {
       const out = fn ? fn.call(native, part) : Promise.resolve(native[method](part));
       return out.then((o: Float64Array | NativeTransformOutput) => finish(part, o));
     };
-    if (input instanceof Float64Array || input.length <= ROW_CHUNK) return call(input);
+    if (input instanceof Float64Array || input.length <= FIRST_CHUNK) return call(input);
 
     const settled: Promise<{ value?: T; error?: unknown }>[] = [];
+    let size = FIRST_CHUNK;
+    let msPerRow = 0; // the slowest seen
     let readingSince = now();
-    for (let first = 0; first < input.length; first += ROW_CHUNK) {
-      if (first > 0 && now() - readingSince > READ_BUDGET_MS) {
-        await nextTurn();
-        readingSince = now();
+    for (let first = 0; first < input.length; first += size) {
+      if (first > 0) {
+        size = Math.min(MAX_CHUNK, Math.max(MIN_CHUNK, Math.round(CHUNK_TARGET_MS / Math.max(msPerRow, 1e-6))));
+        if (now() - readingSince + size * msPerRow > READ_BUDGET_MS) {
+          await nextTurn();
+          readingSince = now();
+        }
       }
+      const started = now();
       // Through a function: Hermes doesn't give a loop's `let` a binding per
       // iteration, so a closure here would see a later chunk's offset.
-      settled.push(settle(call(input.slice(first, first + ROW_CHUNK)), first));
+      settled.push(settle(call(input.slice(first, first + size)), first));
+      const rows = Math.min(size, input.length - first);
+      msPerRow = Math.max(msPerRow, (now() - started) / rows);
     }
     const parts: T[] = [];
     for (const p of settled) {

@@ -1,7 +1,9 @@
 """Builds the benchmark's models: the example app's churn pipeline exported
 twice, as a learnkit file and as ONNX (skl2onnx), a forest of about 10 MB
-for the load-time test, and a text classifier (TF-IDF and logistic
-regression, 20,000 terms) for the v0.7 target.
+for the load-time test, a text classifier (TF-IDF and logistic
+regression, 20,000 terms) for the v0.7 target, and v0.8's: a nearest-
+neighbours classifier and an RBF SVC (each also as ONNX), and a 50 MB
+packed neighbours model for the load-time target (an asset, not imported).
 
     pip install -e "../python" skl2onnx onnxruntime
     python scripts/build_models.py
@@ -18,8 +20,12 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.datasets import make_classification
 from sklearn.linear_model import LogisticRegression
+from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVC
 from skl2onnx import to_onnx
 from skl2onnx.common.data_types import FloatTensorType, Int64TensorType
 
@@ -27,6 +33,7 @@ from learnkit_export import build_document, export
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE.parent / "src" / "models"
+ASSETS = HERE.parent / "assets" / "models"  # git-ignored, like OUT
 sys.path.insert(0, str(HERE.parent.parent / "example" / "scripts"))
 import train_models as example  # noqa: E402  (the example app's data and pipeline)
 
@@ -83,6 +90,45 @@ def text_classifier():
              f"{len(held_out)} held-out messages and scikit-learn's probabilities for each.")
 
 
+def classic_models():
+    """v0.8: k-NN (10 neighbours, distance weights) and an RBF SVC with
+    probabilities, both after a StandardScaler, on 5,000 points with 16
+    features and 3 classes; each also as ONNX (float32, as the churn copy).
+    And the load-time target's model: 150,000 points of 32 features in packed
+    arrays, about 50 MB."""
+    import warnings
+
+    X, y = make_classification(n_samples=6000, n_features=16, n_informative=10, n_classes=3, random_state=3)
+    names = [f"f{i}" for i in range(16)]
+    X_train, y_train, X_test = pd.DataFrame(X[:5000], columns=names), y[:5000], pd.DataFrame(X[5000:], columns=names)
+    models = {
+        "knn": make_pipeline(StandardScaler(), KNeighborsClassifier(n_neighbors=10, weights="distance")),
+        "svc": make_pipeline(StandardScaler(), SVC(probability=True, random_state=0)),
+    }
+    onnx, expected = {}, {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # SVC(probability=True) is deprecated in scikit-learn 1.9
+        for name, model in models.items():
+            model.fit(X_train, y_train)
+            export(model, OUT / f"{name}.lk.json", sample=X_test[:20], packed=True)
+            onx = to_onnx(model, X[:1].astype(np.float32), options={id(model.steps[-1][1]): {"zipmap": False}},
+                          target_opset=17)
+            onnx[name] = base64.b64encode(onx.SerializeToString()).decode()
+            expected[name] = model.predict_proba(X_test).tolist()
+    write_ts(OUT / "classicOnnx.ts", "classicOnnx", json.dumps(onnx),
+             "The k-NN and SVC pipelines as ONNX (input X, float32 [n, 16]), base64.")
+    write_ts(OUT / "classicRows.ts", "classicRows",
+             json.dumps({"names": names, "rows": X[5000:].tolist(), "expected": expected}),
+             "1,000 held-out rows (16 features) and scikit-learn's probabilities from each model.")
+
+    rng = np.random.default_rng(13)
+    Xb = pd.DataFrame(rng.normal(size=(150_000, 32)), columns=[f"f{i}" for i in range(32)])
+    yb = (Xb.f0 + Xb.f1 * Xb.f2 > 0).astype(int)
+    big = KNeighborsClassifier(n_neighbors=5).fit(Xb, yb)
+    ASSETS.mkdir(parents=True, exist_ok=True)
+    export(big, ASSETS / "bigNeighbors.lkmodel", sample=Xb[:5], packed=True)
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
 
@@ -134,8 +180,9 @@ def main():
     (OUT / "bigForest.lk.json").write_text(text)
 
     text_classifier()
+    classic_models()
 
-    for f in sorted(OUT.iterdir()):
+    for f in sorted([*OUT.iterdir(), *ASSETS.iterdir()]):
         print(f"{f.name}: {f.stat().st_size / 1024:.0f} KB")
 
 

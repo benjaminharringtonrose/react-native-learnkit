@@ -43,7 +43,7 @@ Import the file and Metro bundles it as a JavaScript object:
 import churnFile from './models/churn.lk.json';
 ```
 
-This is the simplest way, and fine for models up to about 1 MB. For larger ones it costs time twice: the object is built when the bundle loads, and the loader turns it back into text before parsing it in C++. For a 9.9 MB forest on a Pixel 7, loading from the imported object takes 285 ms, against 97 ms from a file. The JS thread is blocked for about 200 ms of it.
+This is the simplest way, and fine for models up to about 1 MB. For larger ones it costs time twice: the object is built when the bundle loads, and the loader turns it back into text before parsing it in C++. For a 9.9 MB forest on a Pixel 7, loading from the imported object takes 285 ms, against 95 ms from a file. The JS thread is blocked for about 200 ms of it.
 
 For large models, ship the file as an asset and load it from a file. With Expo, give the model an extension Metro treats as an asset rather than as JSON (here `.lkmodel`, added to `resolver.assetExts` in `metro.config.js`), then let expo-asset put it on disk:
 

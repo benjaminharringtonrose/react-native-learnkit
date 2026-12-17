@@ -380,13 +380,15 @@ class JsonParser {
     ++p_;  // opening quote
     std::string out;
     while (true) {
-      if (p_ >= end_) fail("unterminated string");
-      char c = *p_++;
-      if (c == '"') break;
-      if (c != '\\') {
-        out.push_back(c);
-        continue;
-      }
+      // Copy the run up to the next quote or backslash at once (memchr is
+      // vectorised): a packed array is one string of megabytes.
+      const char* quote = static_cast<const char*>(std::memchr(p_, '"', static_cast<size_t>(end_ - p_)));
+      if (!quote) fail("unterminated string");
+      const char* slash = static_cast<const char*>(std::memchr(p_, '\\', static_cast<size_t>(quote - p_)));
+      const char* stop = slash ? slash : quote;
+      out.append(p_, static_cast<size_t>(stop - p_));
+      p_ = stop + 1;
+      if (!slash) break;
       if (p_ >= end_) fail("unterminated string");
       char e = *p_++;
       switch (e) {
