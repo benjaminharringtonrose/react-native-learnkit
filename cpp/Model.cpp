@@ -62,7 +62,7 @@ const std::unordered_set<std::string>& knownMethods() {
 // docs/supported-models.md.
 // ---------------------------------------------------------------------------
 
-enum class Role { Transformer, Regressor, Classifier, AnomalyDetector };
+enum class Role { Transformer, Regressor, Classifier, AnomalyDetector, Clusterer };
 
 struct StepKind {
   const char* type;
@@ -80,9 +80,16 @@ const std::vector<StepKind>& stepKinds() {
       {"SimpleImputer", Role::Transformer, makeSimpleImputer, nullptr},
       {"OneHotEncoder", Role::Transformer, makeOneHotEncoder, nullptr},
       {"OrdinalEncoder", Role::Transformer, makeOrdinalEncoder, nullptr},
+      {"TargetEncoder", Role::Transformer, makeTargetEncoder, nullptr},
       {"ColumnTransformer", Role::Transformer, makeColumnTransformer, nullptr},
       {"Binarizer", Role::Transformer, makeBinarizer, nullptr},
       {"Normalizer", Role::Transformer, makeNormalizer, nullptr},
+      {"KBinsDiscretizer", Role::Transformer, makeKBinsDiscretizer, nullptr},
+      {"PolynomialFeatures", Role::Transformer, makePolynomialFeatures, nullptr},
+      {"PowerTransformer", Role::Transformer, makePowerTransformer, nullptr},
+      {"PCA", Role::Transformer, makePCA, nullptr},
+      {"IncrementalPCA", Role::Transformer, makePCA, nullptr},
+      {"TruncatedSVD", Role::Transformer, makeTruncatedSVD, nullptr},
       {"VarianceThreshold", Role::Transformer, makeFeatureSelector, nullptr},
       {"SelectKBest", Role::Transformer, makeFeatureSelector, nullptr},
       {"SelectPercentile", Role::Transformer, makeFeatureSelector, nullptr},
@@ -113,6 +120,8 @@ const std::vector<StepKind>& stepKinds() {
       {"HistGradientBoostingClassifier", Role::Classifier, nullptr, makeHistGradientBoostingClassifier},
       {"HistGradientBoostingRegressor", Role::Regressor, nullptr, makeHistGradientBoostingRegressor},
       {"IsolationForest", Role::AnomalyDetector, nullptr, makeIsolationForest},
+      {"KMeans", Role::Clusterer, nullptr, makeKMeans},
+      {"MiniBatchKMeans", Role::Clusterer, nullptr, makeKMeans},
       {"GaussianNB", Role::Classifier, nullptr, makeGaussianNB},
       {"MultinomialNB", Role::Classifier, nullptr, makeDiscreteNB},
       {"BernoulliNB", Role::Classifier, nullptr, makeDiscreteNB},
@@ -133,7 +142,9 @@ Task parseTask(const std::string& s) {
   if (s == "regression") return Task::Regression;
   if (s == "anomaly_detection") return Task::AnomalyDetection;
   if (s == "transform") return Task::Transform;
-  fail("'output.task' must be one of classification, regression, anomaly_detection, transform (got '" + s + "')");
+  if (s == "clustering") return Task::Clustering;
+  fail("'output.task' must be one of classification, regression, anomaly_detection, transform, clustering (got '" + s +
+       "')");
 }
 
 void readHeader(const Value& root, Model& m) {
@@ -240,6 +251,7 @@ void readSteps(const Value& root, Model& m) {
     } else {
       const Task expected = kind->role == Role::Classifier  ? Task::Classification
                             : kind->role == Role::Regressor ? Task::Regression
+                            : kind->role == Role::Clusterer ? Task::Clustering
                                                             : Task::AnomalyDetection;
       if (m.task != expected) {
         fail("step " + index + " (" + step.type + ") is for " + taskName(expected) + " but 'output.task' is " +
@@ -423,6 +435,18 @@ void readSample(const Value& root, Model& m) {
         }
         if (index < 0) fail("'" + path + "' is not one of 'output.classes'");
         out.values.push_back(index);
+      } else if (out.method == Method::Predict && m.task == Task::Clustering) {
+        // A cluster number, which selfTest compares as an index.
+        const Value* entry = values.type() == Value::Type::Array ? &values.at(r) : nullptr;
+        double v = 0;
+        if (entry ? !entry->isNumber() : false) fail("'" + path + "' must be a cluster number");
+        v = entry ? entry->number() : values.numberAt(r);
+        const auto clusters = static_cast<double>(m.estimator->width(Method::Transform));
+        if (!(v >= 0 && v < clusters && v == std::floor(v))) {
+          fail("'" + path + "' must be a cluster number from 0 to " +
+               std::to_string(m.estimator->width(Method::Transform) - 1));
+        }
+        out.values.push_back(v);
       } else if (values.type() == Value::Type::NumberArray) {
         if (out.width != 1) fail("'" + path + "' must hold " + std::to_string(out.width) + " values (got 1)");
         out.values.push_back(values.numberAt(r));
@@ -447,6 +471,8 @@ const char* taskName(Task t) {
       return "anomaly_detection";
     case Task::Transform:
       return "transform";
+    case Task::Clustering:
+      return "clustering";
   }
   return "unknown";
 }

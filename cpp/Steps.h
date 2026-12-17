@@ -119,6 +119,13 @@ class Transformer : public StepBase {
   // own order of operations depends on the machine (SIMD or BLAS sums): the
   // output then matches within the parity tolerance.
   virtual bool exact() const { return true; }
+  // For an inexact transform: the size of the terms summed for the outputs
+  // of row `in` (as Estimator::magnitude), which scales the parity tolerance.
+  // 1 for the rest.
+  virtual double magnitude(const double* in) const {
+    (void)in;
+    return 1.0;
+  }
   // The output columns: names (for messages) and kinds.
   const std::vector<std::string>& outputNames() const { return outputNames_; }
   const std::vector<ColumnKind>& outputKinds() const { return outputKinds_; }
@@ -149,6 +156,11 @@ class Estimator : public StepBase {
   // max over outputs of |intercept| + sum |coef * x|). Parity tolerances scale
   // with it, since the summation order is all that differs from sklearn.
   virtual double magnitude(const double* x) const = 0;
+  // The tolerance scale for transform's outputs (a clusterer's distances),
+  // where it differs from magnitude().
+  virtual double transformMagnitude(const double* x) const { return magnitude(x); }
+  // A clusterer's transform: the names of its output columns.
+  virtual std::vector<std::string> transformNames() const { return {}; }
   // Classifiers: the scores whose largest entry predict picks (one score for
   // a binary decision compared with 0), for telling a near-tie from a wrong
   // label. Returns false when there are none.
@@ -176,11 +188,19 @@ std::unique_ptr<Transformer> makeSimpleImputer(const StepInput& in);
 // Encoders.cpp
 std::unique_ptr<Transformer> makeOneHotEncoder(const StepInput& in);
 std::unique_ptr<Transformer> makeOrdinalEncoder(const StepInput& in);
+std::unique_ptr<Transformer> makeTargetEncoder(const StepInput& in);
 std::unique_ptr<Transformer> makeColumnTransformer(const StepInput& in);
 
 // Preprocessing.cpp
 std::unique_ptr<Transformer> makeBinarizer(const StepInput& in);
 std::unique_ptr<Transformer> makeNormalizer(const StepInput& in);
+std::unique_ptr<Transformer> makeKBinsDiscretizer(const StepInput& in);
+std::unique_ptr<Transformer> makePolynomialFeatures(const StepInput& in);
+std::unique_ptr<Transformer> makePowerTransformer(const StepInput& in);
+
+// Decomposition.cpp: PCA and IncrementalPCA, TruncatedSVD.
+std::unique_ptr<Transformer> makePCA(const StepInput& in);
+std::unique_ptr<Transformer> makeTruncatedSVD(const StepInput& in);
 // VarianceThreshold, SelectKBest, SelectFromModel, RFE and the other
 // fitted selectors: the columns they keep.
 std::unique_ptr<Transformer> makeFeatureSelector(const StepInput& in);
@@ -201,6 +221,9 @@ std::unique_ptr<Estimator> makeGradientBoostingRegressor(const StepInput& in);
 std::unique_ptr<Estimator> makeHistGradientBoostingClassifier(const StepInput& in);
 std::unique_ptr<Estimator> makeHistGradientBoostingRegressor(const StepInput& in);
 std::unique_ptr<Estimator> makeIsolationForest(const StepInput& in);
+
+// Clustering.cpp: KMeans, MiniBatchKMeans.
+std::unique_ptr<Estimator> makeKMeans(const StepInput& in);
 
 // Naive Bayes (NaiveBayes.cpp).
 std::unique_ptr<Estimator> makeGaussianNB(const StepInput& in);

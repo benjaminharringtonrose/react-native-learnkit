@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "learnkit-export"
-version = "0.3.0"
+version = "0.4.0"
 description = "Export fitted scikit-learn models and pipelines for react-native-learnkit."
 readme = "README.md"
 license = "MIT"

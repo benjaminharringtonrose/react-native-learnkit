@@ -60,7 +60,7 @@ each other, and both check `schema_version`.
 | `sklearn_version` | string | yes | scikit-learn version the model was fitted with |
 | `input.features` | array | yes | One entry per input column, in order: `name` (unique, from `feature_names_in_`, or `x0`, `x1`, ... for array input) and `type`: `"number"` (a number or `null`) or `"category"` (a string or `null`). The first step that reads a column decides its type ([Categories](#categories)). A category feature may list `categories`: the strings its encoder was fitted with (`categories_`, through any steps before the encoder), for apps to offer; the runtime doesn't read them. Columns a leading `ColumnTransformer` drops are left out, and its column indices count only the columns kept |
 | `steps` | array | yes | Pipeline steps in order, at least one: any number of transformers, then at most one final estimator. Each is `{ "type": <sklearn class name>, ...fitted parameters }` ([Steps](#steps)). A nested `Pipeline` is flattened |
-| `output.task` | string | yes | `classification`, `regression`, `anomaly_detection` or `transform`. It must agree with the final step: a classifier, a regressor, an anomaly detector (`IsolationForest`), or none (`transform`) |
+| `output.task` | string | yes | `classification`, `regression`, `anomaly_detection`, `transform` or `clustering`. It must agree with the final step: a classifier, a regressor, an anomaly detector (`IsolationForest`), a clusterer (`KMeans`), or none (`transform`) |
 | `output.classes` | array | classifiers only | `classes_` of the final estimator, strings or numbers |
 | `output.methods` | array | yes | Methods the model supports: any of `predict`, `predict_proba`, `decision_function`, `transform`, `score_samples`, `apply`. The runtime refuses a file that lists a method it can't compute for the model |
 | `sample` | object | no | Parity sample: `inputs` (rows keyed by feature name, every feature present, `null` for missing) and `outputs` (one array per method, one entry per input row, shaped as scikit-learn returns them; an entry may be nested, as `GradientBoosting*.apply`'s stages × trees, and is read in row-major order). `selfTest()` runs it |
@@ -121,9 +121,16 @@ on the machine (see [Parity](#parity)).
 | --- | --- | --- |
 | `Binarizer` | `threshold` | `x = 1` where `x > threshold`, else `0` |
 | `Normalizer` | `norm` (`"l1"`, `"l2"` or `"max"`) | Per row, `n` = the sum of `abs(x)` (in numpy's pairwise order), the square root of the sum of `x * x`, or the largest `abs(x)`; `n = 1` when `n < 10 * DBL_EPSILON`; then `x = x / n` |
+| `KBinsDiscretizer` | `bin_edges` (per column: `bin_edges_[j]`, at least two, increasing), `encode` (`"ordinal"`, or `"onehot"` for `"onehot"` and `"onehot-dense"`), `float32` (`dtype=np.float32`) | `bin` = the number of inner edges (`bin_edges[j][1:-1]`) at or below `x`, as `np.searchsorted(..., side="right")`; `x` is rounded to float32 first when `float32`. `"ordinal"` writes `bin`; `"onehot"` writes `len(bin_edges[j]) - 1` columns with a 1 at `bin` |
+| `PolynomialFeatures` | `terms` (scikit-learn's full output, column by column: `[-1, -1]` the bias, `[-1, j]` input column `j`, `[k, j]` term `k` (an earlier one) times input column `j`), `output` (the terms written, in order) | Each term in order, as scikit-learn builds it from lower-degree products; then the `output` terms |
+| `PowerTransformer` | `method` (`"yeo-johnson"` or `"box-cox"`), `lambdas` (per column), `mean`, `scale` (per column, the internal `StandardScaler`'s, or both `null` when `standardize=False`) | Yeo-Johnson as scipy writes it: for `x >= 0`, `log1p(x)` when `abs(l) < DBL_EPSILON`, else `expm1(l * log1p(x)) / l`; for `x < 0`, `-expm1((2 - l) * log1p(-x)) / (2 - l)`, or `-log1p(-x)` when `abs(l - 2) <= DBL_EPSILON`. Box-Cox: `log(x)` when `abs(l) < 1e-19`, else `expm1(l * log(x)) / l`. Then `x = x - mean`, `x = x / scale` |
+| `PCA`, `IncrementalPCA` | `components` (`components_`: one row per output column, one value per input column), `offset` (`mean_ @ components_.T`, as scikit-learn subtracts it), `scale` (`sqrt(explained_variance_)`, at least `DBL_EPSILON`, when `whiten=True`; else `null`) | `y[i] = sum(x * components[i])`, then `y[i] = y[i] - offset[i]`, then `y[i] = y[i] / scale[i]` when `scale` |
+| `TruncatedSVD` | `components` | `y[i] = sum(x * components[i])` |
 | `VarianceThreshold`, `SelectKBest`, `SelectPercentile`, `SelectFpr`, `SelectFdr`, `SelectFwe`, `GenericUnivariateSelect`, `SelectFromModel`, `RFE`, `RFECV`, `SequentialFeatureSelector` | `support` (the input columns kept, as `get_support(indices=True)` gives them: increasing, at least one), `allow_nan` (the selector's `allow_nan` tag) | The kept columns, in order. NaN and infinities pass through when `allow_nan`, and are refused otherwise, as in scikit-learn |
 
-`Binarizer` and `Normalizer` refuse NaN and infinities, as scikit-learn does.
+`Binarizer`, `Normalizer`, `KBinsDiscretizer` and `PolynomialFeatures` refuse
+NaN and infinities, as scikit-learn does. `PowerTransformer` passes NaN
+through and refuses infinities; Box-Cox refuses values at or below 0.
 
 Scalers pass NaN through, as scikit-learn does. `SimpleImputer` with numeric or
 string `missing_values` refuses NaN, as scikit-learn does. On a category column
@@ -142,6 +149,7 @@ lookup.
 | `type` | Parameters | Transform |
 | --- | --- | --- |
 | `OneHotEncoder` | `categories`, `widths` (output columns per input column), `columns` (per column, per category: the output column it sets to 1 within the column's block, or `null` for none, as for a dropped category), `unknown` (per column: the output column an unknown value sets, or `null` for none), `unknown_error` (`handle_unknown="error"`) | Each column becomes a block of `widths[j]` zeros; a category sets `columns[j][k]` to 1. An unknown value sets `unknown[j]`, or is an error when `unknown_error`. Every column of a block is set by some category or by `unknown[j]`, as in scikit-learn; a wider block is refused |
+| `TargetEncoder` | `categories`, `encodings` (per column, per category: its values, one per class for a multiclass target, else one), `unknown` (`target_mean_`: one value, or one per class) | Category `k` of column `j` becomes `encodings[j][k]`; any other value, including a missing one that isn't a category, becomes `unknown`. Each column gives one output column per value, side by side. This is `transform`; `fit_transform`'s cross-fitted encoding is for training only |
 | `OrdinalEncoder` | `categories`, `codes` (per column, per category: its output, `null` for NaN, as `encoded_missing_value=np.nan` gives for the missing category), `unknown_error`, `unknown_value` (a number or `null`) | Category `k` becomes `codes[j][k]`; an unknown value becomes `unknown_value`, or is an error when `unknown_error` |
 
 A missing value (`null`) is the missing category when the list has one, and
@@ -248,6 +256,20 @@ first on a tie; `predict_proba` is `exp(jll - logsumexp(jll))`.
 | `GaussianNB` | `class_log_prior` (`log(class_prior_)`), `norm` (`-0.5 * sum(log(2 pi var_))` per class), `theta`, `var` (one row per class) | `jll_k = class_log_prior_k + (norm_k - 0.5 * sum_j (x_j - theta_kj)^2 / var_kj)`, the sum taken as numpy's `np.sum` takes it, so it matches scikit-learn bit for bit |
 | `MultinomialNB`, `BernoulliNB`, `ComplementNB` | `coef` (one row per class), `intercept` (one per class), `binarize` (`BernoulliNB`'s threshold, else `null`) | `jll_k = sum_j x_j * coef_kj + intercept_k`, with `x_j` first mapped to 1 when above `binarize`, else 0. `coef` is `feature_log_prob_` (`BernoulliNB`: `feature_log_prob_ - log(1 - exp(feature_log_prob_))`); `intercept` is `class_log_prior_` (`BernoulliNB`: plus that log term summed; `ComplementNB`: 0) |
 
+### Clustering
+
+| `type` | Parameters | Output |
+| --- | --- | --- |
+| `KMeans`, `MiniBatchKMeans` | `centers` (`cluster_centers_`, one row per cluster), `center_norms` (their squared norms, as scikit-learn's `row_norms(centers, squared=True)` gives them) | `predict`: the cluster `k` with the smallest `center_norms[k] + -2 * sum(x * centers[k])`, the first on a tie. `transform`: per cluster, `sqrt(max(0, -2 * sum(x * centers[k]) + sum(x * x) + center_norms[k]))`, scikit-learn's `euclidean_distances` |
+
+scikit-learn computes both through BLAS, so they match within the tolerance
+below. A predicted cluster that differs from scikit-learn's passes when the
+two clusters' values are tied within the tolerance, as a classifier's label
+does. For a distance `d`, `scale` is the size of its terms (`sum(x * x)`,
+`center_norms[k]` and `2 * sum |x * centers[k]|`) divided by `d` (at least
+`sqrt(DBL_EPSILON)` times the square root of that size), because `d` is the
+square root of a sum of those terms.
+
 ## Parity
 
 Outputs match scikit-learn when, for every value,
@@ -265,9 +287,17 @@ Transforms are also **exact**: bit-identical to scikit-learn, which the
 parity fixtures check. The exception is a step whose scikit-learn
 arithmetic has no fixed order: `Normalizer` with `"l1"` (numpy sums the row
 pairwise or in column order, depending on how the array is laid out in
-memory) or `"l2"` (numpy's `einsum`, whose SIMD order depends on the CPU).
-Those match within the tolerance above, as does any pipeline that contains
-one. Every other transform listed on this page is exact.
+memory) or `"l2"` (numpy's `einsum`, whose SIMD order depends on the CPU),
+`PowerTransformer` (`log1p`, `expm1` and `log` differ in their last bits
+between maths libraries), and `PCA`, `IncrementalPCA` and `TruncatedSVD`
+(scikit-learn multiplies through BLAS, whose summation order depends on the
+library and CPU). Those match within the tolerance above, as does any
+pipeline that contains one. For the projections, `scale` is the size of the
+terms behind the output, `sum |x * components[i]|` plus `|offset[i]|`,
+divided by `scale[i]` when whitening.
+
+A pipeline of transformers is exported with `transform` only, even where
+scikit-learn has more (`PCA.score_samples`). Every other transform listed on this page is exact.
 
 ## Compatibility
 

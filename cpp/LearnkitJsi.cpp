@@ -21,7 +21,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 // Keep in step with package.json "version"; the release workflow checks both.
-constexpr const char* kVersion = "0.3.0";
+constexpr const char* kVersion = "0.4.0";
 constexpr const char* kErrorPrefix = "[react-native-learnkit] ";
 
 // ---------------------------------------------------------------------------
@@ -241,7 +241,7 @@ constexpr MethodBinding kMethods[] = {
 jsi::Value methodResult(jsi::Runtime& rt, const Model& m, Method method, const RowStrings& rowStrings,
                         jsi::Object values, double* data, size_t rows) {
   if (method != Method::Transform) return values;
-  const std::vector<ColumnKind>& kinds = m.transformers.back()->outputKinds();
+  const std::vector<ColumnKind> kinds = transformKinds(m);
   bool any = false;
   for (ColumnKind k : kinds) any = any || k == ColumnKind::String;
   if (!any) return values;
@@ -449,12 +449,12 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
     }
     if (name == "featureNamesOut") {
       if (!supports(*m, Method::Transform)) return jsi::Value::undefined();
-      return stringArray(rt, m->transformers.back()->outputNames());
+      return stringArray(rt, transformNames(*m));
     }
     if (name == "featureTypesOut") {
       if (!supports(*m, Method::Transform)) return jsi::Value::undefined();
       std::vector<std::string> types;
-      for (ColumnKind k : m->transformers.back()->outputKinds()) {
+      for (ColumnKind k : transformKinds(*m)) {
         types.push_back(k == ColumnKind::String ? "category" : "number");
       }
       return stringArray(rt, types);

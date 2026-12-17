@@ -299,6 +299,71 @@ void testSteps() {
   check(sameValues(runRows(*variance, Method::Transform, {nan, 1, INFINITY, 2}), {nan, INFINITY}),
         "selector with allow_nan passes NaN and infinities");
 
+  auto kbins = pipeline(
+      1,
+      "[{\"type\": \"KBinsDiscretizer\", \"bin_edges\": [[0, 1, 2, 3]], \"encode\": \"ordinal\", \"float32\": false}]",
+      kTransform);
+  check(sameValues(runRows(*kbins, Method::Transform, {-5, 1, 2.5, 9}), {0, 1, 2, 2}),
+        "KBinsDiscretizer: an edge belongs to the bin above it; outside values go to the end bins");
+  auto kbinsHot = pipeline(
+      1,
+      "[{\"type\": \"KBinsDiscretizer\", \"bin_edges\": [[0, 1, 2, 3]], \"encode\": \"onehot\", \"float32\": false}]",
+      kTransform);
+  check(sameValues(runRows(*kbinsHot, Method::Transform, {1.5}), {0, 1, 0}), "KBinsDiscretizer one-hot");
+  auto kbins32 = pipeline(
+      1, "[{\"type\": \"KBinsDiscretizer\", \"bin_edges\": [[0, 0.1, 1]], \"encode\": \"ordinal\", \"float32\": true}]",
+      kTransform);
+  check(sameValues(runRows(*kbins32, Method::Transform, {0.1}), {1}),
+        "KBinsDiscretizer float32: 0.1 rounds up past the edge 0.1");
+  auto poly =
+      pipeline(2,
+               "[{\"type\": \"PolynomialFeatures\", \"terms\": [[-1, -1], [-1, 0], [-1, 1], [1, 0], [1, 1], [2, 1]], "
+               "\"output\": [0, 1, 2, 3, 4, 5]}]",
+               kTransform);
+  check(sameValues(runRows(*poly, Method::Transform, {2, 3}), {1, 2, 3, 4, 6, 9}), "PolynomialFeatures degree 2");
+  auto yeo = pipeline(1,
+                      "[{\"type\": \"PowerTransformer\", \"method\": \"yeo-johnson\", \"lambdas\": [0], "
+                      "\"mean\": null, \"scale\": null}]",
+                      kTransform);
+  const auto y = runRows(*yeo, Method::Transform, {std::expm1(1.0), nan});
+  check(std::fabs(y[0] - 1) < 1e-15 && std::isnan(y[1]), "Yeo-Johnson with lambda 0 is log1p; NaN passes");
+  auto boxCox = pipeline(1,
+                         "[{\"type\": \"PowerTransformer\", \"method\": \"box-cox\", \"lambdas\": [1], "
+                         "\"mean\": [1], \"scale\": [2]}]",
+                         kTransform);
+  check(std::fabs(runRows(*boxCox, Method::Transform, {5})[0] - 1.5) < 1e-14, "Box-Cox with lambda 1, standardized");
+  throwsWith([&] { runRows(*boxCox, Method::Transform, {0}); }, "strictly positive", "Box-Cox refuses 0");
+  auto target = pipeline(1,
+                         "[{\"type\": \"TargetEncoder\", \"categories\": [[1, 2]], \"encodings\": [[[0.1, 0.9], "
+                         "[0.3, 0.7]]], \"unknown\": [0.5, 0.5]}]",
+                         kTransform);
+  check(sameValues(runRows(*target, Method::Transform, {2, 7, nan}), {0.3, 0.7, 0.5, 0.5, 0.5, 0.5}),
+        "TargetEncoder: a category's values, else the target mean");
+
+  auto pca = pipeline(2,
+                      "[{\"type\": \"PCA\", \"components\": [[1, 0], [0.5, 0.5]], \"offset\": [1, 2], "
+                      "\"scale\": [2, 1]}]",
+                      kTransform);
+  check(sameValues(runRows(*pca, Method::Transform, {3, 5}), {1, 2}), "PCA: project, subtract the offset, whiten");
+  check(!pca->transformers[0]->exact(), "PCA is held to the tolerance");
+  const double row[] = {3, -5};
+  check(pca->transformers[0]->magnitude(row) == 6,
+        "PCA magnitude: the largest of (|1.5| + |2.5| + |2|) / 1 and (3 + 1) / 2");
+  auto svd = pipeline(2, "[{\"type\": \"TruncatedSVD\", \"components\": [[2, -1]]}]", kTransform);
+  check(sameValues(runRows(*svd, Method::Transform, {3, 4}), {2}), "TruncatedSVD");
+  throwsWith([&] { runRows(*svd, Method::Transform, {nan, 4}); }, "doesn't accept missing values",
+             "TruncatedSVD refuses NaN");
+
+  auto kmeans =
+      pipeline(2, "[{\"type\": \"KMeans\", \"centers\": [[0, 0], [3, 4], [0, 0]], \"center_norms\": [0, 25, 0]}]",
+               "{\"task\": \"clustering\", \"methods\": [\"predict\", \"transform\"]}");
+  check(sameValues(runRows(*kmeans, Method::Predict, {3, 4, 1, 1}), {1, 0}),
+        "KMeans predict: the nearest centre, the first of two equal ones");
+  check(sameValues(runRows(*kmeans, Method::Transform, {3, 4}), {5, 0, 5}), "KMeans transform: distances");
+  check(transformNames(*kmeans).size() == 3 && transformNames(*kmeans)[1] == "distance1", "KMeans transform names");
+  throwsWith([&] { runRows(*kmeans, Method::Predict, {nan, 1}); }, "doesn't accept missing values",
+             "KMeans refuses NaN");
+
   const std::string binary =
       "{\"task\": \"classification\", \"classes\": [\"no\", \"yes\"], \"methods\": "
       "[\"predict\", \"predict_proba\", \"decision_function\"]}";
@@ -729,6 +794,80 @@ void testErrors() {
              "step 0 (LinearRegression) needs numbers, but its column 'plan' holds category strings",
              "category input straight into an estimator");
   throwsWith([&] { load(doc(kHeader, x, "[]")); }, "'steps' must not be empty", "no steps");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"KBinsDiscretizer\", \"bin_edges\": [[0, 2, 1]], \"encode\": \"ordinal\", "
+                 "\"float32\": false}]"));
+      },
+      "'steps[0].bin_edges[0]' must be in increasing order", "KBins edges out of order");
+  throwsWith(
+      [&] {
+        load(doc(
+            kHeader, x,
+            "[{\"type\": \"KBinsDiscretizer\", \"bin_edges\": [[0]], \"encode\": \"ordinal\", \"float32\": false}]"));
+      },
+      "at least 2 edges", "KBins without a bin");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"KBinsDiscretizer\", \"bin_edges\": [[0, 1]], \"encode\": \"sparse\", "
+                 "\"float32\": false}]"));
+      },
+      "'steps[0].encode' must be 'ordinal' or 'onehot'", "KBins encode");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x, "[{\"type\": \"PolynomialFeatures\", \"terms\": [[-1, 0], [1, 0]], \"output\": [0, 1]}]"));
+      },
+      "steps[0].terms[1][0]", "polynomial term from a later term");
+  throwsWith(
+      [&] { load(doc(kHeader, x, "[{\"type\": \"PolynomialFeatures\", \"terms\": [[-1, 0]], \"output\": [0, 1]}]")); },
+      "steps[0].output[1]", "polynomial output past the terms");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"PowerTransformer\", \"method\": \"log\", \"lambdas\": [1], \"mean\": null, "
+                 "\"scale\": null}]"));
+      },
+      "'steps[0].method' must be 'yeo-johnson' or 'box-cox'", "power method");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"PowerTransformer\", \"method\": \"box-cox\", \"lambdas\": [1], \"mean\": [0], "
+                 "\"scale\": null}]"));
+      },
+      "both be null or both arrays", "power mean without scale");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"TargetEncoder\", \"categories\": [[1]], \"encodings\": [[[0.1, 0.2]]], "
+                 "\"unknown\": [0.5]}]"));
+      },
+      "'steps[0].encodings[0][0]' has 2 values", "target encoding width");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x, "[{\"type\": \"KMeans\", \"centers\": [[1]], \"center_norms\": [1, 2]}]",
+                 "{\"task\": \"clustering\", \"methods\": [\"predict\"]}"));
+      },
+      "'steps[0].center_norms' has 2 values", "KMeans norms width");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x, "[{\"type\": \"KMeans\", \"centers\": [[1], [2]], \"center_norms\": [1, 4]}]",
+                 "{\"task\": \"clustering\", \"methods\": [\"predict\"]}",
+                 ", \"sample\": {\"inputs\": [{\"x\": 1}], \"outputs\": {\"predict\": [-1]}}"));
+      },
+      "'sample.outputs.predict[0]' must be a cluster number from 0 to 1", "sample cluster out of range");
+  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"KMeans\", \"centers\": [[1]], \"center_norms\": [1]}]")); },
+             "is for clustering but 'output.task' is regression", "KMeans under another task");
+  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"TruncatedSVD\", \"components\": [[1, 2]]}]")); },
+             "'steps[0].components[0]' has 2 values", "components wider than the input");
+  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"TruncatedSVD\", \"components\": []}]")); },
+             "'steps[0].components' must not be empty", "no components");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x, "[{\"type\": \"PCA\", \"components\": [[1]], \"offset\": [1, 2], \"scale\": null}]"));
+      },
+      "'steps[0].offset' has 2 values", "PCA offset width");
   throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"Normalizer\", \"norm\": \"l3\"}]")); },
              "'steps[0].norm' must be 'l1', 'l2' or 'max'", "Normalizer norm");
   throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"Binarizer\", \"threshold\": null}]")); },
@@ -745,7 +884,7 @@ void testErrors() {
       "increasing order", "selector columns out of order");
   throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"RFE\", \"support\": [0]}]")); }, "missing 'steps[0].allow_nan'",
              "selector without allow_nan");
-  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"KMeans\"}]")); }, "step 0 (KMeans) is not supported",
+  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"FastICA\"}]")); }, "step 0 (FastICA) is not supported",
              "unsupported step");
   throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"StandardScaler\", \"mean\": [0, 1], \"scale\": null}]")); },
              "'steps[0].mean' has 2 values but the step receives columns: 1", "parameter width");
@@ -797,7 +936,7 @@ void testErrors() {
       "only allowed when output.task is classification", "classes on a regressor");
   throwsWith([&] { load(doc(kHeader, x, lr, "{\"task\": \"regression\", \"methods\": [\"fit\"]}")); },
              "unknown method 'fit'", "unknown method");
-  throwsWith([&] { load(doc(kHeader, x, lr, "{\"task\": \"clustering\", \"methods\": [\"predict\"]}")); },
+  throwsWith([&] { load(doc(kHeader, x, lr, "{\"task\": \"ranking\", \"methods\": [\"predict\"]}")); },
              "'output.task' must be one of", "unknown task");
 
   const std::string regression = "{\"task\": \"regression\", \"methods\": [\"predict\"]}";
@@ -852,6 +991,7 @@ WorkerPool& fixturePool() {
 }
 
 bool exactTransform(const Model& m) {
+  if (m.estimator) return false;  // a clusterer's distances
   for (const auto& t : m.transformers) {
     if (!t->exact()) return false;
   }

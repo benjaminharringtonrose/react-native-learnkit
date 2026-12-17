@@ -1,8 +1,22 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
+
+More of the pipelines people write: 22 more scikit-learn classes, from
+feature selectors to PCA, and a new task, clustering.
 
 - `Binarizer` and `Normalizer` (`"l1"`, `"l2"`, `"max"`).
+- `KBinsDiscretizer` (every strategy, ordinal or one-hot), `PolynomialFeatures`
+  (including `interaction_only` and a `(min, max)` degree), `PowerTransformer`
+  (Yeo-Johnson and Box-Cox) and `TargetEncoder` (binary, multiclass and
+  continuous targets, string or number categories).
+- `PCA`, `IncrementalPCA` (with or without `whiten`) and `TruncatedSVD`,
+  matching scikit-learn within the parity tolerance (it projects through
+  BLAS). A pipeline of transformers is exported with `transform` only.
+- Clustering: `KMeans` and `MiniBatchKMeans`, a new `clustering` task.
+  `predict` gives the cluster number and `transform` the distance to each
+  centre, within the parity tolerance (scikit-learn computes both through
+  BLAS); a cluster that differs from scikit-learn's must be tied with it.
 - Fitted feature selectors: `VarianceThreshold`, `SelectKBest`,
   `SelectPercentile`, `SelectFpr`, `SelectFdr`, `SelectFwe`,
   `GenericUnivariateSelect`, `SelectFromModel`, `RFE`, `RFECV` and
@@ -10,9 +24,22 @@
   pipeline's first step, a selector's dropped columns are left out of the
   file, so the app doesn't supply them.
 - The parity rule says which transforms are exact. `Normalizer` with
-  `"l1"` or `"l2"` matches scikit-learn within the tolerance rather than to
-  the bit, because numpy's own order for those sums depends on the machine;
-  every other transform is still bit-identical.
+  `"l1"` or `"l2"`, `PowerTransformer` and the projections match
+  scikit-learn within the tolerance rather than to the bit: numpy's and
+  BLAS's order for those sums depends on the machine, and `log1p`/`expm1`
+  differ between maths libraries. Every other transform is still
+  bit-identical. A transform's tolerance now scales with the size of the
+  terms behind it, as an estimator's does.
+- `transform` also runs on a final estimator (a clusterer's distances), and
+  `featureNamesOut` / `featureTypesOut` describe its columns.
+- The loader checks a sample's cluster numbers, as it checks class labels
+  (the fuzzer found an out-of-range one reaching the self-test).
+
+The file format's schema version is unchanged (1): files written for 0.3
+load in 0.4. A file that uses a step or task new in 0.4 is refused by 0.3
+with its usual "not supported" or "must be one of" message, naming it.
+learnkit-export 0.4.0 exports every new step, and writes `clustering` as
+the task for a final clusterer.
 
 ## 0.3.0
 

@@ -459,6 +459,23 @@ function matrixOf(rows, names) {
   asyncTests.push(rfReg.predictAsync(rfRegBig).then(function (p) {
     check(p.length === 45001 && sameBits(p, rfRegBigValues), 'predictAsync values for 45,001 rows, same bits');
   }));
+
+  // A clusterer: predict gives cluster numbers, transform the distance to
+  // each centre, and the model passes selfTest.
+  var kmDoc = JSON.parse(readText(fixtureDir + 'kmeans.lk.json'));
+  var km = api.loadModel(kmDoc);
+  check(km.task === 'clustering' && km.classes === undefined, 'clustering task, no classes');
+  check(same(km.methods, ['predict', 'transform']), 'clusterer methods');
+  check(same(km.featureNamesOut, ['distance0', 'distance1', 'distance2']) &&
+        same(km.featureTypesOut, ['number', 'number', 'number']), 'clusterer transform columns');
+  check(same(km.predict(kmDoc.sample.inputs), kmDoc.sample.outputs.predict), 'cluster numbers match sklearn');
+  var kmDist = km.transform(kmDoc.sample.inputs);
+  check(kmDist.length === kmDoc.sample.inputs.length && kmDist[0].length === 3 && typeof kmDist[0][0] === 'number',
+    'transform gives the distances to each centre');
+  check(km.selfTest().passed, 'clusterer selfTest');
+  asyncTests.push(km.transformAsync(kmDoc.sample.inputs).then(function (d) {
+    check(JSON.stringify(d) === JSON.stringify(kmDist), 'transformAsync gives the same distances');
+  }));
 })();
 
 // --- Worklets --------------------------------------------------------------

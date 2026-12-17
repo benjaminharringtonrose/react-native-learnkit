@@ -8,7 +8,7 @@ import warnings
 
 import numpy as np
 import sklearn
-from sklearn.base import is_classifier, is_outlier_detector, is_regressor
+from sklearn.base import is_classifier, is_outlier_detector, is_regressor, is_clusterer
 from sklearn.exceptions import NotFittedError
 from sklearn.pipeline import Pipeline
 from sklearn.utils.validation import check_is_fitted
@@ -108,9 +108,13 @@ def _task(final):
         return "regression"
     if is_outlier_detector(final):
         return "anomaly_detection"
+    if is_clusterer(final):
+        return "clustering"
     if hasattr(final, "transform"):
         return "transform"
-    raise ExportError(f"{type(final).__name__} is not a classifier, regressor, outlier detector or transformer")
+    raise ExportError(
+        f"{type(final).__name__} is not a classifier, regressor, outlier detector, clusterer or transformer"
+    )
 
 
 def _plain(value):
@@ -192,6 +196,10 @@ def build_document(estimator, *, sample=None):
     final = steps[-1]
     task = _task(final)
     methods = [m for m in METHODS if hasattr(estimator, m)]
+    if task == "transform":
+        # A pipeline of transformers runs transform only (PCA's
+        # score_samples, a log-likelihood, isn't something the runtime computes).
+        methods = ["transform"]
     output = {"task": task, "methods": methods}
     if task == "classification":
         classes = _plain(final.classes_)

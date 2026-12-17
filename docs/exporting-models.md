@@ -25,7 +25,7 @@ doc = export(pipeline, "churn.lk.json", sample=X_test[:50])
 
 - **The input columns**, in training order. A DataFrame gives the column names; a plain array gives `x0`, `x1`, and so on. Columns that an encoder (or a string `SimpleImputer`) reads first become `"category"` features, which take strings in the app, together with the categories the encoder knows. Every other column is a `"number"` feature.
 - **The steps**, each with its fitted parameters at full double precision.
-- **The output**: the task (`classification`, `regression`, `anomaly_detection` or `transform`), the methods the model has, and the class labels for a classifier.
+- **The output**: the task (`classification`, `regression`, `anomaly_detection`, `transform` or `clustering`), the methods the model has, and the class labels for a classifier.
 - **Versions**: the schema version, and the exporter and scikit-learn versions it was written with.
 - **The sample**, if you passed one.
 

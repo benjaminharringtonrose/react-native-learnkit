@@ -37,7 +37,7 @@ struct Feature {
   std::vector<std::string> categories;
 };
 
-enum class Task { Classification, Regression, AnomalyDetection, Transform };
+enum class Task { Classification, Regression, AnomalyDetection, Transform, Clustering };
 
 // A class label as sklearn stores it in classes_: a string or a number.
 struct Label {

@@ -283,6 +283,62 @@ class OrdinalEncoder : public Transformer {
 };
 
 // ---------------------------------------------------------------------------
+// TargetEncoder
+// ---------------------------------------------------------------------------
+
+// "unknown" holds target_mean_: one value, or one per class for a
+// multiclass target (K values). Category k of column j becomes the K values
+// encodings[j][k]; a value not among the categories (missing included,
+// unless NaN is a category) becomes "unknown". Each column gives K output
+// columns, side by side, in sklearn's order.
+class TargetEncoder : public Transformer {
+ public:
+  explicit TargetEncoder(const StepInput& in) : Transformer(in), cats_(readCategories(in)) {
+    unknown_ = numberArray(member(in.json, "unknown", in.path), in.path + "unknown");
+    const size_t k = unknown_.size();
+    if (k == 0) fail("'" + in.path + "unknown' must not be empty");
+    const Value& v = array(in.json, "encodings", in.path);
+    if (v.size() != cats_.size()) fail("'" + in.path + "encodings' must have one list per column");
+    for (size_t j = 0; j < cats_.size(); ++j) {
+      const std::string name = in.path + "encodings[" + std::to_string(j) + "]";
+      const Value& list = v.at(j);
+      if (!list.isArray() || list.size() != cats_[j].size() || (list.size() > 0 && list.type() != Value::Type::Array)) {
+        fail("'" + name + "' must have one list per category (" + std::to_string(cats_[j].size()) + ")");
+      }
+      std::vector<double> flat;
+      for (size_t c = 0; c < list.size(); ++c) {
+        const std::string item = name + "[" + std::to_string(c) + "]";
+        const std::vector<double> values = numbersOf(list.at(c), item, k, "'unknown' has");
+        if (values.size() != k) fail("'" + item + "' must have " + std::to_string(k) + " values");
+        flat.insert(flat.end(), values.begin(), values.end());
+      }
+      encodings_.push_back(std::move(flat));
+      for (size_t c = 0; c < k; ++c) {
+        outputNames_.push_back(k == 1 ? in.names[j] : in.names[j] + "_" + std::to_string(c));
+        outputKinds_.push_back(ColumnKind::Number);
+      }
+    }
+  }
+
+  bool acceptsStrings() const override { return true; }
+
+  void transform(const double* in, double* out) const override {
+    const size_t k = unknown_.size();
+    for (size_t j = 0; j < cats_.size(); ++j) {
+      const int c = cats_[j].find(in[j]);
+      const double* src = c >= 0 ? &encodings_[j][static_cast<size_t>(c) * k] : unknown_.data();
+      std::copy(src, src + k, out);
+      out += k;
+    }
+  }
+
+ private:
+  std::vector<CategoryIndex> cats_;
+  std::vector<std::vector<double>> encodings_;  // per column: categories x K
+  std::vector<double> unknown_;
+};
+
+// ---------------------------------------------------------------------------
 // ColumnTransformer
 // ---------------------------------------------------------------------------
 
@@ -350,6 +406,24 @@ class ColumnTransformer : public Transformer {
     return true;
   }
 
+  // The largest magnitude of any branch's last step.
+  double magnitude(const double* in) const override {
+    std::vector<double> a(maxWidth_), b(maxWidth_);
+    double m = 1.0;
+    for (const Branch& branch : branches_) {
+      for (size_t c = 0; c < branch.columns.size(); ++c) a[c] = in[branch.columns[c]];
+      const double* cur = a.data();
+      for (size_t k = 0; k < branch.steps.size(); ++k) {
+        const auto& t = branch.steps[k];
+        if (k + 1 == branch.steps.size()) m = std::max(m, t->magnitude(cur));
+        double* next = cur == a.data() ? b.data() : a.data();
+        t->transform(cur, next);
+        cur = next;
+      }
+    }
+    return m;
+  }
+
   void transform(const double* in, double* out) const override {
     std::vector<double> a(maxWidth_), b(maxWidth_);
     for (const Branch& branch : branches_) {
@@ -387,6 +461,10 @@ std::unique_ptr<Transformer> makeOneHotEncoder(const StepInput& in) {
 
 std::unique_ptr<Transformer> makeOrdinalEncoder(const StepInput& in) {
   return std::make_unique<OrdinalEncoder>(in);
+}
+
+std::unique_ptr<Transformer> makeTargetEncoder(const StepInput& in) {
+  return std::make_unique<TargetEncoder>(in);
 }
 
 std::unique_ptr<Transformer> makeColumnTransformer(const StepInput& in) {
