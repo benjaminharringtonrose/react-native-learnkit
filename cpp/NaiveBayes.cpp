@@ -133,6 +133,23 @@ class DiscreteNB : public NaiveBayes {
     }
   }
 
+  // A sparse row sums its stored columns in order, as scipy's CSR product
+  // does; the dense sum's other terms are zeros. Not with a binarize
+  // threshold below 0, where a zero becomes 1 (sklearn refuses sparse input
+  // then).
+  bool sparseInput() const override { return !binarize_ || threshold_ >= 0; }
+  void computeSparse(Method m, const SparseRow& x, double* out) const override {
+    const SparseRow* previous = sparseRow_;
+    sparseRow_ = &x;
+    try {
+      compute(m, nullptr, out);  // jointLogLikelihood() reads sparseRow_
+    } catch (...) {
+      sparseRow_ = previous;
+      throw;
+    }
+    sparseRow_ = previous;
+  }
+
   double magnitude(const double* x) const override {
     const size_t w = inputWidth();
     double best = 0;
@@ -149,10 +166,17 @@ class DiscreteNB : public NaiveBayes {
     const size_t w = inputWidth();
     for (size_t k = 0; k < numClasses_; ++k) {
       double s = 0;
-      for (size_t j = 0; j < w; ++j) s += input(x[j]) * coef_[k * w + j];
+      if (sparseRow_) {
+        const SparseRow& r = *sparseRow_;
+        for (size_t i = 0; i < r.index.size(); ++i) s += input(r.value[i]) * coef_[k * w + r.index[i]];
+      } else {
+        for (size_t j = 0; j < w; ++j) s += input(x[j]) * coef_[k * w + j];
+      }
       jll[k] = s + intercept_[k];
     }
   }
+
+  static thread_local const SparseRow* sparseRow_;
 
  private:
   double input(double v) const {
@@ -164,6 +188,8 @@ class DiscreteNB : public NaiveBayes {
   bool binarize_ = false;
   double threshold_ = 0;
 };
+
+thread_local const SparseRow* DiscreteNB::sparseRow_ = nullptr;
 
 }  // namespace
 

@@ -1,5 +1,6 @@
 #include "Steps.h"
 
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <stdexcept>
@@ -263,9 +264,26 @@ class SimpleImputer : public Transformer {
 // decision_k = sum_j coef[k][j] * x[j] + intercept[k], summed left to right.
 // sklearn sums through BLAS in an order of its choosing, so results match it
 // within a tolerance scaled by magnitude(), not bit for bit.
+//
+// A sparse row (from a vectorizer) sums only its stored columns, in order:
+// what scipy's CSR product does, and the same bits as the dense sum, whose
+// other terms are zeros (adding x * 0 = +-0 leaves a sum unchanged).
 class LinearModel : public Estimator {
  public:
   using Estimator::Estimator;
+
+  bool sparseInput() const override { return true; }
+  void computeSparse(Method m, const SparseRow& x, double* out) const override {
+    const SparseRow* previous = sparseRow_;
+    sparseRow_ = &x;
+    try {
+      compute(m, nullptr, out);  // decision() reads sparseRow_
+    } catch (...) {
+      sparseRow_ = previous;
+      throw;
+    }
+    sparseRow_ = previous;
+  }
 
   double magnitude(const double* x) const override {
     double best = 0;
@@ -282,14 +300,23 @@ class LinearModel : public Estimator {
   double decision(size_t k, const double* x) const {
     const double* w = &coef_[k * inputWidth()];
     double s = 0;
-    for (size_t j = 0; j < inputWidth(); ++j) s += x[j] * w[j];
+    if (sparseRow_) {
+      for (size_t i = 0; i < sparseRow_->index.size(); ++i) s += sparseRow_->value[i] * w[sparseRow_->index[i]];
+    } else {
+      for (size_t j = 0; j < inputWidth(); ++j) s += x[j] * w[j];
+    }
     return s + intercept_[k];
   }
+
+  // The sparse row computeSparse() is working on, on this thread.
+  static thread_local const SparseRow* sparseRow_;
 
   size_t nOut_ = 0;                // rows of coef_
   std::vector<double> coef_;       // nOut_ x nIn_, row-major
   std::vector<double> intercept_;  // nOut_
 };
+
+thread_local const SparseRow* LinearModel::sparseRow_ = nullptr;
 
 // "coef": [n_features], "intercept": number.
 class LinearRegressor : public LinearModel {
@@ -557,19 +584,41 @@ double toFloat32(double v) {
 }
 
 void StepBase::check(const double* x) const {
-  for (size_t j = 0; j < names_.size(); ++j) {
-    const double v = x[j];
-    const bool tooLarge = float32Input() && std::fabs(v) >= kFloat32Overflow;
-    if (std::isfinite(v) && !tooLarge) continue;
-    if (std::isnan(v)) {
-      if (acceptsMissing()) continue;
-      throw ValueError("'" + names_[j] + "' is missing (null or NaN), and " + label_ +
-                       " doesn't accept missing values; add a SimpleImputer before it");
-    }
-    if (acceptsInfinite()) continue;
-    throw ValueError("'" + names_[j] + "' is " + (std::isinf(v) ? "infinite" : "too large for float32") + "; " +
-                     label_ + " needs finite values");
+  for (size_t j = 0; j < names_.size(); ++j) checkValue(j, x[j]);
+}
+
+void StepBase::checkSparse(const SparseRow& x) const {
+  for (size_t k = 0; k < x.index.size(); ++k) checkValue(x.index[k], x.value[k]);
+}
+
+void StepBase::checkValue(size_t j, double v) const {
+  const bool tooLarge = float32Input() && std::fabs(v) >= kFloat32Overflow;
+  if (std::isfinite(v) && !tooLarge) return;
+  if (std::isnan(v)) {
+    if (acceptsMissing()) return;
+    throw ValueError("'" + names_[j] + "' is missing (null or NaN), and " + label_ +
+                     " doesn't accept missing values; add a SimpleImputer before it");
   }
+  if (acceptsInfinite()) return;
+  throw ValueError("'" + names_[j] + "' is " + (std::isinf(v) ? "infinite" : "too large for float32") + "; " + label_ +
+                   " needs finite values");
+}
+
+void SparseRow::toDense(double* out) const {
+  std::fill(out, out + width, 0.0);
+  for (size_t k = 0; k < index.size(); ++k) out[index[k]] = value[k];
+}
+
+void Transformer::transformToSparse(const double*, SparseRow&) const {
+  throw std::logic_error(label() + " doesn't write sparse rows");
+}
+
+void Transformer::transformSparse(const SparseRow&, SparseRow&) const {
+  throw std::logic_error(label() + " doesn't read sparse rows");
+}
+
+void Estimator::computeSparse(Method, const SparseRow&, double*) const {
+  throw std::logic_error(label() + " doesn't read sparse rows");
 }
 
 bool Estimator::predictScores(const double* x, std::vector<double>& out) const {

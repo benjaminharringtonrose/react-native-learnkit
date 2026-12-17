@@ -219,6 +219,13 @@ function matrixOf(rows, names) {
     'a number for a text feature');
   throws(function () { textModel.predict(new Float64Array(1)); },
     /this model has text features \('text'\), which a Float64Array can't hold/, 'Float64Array refused for text');
+  var tfidf = lk.loadModel(readText(FIXTURES + '/../fixtures/tfidf_l1_sublinear_svc.lk.json'));
+  check(tfidf.selfTest().passed, 'TfidfVectorizer pipeline passes selfTest in Hermes (sparse rows)');
+  asyncTests.push(tfidf.decisionFunctionAsync(manyTexts).then(function (d) {
+    check(sameBits(d, tfidf.decisionFunction(manyTexts)), 'TF-IDF: async gives the same bits as sync');
+  }));
+  var tfidfRows = tfidf.decisionFunction(fresh);
+  check(sameBits(tfidfRows.subarray(0, k), tfidfRows.subarray(k, 2 * k)), 'TF-IDF: case and punctuation ignored');
   var counts = lk.loadModel(readText(FIXTURES + '/../fixtures/count_transform.lk.json'));
   var names = counts.featureNamesOut;
   var bigram = names.filter(function (n) { return n.indexOf(' ') > 0; })[0];

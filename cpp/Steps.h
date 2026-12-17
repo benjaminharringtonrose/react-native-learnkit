@@ -85,6 +85,23 @@ class CallStringsScope {
 // nullptr if neither has it.
 const std::string* textOf(const StringTable& known, double id);
 
+// A row of mostly zeros, as scikit-learn's CSR rows hold them: the columns
+// that are stored, in ascending order, and their values. Every other column
+// is 0. A stored value may be 0 too (scipy keeps those), which matters where
+// sklearn works on the stored values (binary, log).
+struct SparseRow {
+  size_t width = 0;
+  std::vector<size_t> index;
+  std::vector<double> value;
+  void reset(size_t w) {
+    width = w;
+    index.clear();
+    value.clear();
+  }
+  // Writes the row into `out` (width values).
+  void toDense(double* out) const;
+};
+
 // A bad input value. The message names the column and the step but not the
 // row: the runtime puts "row R: " in front.
 class ValueError : public std::runtime_error {
@@ -131,8 +148,11 @@ class StepBase {
 
   // Throws ValueError for a value of row `x` the step doesn't take.
   void check(const double* x) const;
+  // The same for a sparse row's stored values (its zeros are always fine).
+  void checkSparse(const SparseRow& x) const;
 
  private:
+  void checkValue(size_t j, double v) const;
   std::string label_;
   std::vector<std::string> names_;
   std::vector<ColumnKind> kinds_;
@@ -157,6 +177,17 @@ class Transformer : public StepBase {
     (void)in;
     return 1.0;
   }
+  // Sparse rows. A step whose output is mostly zeros (a vectorizer) says so
+  // with sparseOutput() and writes it with transformToSparse(). A step that
+  // can read one (sparseInput(); such a step also writes one) does so in
+  // transformSparse(). Both must give the bits that transform() gives on the
+  // same row written out densely. The runtime writes a sparse row out
+  // densely before any other step.
+  virtual bool sparseOutput() const { return false; }
+  virtual void transformToSparse(const double* in, SparseRow& out) const;
+  virtual bool sparseInput() const { return false; }
+  virtual void transformSparse(const SparseRow& in, SparseRow& out) const;
+
   // The output columns: names (for messages) and kinds.
   const std::vector<std::string>& outputNames() const { return outputNames_; }
   const std::vector<ColumnKind>& outputKinds() const { return outputKinds_; }
@@ -183,6 +214,10 @@ class Estimator : public StepBase {
   // Computes `m` for one row. Predict on a classifier writes the index of the
   // class in classes_.
   virtual void compute(Method m, const double* x, double* out) const = 0;
+  // Whether the estimator computes from a sparse row (computeSparse), with
+  // the bits compute() gives on the row written out densely.
+  virtual bool sparseInput() const { return false; }
+  virtual void computeSparse(Method m, const SparseRow& x, double* out) const;
   // The size of the terms summed for row `x` (for a linear model,
   // max over outputs of |intercept| + sum |coef * x|). Parity tolerances scale
   // with it, since the summation order is all that differs from sklearn.
@@ -228,6 +263,8 @@ std::unique_ptr<Transformer> makeColumnTransformer(const StepInput& in);
 
 // Vectorizers.cpp
 std::unique_ptr<Transformer> makeCountVectorizer(const StepInput& in);
+std::unique_ptr<Transformer> makeTfidfVectorizer(const StepInput& in);
+std::unique_ptr<Transformer> makeTfidfTransformer(const StepInput& in);
 
 // Preprocessing.cpp
 std::unique_ptr<Transformer> makeBinarizer(const StepInput& in);

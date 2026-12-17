@@ -43,7 +43,7 @@ from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer, TransformedTargetRegressor, make_column_transformer
 from sklearn.cluster import KMeans, MiniBatchKMeans
 from sklearn.decomposition import PCA, IncrementalPCA, TruncatedSVD
-from sklearn.feature_extraction.text import CountVectorizer
+from sklearn.feature_extraction.text import CountVectorizer, TfidfTransformer, TfidfVectorizer
 from sklearn.impute import SimpleImputer
 from sklearn.feature_selection import (
     RFE,
@@ -963,6 +963,33 @@ def fixtures():
                                                                                random_state=0)),
         messages(), extra=unseen_text)
     add("count_transform", CountVectorizer(ngram_range=(1, 2)), messages(), extra=unseen_text)
+    add("tfidf_logistic", make_pipeline(TfidfVectorizer(), LogisticRegression(max_iter=1000)), messages(),
+        extra=unseen_text)
+    add("tfidf_l1_sublinear_svc",
+        make_pipeline(TfidfVectorizer(norm="l1", sublinear_tf=True, ngram_range=(1, 2)), LinearSVC(random_state=0)),
+        messages(), extra=unseen_text)
+    add("tfidf_no_idf_nb", make_pipeline(TfidfVectorizer(use_idf=False, norm=None, binary=True), MultinomialNB()),
+        messages(), extra=unseen_text)
+    add("tfidf_unsmoothed_stop_logistic",
+        make_pipeline(TfidfVectorizer(smooth_idf=False, stop_words="english"), LogisticRegression(max_iter=1000)),
+        messages(),
+        extra=unseen_text)
+    add("tfidf_transform", TfidfVectorizer(ngram_range=(1, 2)), messages(), extra=unseen_text)
+    add("count_tfidf_transformer_sgd",
+        make_pipeline(CountVectorizer(), TfidfTransformer(sublinear_tf=True), SGDClassifier(random_state=0)),
+        messages(), extra=unseen_text)
+    add("tfidf_forest",
+        make_pipeline(TfidfVectorizer(max_features=40), RandomForestClassifier(n_estimators=10, max_depth=6,
+                                                                               random_state=0)),
+        messages(), extra=unseen_text)
+    add("tfidf_column_transformer",
+        make_pipeline(
+            ColumnTransformer([
+                ("text", TfidfVectorizer(ngram_range=(1, 2)), "message"),
+                ("plan", OneHotEncoder(handle_unknown="ignore"), ["plan"]),
+            ]),
+            LogisticRegression(max_iter=1000)),
+        messages_frame(), extra=unseen_text)
     add("count_column_transformer",
         make_pipeline(
             ColumnTransformer([
