@@ -6,7 +6,7 @@ a thin TypeScript wrapper in `src/` sits on top. Models reach the app as
 `.lk.json` files written by the Python exporter in `python/`. The C++ core has
 no dependencies and must match scikit-learn's outputs.
 
-Status: **M5 (release)**. v0.10 (in progress): the web, as WebAssembly. Scalers, `SimpleImputer`, encoders,
+Status: **M5 (release)**. v0.10 adds the web, as WebAssembly. Scalers, `SimpleImputer`, encoders,
 `ColumnTransformer`, `Pipeline`, the linear models, the tree models
 (including categorical splits), naive Bayes and `IsolationForest` run end to
 end (C++, JSI, TS): `predict`, `predictProba`, `decisionFunction`,

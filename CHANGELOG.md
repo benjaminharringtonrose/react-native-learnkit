@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
+
+Every platform: the same models, with the same results, on the web.
+react-native-web apps (an Expo app's web target, or your own bundler
+setup) run the C++ core as WebAssembly behind the same API, with async
+calls in a Web Worker.
 
 - The web: on react-native-web (an Expo app's web target, or your own
   bundler setup) the package runs the same C++ core built as WebAssembly
@@ -19,6 +24,10 @@
   parity fixture checked in the Web Worker and the Messages tab's text
   classifier (about 6 µs a message in Chrome). CI runs it in headless
   Chrome.
+
+Files written for 0.9 load in 0.10 (the format is unchanged:
+`schema_version` 2). Nothing changes on iOS or Android. learnkit-export
+0.10.0 has no changes of its own: the two packages share a version.
 
 ## 0.9.0
 
