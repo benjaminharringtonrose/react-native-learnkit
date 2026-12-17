@@ -1,24 +1,7 @@
 # Changelog
 
-## 0.5.0
+## Unreleased
 
-Models built from other models: ensembles, one-vs-rest and one-vs-one,
-calibration, target transforms and multi-output regression, with members
-that are whole pipelines.
-
-- Ensembles: `VotingClassifier` (soft and hard, with weights),
-  `VotingRegressor`, `StackingClassifier` and `StackingRegressor` (any
-  `stack_method`, with or without `passthrough`). Their members and a
-  stacking model's final estimator can be whole pipelines, ensembles
-  included; `transform` gives the members' outputs side by side.
-- `OneVsRestClassifier` (single-label) and `CalibratedClassifierCV`
-  (`sigmoid` and `isotonic`, one calibrated classifier per fold or one,
-  `FrozenEstimator` members too). The exporter writes which member method
-  feeds the calibrators, which changed in scikit-learn 1.10, so a file
-  doesn't depend on the version that reads it.
-- `TransformedTargetRegressor` with a numpy `inverse_func` (`np.expm1`,
-  `np.exp`, ...) or a scaler on the target.
-- `OneVsOneClassifier` (`predict` and `decision_function`).
 - Checking downloaded models: the loaders take `{ sha256 }`, the file's
   expected SHA-256, and refuse a file with any other content before
   parsing it. `learnkit_export.file_sha256(path)` computes it.
@@ -38,6 +21,30 @@ that are whole pipelines.
 - Metadata: `export(..., metadata={...})` writes your own fields (a model
   version, the training date, metrics); `model.metadata` reads them. The
   file gains an optional `metadata` object, which older runtimes ignore.
+- The Expo example's Updates tab downloads model versions, checks each with
+  `inspectModelFileAsync` and its SHA-256, and swaps it in with
+  `useModelFromFile`, refusing a tampered file and one that needs a newer
+  app.
+
+## 0.5.0
+
+Models built from other models: ensembles, one-vs-rest and one-vs-one,
+calibration, target transforms and multi-output regression, with members
+that are whole pipelines.
+
+- Ensembles: `VotingClassifier` (soft and hard, with weights),
+  `VotingRegressor`, `StackingClassifier` and `StackingRegressor` (any
+  `stack_method`, with or without `passthrough`). Their members and a
+  stacking model's final estimator can be whole pipelines, ensembles
+  included; `transform` gives the members' outputs side by side.
+- `OneVsRestClassifier` (single-label) and `CalibratedClassifierCV`
+  (`sigmoid` and `isotonic`, one calibrated classifier per fold or one,
+  `FrozenEstimator` members too). The exporter writes which member method
+  feeds the calibrators, which changed in scikit-learn 1.10, so a file
+  doesn't depend on the version that reads it.
+- `TransformedTargetRegressor` with a numpy `inverse_func` (`np.expm1`,
+  `np.exp`, ...) or a scaler on the target.
+- `OneVsOneClassifier` (`predict` and `decision_function`).
 - Multi-output regression: `MultiOutputRegressor`, and linear models,
   trees and forests fitted on several targets. `predict` gives an array per
   row (`model.predict<number[]>(rows)` in TypeScript), and the new
