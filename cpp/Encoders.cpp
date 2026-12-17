@@ -406,6 +406,24 @@ class ColumnTransformer : public Transformer {
     return true;
   }
 
+  // The largest magnitude of any branch's last step.
+  double magnitude(const double* in) const override {
+    std::vector<double> a(maxWidth_), b(maxWidth_);
+    double m = 1.0;
+    for (const Branch& branch : branches_) {
+      for (size_t c = 0; c < branch.columns.size(); ++c) a[c] = in[branch.columns[c]];
+      const double* cur = a.data();
+      for (size_t k = 0; k < branch.steps.size(); ++k) {
+        const auto& t = branch.steps[k];
+        if (k + 1 == branch.steps.size()) m = std::max(m, t->magnitude(cur));
+        double* next = cur == a.data() ? b.data() : a.data();
+        t->transform(cur, next);
+        cur = next;
+      }
+    }
+    return m;
+  }
+
   void transform(const double* in, double* out) const override {
     std::vector<double> a(maxWidth_), b(maxWidth_);
     for (const Branch& branch : branches_) {

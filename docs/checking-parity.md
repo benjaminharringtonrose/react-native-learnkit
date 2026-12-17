@@ -34,7 +34,7 @@ It takes about as long as predicting the sample's rows, so it is fine to run in 
 
 ## The parity rule
 
-Transforms (scalers, imputers, encoders, `Binarizer`, `KBinsDiscretizer`, `PolynomialFeatures`, feature selectors, `ColumnTransformer`) are **bit-identical** to scikit-learn: the C++ repeats the same operations in the same order, with no fused multiply-add. The exceptions are `Normalizer` with the `"l1"` or `"l2"` norm, which scikit-learn computes in an order that depends on the machine, and `PowerTransformer`, whose logarithms and exponentials differ in the last bits between maths libraries; they match within the tolerance below. [Model file format](model-format.md#parity) lists which transforms are exact.
+Transforms (scalers, imputers, encoders, `Binarizer`, `KBinsDiscretizer`, `PolynomialFeatures`, feature selectors, `ColumnTransformer`) are **bit-identical** to scikit-learn: the C++ repeats the same operations in the same order, with no fused multiply-add. The exceptions are `Normalizer` with the `"l1"` or `"l2"` norm, which scikit-learn computes in an order that depends on the machine, `PowerTransformer`, whose logarithms and exponentials differ in the last bits between maths libraries, and the projections (`PCA`, `IncrementalPCA`, `TruncatedSVD`), which scikit-learn computes through BLAS; they match within the tolerance below. [Model file format](model-format.md#parity) lists which transforms are exact.
 
 Estimator outputs match within a tolerance:
 

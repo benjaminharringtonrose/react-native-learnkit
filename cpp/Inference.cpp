@@ -71,6 +71,20 @@ size_t maxWidth(const Model& m) {
   return w;
 }
 
+// The last transformer's magnitude for row `x`: the tolerance scale of a
+// transform's output. Uses `a` and `b` as scratch.
+double transformMagnitude(const Model& m, const double* x, std::vector<double>& a, std::vector<double>& b) {
+  const double* cur = x;
+  for (size_t k = 0; k < m.transformers.size(); ++k) {
+    const auto& t = m.transformers[k];
+    if (k + 1 == m.transformers.size()) return t->magnitude(cur);
+    double* out = cur == a.data() ? b.data() : a.data();
+    t->transform(cur, out);
+    cur = out;
+  }
+  return 1.0;
+}
+
 // Whether a classifier's predicted class `actual` and sklearn's `expected`
 // are tied within the tolerance in the decision values of row `z`.
 bool tiedClasses(const Estimator& e, const double* z, size_t expected, size_t actual) {
@@ -262,7 +276,12 @@ SelfTestResult selfTest(const Model& m) {
         continue;
       }
       double scale = 1;
-      if (m.estimator) scale = m.estimator->magnitude(z);
+      if (m.estimator) {
+        scale = m.estimator->magnitude(z);
+      } else {
+        // After `actual` is copied: this reuses a and b.
+        scale = transformMagnitude(m, &s.inputs[r * nf], a, b);
+      }
       for (size_t k = 0; k < o.width; ++k) {
         if (!closeEnough(expected[k], actual[k], scale)) record(o, r, k, expected[k], actual[k]);
       }

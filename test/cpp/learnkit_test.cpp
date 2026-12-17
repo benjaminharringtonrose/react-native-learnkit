@@ -340,6 +340,20 @@ void testSteps() {
   check(sameValues(runRows(*target, Method::Transform, {2, 7, nan}), {0.3, 0.7, 0.5, 0.5, 0.5, 0.5}),
         "TargetEncoder: a category's values, else the target mean");
 
+  auto pca = pipeline(2,
+                      "[{\"type\": \"PCA\", \"components\": [[1, 0], [0.5, 0.5]], \"offset\": [1, 2], "
+                      "\"scale\": [2, 1]}]",
+                      kTransform);
+  check(sameValues(runRows(*pca, Method::Transform, {3, 5}), {1, 2}), "PCA: project, subtract the offset, whiten");
+  check(!pca->transformers[0]->exact(), "PCA is held to the tolerance");
+  const double row[] = {3, -5};
+  check(pca->transformers[0]->magnitude(row) == 6,
+        "PCA magnitude: the largest of (|1.5| + |2.5| + |2|) / 1 and (3 + 1) / 2");
+  auto svd = pipeline(2, "[{\"type\": \"TruncatedSVD\", \"components\": [[2, -1]]}]", kTransform);
+  check(sameValues(runRows(*svd, Method::Transform, {3, 4}), {2}), "TruncatedSVD");
+  throwsWith([&] { runRows(*svd, Method::Transform, {nan, 4}); }, "doesn't accept missing values",
+             "TruncatedSVD refuses NaN");
+
   const std::string binary =
       "{\"task\": \"classification\", \"classes\": [\"no\", \"yes\"], \"methods\": "
       "[\"predict\", \"predict_proba\", \"decision_function\"]}";
@@ -820,6 +834,15 @@ void testErrors() {
                  "\"unknown\": [0.5]}]"));
       },
       "'steps[0].encodings[0][0]' has 2 values", "target encoding width");
+  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"TruncatedSVD\", \"components\": [[1, 2]]}]")); },
+             "'steps[0].components[0]' has 2 values", "components wider than the input");
+  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"TruncatedSVD\", \"components\": []}]")); },
+             "'steps[0].components' must not be empty", "no components");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x, "[{\"type\": \"PCA\", \"components\": [[1]], \"offset\": [1, 2], \"scale\": null}]"));
+      },
+      "'steps[0].offset' has 2 values", "PCA offset width");
   throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"Normalizer\", \"norm\": \"l3\"}]")); },
              "'steps[0].norm' must be 'l1', 'l2' or 'max'", "Normalizer norm");
   throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"Binarizer\", \"threshold\": null}]")); },
