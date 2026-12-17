@@ -77,6 +77,7 @@ const std::vector<StepKind>& stepKinds() {
       {"CountVectorizer", Role::Transformer, makeCountVectorizer, nullptr},
       {"TfidfVectorizer", Role::Transformer, makeTfidfVectorizer, nullptr},
       {"TfidfTransformer", Role::Transformer, makeTfidfTransformer, nullptr},
+      {"HashingVectorizer", Role::Transformer, makeHashingVectorizer, nullptr},
       {"OrdinalEncoder", Role::Transformer, makeOrdinalEncoder, nullptr},
       {"TargetEncoder", Role::Transformer, makeTargetEncoder, nullptr},
       {"ColumnTransformer", Role::Transformer, makeColumnTransformer, nullptr},
@@ -246,7 +247,7 @@ struct Chain {
 // Reads `path` + "steps" from `parent`. Steps are labelled `prefix` + "step i
 // (Type)"; an estimator must be for `task`, which `need` explains in messages
 // ("'output.task' is regression").
-Chain readChain(const Value& parent, const std::string& path, const std::string& prefix, std::vector<std::string> names,
+Chain readChain(const Value& parent, const std::string& path, const std::string& prefix, ColumnNames names,
                 std::vector<ColumnKind> kinds, StringTable& strings, size_t numClasses, Task task,
                 const std::string& need) {
   const Value& steps = requireArray(parent, "steps", path);
@@ -297,7 +298,7 @@ Chain readChain(const Value& parent, const std::string& path, const std::string&
 
 // Builds the pipeline. Runs after readOutput: classifiers need the classes.
 void readSteps(const Value& root, Model& m) {
-  std::vector<std::string> names;
+  ColumnNames names;
   std::vector<ColumnKind> kinds;
   for (const auto& f : m.features) {
     names.push_back(f.name);
@@ -311,6 +312,23 @@ void readSteps(const Value& root, Model& m) {
   if (m.task == Task::Regression && chain.estimator->width(Method::Predict) != m.targets) {
     fail("'output.targets' is " + std::to_string(m.targets) + " but the model predicts " +
          std::to_string(chain.estimator->width(Method::Predict)) + " value(s) per row");
+  }
+  // Every method's row fits in kMaxOutputColumns. A HashingVectorizer's
+  // n_features (up to 2^20) is the one width no array in the file backs; a
+  // model after it backs it, but its transform alone would be megabytes a row.
+  for (Method method : {Method::Predict, Method::PredictProba, Method::DecisionFunction, Method::Transform,
+                        Method::ScoreSamples, Method::Apply}) {
+    size_t width = 0;
+    if (chain.estimator && chain.estimator->supports(method)) {
+      width = chain.estimator->width(method);
+    } else if (!chain.estimator && method == Method::Transform) {
+      width = chain.transformers.back()->outputWidth();
+    }
+    if (width > kMaxOutputColumns) {
+      fail("the model's " + std::string(methodName(method)) + " gives " + std::to_string(width) +
+           " columns per row; this runtime returns at most " + std::to_string(kMaxOutputColumns) +
+           " (a HashingVectorizer's output is for a model after it to read)");
+    }
   }
   for (auto& type : chain.types) m.steps.push_back(Step{std::move(type)});
   m.transformers = std::move(chain.transformers);

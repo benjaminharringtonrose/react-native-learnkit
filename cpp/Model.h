@@ -27,6 +27,9 @@ namespace learnkit {
 // SCHEMA_VERSION (python/learnkit_export/_format.py) and docs/model-format.md.
 constexpr int kSchemaVersion = 1;
 
+// The most columns one row of a method's output may have (2^16).
+constexpr size_t kMaxOutputColumns = 65536;
+
 // number: a number or null. category: a string or null.
 enum class FeatureType { Number, Category, Text };
 

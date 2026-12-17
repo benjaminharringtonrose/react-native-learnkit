@@ -71,6 +71,13 @@ the same way, with their fitted `idf_`. Vocabulary size costs file size
 (each term, and a coefficient per class) but little time: the runtime works
 on a message's own words. `max_features` keeps both small.
 
+`HashingVectorizer` has no vocabulary to store, but the model after it has
+a coefficient per column for each class: with the default 2²⁰ columns, a
+linear model's file is tens of megabytes. Choose `n_features` for the file
+size you want (2¹⁴ to 2¹⁸ is typical). `alternate_sign` makes some
+values negative, which `MultinomialNB` and `TfidfTransformer(sublinear_tf=True)`
+can't take; scikit-learn refuses or returns NaN there too.
+
 ## Columns the pipeline drops
 
 If the pipeline starts with a `ColumnTransformer` that drops some columns (with `remainder="drop"` or a `"drop"` transformer), those columns are left out of the file. The app doesn't have to provide them, and its rows may still include them: keys that aren't features are ignored.

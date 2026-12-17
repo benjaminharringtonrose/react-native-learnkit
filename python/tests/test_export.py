@@ -695,3 +695,28 @@ def test_tfidf_is_written_with_its_weights():
     counts = make_pipeline(CountVectorizer(), TfidfTransformer(), LogisticRegression()).fit(TEXTS, INTENTS)
     assert [s["type"] for s in build_document(counts)["steps"]] == [
         "CountVectorizer", "TfidfTransformer", "LogisticRegression"]
+
+
+def test_hashing_vectorizer_is_written_with_its_settings():
+    from sklearn.feature_extraction.text import HashingVectorizer
+
+    pipe = make_pipeline(HashingVectorizer(n_features=2**10, alternate_sign=False, norm="l1"),
+                         LogisticRegression()).fit(TEXTS, INTENTS)
+    step = build_document(pipe)["steps"][0]
+    assert step["type"] == "HashingVectorizer"
+    assert (step["n_features"], step["alternate_sign"], step["norm"]) == (1024, False, "l1")
+    assert "vocabulary" not in step
+
+
+@pytest.mark.parametrize("settings, message", [
+    ({"n_features": 2**21}, "n_features=2097152"),
+    ({"dtype": np.float32}, "dtype=float32"),
+])
+def test_hashing_vectorizer_refusals(settings, message):
+    from sklearn.feature_extraction.text import HashingVectorizer
+
+    # HashingVectorizer keeps nothing from fit: fit small, then change it.
+    pipe = make_pipeline(HashingVectorizer(n_features=16), LogisticRegression()).fit(TEXTS, INTENTS)
+    pipe[0].set_params(**settings)
+    with pytest.raises(ExportError, match=re.escape(message)):
+        build_document(pipe)

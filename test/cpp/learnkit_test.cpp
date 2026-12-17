@@ -780,7 +780,7 @@ void testCategories() {
   check(sameValues(runRows(*ohe, Method::Transform, {pro, 1, free, 2, nan, 1, ohe->categoryValue("gold"), 7}),
                    {0, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1}),
         "OneHotEncoder: categories, the dropped missing category, unknown strings and numbers");
-  check(same(ohe->transformers[0]->outputNames(), {"plan_free", "plan_pro", "tier_1", "tier_2"}),
+  check(same(ohe->transformers[0]->outputNames().toVector(), {"plan_free", "plan_pro", "tier_1", "tier_2"}),
         "OneHotEncoder output names");
 
   RowStrings rowStrings(ohe->strings);
@@ -866,7 +866,7 @@ void testCategories() {
   check(sameValues(runRows(*composite, Method::Predict, {7, composite->categoryValue("y"), 5}),
                    {0 + 10 + 200 + 7000 + 70000}),
         "ColumnTransformer: branches side by side, in their order");
-  check(same(composite->estimator->inputNames(), {"cat__c_x", "cat__c_y", "num__b", "num__a", "keep__a"}),
+  check(same(composite->estimator->inputNames().toVector(), {"cat__c_x", "cat__c_y", "num__b", "num__a", "keep__a"}),
         "ColumnTransformer output names");
   throwsWith([&] { runRows(*composite, Method::Predict, {INFINITY, kUnknownString, 0}); },
              "row 0: 'a' is infinite; step 0 (ColumnTransformer), 'num' step 0 (StandardScaler) needs finite values",
@@ -1489,6 +1489,41 @@ void testText(const std::string& formatDir) {
 
 // CountVectorizer: the analyzer's steps on texts given in a call, and the
 // checks on each field.
+// HashingVectorizer by hand. With 4 columns, "ab" (h = -1681926305) goes to
+// column 1, and "abc" (h = -1277324294) and "abcd" (h = 1139631978) to
+// column 2, where with alternate_sign they cancel to a stored 0.
+void testHashing() {
+  std::printf("hashing\n");
+  check(murmurhash3_32("", 0) == 0 && murmurhash3_32("a", 0) == 1009084850 && murmurhash3_32("ab", 0) == -1681926305 &&
+            murmurhash3_32("abc", 0) == -1277324294 && murmurhash3_32("abcd", 0) == 1139631978 &&
+            murmurhash3_32("hello world", 0) == 1586663183 && murmurhash3_32("caf\xc3\xa9", 0) == 605818632 &&
+            murmurhash3_32("\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e", 0) == -1515949417,
+        "murmurhash3_32 matches sklearn.utils.murmurhash3_32");
+  const auto step = [](const std::string& fields) {
+    return "[{\"type\": \"HashingVectorizer\", " + fields +
+           ", \"n_features\": 4, \"alternate_sign\": true, \"binary\": false, \"norm\": null, \"lowercase\": true,"
+           " \"token_pattern\": \"(?u)\\\\b\\\\w\\\\w+\\\\b\", \"ngram_range\": [1, 1], \"stop_words\": null,"
+           " \"unicode_version\": \"16.0.0\"}]";
+  };
+  const auto hashed = [&](const std::string& fields) {
+    auto m = withFeatures({{"message", "text"}}, step(fields), kTransform);
+    RowStrings strings(m->strings);
+    const std::vector<double> X = {strings.id("ABC abcd ab")};
+    std::vector<double> out(outputWidth(*m, Method::Transform));
+    run(*m, Method::Transform, X.data(), 1, out.data(), &strings);
+    return out;
+  };
+  check(sameValues(hashed("\"binary\": false"), {0, -1, 0, 0}), "HashingVectorizer: signs, and +1 - 1 = 0");
+  check(sameValues(hashed("\"binary\": true"), {0, 1, 1, 0}), "binary sets the stored 0 to 1, as sklearn");
+  check(sameValues(hashed("\"alternate_sign\": false"), {0, 1, 2, 0}), "without alternate_sign");
+  check(sameValues(hashed("\"alternate_sign\": false, \"norm\": \"l1\""), {0, 1.0 / 3.0, 2.0 / 3.0, 0}), "l1");
+  throwsWith([&] { withFeatures({{"message", "text"}}, step("\"n_features\": 1048577"), kTransform); },
+             "'steps[0].n_features' must be a whole number from 1 to 1048576", "more than 2^20 columns");
+  throwsWith([&] { withFeatures({{"message", "text"}}, step("\"n_features\": 1048576"), kTransform); },
+             "the model's transform gives 1048576 columns per row; this runtime returns at most 65536",
+             "a transform of 2^20 columns");
+}
+
 void testVectorizer() {
   std::printf("vectorizer\n");
   const auto step = [](const std::string& fields) {
@@ -1659,6 +1694,7 @@ int main(int argc, char** argv) {
       testText(first);
       testVectorizer();
       testTfidf();
+      testHashing();
       if (argc >= 3) testFixtures(argv[2]);
     }
   } catch (const std::exception& e) {

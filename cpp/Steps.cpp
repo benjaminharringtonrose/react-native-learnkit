@@ -604,6 +604,52 @@ void StepBase::checkValue(size_t j, double v) const {
                    " needs finite values");
 }
 
+std::string ColumnNames::operator[](size_t i) const {
+  // The last run that starts at or before i.
+  auto it = std::upper_bound(runs_.begin(), runs_.end(), i, [](size_t v, const Run& r) { return v < r.offset; });
+  const Run& r = *(it - 1);
+  const size_t k = i - r.offset;
+  return r.numbered ? r.prefix + std::to_string(k) : r.list[k];
+}
+
+void ColumnNames::push_back(std::string name) {
+  if (runs_.empty() || runs_.back().numbered) {
+    Run r;
+    r.offset = size_;
+    runs_.push_back(std::move(r));
+  }
+  runs_.back().list.push_back(std::move(name));
+  ++size_;
+}
+
+void ColumnNames::appendNumbered(const std::string& prefix, size_t count) {
+  if (count == 0) return;
+  Run r;
+  r.offset = size_;
+  r.prefix = prefix;
+  r.count = count;
+  r.numbered = true;
+  runs_.push_back(std::move(r));
+  size_ += count;
+}
+
+void ColumnNames::append(const ColumnNames& other, const std::string& prefix) {
+  for (const Run& r : other.runs_) {
+    if (r.numbered) {
+      appendNumbered(prefix + r.prefix, r.count);
+    } else {
+      for (const auto& n : r.list) push_back(prefix + n);
+    }
+  }
+}
+
+std::vector<std::string> ColumnNames::toVector() const {
+  std::vector<std::string> v;
+  v.reserve(size_);
+  for (size_t i = 0; i < size_; ++i) v.push_back((*this)[i]);
+  return v;
+}
+
 void SparseRow::toDense(double* out) const {
   std::fill(out, out + width, 0.0);
   for (size_t k = 0; k < index.size(); ++k) out[index[k]] = value[k];

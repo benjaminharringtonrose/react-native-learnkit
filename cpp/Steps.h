@@ -11,6 +11,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -33,7 +34,7 @@ bool methodFromName(const std::string& name, Method* out);
 // What a column holds: numbers, category strings, or text (a document a
 // vectorizer reads). String and text columns hold each value as its id in the
 // model's StringTable, or in the call's strings (NaN for missing).
-enum class ColumnKind { Number, String, Text };
+enum class ColumnKind : unsigned char { Number, String, Text };
 
 // The category strings a model knows: every string a step was fitted with
 // gets an id, a whole number from 0. A string column holds these ids. An
@@ -109,15 +110,58 @@ class ValueError : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+// A step's column names, which messages quote. A step can have very many
+// columns (a HashingVectorizer has 2^20), so the names are kept as runs:
+// names listed one by one, or numbered ones made on demand (prefix + i).
+class ColumnNames {
+ public:
+  ColumnNames() = default;
+  ColumnNames(const std::vector<std::string>& names) {  // NOLINT: implicit, as a list
+    for (const auto& n : names) push_back(n);
+  }
+  // prefix + "0", prefix + "1", ... for `count` columns.
+  static ColumnNames numbered(const std::string& prefix, size_t count) {
+    ColumnNames c;
+    c.appendNumbered(prefix, count);
+    return c;
+  }
+
+  size_t size() const { return size_; }
+  bool empty() const { return size_ == 0; }
+  std::string operator[](size_t i) const;
+  void push_back(std::string name);
+  // Appends `other`'s names, each with `prefix` in front.
+  void append(const ColumnNames& other, const std::string& prefix = "");
+  void clear() {
+    runs_.clear();
+    size_ = 0;
+  }
+  // Every name. Only for a step with few columns: a model's outputs.
+  std::vector<std::string> toVector() const;
+
+ private:
+  struct Run {
+    size_t offset = 0;              // the first column of the run
+    std::vector<std::string> list;  // its names, or
+    std::string prefix;             // with `count`: prefix + 0 .. count - 1
+    size_t count = 0;
+    bool numbered = false;
+    size_t size() const { return numbered ? count : list.size(); }
+  };
+  void appendNumbered(const std::string& prefix, size_t count);
+  std::vector<Run> runs_;
+  size_t size_ = 0;
+};
+
 // What a step's factory receives.
 struct StepInput {
-  const Value& json;               // the step's entry in the file
-  std::string path;                // its location for messages about the file, e.g. "steps[1]."
-  std::string label;               // its name for messages about values, e.g. "step 1 (OneHotEncoder)"
-  std::vector<std::string> names;  // the columns it receives
-  std::vector<ColumnKind> kinds;   // what those columns hold
-  StringTable& strings;            // the model's category strings
-  size_t numClasses = 0;           // classifiers: the number of classes
+  const Value& json;              // the step's entry in the file
+  std::string path;               // its location for messages about the file, e.g. "steps[1]."
+  std::string label;              // its name for messages about values, e.g. "step 1 (OneHotEncoder)"
+  ColumnNames names;              // the columns it receives
+  std::vector<ColumnKind> kinds;  // what those columns hold
+  StringTable& strings;           // the model's category strings
+  size_t numClasses = 0;          // classifiers: the number of classes
   size_t width() const { return names.size(); }
 };
 
@@ -130,7 +174,7 @@ class StepBase {
 
   const std::string& label() const { return label_; }
   size_t inputWidth() const { return names_.size(); }
-  const std::vector<std::string>& inputNames() const { return names_; }
+  const ColumnNames& inputNames() const { return names_; }
   const std::vector<ColumnKind>& inputKinds() const { return kinds_; }
 
   // Whether NaN (a missing value) may reach this step, as in scikit-learn.
@@ -154,7 +198,7 @@ class StepBase {
  private:
   void checkValue(size_t j, double v) const;
   std::string label_;
-  std::vector<std::string> names_;
+  ColumnNames names_;
   std::vector<ColumnKind> kinds_;
 };
 
@@ -189,7 +233,7 @@ class Transformer : public StepBase {
   virtual void transformSparse(const SparseRow& in, SparseRow& out) const;
 
   // The output columns: names (for messages) and kinds.
-  const std::vector<std::string>& outputNames() const { return outputNames_; }
+  const ColumnNames& outputNames() const { return outputNames_; }
   const std::vector<ColumnKind>& outputKinds() const { return outputKinds_; }
 
  protected:
@@ -198,7 +242,7 @@ class Transformer : public StepBase {
     outputNames_ = inputNames();
     outputKinds_ = inputKinds();
   }
-  std::vector<std::string> outputNames_;
+  ColumnNames outputNames_;
   std::vector<ColumnKind> outputKinds_;
 };
 
@@ -264,6 +308,9 @@ std::unique_ptr<Transformer> makeColumnTransformer(const StepInput& in);
 // Vectorizers.cpp
 std::unique_ptr<Transformer> makeCountVectorizer(const StepInput& in);
 std::unique_ptr<Transformer> makeTfidfVectorizer(const StepInput& in);
+std::unique_ptr<Transformer> makeHashingVectorizer(const StepInput& in);
+// sklearn.utils.murmurhash3_32(key, seed): HashingVectorizer's hash.
+int32_t murmurhash3_32(const std::string& key, uint32_t seed);
 std::unique_ptr<Transformer> makeTfidfTransformer(const StepInput& in);
 
 // Preprocessing.cpp
