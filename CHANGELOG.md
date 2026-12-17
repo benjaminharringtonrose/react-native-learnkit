@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Kernel SVMs: `SVC` and `NuSVC` (`predict`, `decision_function` in
+  `"ovr"` or `"ovo"` shape, `break_ties`, and `predict_proba` with
+  `probability=True`), `SVR`, `NuSVR` and `OneClassSVM`, with the
+  `linear`, `poly`, `rbf` and `sigmoid` kernels, as scikit-learn's libsvm
+  predicts. libsvm's dot products go through BLAS, so the outputs match
+  within the parity tolerance rather than bit for bit. `SVC(probability=True)`
+  is deprecated in scikit-learn 1.9; `CalibratedClassifierCV(SVC(), ensemble=False)`
+  works too.
 - Nearest neighbours: `KNeighborsClassifier`, `KNeighborsRegressor`,
   `RadiusNeighborsClassifier` and `RadiusNeighborsRegressor`, with
   `"uniform"` or `"distance"` weights and the `euclidean`, `manhattan`,

@@ -324,6 +324,32 @@ with the largest score. `proba` is `"logistic"` (`[1 - p, p]` with
 
 The exporter refuses a `GradientBoosting*` with a custom `init` estimator.
 
+### Kernel SVMs
+
+As scikit-learn's bundled libsvm predicts. Every step has
+`support_vectors` (`support_vectors_`, one row each), `kernel`, `gamma`
+(the fitted `_gamma`), `coef0` and `degree`. The kernel `K(x, sv)` is
+`x . sv` (`linear`), `powi(gamma * x . sv + coef0, degree)` (`poly`;
+libsvm's square-and-multiply), `exp(-gamma * sum (x - sv)^2)` (`rbf`) or
+`tanh(gamma * x . sv + coef0)` (`sigmoid`).
+
+| `type` | Parameters | Output |
+| --- | --- | --- |
+| `SVR`, `NuSVR` | `dual_coef` (one per support vector), `rho` (`-intercept_`) | `predict`: `sum_i dual_coef_i K(x, sv_i) - rho`, summed in support-vector order |
+| `OneClassSVM` | as `SVR`, plus `offset` (`offset_`) | `decision_function`: the sum above. `score_samples`: `decision + offset`. `predict`: 1 when the decision is above 0, else -1 |
+| `SVC`, `NuSVC` | `n_support` (support vectors per class, in class order; the vectors are grouped by class), `dual_coef` (`_dual_coef_`, `n_classes - 1` rows of one per support vector), `rho` (`-_intercept_`, one per pair of classes `i < j` in order), `decision_function_shape` (`"ovr"` or `"ovo"`), `break_ties`, `prob_a`, `prob_b` (`probability=True`'s Platt sigmoids, one per pair, or `null`) | Per pair `(i, j)`, libsvm's decision: `sum over class i's vectors of dual_coef[j - 1][t] K(x, sv_t)`, then class `j`'s with `dual_coef[i][t]`, minus `rho`. `predict`: each pair votes `i` when its decision is above 0, else `j`; the most votes, the first on a tie (with `break_ties` and more than two classes, the largest `"ovr"` decision). `decision_function`: two classes, minus the one decision; `"ovo"`, the pairs' decisions; `"ovr"`, scikit-learn's `_ovr_decision_function(dec < 0, -dec)`. `predict_proba`: per pair `r = min(max(sigmoid(dec * A + B), 1e-7), 1 - 1e-7)`, coupled by libsvm's `multiclass_probability` (Wu, Lin and Weng's iterative method, as libsvm writes it) |
+
+libsvm takes its dot products (`x . sv`, and `rbf`'s sum of squares)
+through BLAS, whose summation order depends on the library and CPU, so the
+outputs match within the tolerance; `scale` is the sum over the terms of
+`|dual_coef| * |K|`, with each kernel value's own error spread
+(`|K| * (1 + gamma * sum (x - sv)^2)` for `rbf`; for the others, the size of
+`gamma * sum |x * sv|` carried through the kernel's slope), plus `|rho|`.
+`multiclass_probability` stops when its error drops below `0.005 /
+n_classes`; a row where that test comes within a millionth of the
+threshold is unsettled (scikit-learn's last bits decide how many steps
+it takes), and `selfTest()` doesn't compare it.
+
 ### Naive Bayes
 
 `predict` picks the class with the largest joint log likelihood (`jll`), the

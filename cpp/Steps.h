@@ -375,6 +375,11 @@ std::unique_ptr<Estimator> makeRadiusNeighborsRegressor(const StepInput& in);
 // LocalOutlierFactor with novelty=True: anomaly detection.
 std::unique_ptr<Estimator> makeLocalOutlierFactor(const StepInput& in);
 
+// Kernel SVMs (Svm.cpp): SVC and NuSVC; SVR and NuSVR; OneClassSVM.
+std::unique_ptr<Estimator> makeSvmClassifier(const StepInput& in);
+std::unique_ptr<Estimator> makeSvmRegressor(const StepInput& in);
+std::unique_ptr<Estimator> makeOneClassSvm(const StepInput& in);
+
 // Naive Bayes (NaiveBayes.cpp).
 std::unique_ptr<Estimator> makeGaussianNB(const StepInput& in);
 // MultinomialNB, BernoulliNB, ComplementNB: linear in x.

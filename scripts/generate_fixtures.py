@@ -88,7 +88,7 @@ from sklearn.preprocessing import (
 )
 from sklearn.multiclass import OneVsOneClassifier, OneVsRestClassifier
 from sklearn.multioutput import MultiOutputRegressor
-from sklearn.svm import LinearSVC
+from sklearn.svm import SVC, SVR, LinearSVC, NuSVC, NuSVR, OneClassSVM
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from learnkit_export import export
@@ -1082,6 +1082,19 @@ def fixtures():
     neighbours("local_outlier_factor_cosine", LocalOutlierFactor(n_neighbors=15, metric="cosine", novelty=True),
                diabetes())
 
+    # Kernel SVMs (libsvm; BLAS dot products, so within the tolerance).
+    # probability=True is deprecated in scikit-learn 1.9 but still fitted.
+    add("svc_rbf", SVC(), iris())
+    add("svc_rbf_probability", SVC(probability=True, random_state=0), iris())
+    add("svc_binary_sigmoid_probability",
+        make_pipeline(StandardScaler(), SVC(kernel="sigmoid", gamma=0.01, probability=True, random_state=0)), cancer())
+    add("svc_poly_ovo", SVC(kernel="poly", degree=3, coef0=1.0, decision_function_shape="ovo"), iris())
+    add("svc_linear_break_ties", SVC(kernel="linear", C=0.5, break_ties=True), iris())
+    add("nu_svc", NuSVC(nu=0.3, gamma="auto"), iris())
+    add("svr_rbf_scaled", make_pipeline(StandardScaler(), SVR(C=50.0, epsilon=2.0)), diabetes())
+    add("nu_svr_poly", NuSVR(kernel="poly", degree=2, coef0=0.5, C=100.0), diabetes())
+    add("one_class_svm", make_pipeline(StandardScaler(), OneClassSVM(nu=0.1)), cancer(), extra=lambda X: X.iloc[:3] * 3)
+
     # Packed arrays (export(..., packed=True), schema_version 2): the same
     # answers from base64 lists. Trees (i32 node indices, f64 thresholds),
     # a coefficient matrix, cluster centres, a TF-IDF's idf and coefficients.
@@ -1091,6 +1104,7 @@ def fixtures():
         GradientBoostingRegressor(n_estimators=10, max_depth=5, random_state=0), diabetes(), packed=True)
     add("packed_hist_gradient_boosting", HistGradientBoostingClassifier(max_iter=20, random_state=0), with_missing(),
         packed=True)
+    add("packed_svc", make_pipeline(StandardScaler(), SVC(C=10.0)), cancer(), packed=True)
     add("packed_kmeans", KMeans(n_clusters=4, n_init=1, random_state=0), cancer(), packed=True)
     add("packed_tfidf_logistic", make_pipeline(TfidfVectorizer(ngram_range=(1, 2)), LogisticRegression(max_iter=1000)),
         messages(), extra=unseen_text, packed=True)
@@ -1110,7 +1124,7 @@ def generate(out_dir):
         warnings.simplefilter("ignore")
         for name, model, (X, y), extra, packed in fixtures():
             final = model.steps[-1][1] if hasattr(model, "steps") else model
-            model.fit(X, None if isinstance(final, (IsolationForest, LocalOutlierFactor)) else y)
+            model.fit(X, None if isinstance(final, (IsolationForest, LocalOutlierFactor, OneClassSVM)) else y)
             rows = sample_rows(model, X, extra(X) if extra else None)
             doc = export(model, out_dir / f"{name}.lk.json", sample=rows, packed=packed)
             if packed and doc["schema_version"] != 2:
