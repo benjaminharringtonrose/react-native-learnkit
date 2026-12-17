@@ -303,6 +303,19 @@ async function runChecks(api, files, cold) {
     /the file's SHA-256 is [0-9a-f]{64}, not the expected/,
     'sha256 is checked',
   );
+  // An empty hash (a server that sent none) is refused, not skipped.
+  throws(
+    function () {
+      api.loadModel(files.text('fixtures/linear_regression.lk.json'), { sha256: '' });
+    },
+    /^\[react-native-learnkit\] the expected SHA-256 must be 64 hex digits, not ''$/,
+    'an empty sha256 is refused',
+  );
+  await rejects(
+    api.loadModelAsync(files.text('fixtures/linear_regression.lk.json'), { sha256: '' }),
+    /^\[react-native-learnkit\] the expected SHA-256 must be 64 hex digits, not ''$/,
+    'loadModelAsync: an empty sha256 is refused',
+  );
 
   // The Web Worker (where the host has one): loadModelAsync parses there, the
   // *Async calls compute there, and the page loads the model only for a sync

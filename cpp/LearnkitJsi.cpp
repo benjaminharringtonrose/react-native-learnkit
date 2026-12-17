@@ -473,7 +473,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
     if (name == "featureCategories") {
       jsi::Object o(rt);
       for (const auto& f : m->features) {
-        if (f.type == FeatureType::Category) o.setProperty(rt, f.name.c_str(), stringArray(rt, f.categories));
+        if (f.type == FeatureType::Category) o.setProperty(rt, jsi::PropNameID::forUtf8(rt, f.name), stringArray(rt, f.categories));
       }
       return o;
     }
@@ -619,11 +619,14 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
 };
 
 // The expected SHA-256 a loader may take as its second argument: a string,
-// or undefined / null for none.
+// or undefined / null for none. An empty string is refused, not taken as
+// none: a server that sent no hash mustn't turn the check off.
 std::string expectedHash(jsi::Runtime& rt, const jsi::Value* args, size_t count, const char* name) {
   if (count < 2 || args[1].isUndefined() || args[1].isNull()) return "";
   if (!args[1].isString()) throwJs(rt, std::string(name) + "() takes the expected SHA-256 as a string");
-  return args[1].asString(rt).utf8(rt);
+  std::string hash = args[1].asString(rt).utf8(rt);
+  if (hash.empty()) throwJs(rt, "the expected SHA-256 must be 64 hex digits, not ''");
+  return hash;
 }
 
 // The iterationRange load option (the third argument): [begin, end] of a

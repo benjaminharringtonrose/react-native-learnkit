@@ -429,6 +429,13 @@ function matrixOf(rows, names) {
     'loadModelFromFile refuses another SHA-256');
   throws(function () { api.loadModel(regressionText, { sha256: 'abc' }); },
     /^\[react-native-learnkit\] the expected SHA-256 must be 64 hex digits/, 'a malformed SHA-256');
+  // An empty hash (a server that sent none) is refused, not skipped.
+  throws(function () { api.loadModel(regressionText, { sha256: '' }); },
+    /^\[react-native-learnkit\] the expected SHA-256 must be 64 hex digits, not ''$/, 'an empty SHA-256');
+  throws(function () { api.loadModelFromFile(regPath, { sha256: '' }); },
+    /^\[react-native-learnkit\] the expected SHA-256 must be 64 hex digits, not ''$/, 'loadModelFromFile: an empty SHA-256');
+  asyncTests.push(rejects(api.loadModelAsync(regressionText, { sha256: '' }),
+    /^\[react-native-learnkit\] the expected SHA-256 must be 64 hex digits, not ''$/, 'loadModelAsync: an empty SHA-256'));
   throws(function () { api.loadModel(JSON.parse(regressionText), { sha256: regHash }); },
     /^\[react-native-learnkit\] sha256 checks a file's bytes/, 'sha256 with an imported object');
   throws(function () { globalThis.__learnkit.loadModel(regressionText, 42); },
@@ -825,6 +832,10 @@ function matrixOf(rows, names) {
   var ct = api.loadModel(JSON.parse(readText(fixtureDir + 'column_transformer_logistic.lk.json')));
   check(same(ct.featureCategories.device, ['android', 'ios', 'web']) && ct.featureCategories.age === undefined,
     'featureCategories');
+  // A feature name outside ASCII keys featureCategories as it is.
+  var named = api.loadModel(readText(fixtureDir + 'column_transformer_logistic.lk.json').split('"device"').join('"größe"'));
+  check(named.featureNames.indexOf('größe') >= 0 && same(named.featureCategories['größe'], ['android', 'ios', 'web']),
+    'featureCategories: a non-ASCII feature name');
   check(ct.featureNamesOut === undefined && ct.featureTypesOut === undefined, 'no featureNamesOut without transform');
   throws(function () { ct.transform([]); }, /this model has no transform \(it supports: predict/, 'transform on a classifier');
   throws(function () { ct.apply([]); }, /this model has no apply/, 'apply where sklearn has none');

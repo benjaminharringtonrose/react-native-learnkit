@@ -85,9 +85,13 @@ function bytesOf(source: string | ArrayBuffer): Uint8Array {
   return fail('model source must be a string or an ArrayBuffer');
 }
 
+// '' stands for no hash in the module's interface, so an empty string is
+// refused here, not taken as none: a server that sent no hash mustn't turn
+// the check off.
 function sha256Arg(sha256: unknown, name: string): string {
   if (sha256 === undefined || sha256 === null) return '';
   if (typeof sha256 !== 'string') fail(`${name}() takes the expected SHA-256 as a string`);
+  if (sha256 === '') fail("the expected SHA-256 must be 64 hex digits, not ''");
   return sha256;
 }
 
