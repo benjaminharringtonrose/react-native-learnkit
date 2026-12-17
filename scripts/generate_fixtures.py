@@ -121,6 +121,16 @@ from sklearn.preprocessing import (
     TargetEncoder,
 )
 from sklearn.multiclass import OneVsOneClassifier, OneVsRestClassifier
+from sklearn.experimental import enable_halving_search_cv  # noqa: F401
+from sklearn.metrics import f1_score, make_scorer
+from sklearn.model_selection import GridSearchCV, HalvingRandomSearchCV, RandomizedSearchCV
+from sklearn.semi_supervised import SelfTrainingClassifier
+from sklearn.tree import ExtraTreeClassifier, ExtraTreeRegressor
+
+try:
+    from sklearn.model_selection import FixedThresholdClassifier, TunedThresholdClassifierCV
+except ImportError:
+    FixedThresholdClassifier = TunedThresholdClassifierCV = None
 from sklearn.multioutput import MultiOutputRegressor
 from sklearn.svm import SVC, SVR, LinearSVC, LinearSVR, NuSVC, NuSVR, OneClassSVM
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
@@ -188,6 +198,18 @@ def iris_named():
     """Iris with string class labels."""
     X, y = iris()
     return X, y.map({0: "setosa", 1: "versicolor", 2: "virginica"})
+
+
+def cancer_named():
+    """Breast cancer data with string labels."""
+    X, y = cancer()
+    return X, y.map({0: "malignant", 1: "benign"})
+
+
+def partly_labelled():
+    """Iris with two thirds of the labels hidden (-1), for self-training."""
+    X, y = iris()
+    return X, y.where(np.arange(len(y)) % 3 == 0, -1)
 
 
 def with_missing(seed=0, rate=0.15):
@@ -1007,6 +1029,56 @@ def fixtures():
             cancer())
     except ImportError:  # scikit-learn < 1.6
         pass
+    if "temperature" in str(inspect.signature(CalibratedClassifierCV).parameters["method"].default) or \
+            "temperature" in (CalibratedClassifierCV.__doc__ or ""):  # scikit-learn 1.8
+        add("calibrated_temperature_logistic", CalibratedClassifierCV(scaled_logistic(), method="temperature", cv=3),
+            iris())
+        add("calibrated_temperature_svc_binary",
+            CalibratedClassifierCV(make_pipeline(StandardScaler(), LinearSVC(random_state=0)), method="temperature",
+                                   cv=3), cancer())
+        add("calibrated_temperature_forest",
+            CalibratedClassifierCV(RandomForestClassifier(n_estimators=10, max_depth=4, random_state=0),
+                                   method="temperature", cv=3), cancer())
+        add("calibrated_temperature_nb_strings",
+            CalibratedClassifierCV(GaussianNB(), method="temperature", cv=3, ensemble=False), iris_named())
+
+    # What training code hands you (0.13): searches, frozen and self-trained
+    # models are written as the model they wrap.
+    add("grid_search", GridSearchCV(scaled_logistic(), {"logisticregression__C": [0.1, 1.0]}, cv=3), iris())
+    add("randomized_search",
+        RandomizedSearchCV(RandomForestRegressor(n_estimators=5, random_state=0), {"max_depth": [3, 5, 8]}, n_iter=2,
+                           cv=3, random_state=0), diabetes())
+    add("halving_search",
+        HalvingRandomSearchCV(make_pipeline(StandardScaler(), SVC()), {"svc__C": [0.5, 1.0, 2.0, 4.0]}, cv=3,
+                              random_state=0), cancer())
+    add("search_in_pipeline",
+        make_pipeline(StandardScaler(), GridSearchCV(Ridge(), {"alpha": [0.1, 1.0, 10.0]}, cv=3)), diabetes())
+    add("self_training", SelfTrainingClassifier(make_pipeline(StandardScaler(), SVC(probability=True, random_state=0))),
+        partly_labelled())
+    try:
+        from sklearn.frozen import FrozenEstimator
+
+        Xc, _ = cancer()
+        add("frozen_scaler", make_pipeline(FrozenEstimator(StandardScaler().fit(Xc)), LogisticRegression()), cancer())
+    except ImportError:  # scikit-learn < 1.6
+        pass
+
+    # Threshold classifiers: the positive class's score against a threshold.
+    if FixedThresholdClassifier is not None:
+        add("fixed_threshold", FixedThresholdClassifier(scaled_logistic(), threshold=0.3), cancer())
+        add("fixed_threshold_decision",
+            FixedThresholdClassifier(make_pipeline(StandardScaler(), LinearSVC(random_state=0)), threshold=0.5,
+                                     pos_label=0, response_method="decision_function"), cancer())
+        add("fixed_threshold_strings",
+            FixedThresholdClassifier(GaussianNB(), threshold=0.9, pos_label="malignant"), cancer_named())
+        add("tuned_threshold", TunedThresholdClassifierCV(scaled_logistic(), cv=3, random_state=0), cancer())
+        add("tuned_threshold_f1_strings",
+            TunedThresholdClassifierCV(GaussianNB(), scoring=make_scorer(f1_score, pos_label="malignant"), cv=3),
+            cancer_named())
+
+    # Single extremely randomized trees.
+    add("extra_tree_classifier", ExtraTreeClassifier(max_depth=6, random_state=0), iris())
+    add("extra_tree_regressor", ExtraTreeRegressor(max_depth=8, random_state=0), diabetes())
 
     # TransformedTargetRegressor: the regressor, then the target's inverse.
     add("target_log1p", TransformedTargetRegressor(make_pipeline(StandardScaler(), Ridge()), func=np.log1p,
@@ -1397,8 +1469,8 @@ def _inverse_input(model, rows):
     return Xt.toarray() if hasattr(Xt, "toarray") else np.asarray(Xt)
 
 
-TREE_STEPS = ("DecisionTreeClassifier", "DecisionTreeRegressor", "RandomForestClassifier",
-              "RandomForestRegressor", "ExtraTreesClassifier", "ExtraTreesRegressor")
+TREE_STEPS = ("DecisionTreeClassifier", "DecisionTreeRegressor", "ExtraTreeClassifier", "ExtraTreeRegressor",
+              "RandomForestClassifier", "RandomForestRegressor", "ExtraTreesClassifier", "ExtraTreesRegressor")
 
 
 def _decision_paths(model, rows, doc):
@@ -1409,8 +1481,7 @@ def _decision_paths(model, rows, doc):
     # one tree per target, which has none).
     if doc["steps"][-1]["type"] not in TREE_STEPS:
         return None
-    final = model.steps[-1][1] if hasattr(model, "steps") else model
-    Xt = model[:-1].transform(rows) if hasattr(model, "steps") and len(model.steps) > 1 else rows
+    final, Xt = _final_and_input(model, rows)
     trees = list(final.estimators_) if hasattr(final, "estimators_") else [final]
     indicator = final.decision_path(Xt)
     if isinstance(indicator, tuple):

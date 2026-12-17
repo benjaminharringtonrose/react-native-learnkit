@@ -40,7 +40,7 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `SGDOneClassSVM` | `predict`, `decision_function`, `score_samples` | v0.12 | supported |
 | `DummyClassifier` (`"most_frequent"`, `"prior"`, `"constant"`; one target) | `predict`, `predict_proba` | v0.12 | supported |
 | `DummyRegressor` (every strategy; one target or several) | `predict` | v0.12 | supported |
-| `DecisionTreeClassifier`, `DecisionTreeRegressor`, with categorical features from scikit-learn 1.10 (also in the forests) | `predict`, `predict_proba`, `apply`, `decision_path` | M2, M3 | supported |
+| `DecisionTreeClassifier`, `DecisionTreeRegressor`, with categorical features from scikit-learn 1.10 (also in the forests); `ExtraTreeClassifier`, `ExtraTreeRegressor` (v0.13) | `predict`, `predict_proba`, `apply`, `decision_path` | M2, M3, v0.13 | supported |
 | `RandomForestClassifier`, `RandomForestRegressor`, `ExtraTreesClassifier`, `ExtraTreesRegressor` | `predict`, `predict_proba`, `apply`, `decision_path` | M2 | supported |
 | `GradientBoostingClassifier`, `GradientBoostingRegressor` (default or `"zero"` init) | `predict`, `predict_proba`, `decision_function`, `apply`, `staged_predict`, `staged_predict_proba`, `staged_decision_function` | M2, v0.11 | supported |
 | `HistGradientBoostingClassifier`, `HistGradientBoostingRegressor`, including categorical features | `predict`, `predict_proba`, `decision_function`, `staged_predict`, `staged_predict_proba`, `staged_decision_function` | M2, M3, v0.11 | supported |
@@ -53,7 +53,9 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `StackingRegressor` | `predict`, `transform` | v0.5 | supported |
 | `OneVsRestClassifier` (single-label) | `predict`, `predict_proba`, `decision_function` (as the members have them) | v0.5 | supported |
 | `OneVsOneClassifier` (not with a precomputed kernel) | `predict`, `decision_function` | v0.5 | supported |
-| `CalibratedClassifierCV` (`sigmoid`, `isotonic`; with `FrozenEstimator` too) | `predict`, `predict_proba` | v0.5 | supported |
+| `CalibratedClassifierCV` (`sigmoid`, `isotonic`, and from v0.13 `temperature` (scikit-learn 1.8 and later); with `FrozenEstimator` too) | `predict`, `predict_proba` | v0.5, v0.13 | supported |
+| `FixedThresholdClassifier`, `TunedThresholdClassifierCV` (binary; `response_method` `predict_proba` or `decision_function`; any `pos_label`) | `predict` (the threshold's), `predict_proba`, `decision_function`, `predict_log_proba` (as the estimator has them) | v0.13 | supported |
+| `GridSearchCV`, `RandomizedSearchCV`, `HalvingGridSearchCV`, `HalvingRandomSearchCV` (exported as their `best_estimator_`; not with `refit=False`), `FrozenEstimator` and `SelfTrainingClassifier` (as the estimator they wrap), anywhere in a pipeline | as the estimator has them | v0.13 | supported |
 | `MultiOutputRegressor`, and `LinearRegression`, `Ridge`, `Lasso`, `ElasticNet`, decision trees, random forests and extra trees fitted on several targets | `predict` (an array per row) | v0.5 | supported |
 | `TransformedTargetRegressor` (one target; `func`/`inverse_func` numpy functions such as `np.log1p`/`np.expm1`, or a `StandardScaler`, `MinMaxScaler`, `MaxAbsScaler` or `RobustScaler` on the target) | `predict` | v0.5 | supported |
 | `OneHotEncoder`, `OrdinalEncoder` (string and number categories; `drop`, infrequent categories, every `handle_unknown`) | `transform`, `inverse_transform` (without infrequent categories) | M3 | supported |

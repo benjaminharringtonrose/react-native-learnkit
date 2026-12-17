@@ -147,6 +147,8 @@ const std::vector<StepKind>& stepKinds() {
       {"RandomForestRegressor", Role::Regressor, nullptr, makeForestRegressor},
       {"ExtraTreesClassifier", Role::Classifier, nullptr, makeForestClassifier},
       {"ExtraTreesRegressor", Role::Regressor, nullptr, makeForestRegressor},
+      {"ExtraTreeClassifier", Role::Classifier, nullptr, makeForestClassifier},
+      {"ExtraTreeRegressor", Role::Regressor, nullptr, makeForestRegressor},
       {"GradientBoostingClassifier", Role::Classifier, nullptr, makeGradientBoostingClassifier},
       {"GradientBoostingRegressor", Role::Regressor, nullptr, makeGradientBoostingRegressor},
       {"HistGradientBoostingClassifier", Role::Classifier, nullptr, makeHistGradientBoostingClassifier},
@@ -167,6 +169,8 @@ const std::vector<StepKind>& stepKinds() {
       {"OneVsRestClassifier", Role::Classifier, nullptr, makeOneVsRestClassifier},
       {"OneVsOneClassifier", Role::Classifier, nullptr, makeOneVsOneClassifier},
       {"CalibratedClassifierCV", Role::Classifier, nullptr, makeCalibratedClassifierCV},
+      {"FixedThresholdClassifier", Role::Classifier, nullptr, makeThresholdClassifier},
+      {"TunedThresholdClassifierCV", Role::Classifier, nullptr, makeThresholdClassifier},
       {"TransformedTargetRegressor", Role::Regressor, nullptr, makeTransformedTargetRegressor},
       {"MultiOutputRegressor", Role::Regressor, nullptr, makeMultiOutputRegressor},
       {"GaussianNB", Role::Classifier, nullptr, makeGaussianNB},
@@ -827,7 +831,14 @@ Model::LogProba logProbaFor(const std::string& finalType) {
                                                              "MLPClassifier",
                                                              "SVC",
                                                              "NuSVC"};
-  static const std::unordered_set<std::string> own = {"GaussianNB", "MultinomialNB", "BernoulliNB", "ComplementNB"};
+  // Own: the step computes it (naive Bayes; a threshold classifier passes on
+  // its estimator's).
+  static const std::unordered_set<std::string> own = {"GaussianNB",
+                                                      "MultinomialNB",
+                                                      "BernoulliNB",
+                                                      "ComplementNB",
+                                                      "FixedThresholdClassifier",
+                                                      "TunedThresholdClassifierCV"};
   if (logOfProba.count(finalType)) return Model::LogProba::LogOfProba;
   if (own.count(finalType)) return Model::LogProba::Own;
   return Model::LogProba::None;

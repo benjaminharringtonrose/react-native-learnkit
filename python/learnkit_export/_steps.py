@@ -824,7 +824,7 @@ def _with_preprocessor(pre_doc, doc):
     return doc
 
 
-@register("DecisionTreeClassifier", "RandomForestClassifier", "ExtraTreesClassifier")
+@register("DecisionTreeClassifier", "ExtraTreeClassifier", "RandomForestClassifier", "ExtraTreesClassifier")
 def _forest_classifier(step):
     name = type(step).__name__
     _single_output(step)
@@ -841,7 +841,7 @@ def _forest_classifier(step):
     )
 
 
-@register("DecisionTreeRegressor", "RandomForestRegressor", "ExtraTreesRegressor")
+@register("DecisionTreeRegressor", "ExtraTreeRegressor", "RandomForestRegressor", "ExtraTreesRegressor")
 def _forest_regressor(step, target=None):
     name = type(step).__name__
     if target is None and getattr(step, "n_outputs_", 1) > 1:
@@ -998,8 +998,8 @@ def _is_drop(est):
 
 def _unfrozen(est):
     """The estimator inside a FrozenEstimator (sklearn.frozen), which only
-    stops it from being refitted."""
-    return est.estimator if type(est).__name__ == "FrozenEstimator" else est
+    stops it from being refitted, or any other wrapper `unwrapped` knows."""
+    return unwrapped(est)
 
 
 def ensemble_members(step):
@@ -1187,16 +1187,21 @@ def _calibrated_classifier(step):
     folds = []
     for k, cc in enumerate(step.calibrated_classifiers_):
         method = cc.method
-        if method not in ("sigmoid", "isotonic"):
-            raise ExportError(f"CalibratedClassifierCV: method={method!r} isn't supported yet (sigmoid and isotonic are)")
+        if method not in ("sigmoid", "isotonic", "temperature"):
+            raise ExportError(
+                f"CalibratedClassifierCV: method={method!r} isn't supported (sigmoid, isotonic and temperature are)"
+            )
         est = _unfrozen(cc.estimator)
         response = next((m for m in order if hasattr(est, m)), None)
         if response is None:
             raise ExportError("CalibratedClassifierCV: the classifier has neither decision_function nor predict_proba")
         member_classes = np.asarray(est.classes_)
-        index = np.searchsorted(outer, member_classes)
-        if np.any(index >= len(outer)) or not np.array_equal(outer[np.minimum(index, len(outer) - 1)], member_classes):
-            raise ExportError("CalibratedClassifierCV: a calibrated classifier has classes the model doesn't")
+        if method == "temperature" and np.array_equal(member_classes, np.arange(len(outer))):
+            index = np.arange(len(outer))  # fitted on the encoded labels
+        else:
+            index = np.searchsorted(outer, member_classes)
+            if np.any(index >= len(outer)) or not np.array_equal(outer[np.minimum(index, len(outer) - 1)], member_classes):
+                raise ExportError("CalibratedClassifierCV: a calibrated classifier has classes the model doesn't")
         doc = _nested_pipeline(
             "CalibratedClassifierCV", str(k), est, "classification", len(member_classes), labels=member_classes
         )
@@ -1204,10 +1209,18 @@ def _calibrated_classifier(step):
         doc["response"] = response
         doc["logit"] = bool(newer and response == "predict_proba" and method == "sigmoid")
         doc["classes"] = [int(i) for i in index]
-        doc["calibrators"] = [
-            _calibrator(c, method, f"CalibratedClassifierCV.calibrated_classifiers_[{k}].calibrators[{j}]")
-            for j, c in enumerate(cc.calibrators)
-        ]
+        if method == "temperature":
+            # softmax(beta_ * logits) over every class.
+            if len(member_classes) != len(outer):
+                raise ExportError("CalibratedClassifierCV: a fold was fitted without every class")
+            doc["beta"] = _float(cc.calibrators[0].beta_, f"CalibratedClassifierCV.calibrated_classifiers_[{k}] beta_")
+            if response == "predict_proba":
+                doc["proba_logits"] = "multinomial" if newer else "log"
+        else:
+            doc["calibrators"] = [
+                _calibrator(c, method, f"CalibratedClassifierCV.calibrated_classifiers_[{k}].calibrators[{j}]")
+                for j, c in enumerate(cc.calibrators)
+            ]
         folds.append(doc)
     return {"type": "CalibratedClassifierCV", "method": step.calibrated_classifiers_[0].method, "calibrated": folds}
 
@@ -1250,6 +1263,51 @@ def _target_inverse(t):
         f"TransformedTargetRegressor: a {name} on the target isn't supported; supported: StandardScaler, "
         "MinMaxScaler, MaxAbsScaler, RobustScaler, or func/inverse_func numpy functions"
     )
+
+
+def _response_method(est, response_method, owner):
+    """The method scikit-learn's _get_response_values picks: the first of
+    `response_method` the estimator has."""
+    names = ["predict_proba", "decision_function"] if response_method == "auto" else response_method
+    if isinstance(names, str):
+        names = [names]
+    for m in names:
+        if hasattr(est, m):
+            if m not in ("predict_proba", "decision_function"):
+                raise ExportError(f"{owner} response_method={m!r} isn't supported")
+            return m
+    raise ExportError(f"{owner}: its estimator has none of {names}")
+
+
+@register("FixedThresholdClassifier", "TunedThresholdClassifierCV")
+def _threshold_classifier(step):
+    # predict: classes[pos] where the positive class's score (its probability,
+    # or the decision, negated when the positive class is classes_[0]) is at
+    # least the threshold, else the other class.
+    name = type(step).__name__
+    est = getattr(step, "estimator_", None) or step.estimator
+    classes = list(step.classes_)
+    if len(classes) != 2:
+        raise ExportError(f"{name} needs a binary classifier (got {len(classes)} classes)")
+    response = _response_method(est, step.response_method, name)
+    if name == "FixedThresholdClassifier":
+        pos_label = step.pos_label
+        threshold = step.threshold
+        if isinstance(threshold, str):  # "auto"
+            threshold = 0.5 if response == "predict_proba" else 0.0
+    else:
+        pos_label = step._curve_scorer._get_pos_label()
+        threshold = step.best_threshold_
+    pos = 1 if pos_label is None else [k for k, c in enumerate(classes) if c == pos_label][0]
+    inner = _nested_pipeline(name, "estimator", est, "classification", 2, labels=classes)
+    del inner["name"]
+    return {
+        "type": name,
+        "estimator": inner,
+        "response": response,
+        "threshold": _float(threshold, f"{name} threshold"),
+        "pos_label": pos,
+    }
 
 
 @register("TransformedTargetRegressor")
@@ -1439,12 +1497,26 @@ def is_identity(step):
     return func is None or func is check_array
 
 
+SEARCHES = ("GridSearchCV", "RandomizedSearchCV", "HalvingGridSearchCV", "HalvingRandomSearchCV")
+
+
 def unwrapped(step):
-    """What runs in place of a wrapper whose predict is its fitted
-    estimator's: RANSACRegressor's estimator_ (fitted on the inliers)."""
-    if type(step).__name__ == "RANSACRegressor":
-        return step.estimator_
-    return step
+    """What runs in place of a wrapper whose methods are its fitted
+    estimator's: a search's best_estimator_, FrozenEstimator's estimator,
+    RANSACRegressor's and SelfTrainingClassifier's estimator_. Wrappers
+    inside wrappers are unwrapped too."""
+    while True:
+        name = type(step).__name__
+        if name in SEARCHES:
+            if not hasattr(step, "best_estimator_"):
+                raise ExportError(f"{name} was fitted with refit=False, so it has no best_estimator_ to export")
+            step = step.best_estimator_
+        elif name == "FrozenEstimator":
+            step = step.estimator
+        elif name in ("RANSACRegressor", "SelfTrainingClassifier"):
+            step = step.estimator_
+        else:
+            return step
 
 
 def flatten(step):
