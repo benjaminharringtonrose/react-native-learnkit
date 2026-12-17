@@ -16,7 +16,7 @@ from sklearn.utils.validation import check_is_fitted
 
 from ._format import FORMAT, METHODS, PACKED_SCHEMA_VERSION, PLAIN_SCHEMA_VERSION, SKLEARN_TESTED
 from ._packed import pack_arrays
-from ._steps import exporter_for, input_categories, input_kinds, is_identity
+from ._steps import SELECTORS, exporter_for, input_categories, input_kinds, is_identity
 from .errors import ExportError, UnsupportedStepError
 
 
@@ -78,7 +78,7 @@ def _input_schema(estimator, steps, text_feature):
     # The first step decides what each column holds: strings for a column an
     # encoder (or a string imputer) reads first, nothing for one a
     # ColumnTransformer drops, numbers otherwise.
-    kinds = input_kinds(steps[0]) or ["number"] * len(names)
+    kinds = input_kinds(steps[0], steps[1:]) or ["number"] * len(names)
     if len(kinds) != len(names):
         raise ExportError(f"the model has {len(names)} input columns but its first step reads {len(kinds)}")
     categories = input_categories(steps) or [None] * len(names)
@@ -322,6 +322,16 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
         if fn is None:
             raise UnsupportedStepError(index, step)
         exported.append(fn(step))
+    for index, step in enumerate(steps[:-1]):
+        # The runtime runs every step but the last as a transformer (a
+        # selector such as RFE has its estimator's predict too, but is
+        # written as the columns it keeps).
+        kind = "transform" if type(step).__name__ in SELECTORS else _task(step)
+        if kind != "transform":
+            raise ExportError(
+                f"step {index} ({type(step).__name__}) is a {kind.replace('_', ' ')} model in the middle of the "
+                "pipeline; the runtime runs only transformers before the final step"
+            )
 
     input_schema, dropped = _input_schema(estimator, steps, text_feature)
     if dropped:

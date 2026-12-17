@@ -1128,3 +1128,41 @@ def test_unknown_large_numeric_categories(tmp_path):
         (tmp_path / "large.lk.json").write_text(json.dumps(doc))
         result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
         assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_refuses_pipelines_the_runtime_refuses():
+    from sklearn.cluster import KMeans
+    from sklearn.compose import make_column_transformer
+    from sklearn.preprocessing import OneHotEncoder
+    from sklearn.feature_extraction.text import TfidfVectorizer
+
+    X, y = load_iris(return_X_y=True)
+    with pytest.raises(ExportError, match=r"step 0 \(KMeans\) is a clustering model in the middle of the pipeline"):
+        build_document(make_pipeline(KMeans(3, n_init=3, random_state=0), LogisticRegression(max_iter=500)).fit(X, y))
+    # One column as text in one branch and categories in another.
+    df = pd.DataFrame({"t": ["a cat", "a dog", "cat dog", "the cat"] * 10, "n": np.arange(40.0)})
+    labels = np.arange(40) % 2
+    both = make_pipeline(
+        make_column_transformer((TfidfVectorizer(), "t"), (OneHotEncoder(handle_unknown="ignore"), ["t"])),
+        LogisticRegression(),
+    ).fit(df, labels)
+    with pytest.raises(ExportError, match="column 't' is read as text by 'tfidfvectorizer' and as category by"):
+        build_document(both)
+
+
+def test_string_column_passed_through(tmp_path):
+    # A ColumnTransformer passes a string column through to an encoder after
+    # it: the feature holds categories.
+    from sklearn.compose import make_column_transformer
+    from sklearn.preprocessing import OneHotEncoder
+
+    df = pd.DataFrame({"c": ["x", "y", "z", "x"] * 10, "n": np.arange(40.0)})
+    model = make_pipeline(make_column_transformer((StandardScaler(), ["n"]), remainder="passthrough"),
+                          OneHotEncoder(handle_unknown="ignore")).fit(df)
+    doc = build_document(model, sample=df.iloc[:5])
+    assert {f["name"]: f["type"] for f in doc["input"]["features"]} == {"n": "number", "c": "category"}
+    binary = ROOT / "build" / "test" / "learnkit_test"
+    if binary.exists():
+        (tmp_path / "passthrough.lk.json").write_text(json.dumps(doc))
+        result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr

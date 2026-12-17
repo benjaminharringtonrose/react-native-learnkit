@@ -120,8 +120,10 @@ def _column_kind(values, what):
 # ---------------------------------------------------------------------------
 
 
-def input_kinds(step):
-    """The kinds of `step`'s input columns, or None to read them all as numbers."""
+def input_kinds(step, after=()):
+    """The kinds of `step`'s input columns, or None to read them all as numbers.
+    `after` is the steps that follow it, which decide what a column a
+    ColumnTransformer passes through holds."""
     name = type(step).__name__
     if name in VECTORIZERS:
         return ["text"]
@@ -151,13 +153,34 @@ def input_kinds(step):
                     kinds[j] = "category"
         return kinds
     if name == "ColumnTransformer":
-        kinds = ["unused"] * step.n_features_in_  # build_document leaves these out
-        for _, steps, columns in _column_transformer_branches(step):
-            inner = input_kinds(steps[0]) if steps else None
+        # Each column as its branches read it: one that passes it through
+        # gives it the kind the next step reads its output column as. Two
+        # branches that read one column as different kinds can't both run.
+        after = list(after)
+        downstream = input_kinds(after[0], after[1:]) if after else None
+        read = [None] * step.n_features_in_  # (kind, branch) per column, None where no branch says
+        used = [False] * step.n_features_in_
+        for branch, steps, columns in _column_transformer_branches(step):
+            inner = input_kinds(steps[0], steps[1:]) if steps else None
+            start = step.output_indices_[branch].start
             for k, c in enumerate(columns):
-                # A selector inside a branch still needs every branch column.
-                kinds[c] = inner[k] if inner and inner[k] != "unused" else "number"
-        return kinds
+                used[c] = True
+                if steps:
+                    # A selector inside a branch still needs every branch column.
+                    kind = inner[k] if inner and inner[k] != "unused" else "number"
+                elif downstream and start + k < len(downstream) and downstream[start + k] in ("category", "text"):
+                    kind = downstream[start + k]
+                else:
+                    continue  # passed through to numbers, or to a step that reads anything
+                if read[c] is not None and read[c][0] != kind:
+                    column = step.feature_names_in_[c] if hasattr(step, "feature_names_in_") else f"x{c}"
+                    raise ExportError(
+                        f"ColumnTransformer: column {str(column)!r} is read as {read[c][0]} by {read[c][1]!r} and "
+                        f"as {kind} by {branch!r}; the runtime takes one type per column"
+                    )
+                read[c] = (kind, branch)
+        # build_document leaves the unused columns out.
+        return [("unused" if not used[c] else read[c][0] if read[c] else "number") for c in range(len(read))]
     pre = getattr(step, "_preprocessor", None)
     if pre is not None:
         return input_kinds(pre)
