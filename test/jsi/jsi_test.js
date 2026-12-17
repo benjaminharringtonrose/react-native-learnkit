@@ -481,6 +481,11 @@ function matrixOf(rows, names) {
     'stacking transform columns: members, then the passthrough input');
   check(same(st.predict(stDoc.sample.inputs), stDoc.sample.outputs.predict) && st.selfTest().passed, 'stacking selfTest');
   check(api.supportedSteps().indexOf('VotingClassifier') >= 0, 'VotingClassifier is a supported step');
+  ['ovr_logistic', 'calibrated_sigmoid_logistic', 'calibrated_isotonic_forest'].forEach(function (name) {
+    var d = JSON.parse(readText(fixtureDir + name + '.lk.json'));
+    var model = api.loadModel(d);
+    check(model.selfTest().passed && same(model.classes, d.output.classes), name + ': selfTest and classes');
+  });
   asyncTests.push(km.transformAsync(kmDoc.sample.inputs).then(function (d) {
     check(JSON.stringify(d) === JSON.stringify(kmDist), 'transformAsync gives the same distances');
   }));

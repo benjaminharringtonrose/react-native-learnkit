@@ -827,15 +827,36 @@ def _kmeans(step):
 # Ensembles: steps that hold whole pipelines ({"name", "steps"} each).
 # ---------------------------------------------------------------------------
 
-ENSEMBLES = ("VotingClassifier", "VotingRegressor", "StackingClassifier", "StackingRegressor")
+ENSEMBLES = (
+    "VotingClassifier",
+    "VotingRegressor",
+    "StackingClassifier",
+    "StackingRegressor",
+    "OneVsRestClassifier",
+    "CalibratedClassifierCV",
+    "TransformedTargetRegressor",
+)
 
 
 def _is_drop(est):
     return isinstance(est, str) and est == "drop"
 
 
+def _unfrozen(est):
+    """The estimator inside a FrozenEstimator (sklearn.frozen), which only
+    stops it from being refitted."""
+    return est.estimator if type(est).__name__ == "FrozenEstimator" else est
+
+
 def ensemble_members(step):
     """(name, fitted estimator) per member that wasn't dropped, in order."""
+    name = type(step).__name__
+    if name == "OneVsRestClassifier":
+        return [(str(c), e) for c, e in zip(step.classes_, step.estimators_)]
+    if name == "CalibratedClassifierCV":
+        return [(str(k), cc.estimator) for k, cc in enumerate(step.calibrated_classifiers_)]
+    if name == "TransformedTargetRegressor":
+        return [("regressor", step.regressor_)]
     if hasattr(step, "named_estimators_"):
         pairs = [(n, e) for n, e in step.named_estimators_.items() if not _is_drop(e)]
     else:
@@ -853,6 +874,7 @@ def _nested_pipeline(owner, name, est, task, classes=None, labels=None):
     when the caller allows it."""
     from sklearn.base import is_classifier, is_regressor
 
+    est = _unfrozen(est)
     steps = flatten(est)
     if not steps:
         raise ExportError(f"{owner} estimator {name!r} has no steps")
@@ -936,6 +958,121 @@ def _stacking_classifier(step):
 @register("StackingRegressor")
 def _stacking_regressor(step):
     return _stacking(step, "regression")
+
+
+@register("OneVsRestClassifier")
+def _one_vs_rest(step):
+    # One binary member per class (one for two classes), each fitted on 0/1.
+    # sklearn scores with decision_function when the member has one, else
+    # predict_proba[:, 1] (multiclass._predict_binary).
+    if step.label_binarizer_.y_type_ not in ("multiclass", "binary"):
+        raise ExportError("OneVsRestClassifier: multilabel targets aren't supported")
+    members = []
+    for name, est in zip([str(c) for c in step.classes_], step.estimators_):
+        if type(est).__name__ == "_ConstantPredictor":
+            raise ExportError(f"OneVsRestClassifier: class {name!r} was constant in training; it has no model to export")
+        members.append(_nested_pipeline("OneVsRestClassifier", name, est, "classification", 2))
+    response = "decision_function" if hasattr(step.estimators_[0], "decision_function") else "predict_proba"
+    return {"type": "OneVsRestClassifier", "response": response, "estimators": members}
+
+
+def _calibrator(cal, method, what):
+    if method == "sigmoid":
+        return {"a": float(cal.a_), "b": float(cal.b_)}
+    x = np.asarray(cal.X_thresholds_, dtype=float)
+    y = np.asarray(cal.y_thresholds_, dtype=float)
+    return {
+        "x": _floats(x, f"{what}.X_thresholds_"),
+        "y": _floats(y, f"{what}.y_thresholds_"),
+        "low": float(cal.X_min_),
+        "high": float(cal.X_max_),
+    }
+
+
+@register("CalibratedClassifierCV")
+def _calibrated_classifier(step):
+    # The mean over calibrated_classifiers_ of each one's probabilities. Which
+    # member method feeds the calibrators changed in scikit-learn 1.10: it
+    # prefers predict_proba (and a sigmoid then reads its logit); before, it
+    # preferred decision_function.
+    from sklearn import calibration
+
+    newer = hasattr(calibration, "_get_calibration_logits")
+    order = ("predict_proba", "decision_function") if newer else ("decision_function", "predict_proba")
+    outer = np.asarray(step.classes_)
+    folds = []
+    for k, cc in enumerate(step.calibrated_classifiers_):
+        method = cc.method
+        if method not in ("sigmoid", "isotonic"):
+            raise ExportError(f"CalibratedClassifierCV: method={method!r} isn't supported yet (sigmoid and isotonic are)")
+        est = _unfrozen(cc.estimator)
+        response = next((m for m in order if hasattr(est, m)), None)
+        if response is None:
+            raise ExportError("CalibratedClassifierCV: the classifier has neither decision_function nor predict_proba")
+        member_classes = np.asarray(est.classes_)
+        index = np.searchsorted(outer, member_classes)
+        if np.any(index >= len(outer)) or not np.array_equal(outer[np.minimum(index, len(outer) - 1)], member_classes):
+            raise ExportError("CalibratedClassifierCV: a calibrated classifier has classes the model doesn't")
+        doc = _nested_pipeline(
+            "CalibratedClassifierCV", str(k), est, "classification", len(member_classes), labels=member_classes
+        )
+        del doc["name"]
+        doc["response"] = response
+        doc["logit"] = bool(newer and response == "predict_proba" and method == "sigmoid")
+        doc["classes"] = [int(i) for i in index]
+        doc["calibrators"] = [
+            _calibrator(c, method, f"CalibratedClassifierCV.calibrated_classifiers_[{k}].calibrators[{j}]")
+            for j, c in enumerate(cc.calibrators)
+        ]
+        folds.append(doc)
+    return {"type": "CalibratedClassifierCV", "method": step.calibrated_classifiers_[0].method, "calibrated": folds}
+
+
+def _target_inverse(t):
+    """TransformedTargetRegressor's transformer_.inverse_transform as
+    operations in sklearn's order."""
+    name = type(t).__name__
+    if name == "FunctionTransformer":
+        fn = t.inverse_func
+        if fn is None:
+            return []
+        known = {np.exp: "exp", np.expm1: "expm1", np.exp2: "exp2", np.square: "square", np.sqrt: "sqrt",
+                 np.log: "log", np.log1p: "log1p"}
+        for f, op in known.items():
+            if fn is f:
+                return [{"op": op}]
+        raise ExportError(
+            f"TransformedTargetRegressor: inverse_func {getattr(fn, '__name__', fn)!r} is Python code the runtime "
+            "can't run; supported: None, " + ", ".join(f"np.{v}" for v in known.values())
+        )
+
+    def ops(op, values):
+        v = np.asarray(values, dtype=float).ravel()
+        return [{"op": op, "value": float(v[0])}]
+
+    if name == "StandardScaler":  # X *= scale_; X += mean_
+        out = ops("multiply", t.scale_) if t.scale_ is not None else []
+        return out + (ops("add", t.mean_) if t.mean_ is not None else [])
+    if name == "MinMaxScaler":  # X -= min_; X /= scale_ (no clipping on the way back)
+        return ops("subtract", t.min_) + ops("divide", t.scale_)
+    if name == "MaxAbsScaler":  # X *= scale_
+        return ops("multiply", t.scale_)
+    if name == "RobustScaler":  # X *= scale_; X += center_
+        out = ops("multiply", t.scale_) if t.scale_ is not None else []
+        return out + (ops("add", t.center_) if t.center_ is not None else [])
+    raise ExportError(
+        f"TransformedTargetRegressor: a {name} on the target isn't supported; supported: StandardScaler, "
+        "MinMaxScaler, MaxAbsScaler, RobustScaler, or func/inverse_func numpy functions"
+    )
+
+
+@register("TransformedTargetRegressor")
+def _transformed_target(step):
+    if step._training_dim != 1:
+        raise ExportError("TransformedTargetRegressor: a target with several columns isn't supported yet")
+    regressor = _nested_pipeline("TransformedTargetRegressor", "regressor", step.regressor_, "regression")
+    del regressor["name"]
+    return {"type": "TransformedTargetRegressor", "regressor": regressor, "inverse": _target_inverse(step.transformer_)}
 
 
 @register("IsolationForest")

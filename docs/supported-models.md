@@ -33,6 +33,9 @@ Parameters and formulas for each step are in
 | `VotingRegressor` | `predict`, `transform` | v0.5 | supported |
 | `StackingClassifier` (any `stack_method`, `passthrough`) | `predict`, `predict_proba`, `decision_function` (as the final estimator has them), `transform` | v0.5 | supported |
 | `StackingRegressor` | `predict`, `transform` | v0.5 | supported |
+| `OneVsRestClassifier` (single-label) | `predict`, `predict_proba`, `decision_function` (as the members have them) | v0.5 | supported |
+| `CalibratedClassifierCV` (`sigmoid`, `isotonic`; with `FrozenEstimator` too) | `predict`, `predict_proba` | v0.5 | supported |
+| `TransformedTargetRegressor` (one target; `func`/`inverse_func` numpy functions such as `np.log1p`/`np.expm1`, or a `StandardScaler`, `MinMaxScaler`, `MaxAbsScaler` or `RobustScaler` on the target) | `predict` | v0.5 | supported |
 | `OneHotEncoder`, `OrdinalEncoder` (string and number categories; `drop`, infrequent categories, every `handle_unknown`) | `transform` | M3 | supported |
 | `ColumnTransformer` (`remainder` `"drop"`, `"passthrough"` or a transformer) | all | M3 | supported |
 | `GaussianNB`, `BernoulliNB`, `MultinomialNB`, `ComplementNB` | `predict`, `predict_proba` | M3 | supported |
@@ -66,8 +69,8 @@ An ensemble's members, and a stacking model's final estimator, can be
 whole pipelines of supported steps, other ensembles included.
 
 Not supported yet: `FunctionTransformer` with a function (never: it is
-arbitrary Python), multi-output models, `CategoricalNB`, and
-`OneVsRestClassifier` wrappers.
+arbitrary Python), multi-output models, `CategoricalNB`, multilabel `OneVsRestClassifier`,
+and `CalibratedClassifierCV` with `method="temperature"`.
 
 At run time, `supportedSteps()` returns what the installed runtime can run,
 and `learnkit_export.supported_steps()` what the exporter can write.

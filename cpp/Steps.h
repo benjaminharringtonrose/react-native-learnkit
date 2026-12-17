@@ -236,6 +236,9 @@ std::unique_ptr<Estimator> makeVotingClassifier(const StepInput& in);
 std::unique_ptr<Estimator> makeVotingRegressor(const StepInput& in);
 std::unique_ptr<Estimator> makeStackingClassifier(const StepInput& in);
 std::unique_ptr<Estimator> makeStackingRegressor(const StepInput& in);
+std::unique_ptr<Estimator> makeOneVsRestClassifier(const StepInput& in);
+std::unique_ptr<Estimator> makeCalibratedClassifierCV(const StepInput& in);
+std::unique_ptr<Estimator> makeTransformedTargetRegressor(const StepInput& in);
 
 // Clustering.cpp: KMeans, MiniBatchKMeans.
 std::unique_ptr<Estimator> makeKMeans(const StepInput& in);

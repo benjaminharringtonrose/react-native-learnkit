@@ -519,3 +519,37 @@ def test_refuses_an_unsupported_member_by_name():
     model = VotingRegressor([("ica", make_pipeline(FastICA(n_components=2, random_state=0), Ridge()))]).fit(X, y)
     with pytest.raises(ExportError, match="VotingRegressor estimator 'ica' step 0 \\(FastICA\\) is not supported"):
         build_document(model)
+
+
+def test_refuses_temperature_calibration():
+    from sklearn.calibration import CalibratedClassifierCV
+
+    X, y = iris_frame()
+    try:
+        model = CalibratedClassifierCV(LogisticRegression(max_iter=1000), method="temperature", cv=2).fit(X, y)
+    except ValueError:
+        pytest.skip("method='temperature' arrived in scikit-learn 1.8")
+    with pytest.raises(ExportError, match="method='temperature' isn't supported yet"):
+        build_document(model)
+
+
+def test_refuses_multilabel_one_vs_rest():
+    from sklearn.multiclass import OneVsRestClassifier
+
+    X, _ = iris_frame()
+    Y = np.stack([(X.iloc[:, 0] > 5.8).astype(int), (X.iloc[:, 2] > 4).astype(int)], axis=1)
+    model = OneVsRestClassifier(LogisticRegression(max_iter=1000)).fit(X, Y)
+    with pytest.raises(ExportError, match="multilabel"):
+        build_document(model)
+
+
+def test_transformed_target_writes_numpy_inverses_and_refuses_python_ones():
+    from sklearn.compose import TransformedTargetRegressor
+
+    X, y = iris_frame()
+    model = TransformedTargetRegressor(Ridge(), func=np.log1p, inverse_func=np.expm1).fit(X, y)
+    assert build_document(model)["steps"][0]["inverse"] == [{"op": "expm1"}]
+    custom = TransformedTargetRegressor(Ridge(), func=lambda v: v * 2, inverse_func=lambda v: v / 2,
+                                        check_inverse=False).fit(X, y)
+    with pytest.raises(ExportError, match="is Python code the runtime can't run"):
+        build_document(custom)

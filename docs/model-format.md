@@ -269,8 +269,18 @@ encoded labels, so its class indices are the ensemble's (`output.classes`).
 | `VotingRegressor` | `weights`, `estimators` (regressors) | `predict`: the members' predictions averaged as above. `transform`: each member's prediction |
 | `StackingClassifier`, `StackingRegressor` | `stack_methods` (per member: `predict_proba`, `decision_function` or `predict`), `passthrough`, `estimators`, `final_estimator` (`{"steps"}`, a pipeline) | `transform`: each member's output for its method (a classifier's `predict` is the class index; with two classes, `predict_proba` keeps only the second probability), then, with `passthrough`, the step's own input (numbers only). The final estimator reads that row, and gives `predict`, `predict_proba` and `decision_function` |
 
+| `OneVsRestClassifier` | `response` (`decision_function`, or `predict_proba` for its second probability), `estimators` (one binary classifier per class, named by class; one for two classes) | `predict`: the class whose member scores highest, the first on a tie; with one member, class 1 when its score is above 0 (`decision_function`) or 0.5. `predict_proba`: each member's second probability (two classes: `[1 - p, p]`), divided by the row's sum unless it is 0. `decision_function`: each member's score |
+| `CalibratedClassifierCV` | `method` (`sigmoid` or `isotonic`), `calibrated` (one per fold: `steps`, `response`, `logit`, `classes` (the member's classes as indices into `output.classes`), `calibrators`) | Per fold, the member's `response` (a binary member's second probability only; with `logit`, as scikit-learn 1.10 does for a sigmoid, the probability clipped to `[DBL_EPSILON, 1 - DBL_EPSILON]` then `log(p / (1 - p))`) goes through one calibrator per score: `sigmoid` `{a, b}` gives `expit(-(a * v + b))`; `isotonic` `{x, y, low, high}` clips `v` to `[low, high]` and interpolates linearly as scipy's `interp1d` does. Score `c` sets the probability of class `classes[c]` (plus 1 with two classes). Two classes: `p0 = 1 - p1`; more: divided by their sum (numpy's order), or `1 / n_classes` each when that is 0; values in `(1, 1 + 1e-5]` become 1. `predict_proba` is the mean over folds; `predict` its largest, the first on a tie |
+
+| `TransformedTargetRegressor` | `regressor` (`{"steps"}`), `inverse` (operations in order: `{"op": "add" \| "subtract" \| "multiply" \| "divide", "value"}`, or `{"op": "exp" \| "expm1" \| "exp2" \| "square" \| "sqrt" \| "log" \| "log1p"}`) | `predict`: the regressor's prediction, then each operation. The exporter writes `inverse_func` (a numpy function; none is `[]`) or the target scaler's `inverse_transform` in its own order (`StandardScaler`: multiply by `scale_`, add `mean_`; `MinMaxScaler`: subtract `min_`, divide by `scale_`) |
+
 Ensembles match scikit-learn within the tolerance; `scale` is the largest
-of the members' and the final estimator's. Output column names follow
+of the members' and the final estimator's. For `CalibratedClassifierCV` it
+is a member's scale times its steepest calibrator (`|a|`, or the largest
+slope between isotonic thresholds), times `1 / (p (1 - p))` where a logit
+reads the probability `p`: near 0 or 1 a logit turns a last-bit
+difference into a large one, so scikit-learn's own value is uncertain
+there. Output column names follow
 scikit-learn's `get_feature_names_out` (`votingclassifier_lr0`, ...).
 
 ### Clustering
