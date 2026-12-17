@@ -13,7 +13,10 @@ PLAIN_SCHEMA_VERSION = 1
 PACKED_SCHEMA_VERSION = 2
 
 # scikit-learn method names a model file can declare, in this order.
-METHODS = ("predict", "predict_proba", "decision_function", "transform", "score_samples", "apply")
+# kneighbors only for NearestNeighbors (task "neighbors"): runtimes from
+# 0.11 add it to the other k-neighbours models, and older ones refuse a
+# file that lists it.
+METHODS = ("predict", "predict_proba", "decision_function", "transform", "score_samples", "apply", "kneighbors")
 
 # scikit-learn minor versions this release is tested against (CI runs each).
 # Outside the range export still works, with a warning.

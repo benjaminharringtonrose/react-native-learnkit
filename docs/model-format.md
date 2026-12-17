@@ -61,10 +61,10 @@ each other, and both check `schema_version`.
 | `metadata` | object | no | The app's own fields, written at export and read as `model.metadata`. Any JSON object; the runtime only checks that it is one |
 | `input.features` | array | yes | One entry per input column, in order: `name` (unique, from `feature_names_in_`, or `x0`, `x1`, ... for array input) and `type`: `"number"` (a number or `null`), `"category"` (a string or `null`) or `"text"` (a string, read by a text vectorizer). The first step that reads a column decides its type ([Categories](#categories), [Text](#text)). A pipeline fitted on a list of strings, with a vectorizer first, has one text feature named by the exporter's `text_feature` (`"text"` by default). A category feature may list `categories`: the strings its encoder was fitted with (`categories_`, through any steps before the encoder), for apps to offer; the runtime doesn't read them. Columns a leading `ColumnTransformer` drops are left out, and its column indices count only the columns kept |
 | `steps` | array | yes | Pipeline steps in order, at least one: any number of transformers, then at most one final estimator. Each is `{ "type": <sklearn class name>, ...fitted parameters }` ([Steps](#steps)). A nested `Pipeline` is flattened |
-| `output.task` | string | yes | `classification`, `regression`, `anomaly_detection`, `transform` or `clustering`. It must agree with the final step: a classifier, a regressor, an anomaly detector (`IsolationForest`), a clusterer (`KMeans`), or none (`transform`) |
+| `output.task` | string | yes | `classification`, `regression`, `anomaly_detection`, `transform`, `clustering` or `neighbors` (0.11). It must agree with the final step: a classifier, a regressor, an anomaly detector (`IsolationForest`), a clusterer (`KMeans`), `NearestNeighbors`, or none (`transform`) |
 | `output.classes` | array | classifiers only | `classes_` of the final estimator, strings or numbers |
 | `output.targets` | number | no | Values `predict` gives per row, 1 when absent. More than 1 only for regression, and it must match the final step (a `MultiOutputRegressor` with that many estimators) |
-| `output.methods` | array | yes | Methods the model supports: any of `predict`, `predict_proba`, `decision_function`, `transform`, `score_samples`, `apply`. The runtime refuses a file that lists a method it can't compute for the model. A file doesn't list `predict_log_proba`, `inverse_transform` or `decision_path`: the runtime offers them where scikit-learn has them ([Methods the runtime adds](#methods-the-runtime-adds)) |
+| `output.methods` | array | yes | Methods the model supports: any of `predict`, `predict_proba`, `decision_function`, `transform`, `score_samples`, `apply`, and `kneighbors` (0.11; written only for `NearestNeighbors`, whose only method it is). The runtime refuses a file that lists a method it can't compute for the model. A file doesn't list `predict_log_proba`, `inverse_transform`, `decision_path`, or `kneighbors` for any model but `NearestNeighbors`: the runtime offers them where scikit-learn has them ([Methods the runtime adds](#methods-the-runtime-adds)) |
 | `sample` | object | no | Parity sample: `inputs` (rows keyed by feature name, every feature present, `null` for missing) and `outputs` (one array per method, one entry per input row, shaped as scikit-learn returns them; an entry may be nested, as `GradientBoosting*.apply`'s stages × trees, and is read in row-major order). `selfTest()` runs it |
 
 ## Methods the runtime adds
@@ -76,6 +76,7 @@ Some of scikit-learn's methods are computed from what a file already holds, so f
 | `predict_log_proba` (0.11) | the file lists `predict_proba`, and the final step is `LogisticRegression`, `SGDClassifier`, `DecisionTreeClassifier`, `ExtraTreeClassifier`, `RandomForestClassifier`, `ExtraTreesClassifier`, `GradientBoostingClassifier`, `MLPClassifier`, `SVC` or `NuSVC` | `log(predict_proba)` per value, as scikit-learn's `np.log(self.predict_proba(X))` (`log(0)` is `-inf`) |
 | `predict_log_proba` (0.11) | the final step is `GaussianNB`, `MultinomialNB`, `BernoulliNB` or `ComplementNB` | `jll - logsumexp(jll)`, scikit-learn's own formula, from the joint log likelihood `predict_proba` uses |
 | `inverse_transform` (0.11) | a pipeline of transformers, each with an inverse (below), whose `transform` writes numbers only | each step's inverse, last step first, as scikit-learn's `Pipeline.inverse_transform` runs them |
+| `kneighbors` (0.11) | the final step is `KNeighborsClassifier`, `KNeighborsRegressor` or `LocalOutlierFactor`, after any other steps | the `n_neighbors` nearest stored points, as [Nearest neighbours](#nearest-neighbours) finds them |
 | `decision_path` (0.11) | the final step is `DecisionTreeClassifier`, `DecisionTreeRegressor`, `RandomForestClassifier`, `RandomForestRegressor`, `ExtraTreesClassifier` or `ExtraTreesRegressor`, after any other steps | the nodes each tree's walk visits, as `predict` walks it |
 
 `decision_path` gives, per row, each tree's path: its node ids (scikit-learn's numbering, as `apply`'s) from the root, 0, to the leaf. scikit-learn returns a sparse indicator matrix over every tree's nodes (and, for a forest, each tree's first column); the runtime writes the nodes the indicator marks instead, which holds the same information. In a `Float64Array`, each tree has a slot of its depth + 1 values, the path then `-1`s, the trees side by side.
@@ -437,6 +438,7 @@ trees find the same neighbours.
 | `KNeighborsClassifier`, `RadiusNeighborsClassifier` | `points` (`_fit_X`, one row per training point), `labels` (each point's class index), `metric`, `p` (`minkowski` only), `weights` (`"uniform"` or `"distance"`), `n_neighbors` or `radius`; `RadiusNeighborsClassifier` also `outlier_class` (the class index of `outlier_label_`, or `null`) | `predict_proba`: each neighbour adds its weight to its class, nearest first, then the row is divided by its sum (numpy's). `predict`: the class with the largest total, the first on a tie. A radius row with no neighbours is `outlier_class` (probability 1), or a `ValueError` when it is `null`, as in scikit-learn |
 | `KNeighborsRegressor`, `RadiusNeighborsRegressor` | `points`, `targets` (each point's target), `metric`, `p`, `weights`, `n_neighbors` or `radius` | `predict`: the neighbours' targets averaged (numpy's mean), or weighted by their weights (`sum(y * w) / sum(w)`). A radius row with no neighbours is NaN (`null`), as in scikit-learn with float targets (with integer targets scikit-learn casts its NaN to an integer, whose value depends on the platform) |
 
+| `NearestNeighbors` (task `neighbors`, 0.11) | `points`, `metric`, `p`, `n_neighbors`, `radius` (for `radius_neighbors`, which the runtime doesn't offer yet) | `kneighbors` only |
 | `LocalOutlierFactor` (`novelty=True`) | `points`, `metric`, `p`, `n_neighbors` (`n_neighbors_`), `k_distance` (each point's distance to its `n_neighbors`-th neighbour, `_distances_fit_X_[:, -1]`), `lrd` (each point's local reachability density, `_lrd`), `offset` (`offset_`) | `score_samples`: over the row's neighbours `i`, nearest first, `reach_i = max(d_i, k_distance[i])`; the row's density is `1 / (mean(reach) + 1e-10)` and its score `-mean(lrd[i] / density)` (numpy's means). `decision_function`: `score - offset`. `predict`: -1 below 0, else 1 |
 
 The neighbours of a row are the `n_neighbors` nearest points, the lower
@@ -470,6 +472,20 @@ moves with its distances in proportion, so its `scale` is `|score|` times
 the largest `(sum x^2 + sum y^2) / d^2` (Euclidean) or `1 / d` (cosine)
 over the neighbours whose own distance counts (`d >= k_distance`), plus
 `|offset|`.
+
+`kneighbors` (`KNeighbors*`, `LocalOutlierFactor`, `NearestNeighbors`)
+gives, per row, the `n_neighbors` distances, nearest first, then the
+points' indices (in the order of `points`, scikit-learn's training rows),
+as scikit-learn's `(distances, indices)`; a `NearestNeighbors` sample holds
+each row's two arrays one after the other. A distance matches
+scikit-learn's when the two are within the tolerance, or, for the
+Euclidean metric, their squares differ by at most `16 * DBL_EPSILON *
+(sum x^2 + sum y^2)`, or, for the cosine metric, they differ by at most
+`16 * DBL_EPSILON` per column (scikit-learn's errors through BLAS are a
+few times smaller). An index matches when it is scikit-learn's, or when the
+point scikit-learn lists there is at a matching distance from the row:
+points at the same distance can come in another order, or, at the
+`n_neighbors`-th place, be other points.
 
 ### Ensembles
 

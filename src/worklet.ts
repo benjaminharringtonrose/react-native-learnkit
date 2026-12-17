@@ -3,6 +3,7 @@ import type {
   DecisionValues,
   FeatureType,
   InverseRows,
+  KNeighbors,
   NativeTransformOutput,
   Prediction,
   Row,
@@ -204,6 +205,29 @@ export function pathsOf(out: Float64Array, rows: number): number[][][] {
 }
 
 /**
+ * @internal kneighbors' native output (per row, the k distances, then the
+ * k indices) as scikit-learn's pair of arrays.
+ */
+export function neighborsOf(out: Float64Array, rows: number): KNeighbors {
+  'worklet';
+  const width = rows === 0 ? 0 : out.length / rows;
+  const k = width / 2;
+  const distances: number[][] = new Array(rows);
+  const indices: number[][] = new Array(rows);
+  for (let r = 0; r < rows; r++) {
+    const d: number[] = new Array(k);
+    const i: number[] = new Array(k);
+    for (let j = 0; j < k; j++) {
+      d[j] = out[r * width + j] as number;
+      i[j] = out[r * width + k + j] as number;
+    }
+    distances[r] = d;
+    indices[r] = i;
+  }
+  return { distances, indices };
+}
+
+/**
  * `predict` inside a worklet: a class label per row for a classifier, a
  * value per row for a regressor. `model` is `LearnkitModel.worklet`.
  */
@@ -276,6 +300,13 @@ export function workletDecisionPath(model: WorkletModel, input: Rows): number[][
   'worklet';
   const rows = input instanceof Float64Array ? input.length / model.featureNames.length : input.length;
   return pathsOf(model.decisionPath(input), rows);
+}
+
+/** `kneighbors` inside a worklet, shaped as `LearnkitModel.kneighbors`. */
+export function workletKNeighbors(model: WorkletModel, input: Rows): KNeighbors {
+  'worklet';
+  const rows = input instanceof Float64Array ? input.length / model.featureNames.length : input.length;
+  return neighborsOf(model.kneighbors(input), rows);
 }
 
 /** `scoreSamples` inside a worklet: one score per row. */

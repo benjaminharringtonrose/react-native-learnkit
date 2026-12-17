@@ -707,6 +707,61 @@ function matrixOf(rows, names) {
     /^\[react-native-learnkit\] this model has no decision_path \(it supports: transform, inverse_transform\)/,
     'a scaler has no decisionPath');
 
+  // kneighbors: NearestNeighbors lists it (its sample is its parity check);
+  // the other k-neighbours models get it from the runtime, checked against
+  // scikit-learn's from the .expected.json. Exact parity, ties included, is
+  // the C++ selfTest's; here distances within 1e-4 (scikit-learn's BLAS
+  // distances can be off by that much near 0 on raw data) and indices equal
+  // but among points at the same distance.
+  function sameNeighbors(want, got) {
+    return want.every(function (row, r) {
+      var k = row.length / 2;
+      var d = got.distances[r];
+      var ix = got.indices[r];
+      if (d.length !== k || ix.length !== k) return false;
+      for (var j = 0; j < k; j++) {
+        if (!(Math.abs(row[j] - d[j]) <= 1e-9 * Math.abs(row[j]) + 1e-4)) return false;
+        if (row[k + j] === ix[j]) continue;
+        var tied = j === k - 1 || d.some(function (v, jj) { return jj !== j && Math.abs(v - d[j]) <= 1e-4; });
+        if (!tied) return false;
+      }
+      return true;
+    });
+  }
+  ['knn_classifier', 'knn_regressor_brute_scaled', 'local_outlier_factor_scaled_manhattan'].forEach(function (name) {
+    var doc = fixtureDoc(name);
+    var m = api.loadModel(doc);
+    var text = readText(FIXTURES + '/../fixtures/' + name + '.expected.json').replace(/-Infinity/g, '"-inf"');
+    check(m.methods.indexOf('kneighbors') >= 0 &&
+      sameNeighbors(JSON.parse(text).kneighbors, m.kneighbors(doc.sample.inputs)),
+      name + ': kneighbors matches scikit-learn');
+  });
+  var nnDoc = fixtureDoc('nearest_neighbors_brute_scaled');
+  var nn = api.loadModel(nnDoc);
+  check(nn.task === 'neighbors' && nn.classes === undefined && JSON.stringify(nn.methods) === '["kneighbors"]',
+    'NearestNeighbors: task neighbors, kneighbors only');
+  check(nn.selfTest().passed, 'NearestNeighbors: selfTest');
+  var nnOut = nn.kneighbors(nnDoc.sample.inputs);
+  check(sameNeighbors(nnDoc.sample.outputs.kneighbors, nnOut), 'NearestNeighbors: kneighbors matches its sample');
+  var nnRaw = nn.native.kneighbors(nnDoc.sample.inputs);
+  check(nnOut.distances.length === nnDoc.sample.inputs.length && nnOut.distances[0].length === 8 &&
+    nnOut.distances[1][7] === nnRaw[16 + 7] && nnOut.indices[1][0] === nnRaw[16 + 8],
+    'kneighbors: the native row is the 8 distances, then the 8 indices');
+  check(JSON.stringify(nn.kneighborsOne(nnDoc.sample.inputs[1])) ===
+    JSON.stringify({ distances: nnOut.distances[1], indices: nnOut.indices[1] }), 'kneighborsOne');
+  var nnMatrix = new Float64Array(nnDoc.sample.inputs.length * nn.featureNames.length);
+  nnDoc.sample.inputs.forEach(function (row, r) {
+    nn.featureNames.forEach(function (f, j) { nnMatrix[r * nn.featureNames.length + j] = row[f]; });
+  });
+  check(JSON.stringify(nn.kneighbors(nnMatrix)) === JSON.stringify(nnOut), 'kneighbors: a Float64Array gives the same');
+  asyncTests.push(nn.kneighborsAsync(nnDoc.sample.inputs).then(function (o) {
+    check(JSON.stringify(o) === JSON.stringify(nnOut), 'kneighborsAsync: as sync');
+  }));
+  throws(function () { nn.predict(nnDoc.sample.inputs); },
+    /^\[react-native-learnkit\] this model has no predict \(it supports: kneighbors\)/, 'NearestNeighbors has no predict');
+  throws(function () { scalerModel.kneighbors(scalerDoc.sample.inputs); },
+    /^\[react-native-learnkit\] this model has no kneighbors/, 'a scaler has no kneighbors');
+
   var kbinsDoc = fixtureDoc('kbins_ordinal_quantile');
   throws(function () {
     api.loadModel(kbinsDoc).inverseTransform([kbinsDoc.sample.outputs.transform[0].map(function () { return 99; })]);
@@ -995,10 +1050,10 @@ function matrixOf(rows, names) {
   var moduleSource = readText(LIB + '/../module/worklet.js');
   var declared = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{/g) || [];
   var marked = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{\s*'worklet';/g) || [];
-  check(declared.length === 16 && marked.length === declared.length,
+  check(declared.length === 18 && marked.length === declared.length,
     'every worklet.ts function is a worklet (' + marked.length + ' of ' + declared.length + ')');
   ['workletPredict', 'workletPredictProba', 'workletDecisionFunction', 'workletTransform', 'workletScoreSamples',
-    'workletApply', 'workletPredictLogProba', 'workletInverseTransform', 'workletDecisionPath'].forEach(function (name) {
+    'workletApply', 'workletPredictLogProba', 'workletInverseTransform', 'workletDecisionPath', 'workletKNeighbors'].forEach(function (name) {
     check(typeof api[name] === 'function', name + ' is exported');
   });
 
@@ -1095,6 +1150,9 @@ function matrixOf(rows, names) {
     tree.model.apply(tree.rows));
   compare('workletDecisionPath', tree.model, 'W.workletDecisionPath(model, ' + JSON.stringify(tree.rows) + ')',
     tree.model.decisionPath(tree.rows));
+  var near = fixture('nearest_neighbors_manhattan');
+  compare('workletKNeighbors', near.model, 'W.workletKNeighbors(model, ' + JSON.stringify(near.rows) + ')',
+    near.model.kneighbors(near.rows));
   var multi = fixture('multi_output_forest');
   compare('workletPredict (multi-output)', multi.model, 'W.workletPredict(model, ' + JSON.stringify(multi.rows) + ')',
     multi.model.predict(multi.rows));

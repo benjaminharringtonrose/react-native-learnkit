@@ -1500,7 +1500,8 @@ void checkFixture(const std::string& path, bool generated) {
   for (const auto& [method, offered] :
        {std::pair<Method, bool>{Method::PredictLogProba, m->logProba != Model::LogProba::None},
         {Method::InverseTransform, m->inverse},
-        {Method::DecisionPath, hasDecisionPath(m->steps.back().type)}}) {
+        {Method::DecisionPath, hasDecisionPath(m->steps.back().type)},
+        {Method::KNeighbors, hasKNeighbors(m->steps.back().type)}}) {
     const bool has = expected.count(methodName(method)) > 0;
     if (offered && !has) ++uncovered;
     if (!generated) continue;
@@ -1931,6 +1932,56 @@ void testNeighbors() {
                            "\"n_neighbors\": 2}]",
                        reg);
   check(sameValues(runRows(*knrd, Method::Predict, {0.25}), {1.25}), "KNeighborsRegressor: weighted by 1 / distance");
+
+  // kneighbors: the k distances, nearest first, then the k indices; points
+  // at the same distance in index order. The k-neighbours models get it
+  // without listing it.
+  check(sameValues(runRows(*knr, Method::KNeighbors, {0.25, 2.5}), {0.25, 0.75, 0, 1, 0.5, 0.5, 2, 3}) &&
+            same(knr->methods, {"predict", "kneighbors"}),
+        "kneighbors: distances, then indices; ties by index");
+  check(same(uniform->methods, {"predict", "predict_proba", "kneighbors"}), "a KNeighborsClassifier has kneighbors");
+  const std::string nnOut = "{\"task\": \"neighbors\", \"methods\": [\"kneighbors\"]}";
+  auto nn = pipeline(2,
+                     "[{\"type\": \"NearestNeighbors\", \"points\": [[0, 0], [3, 4], [1, 1], [-1, -1]], "
+                     "\"metric\": \"euclidean\", \"n_neighbors\": 3, \"radius\": 1}]",
+                     nnOut);
+  check(nn->task == Task::Neighbors && same(nn->methods, {"kneighbors"}) && !supports(*nn, Method::Predict) &&
+            outputWidth(*nn, Method::KNeighbors) == 6,
+        "NearestNeighbors: task neighbors, kneighbors only");
+  check(sameValues(runRows(*nn, Method::KNeighbors, {0, 0}), {0, std::sqrt(2.0), std::sqrt(2.0), 0, 2, 3}),
+        "NearestNeighbors: kneighbors");
+  // alignOutput: scikit-learn's indices of points as near as ours, and its
+  // BLAS distances, are the same answer; anything else isn't.
+  const auto aligned = [&](const std::vector<double>& expected, std::vector<double> x = {0, 0}) {
+    std::vector<double> actual = runRows(*nn, Method::KNeighbors, x);
+    nn->estimator->alignOutput(Method::KNeighbors, x.data(), expected.data(), actual.data());
+    return sameValues(actual, expected);
+  };
+  check(aligned({0, std::sqrt(2.0), std::sqrt(2.0), 0, 3, 2}), "kneighbors: tied points in another order agree");
+  // At (3, 4), from the point (3, 4): |x|^2 + |y|^2 = 50, so BLAS's squared
+  // distance may be off by 16 DBL_EPSILON 50 (a distance of about 4e-7).
+  check(aligned({1e-7, std::sqrt(13.0), 5, 1, 2, 0}, {3, 4}) && !aligned({1e-6, std::sqrt(13.0), 5, 1, 2, 0}, {3, 4}) &&
+            !aligned({1e-8, std::sqrt(2.0), std::sqrt(2.0), 0, 2, 3}),
+        "kneighbors: a distance off as BLAS can be agrees; more doesn't");
+  check(!aligned({0, std::sqrt(2.0), std::sqrt(2.0), 0, 2, 1}), "kneighbors: a farther point doesn't agree");
+  const std::string nnDoc = doc(kHeader, "[{\"name\": \"a\", \"type\": \"number\"}]",
+                                "[{\"type\": \"NearestNeighbors\", \"points\": [[0], [1]], \"metric\": "
+                                "\"manhattan\", \"n_neighbors\": 2}]",
+                                nnOut);
+  check(inspectModel(nnDoc.data(), nnDoc.size()).methods == load(nnDoc)->methods &&
+            inspectModel(nnDoc.data(), nnDoc.size()).task == "neighbors",
+        "inspectModel: NearestNeighbors as loading has it");
+  throwsWith([&] { pipeline(1, "[{\"type\": \"NearestNeighbors\", " + targets + ", \"n_neighbors\": 2}]", reg); },
+             "step 0 (NearestNeighbors) is for neighbors", "NearestNeighbors needs task neighbors");
+  throwsWith([&] { pipeline(1, "[{\"type\": \"NearestNeighbors\", " + targets + ", \"n_neighbors\": 5}]", nnOut); },
+             "steps[0].n_neighbors", "NearestNeighbors: n_neighbors past the points");
+  throwsWith(
+      [&] {
+        pipeline(1,
+                 "[{\"type\": \"KNeighborsRegressor\", " + targets + ", \"weights\": \"uniform\", \"n_neighbors\": 2}]",
+                 nnOut);
+      },
+      "is for regression", "task neighbors needs NearestNeighbors");
 
   auto rnr = pipeline(1,
                       "[{\"type\": \"RadiusNeighborsRegressor\", " + targets +

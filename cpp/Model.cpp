@@ -58,7 +58,7 @@ bool elementIsObject(const Value& arr, size_t i) {
 // docs/supported-models.md.
 // ---------------------------------------------------------------------------
 
-enum class Role { Transformer, Regressor, Classifier, AnomalyDetector, Clusterer };
+enum class Role { Transformer, Regressor, Classifier, AnomalyDetector, Clusterer, Neighbors };
 
 struct StepKind {
   const char* type;
@@ -153,6 +153,7 @@ const std::vector<StepKind>& stepKinds() {
       {"RadiusNeighborsClassifier", Role::Classifier, nullptr, makeRadiusNeighborsClassifier},
       {"RadiusNeighborsRegressor", Role::Regressor, nullptr, makeRadiusNeighborsRegressor},
       {"LocalOutlierFactor", Role::AnomalyDetector, nullptr, makeLocalOutlierFactor},
+      {"NearestNeighbors", Role::Neighbors, nullptr, makeNearestNeighbors},
   };
   return kinds;
 }
@@ -170,8 +171,11 @@ Task parseTask(const std::string& s) {
   if (s == "anomaly_detection") return Task::AnomalyDetection;
   if (s == "transform") return Task::Transform;
   if (s == "clustering") return Task::Clustering;
-  fail("'output.task' must be one of classification, regression, anomaly_detection, transform, clustering (got '" + s +
-       "')");
+  if (s == "neighbors") return Task::Neighbors;
+  fail(
+      "'output.task' must be one of classification, regression, anomaly_detection, transform, clustering, neighbors "
+      "(got '" +
+      s + "')");
 }
 
 void readHeader(const Value& root, Model& m) {
@@ -293,6 +297,7 @@ Chain readChain(const Value& parent, const std::string& path, const std::string&
       const Task expected = kind->role == Role::Classifier  ? Task::Classification
                             : kind->role == Role::Regressor ? Task::Regression
                             : kind->role == Role::Clusterer ? Task::Clustering
+                            : kind->role == Role::Neighbors ? Task::Neighbors
                                                             : Task::AnomalyDetection;
       if (task != expected) fail(label + " is for " + taskName(expected) + " but " + need);
       // A model that encodes its own categorical features (sklearn's
@@ -369,7 +374,8 @@ void checkMethods(const Model& m) {
 // scikit-learn has it for the final step's class (and the model has
 // predict_proba, which SVC and SGDClassifier have only with some settings);
 // inverse_transform for a pipeline of transformers that all have one;
-// decision_path where the final step is a tree or a forest of them.
+// decision_path where the final step is a tree or a forest of them;
+// kneighbors for the k-neighbours models (NearestNeighbors lists it).
 void deriveMethods(Model& m) {
   if (!m.estimator && !m.transformers.empty()) {
     bool all = true;
@@ -389,6 +395,7 @@ void deriveMethods(Model& m) {
     m.methods.push_back(methodName(Method::PredictLogProba));
   }
   if (hasDecisionPath(m.steps.back().type)) m.methods.push_back(methodName(Method::DecisionPath));
+  if (hasKNeighbors(m.steps.back().type)) m.methods.push_back(methodName(Method::KNeighbors));
 }
 
 void readOutput(const Value& root, Model& m) {
@@ -589,6 +596,8 @@ const char* taskName(Task t) {
       return "transform";
     case Task::Clustering:
       return "clustering";
+    case Task::Neighbors:
+      return "neighbors";
   }
   return "unknown";
 }
@@ -663,8 +672,8 @@ std::unique_ptr<Estimator> readNestedPipeline(const Value& json, const std::stri
 }
 
 const std::unordered_set<std::string>& knownMethods() {
-  static const std::unordered_set<std::string> methods = {"predict",   "predict_proba", "decision_function",
-                                                          "transform", "score_samples", "apply"};
+  static const std::unordered_set<std::string> methods = {
+      "predict", "predict_proba", "decision_function", "transform", "score_samples", "apply", "kneighbors"};
   return methods;
 }
 
@@ -744,6 +753,12 @@ Value parseModelDocument(const char* data, size_t size) {
 bool hasDecisionPath(const std::string& finalType) {
   const StepKind* kind = findStepKind(finalType);
   return kind && (kind->estimator == makeForestClassifier || kind->estimator == makeForestRegressor);
+}
+
+bool hasKNeighbors(const std::string& finalType) {
+  const StepKind* kind = findStepKind(finalType);
+  return kind && (kind->estimator == makeKNeighborsClassifier || kind->estimator == makeKNeighborsRegressor ||
+                  kind->estimator == makeLocalOutlierFactor);
 }
 
 Model::LogProba logProbaFor(const std::string& finalType) {

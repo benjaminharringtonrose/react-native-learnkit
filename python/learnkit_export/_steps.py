@@ -1587,7 +1587,7 @@ def _neighbors_base(step):
         "points": [_floats(r, f"{name} training points") for r in step._fit_X],
         "metric": metric,
     }
-    if name != "LocalOutlierFactor":
+    if name not in ("LocalOutlierFactor", "NearestNeighbors"):
         doc["weights"] = weights
     if metric == "minkowski":
         doc["p"] = _float(p, f"{name}.p")
@@ -1650,6 +1650,14 @@ def _local_outlier_factor(step):
     doc["k_distance"] = _floats(np.asarray(step._distances_fit_X_)[:, k - 1], "LocalOutlierFactor k-distances")
     doc["lrd"] = _floats(step._lrd, "LocalOutlierFactor local reachability densities")
     doc["offset"] = _float(step.offset_, "LocalOutlierFactor.offset_")
+    return doc
+
+
+@register("NearestNeighbors")
+def _nearest_neighbors(step):
+    doc = _neighbors_base(step)
+    # For radius_neighbors; runtimes before it ignore the field.
+    doc["radius"] = _float(step.radius, "NearestNeighbors.radius")
     return doc
 
 

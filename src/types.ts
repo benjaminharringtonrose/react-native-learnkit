@@ -1,5 +1,5 @@
 /** What a model predicts, from `output.task` in the model file. */
-export type Task = 'classification' | 'regression' | 'anomaly_detection' | 'transform' | 'clustering';
+export type Task = 'classification' | 'regression' | 'anomaly_detection' | 'transform' | 'clustering' | 'neighbors';
 
 /**
  * How an input column is read: `'number'` (a number or `null`),
@@ -14,7 +14,8 @@ export type ClassLabel = string | number;
 /**
  * scikit-learn method names a model offers. A model file declares all but
  * `predict_log_proba`, `inverse_transform` and `decision_path`, which the
- * runtime offers wherever scikit-learn has them.
+ * runtime offers wherever scikit-learn has them, and `kneighbors`, which only
+ * a `NearestNeighbors` file declares.
  */
 export type SklearnMethod =
   | 'predict'
@@ -25,7 +26,8 @@ export type SklearnMethod =
   | 'apply'
   | 'predict_log_proba'
   | 'inverse_transform'
-  | 'decision_path';
+  | 'decision_path'
+  | 'kneighbors';
 
 /**
  * The top of a `.lk.json` file, as Metro gives it to you when you import the
@@ -143,6 +145,22 @@ export type TransformValue = number | string | null;
 export type InverseRows = ReadonlyArray<ReadonlyArray<number | null>> | Float64Array;
 
 /**
+ * `kneighbors`' output, as scikit-learn's `(distances, indices)`: per row,
+ * the k nearest stored (training) points, nearest first, and their indices
+ * in the order the model was fitted on.
+ */
+export interface KNeighbors {
+  distances: number[][];
+  indices: number[][];
+}
+
+/** `kneighborsOne`'s output: one row's k nearest points. */
+export interface KNeighborsRow {
+  distances: number[];
+  indices: number[];
+}
+
+/**
  * Native `transform` output when some output columns hold category strings:
  * in those columns, `values` holds an index into `strings` (NaN for missing).
  */
@@ -155,7 +173,8 @@ export type AsyncMethod =
   | 'scoreSamples'
   | 'apply'
   | 'predictLogProba'
-  | 'decisionPath';
+  | 'decisionPath'
+  | 'kneighbors';
 
 export interface NativeTransformOutput {
   readonly values: Float64Array;
@@ -237,6 +256,8 @@ export interface NativeLearnkitModel {
    * in a slot of the tree's depth + 1 values padded with -1.
    */
   decisionPath(input: Rows): Float64Array;
+  /** Row-major: per row, the k distances, then the k indices. */
+  kneighbors(input: Rows): Float64Array;
   selfTest(): SelfTestResult;
   /** The async methods are absent only outside React Native (no JS-thread dispatcher). */
   predictAsync?(input: Rows): Promise<Float64Array>;
@@ -248,6 +269,7 @@ export interface NativeLearnkitModel {
   predictLogProbaAsync?(input: Rows): Promise<Float64Array>;
   inverseTransformAsync?(input: Float64Array): Promise<Float64Array | NativeTransformOutput>;
   decisionPathAsync?(input: Rows): Promise<Float64Array>;
+  kneighborsAsync?(input: Rows): Promise<Float64Array>;
   selfTestAsync?(): Promise<SelfTestResult>;
   dispose(): void;
 }
@@ -282,6 +304,7 @@ export type WorkletModel = Pick<
   | 'predictLogProba'
   | 'inverseTransform'
   | 'decisionPath'
+  | 'kneighbors'
 >;
 
 /** The raw object installed by the native module at `globalThis.__learnkit`. */

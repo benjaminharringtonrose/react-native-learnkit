@@ -247,6 +247,7 @@ constexpr MethodBinding kMethods[] = {
     {"predictLogProba", "predictLogProbaAsync", Method::PredictLogProba},
     {"inverseTransform", "inverseTransformAsync", Method::InverseTransform},
     {"decisionPath", "decisionPathAsync", Method::DecisionPath},
+    {"kneighbors", "kneighborsAsync", Method::KNeighbors},
 };
 
 // The result of a method: its Float64Array, except for a transform or

@@ -52,6 +52,7 @@ A row takes a few microseconds, so these are fine to call on every keystroke or 
 | `scoreSamples` | a number per row | `rows` values |
 | `apply` | an array per row: the leaf index in each tree | `rows × trees` values |
 | `decisionPath` | an array per row with one array per tree: the node ids from the root to the leaf | the same arrays |
+| `kneighbors` | `{ distances, indices }`: an array of `n_neighbors` per row each | the same |
 
 A multi-output regressor (`targets` above 1) predicts several values per row. TypeScript can't know that from the file, so name the type: `model.predict<number[]>(rows)` gives `number[][]`, and `predictOne<number[]>(row)` gives `number[]`.
 
@@ -74,6 +75,20 @@ forest.decisionPath(rows);   // [[[0, 2, 3], [0, 1, 7, 8], ...], ...]: per row, 
 ```
 
 scikit-learn returns a sparse indicator matrix (and, for a forest, the column each tree starts at); the arrays hold the same nodes. Like `predictLogProba`, files don't list it, so files from any exporter get it, and `model.methods` lists `decision_path`. scikit-learn has none for gradient boosting or `IsolationForest`, so neither does the runtime. A missing value takes the branch `predict` takes, as in scikit-learn 1.8 and later; scikit-learn 1.6 and 1.7's `decision_path` sent it the other way, so their paths can differ for rows with missing values.
+
+## `kneighbors`
+
+`kneighbors` is scikit-learn's `kneighbors`, for `KNeighborsClassifier`, `KNeighborsRegressor`, `LocalOutlierFactor` and `NearestNeighbors`, after any preprocessing. For each row it gives the model's `n_neighbors` nearest training points, nearest first, as scikit-learn's pair: their distances, and their indices into the data the model was fitted on. Points at the same distance come in index order.
+
+```ts
+const similar = loadModel(productsFile);  // make_pipeline(StandardScaler(), NearestNeighbors(n_neighbors=5))
+const { distances, indices } = similar.kneighborsOne(row);
+indices.map((i) => productIds[i]);        // the five most similar products, from your own list
+```
+
+A `NearestNeighbors` model (task `'neighbors'`) has `kneighbors` only; keep the training rows' ids in the app (or in the file's [`metadata`](loading-models.md)) to turn indices into items. The others get it from the runtime, so files from any exporter have it.
+
+Distances are scikit-learn's, except where scikit-learn's own arithmetic is approximate: with `algorithm="brute"` (or when scikit-learn picks it), its Euclidean and cosine distances go through BLAS and can be off in their last digits, by up to about `1e-4` near 0 on unscaled data. The runtime computes them exactly. Its `n_neighbors` is the model's: `kneighbors(X, n_neighbors=...)` and `kneighbors()` without rows (each training point's neighbours but itself) aren't offered. Nor is `radius_neighbors` yet.
 
 ## `transform`
 
@@ -112,7 +127,7 @@ Each step's inverse is scikit-learn's ([Methods the runtime adds](model-format.m
 
 | Property | |
 |---|---|
-| `task` | `'classification'`, `'regression'`, `'anomaly_detection'`, `'transform'` or `'clustering'` |
+| `task` | `'classification'`, `'regression'`, `'anomaly_detection'`, `'transform'`, `'clustering'` or `'neighbors'` |
 | `classes` | class labels, for classifiers |
 | `featureNames`, `featureTypes` | the input columns, and `'number'` or `'category'` for each |
 | `featureCategories` | the strings each category feature knows, by name: handy for pickers |

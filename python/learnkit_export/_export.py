@@ -121,6 +121,8 @@ def _task(final):
         return "anomaly_detection"
     if is_clusterer(final):
         return "clustering"
+    if type(final).__name__ == "NearestNeighbors":
+        return "neighbors"
     if hasattr(final, "transform"):
         return "transform"
     raise ExportError(
@@ -187,6 +189,19 @@ def _booster_output(estimator, method, X):
     return final.predict(Xt, output_margin=True)
 
 
+def kneighbors_output(estimator, X):
+    """kneighbors of a model ending in a k-neighbours step, after any
+    preprocessing (a Pipeline doesn't pass kneighbors on), as the runtime
+    writes it: per row the k distances, then the k indices."""
+    final, Xt = estimator, X
+    while hasattr(final, "steps"):
+        if len(final.steps) > 1:
+            Xt = final[:-1].transform(Xt)
+        final = final.steps[-1][1]
+    distances, indices = final.kneighbors(Xt)
+    return np.hstack([distances, indices.astype(np.float64)])
+
+
 def _lightgbm_name(column):
     """A column name as LightGBM keeps it: each space becomes an underscore."""
     return str(column).replace(" ", "_")
@@ -224,6 +239,8 @@ def _sample(estimator, X, methods, feature_names, features):
     outputs = {}
     for m in methods:
         out = _booster_output(estimator, m, X)
+        if out is None and m == "kneighbors":
+            out = kneighbors_output(estimator, X)
         if out is None:
             out = getattr(estimator, m)(X)
         if hasattr(out, "toarray"):  # a sparse transform output
@@ -293,7 +310,9 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
 
     final = steps[-1]
     task = _task(final)
-    methods = [m for m in METHODS if hasattr(estimator, m)]
+    methods = [m for m in METHODS if m != "kneighbors" and hasattr(estimator, m)]
+    if task == "neighbors":
+        methods = ["kneighbors"]
     if task == "transform":
         # A pipeline of transformers runs transform only (PCA's
         # score_samples, a log-likelihood, isn't something the runtime computes).

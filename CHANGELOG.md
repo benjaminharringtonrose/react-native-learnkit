@@ -35,6 +35,18 @@
   indicator matrix. The runtime adds it as it adds `predict_log_proba`, so
   files from any exporter get it. CI checks it against scikit-learn on 16
   fixtures.
+- `kneighbors` (and `kneighborsOne`, `kneighborsAsync`,
+  `workletKNeighbors`): scikit-learn's `kneighbors` for
+  `KNeighborsClassifier`, `KNeighborsRegressor` and `LocalOutlierFactor`
+  (added by the runtime, so files from any exporter get it), as
+  `{ distances, indices }`: per row, the `n_neighbors` nearest training
+  points, nearest first. CI checks it against scikit-learn on 12 fixtures.
+- `NearestNeighbors`, a new step (task `'neighbors'`), whose one method is
+  `kneighbors`: similar items, nearest examples. Its files need this
+  runtime. Checked on 8 fixtures, every metric, trees and brute force.
+- The parity rule for neighbour distances allows for scikit-learn's BLAS
+  (Euclidean and cosine distances with brute force), and for points at
+  the same distance listed in another order.
 - Compatibility in CI: `test/compat` holds model files written by every
   released learnkit-export, 0.1.0 to 0.10.0 (92 models: pipelines with
   category strings, trees, boosting, naive Bayes, anomaly detection,
