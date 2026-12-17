@@ -19,6 +19,13 @@ from ._steps import exporter_for, input_categories, input_kinds, is_identity
 from .errors import ExportError, UnsupportedStepError
 
 
+def _requires_fit(estimator):
+    """False for a step that learns nothing. scikit-learn 1.6's
+    check_is_fitted calls a HashingVectorizer unfitted; later versions
+    don't."""
+    return type(estimator).__name__ != "HashingVectorizer"
+
+
 def _exporter_version():
     from . import __version__
 
@@ -203,10 +210,11 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
     and ExportError for anything else that would stop the app from
     reproducing the model.
     """
-    try:
-        check_is_fitted(estimator)
-    except NotFittedError as e:
-        raise ExportError(f"the model is not fitted: {e}") from e
+    if _requires_fit(estimator):
+        try:
+            check_is_fitted(estimator)
+        except NotFittedError as e:
+            raise ExportError(f"the model is not fitted: {e}") from e
 
     _check_sklearn_version(sklearn.__version__)
     steps = _steps_of(estimator)

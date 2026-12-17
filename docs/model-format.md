@@ -194,6 +194,12 @@ step; the results are the same bits either way. A message scored by a
 50,000-term `TfidfVectorizer` and a linear model costs the work of its own
 words, not of the vocabulary.
 
+No method may give more than 65,536 (2¹⁶) columns per row; a file that
+would is refused when it loads. This matters for `HashingVectorizer`, whose
+`n_features` (2²⁰ by default) no array in the file backs: a model after it
+reads that many columns, but its transform alone would return megabytes a
+row.
+
 A vectorizer reads one text column, named as a string
 (`("text", CountVectorizer(), "message")`), as scikit-learn needs.
 
@@ -208,6 +214,7 @@ may carry them anyway (keys that aren't features are ignored).
 | --- | --- | --- |
 | `CountVectorizer` | `vocabulary` (the terms, in output column order: `vocabulary_` by index), `lowercase`, `token_pattern` (`"(?u)\\b\\w\\w+\\b"`, the default, or `"(?u)\\b\\w+\\b"`, with or without `(?u)`), `ngram_range` (`[min_n, max_n]`, 1 to 32), `stop_words` (the list `get_stop_words()` gives, or `null`), `binary`, `unicode_version` ([Text](#text)) | The text is lowercased (if `lowercase`), split into words of at least two characters (one, for `\\w+`), and the stop words are dropped. The terms are then the words (for `min_n` = 1) and every run of 2 to `max_n` words joined by a space, as `_word_ngrams` makes them. Each term in the vocabulary adds 1 to its column; `binary` sets every count above 0 to 1. Counts are exact |
 | `TfidfVectorizer` | `CountVectorizer`'s parameters, then `TfidfTransformer`'s | The counts, then `TfidfTransformer` |
+| `HashingVectorizer` | `CountVectorizer`'s parameters but `vocabulary`, plus `n_features` (1 to 2²⁰), `alternate_sign`, `binary`, `norm` (`"l1"`, `"l2"` or `null`) | Each term's MurmurHash3 (`sklearn.utils.murmurhash3_32` of its UTF-8, seed 0), `h`, picks column `abs(h) % n_features` (for `h` = -2³¹, `(2³¹ - 1 - (n_features - 1)) % n_features`) and adds 1 to it, or -1 for `h < 0` with `alternate_sign`. Equal columns are then summed, keeping a sum of 0 as a stored value, as scipy's `sum_duplicates` does; `binary` sets every stored value to 1, a stored 0 included, as scikit-learn's `X.data.fill(1)` does. Then the norm, as in `TfidfTransformer`. Exact but for `"l2"`. Output columns are named `hash0`, `hash1`, ... |
 | `TfidfTransformer` | `idf` (`idf_`, one per column; `null` without `use_idf`), `norm` (`"l1"`, `"l2"` or `null`), `sublinear_tf` | On the row's nonzero values, in column order: `x = log(x); x += 1` (with `sublinear_tf`), then `x *= idf[j]`, then each value divided by the row's norm (`sum |x|` for `"l1"`, `sqrt(sum x * x)` for `"l2"`, each summed in column order); a row whose sum is 0 is left as it is. Exact without `sublinear_tf` and with `"l1"` or `null` |
 
 The exporter refuses what the runtime can't repeat: `analyzer` other than
@@ -364,8 +371,9 @@ pairwise or in column order, depending on how the array is laid out in
 memory) or `"l2"` (numpy's `einsum`, whose SIMD order depends on the CPU),
 `PowerTransformer` (`log1p`, `expm1` and `log` differ in their last bits
 between maths libraries), `TfidfTransformer` and `TfidfVectorizer` with
-`norm="l2"` or `sublinear_tf` (the compiled sum of squares may use fused
-multiply-adds; `log`, as above), and `PCA`, `IncrementalPCA` and `TruncatedSVD`
+`norm="l2"` or `sublinear_tf`, and `HashingVectorizer` with `norm="l2"`
+(the compiled sum of squares may use fused multiply-adds; `log`, as
+above), and `PCA`, `IncrementalPCA` and `TruncatedSVD`
 (scikit-learn multiplies through BLAS, whose summation order depends on the
 library and CPU). Those match within the tolerance above, as does any
 pipeline that contains one. For the projections, `scale` is the size of the

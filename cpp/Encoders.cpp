@@ -359,7 +359,7 @@ class ColumnTransformer : public Transformer {
       branch.name = string(json, "name", bp);
       const std::vector<int64_t> cols = integers(json, "columns", bp, 0, 0, static_cast<int64_t>(in.width()) - 1);
       if (cols.empty()) fail("'" + bp + "columns' must not be empty");
-      std::vector<std::string> names;
+      ColumnNames names;
       std::vector<ColumnKind> kinds;
       for (int64_t c : cols) {
         branch.columns.push_back(static_cast<size_t>(c));
@@ -385,10 +385,8 @@ class ColumnTransformer : public Transformer {
       branch.maxWidth = std::max(branch.maxWidth, branch.columns.size());
       branch.width = names.size();
       maxWidth_ = std::max(maxWidth_, branch.maxWidth);
-      for (size_t c = 0; c < names.size(); ++c) {
-        outputNames_.push_back(branch.name + "__" + names[c]);
-        outputKinds_.push_back(kinds[c]);
-      }
+      outputNames_.append(names, branch.name + "__");
+      outputKinds_.insert(outputKinds_.end(), kinds.begin(), kinds.end());
       branches_.push_back(std::move(branch));
     }
     if (outputWidth() == 0) fail("'" + in.path + "transformers' output no columns");
