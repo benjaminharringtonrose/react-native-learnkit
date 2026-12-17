@@ -1222,7 +1222,14 @@ def _unknown_value(categories):
     if _has_strings(categories):
         return _UNKNOWN_STRING
     finite = [float(v) for v in categories if v is not None and not _is_nan(v)]
-    return (max(finite) + 1.0) if finite else 0.0
+    if not finite:
+        return 0.0
+    # Past 2**53, max + 1 is max itself: the next double up is still unknown
+    # (and below the smallest one, where max is infinite).
+    for v in (max(finite) + 1.0, float(np.nextafter(max(finite), np.inf)), float(np.nextafter(min(finite), -np.inf))):
+        if np.isfinite(v) and v not in finite:
+            return v
+    return 0.0 if 0.0 not in finite else 0.5
 
 
 def _categories(step):

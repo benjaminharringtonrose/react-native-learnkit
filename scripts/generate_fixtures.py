@@ -623,6 +623,22 @@ def fixtures():
         (churn()[0], None),
         extra=unseen,
     )
+    # A numeric missing_values never matches a string column's values (the
+    # runtime holds them as ids: 0, 1, ... and -1 for unseen strings).
+    for mv in (-1, 1):
+        add(
+            f"imputer_numeric_missing_strings_{'m' if mv < 0 else ''}{abs(mv)}",
+            make_pipeline(
+                make_column_transformer(
+                    (make_pipeline(SimpleImputer(missing_values=mv, strategy="most_frequent"),
+                                   OneHotEncoder(handle_unknown="ignore")),
+                     ["device", "tier"])
+                ),
+                LogisticRegression(max_iter=1000),
+            ),
+            churn(),
+            extra=lambda X: X.iloc[:6].assign(device=["tablet", "ios", "watch", "web", "android", "tv"]),
+        )
     add(
         "column_transformer_bernoulli_nb",
         make_pipeline(

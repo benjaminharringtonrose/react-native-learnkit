@@ -1112,3 +1112,19 @@ def test_sample_float32_bools_and_positions(tmp_path):
             (tmp_path / f"{name}.lk.json").write_text(json.dumps(d))
         result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
         assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_unknown_large_numeric_categories(tmp_path):
+    # Above 2**53, the largest category plus 1 is the category itself; the
+    # exporter must still find how unknown values are encoded (all zeros).
+    from sklearn.preprocessing import OneHotEncoder
+
+    X = np.array([[1.7e18], [1.8e18], [1.7e18]])
+    enc = OneHotEncoder(handle_unknown="ignore").fit(X)
+    doc = build_document(enc, sample=np.array([[1.7e18], [1.8e18], [5.0]]))
+    assert doc["sample"]["outputs"]["transform"][2] == [0.0, 0.0]
+    binary = ROOT / "build" / "test" / "learnkit_test"
+    if binary.exists():
+        (tmp_path / "large.lk.json").write_text(json.dumps(doc))
+        result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
