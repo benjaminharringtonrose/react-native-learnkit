@@ -110,7 +110,7 @@ int64_t whole(double v, const std::string& what, int64_t lo, int64_t hi) {
 int64_t parseWhole(const std::string& s, const std::string& what, int64_t lo, int64_t hi) {
   const char* p = s.c_str();
   char* end = nullptr;
-  const double v = std::strtod(p, &end);
+  const double v = parseDouble(p, &end);
   if (end == p) fail(what + " must be a number");
   while (*end == ' ' || *end == '\t') ++end;
   if (*end) fail(what + " must be a number");
@@ -243,7 +243,7 @@ std::vector<double> parseBaseScore(const Value& v, const std::string& path) {
       continue;
     }
     char* end = nullptr;
-    const double d = std::strtod(p, &end);
+    const double d = parseDouble(p, &end);
     if (end == p || !std::isfinite(d)) fail("'" + path + "' must hold finite numbers (got '" + v.string() + "')");
     out.push_back(d);
     p = end;
@@ -287,7 +287,7 @@ void lowerXGBoostTree(Ensemble& m, const Value& tree, const std::string& path) {
     if (const Value* slv = tp->isObject() ? tp->find("size_leaf_vector") : nullptr) {
       double n = 0;
       if (slv->isString()) {
-        n = std::strtod(slv->string().c_str(), nullptr);
+        n = parseDouble(slv->string().c_str(), nullptr);
       } else if (slv->isNumber()) {
         n = slv->number();
       }
@@ -483,7 +483,7 @@ std::vector<double> parseDoubles(const std::string& s, const std::string& what) 
     while (*p == ' ' || *p == '\t') ++p;
     if (!*p) break;
     char* end = nullptr;
-    const double d = std::strtod(p, &end);
+    const double d = parseDouble(p, &end);
     if (end == p) fail("could not read a number in " + what);
     out.push_back(d);
     p = end;
@@ -594,7 +594,7 @@ void applyLightGBMObjective(Ensemble& m, const std::string& line) {
   for (size_t i = 1; i < words.size(); ++i) {
     if (words[i] == "sqrt") sqrt = true;
     if (words[i].rfind("sigmoid:", 0) == 0) {
-      sigmoid = std::strtod(words[i].c_str() + 8, nullptr);
+      sigmoid = parseDouble(words[i].c_str() + 8, nullptr);
       if (!std::isfinite(sigmoid)) fail("the LightGBM objective's sigmoid must be finite");
     }
   }

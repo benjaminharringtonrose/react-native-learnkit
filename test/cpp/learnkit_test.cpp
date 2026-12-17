@@ -210,6 +210,15 @@ void testJson() {
     const std::string decimal = R"([0.5, 1.25e2])";
     Value d = parseJson(decimal.data(), decimal.size());
     check(d.numberAt(0) == 0.5 && d.numberAt(1) == 125, std::string("decimal point under ") + name);
+    // Writing too: metadata and category names are JSON and text with '.'.
+    check(toJson(parseJson(R"({"lr":0.1})", 10)) == R"({"lr":0.10000000000000001})" && formatDouble(1.5) == "1.5",
+          std::string("numbers written under ") + name);
+    char* end = nullptr;
+    const char* lightgbm = "0.25 -1.5e-3 x";
+    const double first = parseDouble(lightgbm, &end);
+    const double second = parseDouble(end, &end);
+    check(first == 0.25 && second == -1.5e-3 && std::string(end) == " x",
+          std::string("numbers in a library's text read under ") + name);
     break;
   }
   std::setlocale(LC_NUMERIC, saved.c_str());
@@ -1687,6 +1696,9 @@ void testInspect() {
             plain.task == "regression" && plain.numFeatures == 1 && !plain.hasSample && plain.metadata.empty() &&
             plain.schemaVersion == 1,
         "inspect a plain file");
+  const ModelInfo marked = inspect("\xEF\xBB\xBF" + doc());
+  check(marked.supported() && marked.steps == plain.steps && load("\xEF\xBB\xBF" + doc()) != nullptr,
+        "inspect skips a UTF-8 byte order mark, as the loader does");
   const ModelInfo meta =
       inspect(doc(kHeader, "[{\"name\": \"x\", \"type\": \"number\"}]",
                   "[{\"type\": \"LinearRegression\", \"coef\": [2], \"intercept\": 1}]",

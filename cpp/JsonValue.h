@@ -93,4 +93,9 @@ Value parseUbjson(const uint8_t* data, size_t size);
 // back to the same double, strings with only the escapes JSON requires.
 std::string toJson(const Value& v);
 
+// strtod and snprintf's "%.17g", with '.' as the decimal point whatever the
+// C locale says (an app may set one with a decimal comma).
+double parseDouble(const char* p, char** end);
+std::string formatDouble(double d);
+
 }  // namespace learnkit

@@ -186,9 +186,7 @@ void readHeader(const Value& root, Model& m) {
   }
   // Compared as a double: a version past int's range can't be converted.
   if (version.number() > kSchemaVersion) {
-    char text[32];
-    std::snprintf(text, sizeof text, "%.17g", version.number());
-    fail("model file has schema_version " + std::string(text) + " but this runtime reads up to " +
+    fail("model file has schema_version " + formatDouble(version.number()) + " but this runtime reads up to " +
          std::to_string(kSchemaVersion) + "; upgrade react-native-learnkit or export with an older learnkit-export");
   }
   m.schemaVersion = static_cast<int>(version.number());
@@ -863,10 +861,9 @@ void keepIterations(Model& m, double begin, double end) {
   }
   const bool whole = begin == std::floor(begin) && end == std::floor(end);
   if (!whole || !(begin >= 0) || !(end > begin) || !(end <= static_cast<double>(rounds))) {
-    char text[96];
-    std::snprintf(text, sizeof text, "[%.17g, %.17g]", begin, end);
-    fail("iterationRange " + std::string(text) + " must be whole numbers [begin, end] with 0 <= begin < end <= " +
-         std::to_string(rounds) + " (the model's boosting rounds)");
+    fail("iterationRange [" + formatDouble(begin) + ", " + formatDouble(end) +
+         "] must be whole numbers [begin, end] with 0 <= begin < end <= " + std::to_string(rounds) +
+         " (the model's boosting rounds)");
   }
   m.estimator->keepIterations(static_cast<size_t>(begin), static_cast<size_t>(end));
   m.hasSample = false;

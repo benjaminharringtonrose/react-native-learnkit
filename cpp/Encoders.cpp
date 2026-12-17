@@ -33,9 +33,7 @@ using namespace params;
 // "%.17g" without trailing noise for whole numbers.
 std::string formatNumber(double v) {
   if (std::isnan(v)) return "nan";
-  char buf[32];
-  std::snprintf(buf, sizeof buf, "%.17g", v);
-  return buf;
+  return formatDouble(v);
 }
 
 // One column's categories: value -> index in the category list.
