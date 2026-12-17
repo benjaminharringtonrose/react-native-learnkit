@@ -1,5 +1,6 @@
 /**
- * react-native-learnkit in an Expo development build: useModel on a
+ * react-native-learnkit in an Expo development build (App.web.tsx is the
+ * web's version): useModel on a
  * ColumnTransformer pipeline, selfTest() on every parity fixture in the
  * repository, loading from files (an asset, a written file), and models in
  * worklets (Worklets.tsx), run once on launch. The Worklets tab has a swipe
@@ -20,7 +21,6 @@ import {
   useModel,
   useModelFromFile,
   type LearnkitModel,
-  type ModelSource,
 } from 'react-native-learnkit';
 
 import churnFile from '../test/fixtures/column_transformer_logistic.lk.json';
@@ -28,37 +28,9 @@ import lightFile from './models/light.lk.json';
 import messagesFile from './models/messages.lk.json';
 import swipeFile from './models/swipe.lk.json';
 import { checkMessages, Messages, type MessageChecks } from './Messages';
+import { checkParity, type Parity } from './parity';
 import { Updates } from './Updates';
 import { checkWorklets, LightDemo, SwipeDemo, type WorkletChecks } from './Worklets';
-
-// Metro's require.context, which React Native's types don't declare.
-type RequireContext = { keys(): string[]; (key: string): unknown };
-declare const require: {
-  (id: string): number;
-  context(dir: string, deep: boolean, filter: RegExp): RequireContext;
-};
-const fixtures = require.context('../test/fixtures', false, /\.lk\.json$/);
-
-type Parity = { passed: number; total: number; values: number; failed: string[] };
-
-async function checkParity(): Promise<Parity> {
-  const result: Parity = { passed: 0, total: 0, values: 0, failed: [] };
-  for (const key of fixtures.keys()) {
-    result.total++;
-    try {
-      const model = await loadModelAsync(fixtures(key) as ModelSource);
-      const r = await model.selfTestAsync();
-      model.dispose();
-      result.values += r.values;
-      if (r.passed) result.passed++;
-      else result.failed.push(`${key}: ${r.failureCount} values differ`);
-    } catch (e: any) {
-      result.failed.push(`${key}: ${e?.message ?? e}`);
-    }
-  }
-  console.log(`[learnkit-expo] parity: ${result.passed}/${result.total} passed`);
-  return result;
-}
 
 type FileChecks = { results: { name: string; ok: boolean; detail: string }[]; writtenUri: string | null };
 
