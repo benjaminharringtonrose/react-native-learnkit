@@ -65,6 +65,10 @@ class PipelineEstimator : public Estimator {
     return estimator_->predictScores(forward(x, a, b, false), out);
   }
   std::vector<std::string> transformNames() const override { return estimator_->transformNames(); }
+  bool unsettled(const double* x) const override {
+    std::vector<double> a(width_), b(width_);
+    return estimator_->unsettled(forward(x, a, b, false));
+  }
 
  private:
   // The row the estimator sees, as Inference.cpp's forwardRow() makes it.
@@ -121,6 +125,14 @@ std::vector<double> readWeights(const StepInput& in, size_t n) {
     if (!std::isfinite(w[i])) fail("'" + in.path + "weights[" + std::to_string(i) + "]' must be a finite number");
   }
   return w;
+}
+
+// Whether any member leaves row x unsettled (selfTest() skips it).
+bool anyUnsettled(const std::vector<Member>& members, const double* x) {
+  for (const auto& member : members) {
+    if (member.pipeline->unsettled(x)) return true;
+  }
+  return false;
 }
 
 double largestMagnitude(const std::vector<Member>& members, const double* x) {
@@ -204,6 +216,7 @@ class VotingClassifier : public Estimator {
   }
 
   double magnitude(const double* x) const override { return largestMagnitude(members_, x); }
+  bool unsettled(const double* x) const override { return anyUnsettled(members_, x); }
 
   std::vector<std::string> transformNames() const override {
     std::vector<std::string> names;
@@ -268,6 +281,7 @@ class VotingRegressor : public Estimator {
   }
 
   double magnitude(const double* x) const override { return largestMagnitude(members_, x); }
+  bool unsettled(const double* x) const override { return anyUnsettled(members_, x); }
 
   std::vector<std::string> transformNames() const override {
     std::vector<std::string> names;
@@ -364,6 +378,9 @@ class Stacking : public Estimator {
   double magnitude(const double* x) const override {
     std::vector<double> row = metaRow(x);
     return std::fmax(final_->magnitude(row.data()), largestMagnitude(members_, x));
+  }
+  bool unsettled(const double* x) const override {
+    return anyUnsettled(members_, x) || final_->unsettled(metaRow(x).data());
   }
 
   bool predictScores(const double* x, std::vector<double>& out) const override {
@@ -500,6 +517,7 @@ class OneVsRest : public Estimator {
   }
 
   double magnitude(const double* x) const override { return largestMagnitude(members_, x); }
+  bool unsettled(const double* x) const override { return anyUnsettled(members_, x); }
 
   bool predictScores(const double* x, std::vector<double>& out) const override {
     out = scoresOf(x);
@@ -588,6 +606,13 @@ class Calibrated : public Estimator {
     } else {
       out[0] = static_cast<double>(argmax(mean));
     }
+  }
+
+  bool unsettled(const double* x) const override {
+    for (const auto& fold : folds_) {
+      if (fold.pipeline->unsettled(x)) return true;
+    }
+    return false;
   }
 
   // The member's scale, times the steepest calibrator, times the logit's
@@ -769,6 +794,8 @@ class TransformedTarget : public Estimator {
     out[0] = y;
   }
 
+  bool unsettled(const double* x) const override { return regressor_->unsettled(x); }
+
   // The regressor's scale, carried through each operation by its slope.
   double magnitude(const double* x) const override {
     double y = 0;
@@ -874,6 +901,7 @@ class OneVsOne : public Estimator {
   double magnitude(const double* x) const override {
     return largestMagnitude(members_, x) * static_cast<double>(classes_);
   }
+  bool unsettled(const double* x) const override { return anyUnsettled(members_, x); }
 
   bool predictScores(const double* x, std::vector<double>& out) const override {
     std::vector<double> y = decisionOf(x);
@@ -945,6 +973,7 @@ class MultiOutputRegressor : public Estimator {
   }
 
   double magnitude(const double* x) const override { return largestMagnitude(members_, x); }
+  bool unsettled(const double* x) const override { return anyUnsettled(members_, x); }
 
  private:
   std::vector<Member> members_;

@@ -144,6 +144,14 @@ def halves(data):
     return (X.iloc[::2], y.iloc[::2]), lambda _: held.iloc[np.linspace(0, len(held) - 1, 20).astype(int)]
 
 
+def grid_classes():
+    """Small whole-number features: many points at equal distances, so
+    neighbours tie at the k-th place."""
+    rng = np.random.default_rng(7)
+    X = pd.DataFrame(rng.integers(0, 8, size=(240, 4)).astype(float), columns=["a", "b", "c", "d"])
+    return X, pd.Series((X.a + X.b + rng.integers(0, 2, size=240)) % 3, name="target").astype(int)
+
+
 def iris_named():
     """Iris with string class labels."""
     X, y = iris()
@@ -1099,6 +1107,12 @@ def fixtures():
     neighbours("knn_classifier_cosine", KNeighborsClassifier(n_neighbors=6, metric="cosine", weights="distance"), cancer())
     neighbours("knn_classifier_minkowski_p3", KNeighborsClassifier(n_neighbors=4, p=3, weights="distance"), iris())
     neighbours("knn_classifier_chebyshev", KNeighborsClassifier(n_neighbors=8, metric="chebyshev"), iris())
+    # Ensembles pass their members' unsettled rows on.
+    neighbours("voting_knn",
+               VotingClassifier([("knn", KNeighborsClassifier()), ("lr", LogisticRegression(max_iter=1000))],
+                                voting="soft"),
+               grid_classes())
+    neighbours("one_vs_rest_knn", OneVsRestClassifier(KNeighborsClassifier(n_neighbors=4)), grid_classes())
     neighbours("knn_regressor", KNeighborsRegressor(), diabetes())
     neighbours("knn_regressor_distance", KNeighborsRegressor(n_neighbors=10, weights="distance"), diabetes())
     neighbours("knn_regressor_brute_scaled",
