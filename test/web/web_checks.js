@@ -58,6 +58,7 @@ async function runChecks(api, files, cold) {
   var expectedTested = 0;
   var inverseTested = 0;
   var pathsTested = 0;
+  var neighborsTested = 0;
   for (var i = 0; i < names.length; i++) {
     var name = names[i];
     if (!/\.lk\.json$/.test(name)) continue;
@@ -102,6 +103,29 @@ async function runChecks(api, files, cold) {
       check(wrong === 0 && JSON.stringify(restoredAsync) === JSON.stringify(restored),
         name + ': inverseTransform matches scikit-learn, sync and async (' + wrong + ' values differ)');
       inverseTested++;
+    }
+    if (expectedDoc.kneighbors) {
+      // Exact parity, ties included, is selfTest's (C++); here distances
+      // within 1e-4 (scikit-learn's BLAS distances, |x|^2 - 2 x.y + |y|^2,
+      // can be off by that much near 0 on raw data), and indices equal but
+      // among points at the same distance.
+      var nInputs = JSON.parse(files.text('fixtures/' + name)).sample.inputs;
+      var near = model.kneighbors(nInputs);
+      var nearAsync = await model.kneighborsAsync(nInputs);
+      var agrees = expectedDoc.kneighbors.every(function (row, r) {
+        var k = row.length / 2;
+        var d = near.distances[r];
+        for (var j = 0; j < k; j++) {
+          if (!(Math.abs(row[j] - d[j]) <= 1e-9 * Math.abs(row[j]) + 1e-4)) return false;
+          if (row[k + j] === near.indices[r][j]) continue;
+          var tied = j === k - 1 || d.some(function (v, jj) { return jj !== j && Math.abs(v - d[j]) <= 1e-4; });
+          if (!tied) return false;
+        }
+        return true;
+      });
+      check(agrees && JSON.stringify(nearAsync) === JSON.stringify(near),
+        name + ': kneighbors matches scikit-learn, sync and async');
+      neighborsTested++;
     }
     if (expectedDoc.decision_path) {
       // The runtime's layout: each tree's path in a slot padded with -1.
@@ -159,6 +183,7 @@ async function runChecks(api, files, cold) {
   }
   check(tested > 200, 'ran the fixtures (' + tested + ')');
   check(expectedTested >= 60, 'checked predictLogProba on the fixtures that have it (' + expectedTested + ')');
+  check(neighborsTested >= 12, 'checked kneighbors on the fixtures that have it (' + neighborsTested + ')');
   check(pathsTested >= 16, 'checked decisionPath on the fixtures that have it (' + pathsTested + ')');
   check(inverseTested >= 25, 'checked inverseTransform on the fixtures that have it (' + inverseTested + ')');
 

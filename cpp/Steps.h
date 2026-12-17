@@ -29,6 +29,9 @@ class Value;
 // InverseTransform reads transform's output columns and writes the model's
 // features. DecisionPath writes each tree's path from the root (node 0) in
 // a slot of the tree's depth + 1 values, padded with -1.
+// KNeighbors is in a file's output.methods only for NearestNeighbors; the
+// runtime adds it for the other k-neighbours models. It writes the k
+// distances, nearest first, then their k indices into the stored points.
 enum class Method {
   Predict,
   PredictProba,
@@ -38,7 +41,8 @@ enum class Method {
   Apply,
   PredictLogProba,
   InverseTransform,
-  DecisionPath
+  DecisionPath,
+  KNeighbors
 };
 
 // scikit-learn's name for `m`, e.g. "predict_proba".
@@ -318,6 +322,11 @@ class Estimator : public StepBase {
   // within the tolerance, so selfTest() doesn't compare them: neighbours
   // tied at the cut-off (Neighbors.cpp). Most estimators are always settled.
   virtual bool unsettled(const double*) const { return false; }
+  // Before selfTest() compares row x's output of `m` with scikit-learn's:
+  // makes `actual` agree with `expected` where the two differ only as
+  // scikit-learn's own arithmetic allows (a neighbour's distance through
+  // BLAS, neighbours tied at a distance listed in another order).
+  virtual void alignOutput(Method, const double* /*x*/, const double* /*expected*/, double* /*actual*/) const {}
 };
 
 // The double nearest the float32 that numpy's astype(np.float32) gives
@@ -425,6 +434,8 @@ std::unique_ptr<Estimator> makeRadiusNeighborsClassifier(const StepInput& in);
 std::unique_ptr<Estimator> makeRadiusNeighborsRegressor(const StepInput& in);
 // LocalOutlierFactor with novelty=True: anomaly detection.
 std::unique_ptr<Estimator> makeLocalOutlierFactor(const StepInput& in);
+// NearestNeighbors: kneighbors only (task "neighbors").
+std::unique_ptr<Estimator> makeNearestNeighbors(const StepInput& in);
 
 // Kernel SVMs (Svm.cpp): SVC and NuSVC; SVR and NuSVR; OneClassSVM.
 std::unique_ptr<Estimator> makeSvmClassifier(const StepInput& in);

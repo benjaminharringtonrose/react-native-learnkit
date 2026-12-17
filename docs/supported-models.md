@@ -36,7 +36,7 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `GradientBoostingClassifier`, `GradientBoostingRegressor` (default or `"zero"` init) | `predict`, `predict_proba`, `decision_function`, `apply` | M2 | supported |
 | `HistGradientBoostingClassifier`, `HistGradientBoostingRegressor`, including categorical features | `predict`, `predict_proba`, `decision_function` | M2, M3 | supported |
 | `IsolationForest` | `predict`, `score_samples`, `decision_function` | M2 | supported |
-| `LocalOutlierFactor` with `novelty=True` (the neighbours' metrics; fitted on dense float64 data) | `predict`, `score_samples`, `decision_function` | v0.8 | supported |
+| `LocalOutlierFactor` with `novelty=True` (the neighbours' metrics; fitted on dense float64 data) | `predict`, `score_samples`, `decision_function`, `kneighbors` | v0.8 | supported |
 | `KMeans`, `MiniBatchKMeans` (task `clustering`) | `predict` (the cluster number), `transform` (the distance to each centre) | v0.4 | supported |
 | `VotingClassifier` (soft and hard, with weights) | `predict`, `predict_proba` (soft), `transform` | v0.5 | supported |
 | `VotingRegressor` | `predict`, `transform` | v0.5 | supported |
@@ -61,7 +61,8 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `GaussianNB`, `BernoulliNB`, `MultinomialNB`, `ComplementNB` | `predict`, `predict_proba` | M3 | supported |
 | `XGBClassifier`, `XGBRegressor`, `XGBRFClassifier`, `XGBRFRegressor` (`gbtree` and `dart`; objectives `binary:logistic` and `multi:softprob` for classifiers, `reg:squarederror`, `reg:squaredlogerror`, `reg:pseudohubererror`, `reg:absoluteerror`, `reg:logistic`, `count:poisson`, `reg:gamma`, `reg:tweedie` for regressors; one target; NaN as the missing value) | `predict`, `predict_proba`, `decision_function` (the raw scores, `output_margin=True`), `apply` (each tree's leaf, as `apply`) | v0.9 | supported |
 | `LGBMClassifier`, `LGBMRegressor` (`gbdt`, `dart`, `goss`, `rf`; `binary`, `multiclass`, `multiclassova`; the regression objectives, `poisson`, `gamma`, `tweedie`, `cross_entropy`, `cross_entropy_lambda`, `reg_sqrt`; numeric categorical features; `zero_as_missing`, `use_missing`) | `predict`, `predict_proba`, `decision_function` (the raw scores, `raw_score=True`), `apply` (each tree's leaf, `pred_leaf=True`) | v0.9 | supported |
-| `KNeighborsClassifier`, `KNeighborsRegressor`, `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` (single output; `weights` `"uniform"` or `"distance"`; `metric` `euclidean`, `manhattan`, `chebyshev`, `minkowski` with any `p >= 1`, or `cosine`; fitted on dense float64 data) | `predict`, `predict_proba` (classifiers) | v0.8 | supported |
+| `KNeighborsClassifier`, `KNeighborsRegressor`, `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` (single output; `weights` `"uniform"` or `"distance"`; `metric` `euclidean`, `manhattan`, `chebyshev`, `minkowski` with any `p >= 1`, or `cosine`; fitted on dense float64 data) | `predict`, `predict_proba` (classifiers), `kneighbors` (the `KNeighbors*` models) | v0.8, v0.11 | supported |
+| `NearestNeighbors` (task `neighbors`; the same metrics; fitted on dense float64 data) | `kneighbors` | v0.11 | supported |
 | `Binarizer`, `Normalizer` (`"l1"`, `"l2"`, `"max"`) | `transform` | v0.4 | supported |
 | `KBinsDiscretizer` (every strategy; `"ordinal"`, `"onehot"`, `"onehot-dense"`; `dtype` float64 or float32) | `transform`, `inverse_transform` | v0.4 | supported |
 | `PolynomialFeatures` (`degree` a number or `(min, max)`, `interaction_only`, `include_bias`) | `transform` | v0.4 | supported |

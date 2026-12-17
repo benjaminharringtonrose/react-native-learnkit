@@ -4,6 +4,8 @@ import type {
   DecisionValues,
   FeatureType,
   InverseRows,
+  KNeighbors,
+  KNeighborsRow,
   ModelMetadata,
   NativeLearnkitModel,
   NativeTransformOutput,
@@ -16,7 +18,16 @@ import type {
   TransformValue,
   WorkletModel,
 } from './types';
-import { inverseInput, inverseRows, labelsOf, pathsOf, shapeRows, toArray, transformRows } from './worklet';
+import {
+  inverseInput,
+  inverseRows,
+  labelsOf,
+  neighborsOf,
+  pathsOf,
+  shapeRows,
+  toArray,
+  transformRows,
+} from './worklet';
 
 /**
  * A loaded scikit-learn model or pipeline.
@@ -361,6 +372,35 @@ export class LearnkitModel {
   /** `decisionPath` off the JS thread; see "Async calls" above. */
   async decisionPathAsync(input: Rows): Promise<number[][][]> {
     return this.runAsync('decisionPath', input, (part, out) => pathsOf(out as Float64Array, this.rowCount(part)));
+  }
+
+  // --- kneighbors ------------------------------------------------------------
+
+  /**
+   * scikit-learn's `kneighbors`, for `KNeighborsClassifier`,
+   * `KNeighborsRegressor`, `LocalOutlierFactor` and `NearestNeighbors` (after
+   * any preprocessing): per row, the `n_neighbors` nearest stored points,
+   * nearest first, as their distances and their indices in the data the
+   * model was fitted on. Points at the same distance come in index order.
+   */
+  kneighbors(input: Rows): KNeighbors {
+    return neighborsOf(this.live().kneighbors(input), this.rowCount(input));
+  }
+
+  /** `kneighbors` for one row. */
+  kneighborsOne(row: Row): KNeighborsRow {
+    const { distances, indices } = this.kneighbors([row]);
+    return { distances: distances[0] as number[], indices: indices[0] as number[] };
+  }
+
+  /** `kneighbors` off the JS thread; see "Async calls" above. */
+  async kneighborsAsync(input: Rows): Promise<KNeighbors> {
+    // Per row [distances, indices], so that chunks join as rows do.
+    const rows = await this.runAsync('kneighbors', input, (part, out) => {
+      const n = neighborsOf(out as Float64Array, this.rowCount(part));
+      return n.distances.map((d, r) => [d, n.indices[r] as number[]]);
+    });
+    return { distances: rows.map((r) => r[0] as number[]), indices: rows.map((r) => r[1] as number[]) };
   }
 
   // --- inverse_transform -----------------------------------------------------

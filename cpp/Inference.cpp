@@ -455,6 +455,7 @@ SelfTestResult selfTest(const Model& m) {
       // A row whose answer sklearn's own arithmetic can't settle (neighbours
       // tied at the cut-off) isn't compared, or counted.
       if (m.estimator && m.estimator->unsettled(z)) continue;
+      if (m.estimator) m.estimator->alignOutput(o.method, z, expected, actual.data());
       result.values += o.width;
       // Labels and clusters must match, unless the two are tied.
       if (o.method == Method::Predict && (m.estimator->isClassifier() || m.task == Task::Clustering)) {

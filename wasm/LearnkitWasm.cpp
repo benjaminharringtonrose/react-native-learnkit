@@ -46,7 +46,8 @@ int g_next = 1;
 // The methods, numbered as src/web/ numbers them.
 constexpr Method kMethods[] = {Method::Predict,      Method::PredictProba, Method::DecisionFunction, Method::Transform,
                                Method::ScoreSamples, Method::Apply,        Method::PredictLogProba,
-                               Method::InverseTransform, Method::DecisionPath};
+                               Method::InverseTransform, Method::DecisionPath,
+                               Method::KNeighbors};
 
 const char* give(std::string s) {
   g_text = std::move(s);

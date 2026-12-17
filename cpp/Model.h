@@ -43,7 +43,7 @@ struct Feature {
   std::vector<std::string> categories;
 };
 
-enum class Task { Classification, Regression, AnomalyDetection, Transform, Clustering };
+enum class Task { Classification, Regression, AnomalyDetection, Transform, Clustering, Neighbors };
 
 // A class label as sklearn stores it in classes_: a string or a number.
 struct Label {
@@ -193,6 +193,11 @@ Model::LogProba logProbaFor(const std::string& finalType);
 // decision tree, a random forest or extra trees; scikit-learn's own,
 // offered after any preprocessing steps too).
 bool hasDecisionPath(const std::string& finalType);
+
+// Whether a model whose final step has this type has kneighbors without
+// listing it: KNeighborsClassifier, KNeighborsRegressor, LocalOutlierFactor.
+// (NearestNeighbors lists it.)
+bool hasKNeighbors(const std::string& finalType);
 
 // The sklearn method names a file may list in output.methods.
 const std::unordered_set<std::string>& knownMethods();

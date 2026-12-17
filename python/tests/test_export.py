@@ -20,6 +20,7 @@ from sklearn.neighbors import (
     KNeighborsClassifier,
     KNeighborsRegressor,
     LocalOutlierFactor,
+    NearestNeighbors,
     RadiusNeighborsClassifier,
     RadiusNeighborsRegressor,
 )
@@ -850,6 +851,27 @@ def test_neighbors_refuse_float32_and_several_targets():
         build_document(KNeighborsClassifier().fit(X, np.column_stack([y, y])))
 
 
+def test_nearest_neighbors_document():
+    X, _ = load_iris(return_X_y=True)
+    model = make_pipeline(StandardScaler(), NearestNeighbors(n_neighbors=3, metric="manhattan", radius=0.7)).fit(X)
+    doc = build_document(model, sample=X[:4])
+    step = doc["steps"][-1]
+    assert doc["output"] == {"task": "neighbors", "methods": ["kneighbors"]}
+    assert step["type"] == "NearestNeighbors" and step["metric"] == "manhattan" and step["n_neighbors"] == 3
+    assert step["radius"] == 0.7 and "weights" not in step and len(step["points"]) == 150
+    # The sample: per row, the distances, then the indices (a pipeline
+    # doesn't pass kneighbors on, so through its preprocessing).
+    distances, indices = model[-1].kneighbors(model[:-1].transform(X[:4]))
+    assert doc["sample"]["outputs"]["kneighbors"] == np.hstack([distances, indices]).tolist()
+
+
+def test_kneighbors_is_not_listed_by_other_models():
+    # The runtime adds it; a runtime before 0.11 would refuse a file listing it.
+    X, y = load_iris(return_X_y=True)
+    assert "kneighbors" not in build_document(KNeighborsClassifier().fit(X, y))["output"]["methods"]
+    assert "kneighbors" not in build_document(LocalOutlierFactor(novelty=True).fit(X))["output"]["methods"]
+
+
 def test_runtime_runs_neighbors(tmp_path):
     binary = ROOT / "build" / "test" / "learnkit_test"
     if not binary.exists():
@@ -859,6 +881,7 @@ def test_runtime_runs_neighbors(tmp_path):
         "knn": make_pipeline(StandardScaler(), KNeighborsClassifier(weights="distance")),
         "radius": make_pipeline(StandardScaler(), RadiusNeighborsRegressor(radius=5.0, weights="distance")),
         "lof": make_pipeline(StandardScaler(), LocalOutlierFactor(n_neighbors=12, novelty=True)),
+        "nearest": make_pipeline(StandardScaler(), NearestNeighbors(n_neighbors=6, algorithm="brute")),
     }
     for name, model in models.items():
         # Float targets: with integer ones, scikit-learn's NaN for a row with

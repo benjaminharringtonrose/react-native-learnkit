@@ -1,6 +1,8 @@
 // Nearest neighbours: KNeighborsClassifier, KNeighborsRegressor,
-// RadiusNeighborsClassifier, RadiusNeighborsRegressor, and
-// LocalOutlierFactor(novelty=True).
+// RadiusNeighborsClassifier, RadiusNeighborsRegressor,
+// LocalOutlierFactor(novelty=True) and NearestNeighbors. The k-neighbours
+// models also give kneighbors: the k nearest stored points' distances and
+// indices.
 //
 // Brute force over the stored training points, whatever algorithm sklearn
 // used to find them (its trees give the same neighbours). Distances are
@@ -110,8 +112,38 @@ class Neighbors : public Estimator {
     }
   }
 
-  bool supports(Method m) const override { return m == Method::Predict; }
-  size_t width(Method) const override { return 1; }
+  bool supports(Method m) const final { return (m == Method::KNeighbors && !radius_) || ownSupports(m); }
+  size_t width(Method m) const final { return m == Method::KNeighbors ? 2 * k_ : ownWidth(m); }
+  void compute(Method m, const double* x, double* out) const final {
+    if (m != Method::KNeighbors) return ownCompute(m, x, out);
+    // The k nearest, nearest first; points at the same distance by index.
+    const std::vector<Hit>& hits = neighbours(x);
+    for (size_t j = 0; j < k_; ++j) {
+      out[j] = distanceOf(hits[j].reduced);
+      out[k_ + j] = static_cast<double>(hits[j].index);
+    }
+  }
+
+  // kneighbors: scikit-learn's distances through BLAS (Euclidean and cosine
+  // with algorithm="brute") are off by up to a few DBL_EPSILON times the
+  // size of their terms, and points at the same distance may come in
+  // another order (or, at the k-th place, be other points). An index
+  // scikit-learn gives in place of ours is the same answer when that point
+  // is as near as ours; a distance, when the two agree as the metric allows.
+  void alignOutput(Method m, const double* x, const double* expected, double* actual) const override {
+    if (m != Method::KNeighbors) return;
+    const double xs = size(x);
+    const double xNorm = metric_ == Metric::Cosine ? euclideanNorm(x) : 0;
+    for (size_t j = 0; j < k_; ++j) {
+      const double e = expected[k_ + j];
+      if (e != actual[k_ + j] && e >= 0 && e < static_cast<double>(n_) && e == std::floor(e)) {
+        const auto i = static_cast<size_t>(e);
+        if (sameDistance(distanceOf(reducedDistance(x, xNorm, i)), actual[j], xs, sizes_[i])) actual[k_ + j] = e;
+      }
+      const auto i = static_cast<size_t>(actual[k_ + j]);
+      if (sameDistance(expected[j], actual[j], xs, sizes_[i])) actual[j] = expected[j];
+    }
+  }
 
   // A row is unsettled when sklearn's own distances may not be accurate
   // enough to settle it: the k-th and (k+1)-th nearest points tied within
@@ -157,9 +189,26 @@ class Neighbors : public Estimator {
   }
 
  protected:
+  // The model's own methods, beside kneighbors.
+  virtual bool ownSupports(Method m) const { return m == Method::Predict; }
+  virtual size_t ownWidth(Method) const { return 1; }
+  virtual void ownCompute(Method m, const double* x, double* out) const = 0;
+
   // Whether stored points i and j vote for the same class or hold the same
   // target.
   virtual bool sameAnswer(size_t i, size_t j) const = 0;
+
+  // Whether distances a and b, from a row whose terms have size xs to a
+  // point whose terms have size ys, differ only as scikit-learn's arithmetic
+  // can: the squared Euclidean distance by 16 DBL_EPSILON (xs + ys), the
+  // cosine distance by 16 DBL_EPSILON per column, or within the tolerance.
+  bool sameDistance(double a, double b, double xs, double ys) const {
+    if (closeEnough(a, b, 1)) return true;
+    constexpr double eps = std::numeric_limits<double>::epsilon();
+    if (metric_ == Metric::Euclidean) return std::fabs(a * a - b * b) <= 16 * eps * (xs + ys);
+    if (metric_ == Metric::Cosine) return std::fabs(a - b) <= 16 * eps * static_cast<double>(inputWidth());
+    return false;
+  }
 
   // The neighbours of x: the k nearest, nearest first (ties by index), or
   // every point within the radius, in index order, as sklearn lists them.
@@ -305,11 +354,12 @@ class NeighborsClassifier : public Neighbors {
   }
 
   bool isClassifier() const override { return true; }
-  bool supports(Method m) const override { return m == Method::Predict || m == Method::PredictProba; }
-  size_t width(Method m) const override { return m == Method::PredictProba ? numClasses_ : 1; }
   double magnitude(const double*) const override { return 1; }
 
-  void compute(Method m, const double* x, double* out) const override {
+ protected:
+  bool ownSupports(Method m) const override { return m == Method::Predict || m == Method::PredictProba; }
+  size_t ownWidth(Method m) const override { return m == Method::PredictProba ? numClasses_ : 1; }
+  void ownCompute(Method m, const double* x, double* out) const override {
     std::vector<double> votes(numClasses_);
     const bool none = vote(x, votes.data());
     if (m == Method::Predict) {
@@ -327,6 +377,7 @@ class NeighborsClassifier : public Neighbors {
 
   bool sameAnswer(size_t i, size_t j) const override { return labels_[i] == labels_[j]; }
 
+ public:
   bool predictScores(const double* x, std::vector<double>& out) const override {
     std::vector<double> votes(numClasses_);
     vote(x, votes.data());
@@ -380,9 +431,17 @@ class NeighborsRegressor : public Neighbors {
 
   bool isClassifier() const override { return false; }
 
+  // The largest target among the neighbours: the mean is a sum of them.
+  double magnitude(const double* x) const override {
+    double best = 0;
+    for (const Hit& h : neighbours(x)) best = std::max(best, std::fabs(targets_[h.index]));
+    return best;
+  }
+
+ protected:
   // The mean of the neighbours' targets (numpy's mean), or their average
   // weighted by 1 / distance. NaN for a radius row with no neighbours.
-  void compute(Method, const double* x, double* out) const override {
+  void ownCompute(Method, const double* x, double* out) const override {
     const std::vector<Hit>& hits = neighbours(x);
     if (hits.empty()) {
       out[0] = std::numeric_limits<double>::quiet_NaN();
@@ -402,13 +461,6 @@ class NeighborsRegressor : public Neighbors {
   }
 
   bool sameAnswer(size_t i, size_t j) const override { return targets_[i] == targets_[j]; }
-
-  // The largest target among the neighbours: the mean is a sum of them.
-  double magnitude(const double* x) const override {
-    double best = 0;
-    for (const Hit& h : neighbours(x)) best = std::max(best, std::fabs(targets_[h.index]));
-    return best;
-  }
 
  private:
   std::vector<double> targets_;
@@ -434,11 +486,22 @@ class LocalOutlierFactor : public Neighbors {
   }
 
   bool isClassifier() const override { return false; }
-  bool supports(Method m) const override {
+
+  // sklearn's distances differ from the exact ones by about DBL_EPSILON
+  // times the size of their terms (Euclidean: squared, so relative to d^2;
+  // cosine: relative to d), and the score moves with them in proportion.
+  double magnitude(const double* x) const override {
+    double spread = 1;
+    const double score = scoreOf(x, &spread);
+    return std::fabs(score) * spread + std::fabs(offset_);
+  }
+
+ protected:
+  bool ownSupports(Method m) const override {
     return m == Method::Predict || m == Method::DecisionFunction || m == Method::ScoreSamples;
   }
 
-  void compute(Method m, const double* x, double* out) const override {
+  void ownCompute(Method m, const double* x, double* out) const override {
     const double score = scoreOf(x, nullptr);
     const double decision = score - offset_;
     if (m == Method::ScoreSamples) {
@@ -448,15 +511,6 @@ class LocalOutlierFactor : public Neighbors {
     } else {
       out[0] = decision < 0 ? -1 : 1;
     }
-  }
-
-  // sklearn's distances differ from the exact ones by about DBL_EPSILON
-  // times the size of their terms (Euclidean: squared, so relative to d^2;
-  // cosine: relative to d), and the score moves with them in proportion.
-  double magnitude(const double* x) const override {
-    double spread = 1;
-    const double score = scoreOf(x, &spread);
-    return std::fabs(score) * spread + std::fabs(offset_);
   }
 
   bool sameAnswer(size_t i, size_t j) const override { return lrd_[i] == lrd_[j] && kDistance_[i] == kDistance_[j]; }
@@ -486,10 +540,32 @@ class LocalOutlierFactor : public Neighbors {
   double offset_ = 0;
 };
 
+// NearestNeighbors: the stored points, the metric and n_neighbors, for
+// kneighbors. Its "radius" is for radius_neighbors, which this runtime
+// doesn't offer yet.
+class NearestNeighbors : public Neighbors {
+ public:
+  explicit NearestNeighbors(const StepInput& in) : Neighbors(in, false, false) {}
+
+  bool isClassifier() const override { return false; }
+  double magnitude(const double*) const override { return 1; }
+  // Its only output is the neighbours, whose ties alignOutput() settles.
+  bool unsettled(const double*) const override { return false; }
+
+ protected:
+  bool ownSupports(Method) const override { return false; }
+  void ownCompute(Method, const double*, double*) const override {}
+  bool sameAnswer(size_t, size_t) const override { return true; }
+};
+
 }  // namespace
 
 std::unique_ptr<Estimator> makeLocalOutlierFactor(const StepInput& in) {
   return std::make_unique<LocalOutlierFactor>(in);
+}
+
+std::unique_ptr<Estimator> makeNearestNeighbors(const StepInput& in) {
+  return std::make_unique<NearestNeighbors>(in);
 }
 
 std::unique_ptr<Estimator> makeKNeighborsClassifier(const StepInput& in) {

@@ -299,7 +299,8 @@ bool parseField(const std::string& name, const char* begin, const char* end, Val
 }
 
 bool knownTask(const std::string& t) {
-  for (Task k : {Task::Classification, Task::Regression, Task::AnomalyDetection, Task::Transform, Task::Clustering}) {
+  for (Task k : {Task::Classification, Task::Regression, Task::AnomalyDetection, Task::Transform, Task::Clustering,
+                 Task::Neighbors}) {
     if (t == taskName(k)) return true;
   }
   return false;
@@ -434,6 +435,9 @@ ModelInfo inspectModel(const char* data, size_t size) {
   }
   if (!info.steps.empty() && hasDecisionPath(info.steps.back())) {
     info.methods.push_back(methodName(Method::DecisionPath));
+  }
+  if (!info.steps.empty() && hasKNeighbors(info.steps.back())) {
+    info.methods.push_back(methodName(Method::KNeighbors));
   }
   const auto& supported = supportedSteps();
   const std::unordered_set<std::string> known(supported.begin(), supported.end());
