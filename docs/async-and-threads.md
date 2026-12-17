@@ -51,4 +51,4 @@ An async call holds its own reference to the model, so calling `dispose()` while
 
 ## Measuring it yourself
 
-The [benchmark app](example-apps.md#benchmark) measures the longest gap between timer callbacks on the JS thread during a call. `setTimeout(0)` fires on frame boundaries, so even an idle app shows gaps of about 12 ms on a Pixel 7 and 17 ms on an iPhone 17. An async call of 100,000 row objects stays within a millisecond of that. A sync call of 10,000 rows blocks for its whole 60–90 ms.
+The [benchmark app](example-apps.md#benchmark) measures the longest gap between timer callbacks on the JS thread during a call. `setTimeout(0)` fires on frame boundaries, so even an idle app shows gaps of about 12 ms on a Pixel 7 and 17 ms on an iPhone 17. An async call of 100,000 row objects stays within a millisecond of that on the iPhone. On the Pixel 7 it did too when measured for v0.3, but in December 2026 the same call left gaps of 29–44 ms, with the library's v0.3 code as well as v0.7's: something in the phone or the toolchain changed, and smaller read chunks are the likely fix. A sync call of 10,000 rows blocks for its whole 60–90 ms.

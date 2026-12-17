@@ -26,6 +26,12 @@
   TF-IDF and logistic regression model as you type, and checks its parity
   and its time per message on launch. The benchmark app times a 20,000-term
   text classifier on 1,000 messages.
+- Measured: one message through that classifier takes 23 µs on a Pixel 7
+  and 8 µs on an iPhone 17 (the v0.7 target was 1 ms), matching
+  scikit-learn on all 1,000 messages.
+- Found: on the Pixel 7, an async call on 100,000 row objects now holds
+  the JS thread for up to 29–44 ms (12 ms when measured for v0.3). v0.3's
+  own code measures the same today, so this isn't a change in the library.
 
 ## 0.6.0
 

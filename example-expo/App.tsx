@@ -129,7 +129,7 @@ export default function App() {
   const light = useModel(lightFile);
   const messages = useModel(messagesFile);
   return (
-    <GestureHandlerRootView style={styles.root}>
+    <GestureHandlerRootView style={styles.app}>
       <StatusBar style="dark" />
       <View style={styles.tabs}>
         {(['checks', 'worklets', 'messages', 'updates'] as const).map(t => (
@@ -301,6 +301,8 @@ function Checks() {
 }
 
 const styles = StyleSheet.create({
+  // White whatever the system theme: the app's colours are for a light background.
+  app: { flex: 1, backgroundColor: 'white' },
   root: { flex: 1 },
   hidden: { display: 'none' },
   tabs: { flexDirection: 'row', gap: 6, paddingTop: 60, paddingHorizontal: 20 },

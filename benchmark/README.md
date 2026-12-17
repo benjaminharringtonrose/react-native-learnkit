@@ -118,8 +118,21 @@ show where a stall comes from.
 
 ### Text (v0.7)
 
-Not measured on the phones yet. On an M-series Mac the runtime scores one
-message through a larger model (50,000 terms, 20 classes) in 7 µs.
+The TF-IDF + logistic regression classifier (words and word pairs, 20,000
+terms, 10 classes, 4.9 MB), on 1,000 held-out messages of 5 to 80 words.
+Release builds of v0.7, December 2026, median of three runs.
+
+| Measure | Pixel 7 | iPhone 17 |
+|---|---|---|
+| Parity with scikit-learn, largest difference | 5.6e-16 (within the tolerance: `norm="l2"` takes a square root) | 5.6e-16 |
+| One message (`predictProbaOne`), mean over the 1,000 | **23 µs** (23–29) | **8.1 µs** |
+| The longest message (80 words) | 51 µs (49–51) | 18 µs |
+| 1,000 messages, `predictProba` (sync) | 23 ms (21–24) | 6.7 ms |
+| 1,000 messages, `predictProbaAsync` | 24 ms (22–26) | 7.9 ms |
+| Load (`loadModelAsync`, imported object) | 105 ms (98–125) | 31 ms |
+
+On an M-series Mac a larger model (50,000 terms, 20 classes) scores one
+message in 7 µs.
 
 ### Against the targets
 
@@ -146,6 +159,21 @@ message through a larger model (50,000 terms, 20 classes) in 7 µs.
   thread for 20–40 ms in an app with a heap as large as this one's (it
   holds the 9.9 MB model as an imported object).
 - **Native size: met** (under 500 KB).
+- **One message through a text classifier in under 1 ms (v0.7): met,
+  about 43× under on the Pixel 7** (23 µs; the longest message 51 µs) and
+  8 µs on the iPhone. A message costs the work of its own words: the
+  vectorizer's output stays sparse through TF-IDF and the linear model.
+
+**Re-measured in v0.7: the Pixel 7's JS-thread stalls are back.** During
+the 100,000-row async call on row objects, the longest gap between ticks
+was 40 ms (29–44) on the Pixel 7, against 12 ms in v0.3; the iPhone still
+meets the target (17 ms, its idle baseline). It isn't v0.7, nor anything
+since v0.3: the same app built today with v0.6.0's library gives 34 ms
+(25–34), and with v0.3.0's 36 ms (31–52). So what changed is the phone
+or the app's toolchain (React Native, Hermes, Android updates) since the
+v0.3 measurement. The gaps come every 20–30 ms through the read, so a
+2,500-row chunk now takes longer than the 8 ms reading budget allows for;
+smaller chunks are the likely fix.
 
 Measured outside the app, a 9.9 MB load takes 68 ms on the Pixel 7's fast
 cores and 355 ms on its slow ones (`taskset`). That gap explains most of
