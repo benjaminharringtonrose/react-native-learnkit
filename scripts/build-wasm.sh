@@ -43,7 +43,7 @@ done
 # -fwasm-exceptions: the core throws std::runtime_error; the C functions catch.
 VERSION="$(node -p "require('$ROOT/package.json').version")"
 em++ -std=c++17 -Oz -ffp-contract=off -fwasm-exceptions -DLEARNKIT_VERSION="\"$VERSION\"" \
-  "${SOURCES[@]}" "$ROOT/cpp/wasm/LearnkitWasm.cpp" \
+  "${SOURCES[@]}" "$ROOT/wasm/LearnkitWasm.cpp" \
   -sMODULARIZE=1 -sEXPORT_NAME=createLearnkitWasm -sSINGLE_FILE=1 \
   -sENVIRONMENT=web,worker -sALLOW_MEMORY_GROWTH=1 -sFILESYSTEM=0 \
   -sEXPORTED_FUNCTIONS=_malloc,_free \

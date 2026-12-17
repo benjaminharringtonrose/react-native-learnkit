@@ -1,5 +1,5 @@
 // The web's NativeLearnkit: the C++ core built as WebAssembly
-// (scripts/build-wasm.sh, cpp/wasm/LearnkitWasm.cpp) behind the same objects
+// (scripts/build-wasm.sh, wasm/LearnkitWasm.cpp) behind the same objects
 // the JSI bindings install on iOS and Android, so LearnkitModel, the hooks
 // and the output shaping run unchanged. Input is read here with the checks
 // and messages of readInput() in cpp/LearnkitJsi.cpp; keep the two in step.

@@ -39,7 +39,7 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `cpp/Vectorizers.cpp` | `CountVectorizer` (word analyzer, `WordAnalyzer`), `TfidfVectorizer`, `TfidfTransformer`, `HashingVectorizer` (MurmurHash3; up to 2^20 columns, named on demand by `ColumnNames`; `kMaxOutputColumns` caps what a call returns); a text column holds string ids, read back with `textOf()` from the call's strings (`CallStringsScope`, set by `run()`). They write `SparseRow`s (`Steps.h`), which `forward()` in `Inference.cpp` passes to steps that take them (`sparseInput()`: TF-IDF, linear models, discrete naive Bayes) and writes out densely before any other; both paths must give the same bits |
 | `cpp/Packed.*` | Packed arrays (`schema_version` 2): `unpackArrays()` turns each `{packed, shape, base64}` under `steps` into the plain number list it stands for, right after parsing, so steps never see them; the exporter side is `python/learnkit_export/_packed.py` (`export(..., packed=True)`, packs a list only when it gets shorter) |
 | `cpp/Inference.*` | `run()` a method over rows, `runParallel()` over a `WorkerPool`, `selfTest()`, the parity tolerance |
-| `cpp/wasm/LearnkitWasm.cpp` | The WebAssembly build's C interface (`lk_load`, `lk_run`, `lk_info`, …): numbered model handles, JSON for properties, errors through `lk_error()`. Built only by `scripts/build-wasm.sh` (Emscripten, `-Oz`, the module embedded in `src/web/learnkit-wasm.js`, generated and not committed; `.emsdk/` holds the toolchain) |
+| `wasm/LearnkitWasm.cpp` | The WebAssembly build's C interface (`lk_load`, `lk_run`, `lk_info`, …): numbered model handles, JSON for properties, errors through `lk_error()`. Built only by `scripts/build-wasm.sh` (Emscripten, `-Oz`, the module embedded in `src/web/learnkit-wasm.js`, generated and not committed; `.emsdk/` holds the toolchain) |
 | `src/web/WebLearnkit.ts`, `src/runtime.web.ts` | The web's `NativeLearnkit` on that interface; bundlers pick `runtime.web` over `runtime.ts`, so the rest of `src/` runs unchanged. `ready()` resolves when the module has loaded |
 | `cpp/LearnkitJsi.*` | JSI bindings: `installLearnkit()`, `ModelHostObject`, async calls computed on the shared `WorkerPool` |
 | `cpp/NativeLearnkitModule.*` | TurboModule shim: `install()` → `installLearnkit(rt, CallInvoker dispatcher)` |
@@ -135,7 +135,7 @@ cmake -S test/fuzz -B build/fuzz && cmake --build build/fuzz -j && ASAN_OPTIONS=
 - **Native API changes touch seven places:** `cpp/LearnkitJsi.cpp` (including
   `getPropertyNames`), `src/types.ts` (`NativeLearnkitModel` /
   `NativeLearnkit`), `src/LearnkitModel.ts` or `src/load.ts`,
-  `test/jsi/jsi_test.js`, the web side (`cpp/wasm/LearnkitWasm.cpp` and
+  `test/jsi/jsi_test.js`, the web side (`wasm/LearnkitWasm.cpp` and
   `src/web/WebLearnkit.ts`, which repeats `readInput()`'s checks and
   messages), `test/web/web_checks.js`, and the docs.
 - **Version is duplicated:** `package.json` `version`, `kVersion` in

@@ -8,7 +8,8 @@
 // without the "[react-native-learnkit] " prefix, which the TypeScript adds.
 // Everything here runs on one thread: a Web Worker has a module of its own.
 //
-// Built only by scripts/build-wasm.sh (Emscripten). Core file: C++17.
+// Built only by scripts/build-wasm.sh (Emscripten), so it lives outside cpp/,
+// which the iOS and Android builds compile whole. C++17.
 #include <emscripten/emscripten.h>
 
 #include <cmath>
@@ -21,9 +22,9 @@
 #include <unordered_map>
 #include <vector>
 
-#include "../Inference.h"
-#include "../Inspect.h"
-#include "../Model.h"
+#include "../cpp/Inference.h"
+#include "../cpp/Inspect.h"
+#include "../cpp/Model.h"
 
 #pragma clang fp contract(off)
 

@@ -1,5 +1,5 @@
 // Types for learnkit-wasm.js, which scripts/build-wasm.sh generates from the
-// C++ core (cpp/wasm/LearnkitWasm.cpp has the functions).
+// C++ core (wasm/LearnkitWasm.cpp has the functions).
 
 /** The instantiated module: the core's C functions and its memory. */
 export interface LearnkitWasm {
