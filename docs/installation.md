@@ -39,9 +39,9 @@ The [Expo example](example-apps.md#example-expo) is a complete development build
 
 ## Web
 
-With react-native-web (an Expo app's web target, or your own bundler setup), the package runs the same C++ core built as WebAssembly. There is nothing to install or configure. The module (about 410 KB, embedded in a JavaScript file, so bundlers need no `.wasm` setup) comes from the package's `.web.js` files, which Metro and the usual react-native-web webpack setups pick for the web. Every method gives the same results as on iOS and Android, and CI runs every parity fixture in headless Chrome.
+With react-native-web (an Expo app's web target, or your own bundler setup), the package runs the same C++ core built as WebAssembly. There is nothing to install or configure. The module (about 400 KB, embedded in JavaScript, so bundlers need no `.wasm` setup) comes from the package's `.web.js` files, which Metro and the usual react-native-web webpack setups pick for the web. Every method gives the same results as on iOS and Android, and CI runs every parity fixture in headless Chrome.
 
-Three differences:
+Differences from iOS and Android:
 
 - **The module loads in the background.** `loadModelAsync`, `useModel` and the other hooks wait for it. Before a sync call (`loadModel`), `await ready()` once:
 
@@ -53,7 +53,7 @@ Three differences:
   ```
 
 - **There are no files.** `loadModelFromFile`, `useModelFromFile` and `inspectModelFile` throw. Fetch the model, then pass its text or bytes: `loadModelAsync(await (await fetch(url)).arrayBuffer())`.
-- **`*Async` methods run on the page's thread** for now, so a large batch can hold up the page. Worklets aren't available on the web.
+- **Async calls run in a Web Worker.** `loadModelAsync` (and so the hooks) parses the model there, and the `*Async` methods compute there, so the page stays responsive. The module is downloaded once and shared with the worker. A model is loaded on the page as well the first time a sync method is called on it, and it keeps its file's bytes for that, so it takes its file's size in memory besides the loaded model. Where a worker can't be started (a Content-Security-Policy without `blob:` in `worker-src`), the async calls run on the page. Worklets aren't available on the web.
 
 ## The exporter
 

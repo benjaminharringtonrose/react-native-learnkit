@@ -4,13 +4,17 @@
 
 - The web: on react-native-web (an Expo app's web target, or your own
   bundler setup) the package runs the same C++ core built as WebAssembly
-  (about 410 KB, embedded in a JavaScript file, so bundlers need no `.wasm`
-  setup), through the package's `.web.js` files. The API is the same, and
+  (about 400 KB, embedded in JavaScript, so bundlers need no `.wasm` setup),
+  through the package's `.web.js` files. The API is the same, and
   so are the results: CI runs every parity fixture through the web entry in
   Node and in headless Chrome. `ready()` resolves when the module has
   loaded; the async loaders and the hooks wait for it. On the web there are
-  no files (`loadModelFromFile` throws: fetch the model and pass its bytes),
-  and the `*Async` methods run on the page's thread for now.
+  no files (`loadModelFromFile` throws: fetch the model and pass its bytes).
+- On the web, `loadModelAsync` (and the hooks) parse the model in a Web
+  Worker and the `*Async` methods compute there, so the page stays
+  responsive. The page compiles the module once and shares it with the
+  worker; a model is loaded on the page too only when a sync method needs
+  it.
 
 ## 0.9.0
 

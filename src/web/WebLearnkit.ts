@@ -1,9 +1,18 @@
+/// <reference lib="dom" />
 // The web's NativeLearnkit: the C++ core built as WebAssembly
 // (scripts/build-wasm.sh, wasm/LearnkitWasm.cpp) behind the same objects
 // the JSI bindings install on iOS and Android, so LearnkitModel, the hooks
 // and the output shaping run unchanged. Input is read here with the checks
 // and messages of readInput() in cpp/LearnkitJsi.cpp; keep the two in step.
+//
+// A model is loaded on the page for sync calls and in the Web Worker
+// (worker.ts) for async ones, each when first needed: an app that only uses
+// loadModelAsync (or the hooks) and the *Async methods never parses or
+// computes on the page. The model's bytes are kept for that.
+import { coreInstantiate, coreLoad, coreRun, coreSelfTest } from './core';
 import createLearnkitWasm, { type LearnkitWasm } from './learnkit-wasm';
+import binary from './learnkit-wasm-binary';
+import { startWorker, type WorkerClient } from './worker';
 import type {
   FeatureType,
   ModelInfo,
@@ -17,21 +26,39 @@ import type {
 const PREFIX = '[react-native-learnkit] ';
 
 let wasm: LearnkitWasm | undefined;
-let loading: Promise<LearnkitWasm> | undefined;
+let compiled: WebAssembly.Module | undefined;
+let loading: Promise<void> | undefined;
 
-/** Instantiates the WebAssembly module, once. */
+/** Compiles and instantiates the WebAssembly module, once. */
 export function webReady(): Promise<void> {
   if (!loading) {
-    loading = createLearnkitWasm().then((m) => {
-      wasm = m;
-      return m;
-    });
+    loading = (async () => {
+      // One character per byte (scripts/wasm-sources.mjs).
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      compiled = await WebAssembly.compile(bytes);
+      wasm = await coreInstantiate(createLearnkitWasm, compiled);
+    })();
   }
-  return loading.then(() => undefined);
+  return loading;
+}
+
+// The worker, started by the first async call: undefined where none can be
+// made (the calls then run on the page).
+let worker: WorkerClient | undefined | null = null;
+function workerClient(): WorkerClient | undefined {
+  if (worker === null) worker = compiled ? startWorker(compiled) : undefined;
+  return worker;
 }
 
 function fail(message: string): never {
   throw new Error(PREFIX + message);
+}
+
+// A core error (thrown without the prefix) with the prefix.
+function prefixed(e: unknown): Error {
+  const message = e instanceof Error ? e.message : String(e);
+  return new Error(message.startsWith(PREFIX) ? message : PREFIX + message);
 }
 
 function module(): LearnkitWasm {
@@ -42,18 +69,6 @@ function module(): LearnkitWasm {
     );
   }
   return wasm;
-}
-
-// The core's last error, prefixed.
-function coreError(m: LearnkitWasm): never {
-  fail(m.UTF8ToString(m._lk_error()));
-}
-
-// Copies bytes into the module's memory; the caller frees the pointer.
-function put(m: LearnkitWasm, bytes: Uint8Array): number {
-  const p = m._malloc(Math.max(bytes.length, 1));
-  m.HEAPU8.set(bytes, p);
-  return p;
 }
 
 const encoder = new TextEncoder();
@@ -176,29 +191,53 @@ function readInput(info: Info, input: unknown): Input {
   return fail('input must be an array of row objects or a Float64Array');
 }
 
-// A finished model's memory is freed when its object is collected, as the JSI
-// host object's is.
+// The methods' scikit-learn names, for the message when a model lacks one
+// (as the core words it).
+const SKLEARN_NAMES = ['predict', 'predict_proba', 'decision_function', 'transform', 'score_samples', 'apply'];
+
+// What a model holds in the module, on the page and in the worker. A model
+// that is collected frees both, as the JSI host object frees its model.
+interface Handles {
+  main: number; // 0 until a sync call needs it
+  key: number; // the model's number in the worker; 0 until an async call
+}
+
 // (FinalizationRegistry is ES2021; the package's lib is ES2020.)
 interface Registry {
-  register(target: object, handle: number, token: object): void;
+  register(target: object, held: Handles, token: object): void;
   unregister(token: object): void;
 }
-const Finalizers = (globalThis as { FinalizationRegistry?: new (free: (handle: number) => void) => Registry })
+const Finalizers = (globalThis as { FinalizationRegistry?: new (free: (held: Handles) => void) => Registry })
   .FinalizationRegistry;
-const registry = Finalizers ? new Finalizers((handle) => wasm?._lk_free(handle)) : undefined;
+const registry = Finalizers ? new Finalizers(freeHandles) : undefined;
+
+function freeHandles(h: Handles): void {
+  if (h.main) wasm?._lk_free(h.main);
+  if (h.key && worker) void worker.send({ type: 'free', key: h.key });
+  h.main = 0;
+  h.key = 0;
+}
+
+let nextKey = 1;
 
 class WebModel {
-  private handle: number;
-  private readonly info: Info;
+  private readonly handles: Handles;
+  private disposed = false;
+  private workerLoad: Promise<void> | undefined;
 
-  constructor(handle: number, info: Info) {
-    this.handle = handle;
-    this.info = info;
-    registry?.register(this, handle, this);
+  constructor(
+    private readonly bytes: Uint8Array,
+    private readonly sha256: string,
+    private readonly range: [number, number] | null,
+    private readonly info: Info,
+    handles: Handles,
+  ) {
+    this.handles = handles;
+    registry?.register(this, handles, this);
   }
 
   get isDisposed(): boolean {
-    return this.handle === 0;
+    return this.disposed;
   }
   get schemaVersion(): number {
     return this.info.schemaVersion;
@@ -269,91 +308,165 @@ class WebModel {
   apply(input: Rows): Float64Array {
     return this.run('apply', input) as Float64Array;
   }
+  predictAsync(input: Rows): Promise<Float64Array> {
+    return this.runAsync('predict', input) as Promise<Float64Array>;
+  }
+  predictProbaAsync(input: Rows): Promise<Float64Array> {
+    return this.runAsync('predictProba', input) as Promise<Float64Array>;
+  }
+  decisionFunctionAsync(input: Rows): Promise<Float64Array> {
+    return this.runAsync('decisionFunction', input) as Promise<Float64Array>;
+  }
+  transformAsync(input: Rows): Promise<Float64Array | NativeTransformOutput> {
+    return this.runAsync('transform', input);
+  }
+  scoreSamplesAsync(input: Rows): Promise<Float64Array> {
+    return this.runAsync('scoreSamples', input) as Promise<Float64Array>;
+  }
+  applyAsync(input: Rows): Promise<Float64Array> {
+    return this.runAsync('apply', input) as Promise<Float64Array>;
+  }
 
   selfTest(): SelfTestResult {
-    const m = module();
-    const p = m._lk_self_test(this.live());
-    if (!p) coreError(m);
-    const r = JSON.parse(m.UTF8ToString(p)) as SelfTestResult;
-    // JSON has no NaN: the core writes it as null.
-    for (const f of r.failures) {
-      if (f.expected === null) (f as { expected: unknown }).expected = NaN;
-      if (f.actual === null) (f as { actual: unknown }).actual = NaN;
+    const handle = this.mainHandle();
+    try {
+      return selfTestResult(coreSelfTest(module(), handle));
+    } catch (e) {
+      throw prefixed(e);
     }
-    return r;
+  }
+
+  async selfTestAsync(): Promise<SelfTestResult> {
+    this.live();
+    const client = workerClient();
+    if (!client) return this.selfTest();
+    await this.loadInWorker(client);
+    try {
+      return selfTestResult((await client.send({ type: 'selfTest', key: this.handles.key })).result as string);
+    } catch (e) {
+      throw prefixed(e);
+    }
   }
 
   dispose(): void {
-    if (this.handle === 0) return;
-    wasm?._lk_free(this.handle);
+    if (this.disposed) return;
+    this.disposed = true;
     registry?.unregister(this);
-    this.handle = 0;
+    freeHandles(this.handles);
   }
 
-  private live(): number {
-    if (this.handle === 0) fail('model has been disposed');
-    return this.handle;
+  private live(): void {
+    if (this.disposed) fail('model has been disposed');
+  }
+
+  // The model on the page, loaded on first use (one loaded by
+  // loadModelAsync may only be in the worker so far).
+  private mainHandle(): number {
+    this.live();
+    if (!this.handles.main) {
+      try {
+        this.handles.main = coreLoad(module(), this.bytes, this.sha256, this.range).handle;
+      } catch (e) {
+        throw prefixed(e);
+      }
+    }
+    return this.handles.main;
+  }
+
+  private loadInWorker(client: WorkerClient): Promise<void> {
+    if (!this.workerLoad) {
+      const key = this.handles.key || nextKey++;
+      this.workerLoad = client
+        .send({ type: 'load', key, bytes: this.bytes, sha256: this.sha256, range: this.range })
+        .then(() => {
+          this.handles.key = key;
+        });
+    }
+    return this.workerLoad;
+  }
+
+  // The checks every call makes first: the model, the method, the input.
+  private prepare(method: MethodName, input: Rows): Input {
+    this.live();
+    if (!this.info.methods.includes(SKLEARN_NAMES[METHODS.indexOf(method)] as Info['methods'][number])) {
+      fail(
+        `this model has no ${SKLEARN_NAMES[METHODS.indexOf(method)]} (it supports: ${this.info.methods.join(', ')})`,
+      );
+    }
+    if (input === undefined) fail(`${method} requires an input`);
+    return readInput(this.info, input);
   }
 
   private run(method: MethodName, input: Rows): Float64Array | NativeTransformOutput {
-    const m = module();
-    const handle = this.live();
-    const code = METHODS.indexOf(method);
-    const width = m._lk_width(handle, code);
-    if (width < 0) coreError(m);
-    if (input === undefined) fail(`${method} requires an input`);
-    const { X, rows, strings } = readInput(this.info, input);
-    const out = new Float64Array(rows * width);
-
-    const encoded = strings.map((s) => encoder.encode(s));
-    const textBytes = new Uint8Array(encoded.reduce((n, b) => n + b.length, 0));
-    let at = 0;
-    for (const b of encoded) {
-      textBytes.set(b, at);
-      at += b.length;
-    }
-    const pX = m._malloc(Math.max(X.length, 1) * 8);
-    const pOut = m._malloc(Math.max(out.length, 1) * 8);
-    const pText = put(m, textBytes);
-    const pLengths = m._malloc(Math.max(encoded.length, 1) * 4);
+    const { X, rows, strings } = this.prepare(method, input);
+    const handle = this.mainHandle();
+    let result: { out: Float64Array; strings: string };
     try {
-      m.HEAPF64.set(X, pX / 8);
-      m.HEAPU32.set(
-        encoded.map((b) => b.length),
-        pLengths / 4,
-      );
-      if (!m._lk_run(handle, code, pX, rows, pText, pLengths, encoded.length, pOut)) coreError(m);
-      out.set(m.HEAPF64.subarray(pOut / 8, pOut / 8 + out.length));
-    } finally {
-      m._free(pX);
-      m._free(pOut);
-      m._free(pText);
-      m._free(pLengths);
+      result = coreRun(module(), handle, METHODS.indexOf(method), X, rows, strings);
+    } catch (e) {
+      throw prefixed(e);
     }
+    return this.output(method, result.out, result.strings);
+  }
+
+  private async runAsync(method: MethodName, input: Rows): Promise<Float64Array | NativeTransformOutput> {
+    const { X, rows, strings } = this.prepare(method, input);
+    const client = workerClient();
+    if (!client) return this.run(method, input);
+    // The worker gets its own copy: the caller's array stays theirs.
+    const copy = X === input ? X.slice() : X;
+    await this.loadInWorker(client);
+    this.live();
+    try {
+      const reply = await client.send(
+        { type: 'run', key: this.handles.key, method: METHODS.indexOf(method), X: copy, rows, strings },
+        [copy.buffer],
+      );
+      return this.output(method, reply.out as Float64Array, reply.strings as string);
+    } catch (e) {
+      throw prefixed(e);
+    }
+  }
+
+  private output(method: MethodName, out: Float64Array, strings: string): Float64Array | NativeTransformOutput {
     if (method === 'transform' && (this.info.featureTypesOut ?? []).some((t) => t !== 'number')) {
-      return { values: out, strings: JSON.parse(m.UTF8ToString(m._lk_result_strings())) as string[] };
+      return { values: out, strings: JSON.parse(strings) as string[] };
     }
     return out;
   }
 }
 
-function load(source: string | ArrayBuffer, sha256: unknown, iterationRange: unknown, name: string) {
-  const bytes = bytesOf(source);
-  const hash = sha256Arg(sha256, name);
-  const range = rangeArg(iterationRange, name);
-  const m = module();
-  const pData = put(m, bytes);
-  const pHash = put(m, encoder.encode(hash + '\0'));
-  let handle = 0;
-  try {
-    handle = m._lk_load(pData, bytes.length, pHash, range ? 1 : 0, range ? range[0] : 0, range ? range[1] : 0);
-  } finally {
-    m._free(pData);
-    m._free(pHash);
+// JSON has no NaN: the core writes it as null.
+function selfTestResult(json: string): SelfTestResult {
+  const r = JSON.parse(json) as SelfTestResult;
+  for (const f of r.failures) {
+    if (f.expected === null) (f as { expected: unknown }).expected = NaN;
+    if (f.actual === null) (f as { actual: unknown }).actual = NaN;
   }
-  if (!handle) coreError(m);
-  const info = JSON.parse(m.UTF8ToString(m._lk_info(handle))) as Info;
-  return new WebModel(handle, info) as unknown as NativeLearnkitModel;
+  return r;
+}
+
+interface LoadArgs {
+  bytes: Uint8Array;
+  sha256: string;
+  range: [number, number] | null;
+}
+
+function loadArgs(source: string | ArrayBuffer, sha256: unknown, iterationRange: unknown, name: string): LoadArgs {
+  // A copy: the model keeps its bytes, and the caller may reuse the buffer.
+  const bytes = typeof source === 'string' ? bytesOf(source) : bytesOf(source).slice();
+  return { bytes, sha256: sha256Arg(sha256, name), range: rangeArg(iterationRange, name) ?? null };
+}
+
+function loadOnPage(a: LoadArgs): NativeLearnkitModel {
+  let loaded: { handle: number; info: string };
+  try {
+    loaded = coreLoad(module(), a.bytes, a.sha256, a.range);
+  } catch (e) {
+    throw prefixed(e);
+  }
+  const info = JSON.parse(loaded.info) as Info;
+  return new WebModel(a.bytes, a.sha256, a.range, info, { main: loaded.handle, key: 0 }) as unknown as NativeLearnkitModel;
 }
 
 function noFiles(name: string): never {
@@ -375,11 +488,24 @@ export const webLearnkit: NativeLearnkit = {
     return JSON.parse(m.UTF8ToString(m._lk_supported_steps())) as string[];
   },
   loadModel(source, sha256, iterationRange) {
-    return load(source, sha256, iterationRange, 'loadModel');
+    return loadOnPage(loadArgs(source, sha256, iterationRange, 'loadModel'));
   },
   async loadModelAsync(source, sha256, iterationRange) {
+    const a = loadArgs(source, sha256, iterationRange, 'loadModelAsync');
     await webReady();
-    return load(source, sha256, iterationRange, 'loadModelAsync');
+    const client = workerClient();
+    if (!client) return loadOnPage(a);
+    // Parsed in the worker; the page loads it only if a sync call needs it.
+    const key = nextKey++;
+    let info: string;
+    try {
+      info = (await client.send({ type: 'load', key, bytes: a.bytes, sha256: a.sha256, range: a.range })).info as string;
+    } catch (e) {
+      throw prefixed(e);
+    }
+    const model = new WebModel(a.bytes, a.sha256, a.range, JSON.parse(info) as Info, { main: 0, key });
+    (model as unknown as { workerLoad: Promise<void> }).workerLoad = Promise.resolve();
+    return model as unknown as NativeLearnkitModel;
   },
   loadModelFromFile() {
     return noFiles('loadModelFromFile');
