@@ -22,7 +22,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 // Keep in step with package.json "version"; the release workflow checks both.
-constexpr const char* kVersion = "0.11.0";
+constexpr const char* kVersion = "0.12.0";
 constexpr const char* kErrorPrefix = "[react-native-learnkit] ";
 
 // ---------------------------------------------------------------------------

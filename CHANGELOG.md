@@ -1,6 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.12.0
+
+The whole linear family: every linear model in scikit-learn now exports
+and runs, along with the GLMs, `SGDOneClassSVM`, `RANSACRegressor` and the
+Dummy baselines. It is the first release on the road to 0.20, which aims
+to run every scikit-learn estimator that works on new data.
+
+Upgrading:
+
+- The file format is unchanged: files written for 0.11 load in 0.12.
+  Files with the new steps need this runtime; earlier runtimes refuse
+  them by name.
+- learnkit-export 0.12.0 has changes of its own: the new models, and the
+  two refusals at the end of this list.
 
 - **The whole linear family.** Every linear model in scikit-learn exports
   and runs:
