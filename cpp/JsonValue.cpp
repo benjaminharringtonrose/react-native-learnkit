@@ -753,9 +753,13 @@ void writeNumber(double d, std::string& out) {
     out += "null";
     return;
   }
-  char text[32];
-  std::snprintf(text, sizeof text, "%.17g", d);
-  out += text;
+  out += formatDouble(d);
+}
+
+// The C locale's decimal point, when it is one character other than '.'.
+char localeDecimalPoint() {
+  const char* point = std::localeconv()->decimal_point;
+  return point && point[0] != '.' && point[0] != '\0' && point[1] == '\0' ? point[0] : '.';
 }
 
 void writeString(const std::string& s, std::string& out) {
@@ -825,6 +829,37 @@ std::string toJson(const Value& v) {
   std::string out;
   write(v, out);
   return out;
+}
+
+double parseDouble(const char* p, char** end) {
+  const char point = localeDecimalPoint();
+  if (point == '.') return std::strtod(p, end);
+  // The number's characters, with '.' swapped for the locale's point.
+  const char* start = p;
+  while (*start == ' ' || *start == '\t' || *start == '\n' || *start == '\r') ++start;
+  char buf[96];
+  size_t len = 0;
+  while (len + 1 < sizeof buf && start[len] && std::strchr("0123456789+-.eEinfatyINFATY", start[len])) {
+    buf[len] = start[len] == '.' ? point : start[len];
+    ++len;
+  }
+  buf[len] = '\0';
+  char* stop = nullptr;
+  const double d = std::strtod(buf, &stop);
+  if (end) *end = const_cast<char*>(stop == buf ? p : start + (stop - buf));
+  return d;
+}
+
+std::string formatDouble(double d) {
+  char text[32];
+  std::snprintf(text, sizeof text, "%.17g", d);
+  const char point = localeDecimalPoint();
+  if (point != '.') {
+    for (char* c = text; *c; ++c) {
+      if (*c == point) *c = '.';
+    }
+  }
+  return text;
 }
 
 }  // namespace learnkit

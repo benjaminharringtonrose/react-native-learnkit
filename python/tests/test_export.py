@@ -1077,3 +1077,119 @@ def test_lightgbm_keeps_its_column_names():
     # In a pipeline the first step keeps the original names.
     piped = make_pipeline(StandardScaler(), lightgbm.LGBMClassifier(n_estimators=3, verbose=-1)).fit(X, y)
     assert build_document(piped)["input"]["features"][0]["name"] == "mean radius"
+
+
+@pytest.mark.parametrize("version, fields", [("1.6.1", {"ties": "last", "zero_sum": "nan"}),
+                                             ("1.7.2", {"ties": "last"}), ("1.8.0", {}), ("1.10.0", {})])
+def test_one_vs_rest_records_old_tie_rules(monkeypatch, version, fields):
+    # scikit-learn before 1.8 takes the last of tied classes; before 1.7 its
+    # predict_proba divides a row summing to 0 by 0.
+    from sklearn.multiclass import OneVsRestClassifier
+    from learnkit_export import _steps
+
+    X, y = load_iris(return_X_y=True)
+    model = OneVsRestClassifier(LogisticRegression(max_iter=500)).fit(X, y)
+    monkeypatch.setattr(_steps, "sklearn_version", lambda: version)
+    step = build_document(model)["steps"][0]
+    assert {k: step[k] for k in ("ties", "zero_sum") if k in step} == fields
+
+
+def test_refuses_float32_arithmetic():
+    # A vectorizer's float32 output, and a linear model fitted on float32 data
+    # (its coef_ stays float32 and it computes in float32), don't match.
+    from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
+
+    texts = ["a cat", "a dog", "the cat sat", "dogs and cats"] * 5
+    labels = [0, 1, 0, 1] * 5
+    for vec in (TfidfVectorizer(dtype=np.float32), CountVectorizer(dtype=np.float32)):
+        with pytest.raises(ExportError, match=r"\(dtype=float32\) is not supported: use float64"):
+            build_document(vec.fit(texts))
+    X, y = load_iris(return_X_y=True)
+    logistic = LogisticRegression(max_iter=500).fit(X.astype(np.float32), y)
+    if logistic.coef_.dtype == np.float32:  # before 1.9.1, LogisticRegression fits in float64 anyway
+        with pytest.raises(ExportError, match="LogisticRegression was fitted on float32 data"):
+            build_document(logistic)
+    else:
+        build_document(logistic)
+    with pytest.raises(ExportError, match="Ridge was fitted on float32 data"):
+        build_document(Ridge().fit(X.astype(np.float32), y))
+
+
+def test_sample_float32_bools_and_positions(tmp_path):
+    binary = ROOT / "build" / "test" / "learnkit_test"
+    X, y = load_breast_cancer(return_X_y=True)
+    # A float32 sample: scikit-learn's outputs of its values as float64, which
+    # the runtime reads (a StandardScaler keeps float32 otherwise).
+    model = make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000)).fit(X, y)
+    doc = build_document(model, sample=X[:5].astype(np.float32))
+    # The same batch (BLAS may round one row and five differently).
+    assert doc["sample"]["outputs"]["predict_proba"] == model.predict_proba(
+        X[:5].astype(np.float32).astype(np.float64)).tolist()
+    # Boolean columns (pd.get_dummies) are 0 and 1.
+    df = pd.DataFrame({"a": [True, False] * 10, "b": np.arange(20.0)})
+    bools = build_document(LinearRegression().fit(df, df.b * 2), sample=df.iloc[:2])
+    assert bools["sample"]["inputs"][0] == {"a": 1, "b": 0.0}
+    # A model fitted on an array takes a DataFrame sample's columns by position.
+    plain = build_document(StandardScaler().fit(X), sample=pd.DataFrame(X[:2], columns=[f"c{i}" for i in range(30)]))
+    assert list(plain["sample"]["inputs"][0]) == [f"x{i}" for i in range(30)]
+    with pytest.raises(ExportError, match="sample has no column 'b'"):
+        build_document(LinearRegression().fit(df, df.b), sample=df[["a"]])
+    if binary.exists():
+        for name, d in [("f32", doc), ("bools", bools), ("plain", plain)]:
+            (tmp_path / f"{name}.lk.json").write_text(json.dumps(d))
+        result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_unknown_large_numeric_categories(tmp_path):
+    # Above 2**53, the largest category plus 1 is the category itself; the
+    # exporter must still find how unknown values are encoded (all zeros).
+    from sklearn.preprocessing import OneHotEncoder
+
+    X = np.array([[1.7e18], [1.8e18], [1.7e18]])
+    enc = OneHotEncoder(handle_unknown="ignore").fit(X)
+    doc = build_document(enc, sample=np.array([[1.7e18], [1.8e18], [5.0]]))
+    assert doc["sample"]["outputs"]["transform"][2] == [0.0, 0.0]
+    binary = ROOT / "build" / "test" / "learnkit_test"
+    if binary.exists():
+        (tmp_path / "large.lk.json").write_text(json.dumps(doc))
+        result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_refuses_pipelines_the_runtime_refuses():
+    from sklearn.cluster import KMeans
+    from sklearn.compose import make_column_transformer
+    from sklearn.preprocessing import OneHotEncoder
+    from sklearn.feature_extraction.text import TfidfVectorizer
+
+    X, y = load_iris(return_X_y=True)
+    with pytest.raises(ExportError, match=r"step 0 \(KMeans\) is a clustering model in the middle of the pipeline"):
+        build_document(make_pipeline(KMeans(3, n_init=3, random_state=0), LogisticRegression(max_iter=500)).fit(X, y))
+    # One column as text in one branch and categories in another.
+    df = pd.DataFrame({"t": ["a cat", "a dog", "cat dog", "the cat"] * 10, "n": np.arange(40.0)})
+    labels = np.arange(40) % 2
+    both = make_pipeline(
+        make_column_transformer((TfidfVectorizer(), "t"), (OneHotEncoder(handle_unknown="ignore"), ["t"])),
+        LogisticRegression(),
+    ).fit(df, labels)
+    with pytest.raises(ExportError, match="column 't' is read as text by 'tfidfvectorizer' and as category by"):
+        build_document(both)
+
+
+def test_string_column_passed_through(tmp_path):
+    # A ColumnTransformer passes a string column through to an encoder after
+    # it: the feature holds categories.
+    from sklearn.compose import make_column_transformer
+    from sklearn.preprocessing import OneHotEncoder
+
+    df = pd.DataFrame({"c": ["x", "y", "z", "x"] * 10, "n": np.arange(40.0)})
+    model = make_pipeline(make_column_transformer((StandardScaler(), ["n"]), remainder="passthrough"),
+                          OneHotEncoder(handle_unknown="ignore")).fit(df)
+    doc = build_document(model, sample=df.iloc[:5])
+    assert {f["name"]: f["type"] for f in doc["input"]["features"]} == {"n": "number", "c": "category"}
+    binary = ROOT / "build" / "test" / "learnkit_test"
+    if binary.exists():
+        (tmp_path / "passthrough.lk.json").write_text(json.dumps(doc))
+        result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr

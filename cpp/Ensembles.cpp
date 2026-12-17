@@ -65,6 +65,10 @@ class PipelineEstimator : public Estimator {
     return estimator_->predictScores(forward(x, a, b, false), out);
   }
   std::vector<std::string> transformNames() const override { return estimator_->transformNames(); }
+  bool unsettled(const double* x) const override {
+    std::vector<double> a(width_), b(width_);
+    return estimator_->unsettled(forward(x, a, b, false));
+  }
 
  private:
   // The row the estimator sees, as Inference.cpp's forwardRow() makes it.
@@ -121,6 +125,14 @@ std::vector<double> readWeights(const StepInput& in, size_t n) {
     if (!std::isfinite(w[i])) fail("'" + in.path + "weights[" + std::to_string(i) + "]' must be a finite number");
   }
   return w;
+}
+
+// Whether any member leaves row x unsettled (selfTest() skips it).
+bool anyUnsettled(const std::vector<Member>& members, const double* x) {
+  for (const auto& member : members) {
+    if (member.pipeline->unsettled(x)) return true;
+  }
+  return false;
 }
 
 double largestMagnitude(const std::vector<Member>& members, const double* x) {
@@ -204,6 +216,7 @@ class VotingClassifier : public Estimator {
   }
 
   double magnitude(const double* x) const override { return largestMagnitude(members_, x); }
+  bool unsettled(const double* x) const override { return anyUnsettled(members_, x); }
 
   std::vector<std::string> transformNames() const override {
     std::vector<std::string> names;
@@ -268,6 +281,7 @@ class VotingRegressor : public Estimator {
   }
 
   double magnitude(const double* x) const override { return largestMagnitude(members_, x); }
+  bool unsettled(const double* x) const override { return anyUnsettled(members_, x); }
 
   std::vector<std::string> transformNames() const override {
     std::vector<std::string> names;
@@ -365,6 +379,9 @@ class Stacking : public Estimator {
     std::vector<double> row = metaRow(x);
     return std::fmax(final_->magnitude(row.data()), largestMagnitude(members_, x));
   }
+  bool unsettled(const double* x) const override {
+    return anyUnsettled(members_, x) || final_->unsettled(metaRow(x).data());
+  }
 
   bool predictScores(const double* x, std::vector<double>& out) const override {
     std::vector<double> row = metaRow(x);
@@ -403,8 +420,9 @@ class Stacking : public Estimator {
 // One binary classifier per class ("estimators", named by class), each
 // scoring its class with "response" (decision_function, or the second
 // probability of predict_proba). predict: the class with the largest score,
-// the first on a tie; with two classes there is one member, and class 1
-// wins when its score is above 0 (decision_function) or 0.5.
+// the first on a tie (the last with "ties": "last", scikit-learn before
+// 1.8); with two classes there is one member, and class 1 wins when its
+// score is above 0 (decision_function) or 0.5.
 class OneVsRest : public Estimator {
  public:
   explicit OneVsRest(const StepInput& in) : Estimator(in), classes_(in.numClasses) {
@@ -413,6 +431,18 @@ class OneVsRest : public Estimator {
       fail("'" + in.path + "response' must be \"decision_function\" or \"predict_proba\"");
     }
     decision_ = response == "decision_function";
+    if (const Value* ties = in.json.find("ties")) {
+      if (!ties->isString() || (ties->string() != "first" && ties->string() != "last")) {
+        fail("'" + in.path + "ties' must be \"first\" or \"last\"");
+      }
+      lastTie_ = ties->string() == "last";
+    }
+    if (const Value* zero = in.json.find("zero_sum")) {
+      if (!zero->isString() || (zero->string() != "zero" && zero->string() != "nan")) {
+        fail("'" + in.path + "zero_sum' must be \"zero\" or \"nan\"");
+      }
+      zeroSumNaN_ = zero->string() == "nan";
+    }
     StepInput binary = in;
     binary.numClasses = 2;
     members_ = readMembers(binary, Task::Classification, "OneVsRestClassifier");
@@ -452,7 +482,8 @@ class OneVsRest : public Estimator {
     }
     if (m == Method::PredictProba) {
       // Each member's second probability; two classes: [1 - p, p]. Rows
-      // that don't sum to 0 are divided by their sum.
+      // that don't sum to 0 are divided by their sum; one that does stays,
+      // or with "zero_sum": "nan" (scikit-learn before 1.7) is 0 / 0.
       std::vector<double> p(2);
       for (size_t i = 0; i < members_.size(); ++i) {
         members_[i].pipeline->compute(Method::PredictProba, x, p.data());
@@ -464,7 +495,7 @@ class OneVsRest : public Estimator {
       }
       double sum = 0;
       for (size_t k = 0; k < classes_; ++k) sum += out[k];
-      if (sum != 0) {
+      if (sum != 0 || zeroSumNaN_) {
         for (size_t k = 0; k < classes_; ++k) out[k] /= sum;
       }
       return;
@@ -472,12 +503,21 @@ class OneVsRest : public Estimator {
     std::vector<double> scores = scoresOf(x);
     if (members_.size() == 1) {
       out[0] = scores[0] > (decision_ ? 0.0 : 0.5) ? 1 : 0;
+    } else if (lastTie_) {
+      // scikit-learn before 1.8: a running maximum, and the last member
+      // whose score equals it.
+      size_t best = 0;
+      for (size_t i = 1; i < scores.size(); ++i) {
+        if (scores[i] >= scores[best]) best = i;
+      }
+      out[0] = static_cast<double>(best);
     } else {
       out[0] = static_cast<double>(argmax(scores));
     }
   }
 
   double magnitude(const double* x) const override { return largestMagnitude(members_, x); }
+  bool unsettled(const double* x) const override { return anyUnsettled(members_, x); }
 
   bool predictScores(const double* x, std::vector<double>& out) const override {
     out = scoresOf(x);
@@ -504,6 +544,8 @@ class OneVsRest : public Estimator {
   bool decision_ = true;
   bool proba_ = true;
   bool decisionFunction_ = true;
+  bool lastTie_ = false;     // "ties": "last"
+  bool zeroSumNaN_ = false;  // "zero_sum": "nan"
   std::vector<Member> members_;
 };
 
@@ -564,6 +606,13 @@ class Calibrated : public Estimator {
     } else {
       out[0] = static_cast<double>(argmax(mean));
     }
+  }
+
+  bool unsettled(const double* x) const override {
+    for (const auto& fold : folds_) {
+      if (fold.pipeline->unsettled(x)) return true;
+    }
+    return false;
   }
 
   // The member's scale, times the steepest calibrator, times the logit's
@@ -745,6 +794,8 @@ class TransformedTarget : public Estimator {
     out[0] = y;
   }
 
+  bool unsettled(const double* x) const override { return regressor_->unsettled(x); }
+
   // The regressor's scale, carried through each operation by its slope.
   double magnitude(const double* x) const override {
     double y = 0;
@@ -850,6 +901,7 @@ class OneVsOne : public Estimator {
   double magnitude(const double* x) const override {
     return largestMagnitude(members_, x) * static_cast<double>(classes_);
   }
+  bool unsettled(const double* x) const override { return anyUnsettled(members_, x); }
 
   bool predictScores(const double* x, std::vector<double>& out) const override {
     std::vector<double> y = decisionOf(x);
@@ -921,6 +973,7 @@ class MultiOutputRegressor : public Estimator {
   }
 
   double magnitude(const double* x) const override { return largestMagnitude(members_, x); }
+  bool unsettled(const double* x) const override { return anyUnsettled(members_, x); }
 
  private:
   std::vector<Member> members_;

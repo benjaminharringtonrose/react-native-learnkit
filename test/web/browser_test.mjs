@@ -23,7 +23,21 @@ const bundle = await build({
         list: () => names,
         text: (p) => window.__files[p].text,
         bytes: (p) => window.__files[p].bytes,
-      });`,
+      });
+      // Under a Content-Security-Policy that refuses blob: workers, which
+      // Chrome reports after the worker is made: the async calls run on the
+      // page, the first and every later one.
+      window.__csp = async (text) => {
+        const within = (p) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('timed out')), 10000))]);
+        const rows = JSON.parse(text).sample.inputs;
+        const first = await within(api.loadModelAsync(text));
+        const second = await within(api.loadModelAsync(text));
+        const sync = JSON.stringify(first.predict(rows));
+        const a = JSON.stringify(await within(first.predictAsync(rows)));
+        const b = JSON.stringify(await within(second.predictAsync(rows)));
+        const passed = (await within(second.selfTestAsync())).passed;
+        return a === sync && b === sync && passed;
+      };`,
     resolveDir: root,
   },
   bundle: true,
@@ -41,8 +55,11 @@ const script = bundle.outputFiles[0].text;
 const names = readdirSync(join(testDir, 'fixtures')).sort();
 const server = createServer((req, res) => {
   const url = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-  if (url === '/') {
+  if (url === '/' || url === '/csp') {
     res.setHeader('content-type', 'text/html');
+    if (url === '/csp') {
+      res.setHeader('content-security-policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'");
+    }
     res.end('<!doctype html><meta charset="utf-8"><title>learnkit web</title>');
   } else if (url === '/bundle.js') {
     res.setHeader('content-type', 'text/javascript');
@@ -90,7 +107,20 @@ try {
   const { checks, failures } = await page.evaluate((list) => window.__run(list), names);
   console.log(`browser: ${await browser.version()}`);
   for (const f of failures) console.log('  FAIL: ' + f);
-  console.log(`${checks} checks, ${failures.length} failures`);
+
+  const csp = await browser.newPage();
+  csp.on('pageerror', (e) => console.log('csp page error: ' + e.message));
+  await csp.goto(base + '/csp');
+  await csp.addScriptTag({ url: '/bundle.js' });
+  let cspPassed = false;
+  try {
+    const text = await csp.evaluate(async () => (await fetch('/test/fixtures/column_transformer_logistic.lk.json')).text());
+    cspPassed = await csp.evaluate((t) => window.__csp(t), text);
+  } catch (e) {
+    console.log('  csp: ' + e.message);
+  }
+  if (!cspPassed) failures.push('a CSP that refuses blob: workers: the async calls run on the page');
+  console.log(`${checks + 1} checks, ${failures.length} failures`);
   exitCode = failures.length ? 1 : 0;
 } finally {
   await browser.close();

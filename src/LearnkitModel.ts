@@ -105,6 +105,11 @@ export class LearnkitModel {
   // Read once: an async call that finishes after dispose() still shapes its
   // result.
   private readonly targetCount: number;
+  // dispose() during async calls frees the native model when the last one
+  // ends (docs: a running call finishes normally); until then only this
+  // flag says the model is disposed.
+  private disposed = false;
+  private inFlight = 0;
 
   /** @internal Use `loadModel` or `loadModelAsync`. */
   constructor(native: NativeLearnkitModel) {
@@ -203,7 +208,7 @@ export class LearnkitModel {
   }
 
   get isDisposed(): boolean {
-    return this.native.isDisposed;
+    return this.disposed || this.native.isDisposed;
   }
 
   /**
@@ -434,12 +439,13 @@ export class LearnkitModel {
   inverseTransformAsync(matrix: Float64Array): Promise<Float64Array>;
   inverseTransformAsync(input: InverseRows): Promise<Row[] | Float64Array>;
   async inverseTransformAsync(input: InverseRows): Promise<Row[] | Float64Array> {
-    const native = this.live();
-    const names = native.featureNames;
-    const types = native.featureTypes;
-    const X = inverseInput(native, input, names, types);
-    const out = await (native.inverseTransformAsync ? native.inverseTransformAsync(X) : native.inverseTransform(X));
-    return inverseRows(input, out, names, types);
+    return this.track(async (native) => {
+      const names = native.featureNames;
+      const types = native.featureTypes;
+      const X = inverseInput(native, input, names, types);
+      const out = await (native.inverseTransformAsync ? native.inverseTransformAsync(X) : native.inverseTransform(X));
+      return inverseRows(input, out, names, types);
+    });
   }
 
   // --- score_samples ---------------------------------------------------------
@@ -506,13 +512,31 @@ export class LearnkitModel {
 
   /** `selfTest` on a background thread. */
   async selfTestAsync(): Promise<SelfTestResult> {
-    const native = this.live();
-    return native.selfTestAsync ? native.selfTestAsync() : native.selfTest();
+    return this.track((native) => (native.selfTestAsync ? native.selfTestAsync() : Promise.resolve(native.selfTest())));
   }
 
-  /** Frees the model's native memory. Using the model afterwards throws. */
+  /**
+   * Frees the model's native memory. Using the model afterwards throws; an
+   * async call already running finishes normally, and the memory is freed
+   * when the last one ends.
+   */
   dispose(): void {
-    this.native.dispose();
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.inFlight === 0) this.native.dispose();
+  }
+
+  // Runs an async call on the live native model, counted in inFlight so that
+  // dispose() waits for it.
+  private async track<T>(run: (native: NativeLearnkitModel) => Promise<T>): Promise<T> {
+    const native = this.live();
+    this.inFlight++;
+    try {
+      return await run(native);
+    } finally {
+      this.inFlight--;
+      if (this.disposed && this.inFlight === 0 && !native.isDisposed) native.dispose();
+    }
   }
 
   /**
@@ -524,18 +548,28 @@ export class LearnkitModel {
    * shaped when it arrives. The chunks' results are joined in order, and an error names its
    * row by its index in the whole array.
    */
-  private async runAsync<T extends ArrayLike<unknown>>(
+  private runAsync<T extends ArrayLike<unknown>>(
+    method: AsyncMethod,
+    input: Rows,
+    finish: (part: Rows, out: Float64Array | NativeTransformOutput) => T,
+  ): Promise<T> {
+    return this.track((native) => this.runChunks(native, method, input, finish));
+  }
+
+  private async runChunks<T extends ArrayLike<unknown>>(
+    native: NativeLearnkitModel,
     method: AsyncMethod,
     input: Rows,
     finish: (part: Rows, out: Float64Array | NativeTransformOutput) => T,
   ): Promise<T> {
     const call = (part: Rows): Promise<T> => {
-      const native = this.live();
       const fn = native[`${method}Async`];
       const out = fn ? fn.call(native, part) : Promise.resolve(native[method](part));
       return out.then((o: Float64Array | NativeTransformOutput) => finish(part, o));
     };
-    if (input instanceof Float64Array || input.length <= FIRST_CHUNK) return call(input);
+    // The native call refuses anything else, as the sync methods do; a
+    // single row object would otherwise make no chunks and resolve to [].
+    if (input instanceof Float64Array || !Array.isArray(input) || input.length <= FIRST_CHUNK) return call(input);
 
     const settled: Promise<{ value?: T; error?: unknown }>[] = [];
     let size = FIRST_CHUNK;
@@ -567,7 +601,7 @@ export class LearnkitModel {
   }
 
   private live(): NativeLearnkitModel {
-    if (this.native.isDisposed) throw new Error('[react-native-learnkit] model has been disposed');
+    if (this.isDisposed) throw new Error('[react-native-learnkit] model has been disposed');
     return this.native;
   }
 
@@ -580,15 +614,17 @@ export class LearnkitModel {
   private cachedStringColumns: boolean[] | undefined;
 
   // Which transform output columns hold strings (categories or text).
+  // These read the native model directly: they run after live() or within
+  // an async call, which keeps it alive past dispose().
   private stringColumns(): boolean[] {
     if (this.cachedStringColumns === undefined) {
-      this.cachedStringColumns = (this.live().featureTypesOut ?? []).map((t) => t !== 'number');
+      this.cachedStringColumns = (this.native.featureTypesOut ?? []).map((t) => t !== 'number');
     }
     return this.cachedStringColumns;
   }
 
   private rowCount(input: Rows): number {
-    return input instanceof Float64Array ? input.length / this.featureNames.length : input.length;
+    return input instanceof Float64Array ? input.length / this.native.featureNames.length : input.length;
   }
 
   // A classifier's native predict gives class indices.

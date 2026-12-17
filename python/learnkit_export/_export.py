@@ -16,7 +16,7 @@ from sklearn.utils.validation import check_is_fitted
 
 from ._format import FORMAT, METHODS, PACKED_SCHEMA_VERSION, PLAIN_SCHEMA_VERSION, SKLEARN_TESTED
 from ._packed import pack_arrays
-from ._steps import exporter_for, input_categories, input_kinds, is_identity
+from ._steps import SELECTORS, exporter_for, input_categories, input_kinds, is_identity
 from .errors import ExportError, UnsupportedStepError
 
 
@@ -78,7 +78,7 @@ def _input_schema(estimator, steps, text_feature):
     # The first step decides what each column holds: strings for a column an
     # encoder (or a string imputer) reads first, nothing for one a
     # ColumnTransformer drops, numbers otherwise.
-    kinds = input_kinds(steps[0]) or ["number"] * len(names)
+    kinds = input_kinds(steps[0], steps[1:]) or ["number"] * len(names)
     if len(kinds) != len(names):
         raise ExportError(f"the model has {len(names)} input columns but its first step reads {len(kinds)}")
     categories = input_categories(steps) or [None] * len(names)
@@ -207,11 +207,28 @@ def _lightgbm_name(column):
     return str(column).replace(" ", "_")
 
 
+_NARROW_FLOATS = (np.dtype(np.float16), np.dtype(np.float32))
+
+
+def _float64_sample(X, pd):
+    """X with float32 (or other non-float64) float columns as float64: the
+    runtime reads the sample's values as float64, so scikit-learn's outputs
+    must be of those, not of float32 arithmetic (a StandardScaler keeps a
+    float32 input's dtype)."""
+    if pd is not None and isinstance(X, pd.DataFrame):
+        narrow = [c for c in X.columns if isinstance(X[c].dtype, np.dtype) and X[c].dtype in _NARROW_FLOATS]
+        return X.astype({c: np.float64 for c in narrow}) if narrow else X
+    if isinstance(X, np.ndarray) and X.dtype in _NARROW_FLOATS:
+        return X.astype(np.float64)
+    return X
+
+
 def _sample(estimator, X, methods, feature_names, features):
     try:
         import pandas as pd
     except ImportError:  # pragma: no cover - pandas is optional
         pd = None
+    X = _float64_sample(X, pd)
     if pd is not None and isinstance(X, pd.DataFrame):
         names = getattr(estimator, "feature_names_in_", None)
         if (
@@ -223,7 +240,17 @@ def _sample(estimator, X, methods, feature_names, features):
             # LightGBM fitted on a DataFrame keeps its own column names
             # (spaces as underscores); the sample has the originals.
             X = X.set_axis([str(n) for n in names], axis=1)
-        rows = X.to_dict(orient="records")
+        if names is None:
+            # Fitted on an array: the model's features are x0, x1, ... by
+            # position, whatever the DataFrame calls its columns.
+            if X.shape[1] != len(feature_names):
+                raise ExportError(f"sample must have {len(feature_names)} columns")
+            rows = [dict(zip(feature_names, row)) for row in X.to_numpy(dtype=object)]
+        else:
+            absent = [n for n in feature_names if n not in {str(c) for c in X.columns}]
+            if absent:
+                raise ExportError(f"sample has no column {absent[0]!r}, which the model takes")
+            rows = X.to_dict(orient="records")
     elif len(features) == 1 and features[0]["type"] == "text" and np.asarray(X, dtype=object).ndim == 1:
         rows = [{features[0]["name"]: text} for text in X]  # a list of texts, as the vectorizer takes
     else:
@@ -235,7 +262,16 @@ def _sample(estimator, X, methods, feature_names, features):
             raise ExportError(f"sample must have {len(names)} columns")
         rows = [dict(zip([str(n) for n in names], row)) for row in arr]
     keep = set(feature_names)
-    inputs = [{str(k): _plain(v) for k, v in row.items() if str(k) in keep} for row in rows]
+    numeric = {f["name"] for f in features if f["type"] == "number"}
+
+    def cell(name, v):
+        # A boolean column (pd.get_dummies writes them) is 0 and 1 to
+        # scikit-learn; the file has numbers.
+        if name in numeric and isinstance(v, (bool, np.bool_)):
+            return int(v)
+        return _plain(v)
+
+    inputs = [{str(k): cell(str(k), v) for k, v in row.items() if str(k) in keep} for row in rows]
     outputs = {}
     for m in methods:
         out = _booster_output(estimator, m, X)
@@ -303,6 +339,16 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
         if fn is None:
             raise UnsupportedStepError(index, step)
         exported.append(fn(step))
+    for index, step in enumerate(steps[:-1]):
+        # The runtime runs every step but the last as a transformer (a
+        # selector such as RFE has its estimator's predict too, but is
+        # written as the columns it keeps).
+        kind = "transform" if type(step).__name__ in SELECTORS else _task(step)
+        if kind != "transform":
+            raise ExportError(
+                f"step {index} ({type(step).__name__}) is a {kind.replace('_', ' ')} model in the middle of the "
+                "pipeline; the runtime runs only transformers before the final step"
+            )
 
     input_schema, dropped = _input_schema(estimator, steps, text_feature)
     if dropped:

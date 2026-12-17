@@ -429,6 +429,13 @@ function matrixOf(rows, names) {
     'loadModelFromFile refuses another SHA-256');
   throws(function () { api.loadModel(regressionText, { sha256: 'abc' }); },
     /^\[react-native-learnkit\] the expected SHA-256 must be 64 hex digits/, 'a malformed SHA-256');
+  // An empty hash (a server that sent none) is refused, not skipped.
+  throws(function () { api.loadModel(regressionText, { sha256: '' }); },
+    /^\[react-native-learnkit\] the expected SHA-256 must be 64 hex digits, not ''$/, 'an empty SHA-256');
+  throws(function () { api.loadModelFromFile(regPath, { sha256: '' }); },
+    /^\[react-native-learnkit\] the expected SHA-256 must be 64 hex digits, not ''$/, 'loadModelFromFile: an empty SHA-256');
+  asyncTests.push(rejects(api.loadModelAsync(regressionText, { sha256: '' }),
+    /^\[react-native-learnkit\] the expected SHA-256 must be 64 hex digits, not ''$/, 'loadModelAsync: an empty SHA-256'));
   throws(function () { api.loadModel(JSON.parse(regressionText), { sha256: regHash }); },
     /^\[react-native-learnkit\] sha256 checks a file's bytes/, 'sha256 with an imported object');
   throws(function () { globalThis.__learnkit.loadModel(regressionText, 42); },
@@ -513,6 +520,21 @@ function matrixOf(rows, names) {
               'slot: close disposes the current model and a load that finishes after it');
           });
         });
+      });
+    }));
+    // A new setting (useModel's selfTest option) takes over the model in use,
+    // which stays usable until the new slot's load replaces it.
+    var before = new ModelSlot(api.loadModelAsync, false, function () {});
+    asyncTests.push(before.set(regressionText).then(function () {
+      var kept = before.current.model;
+      var after = new ModelSlot(api.loadModelAsync, true, function () {}, before);
+      check(!kept.isDisposed && after.current.model === kept && before.current.model === undefined,
+        'slot: a new setting takes over the model in use, not disposing it');
+      return after.set(regressionText).then(function () {
+        after.commit();
+        check(kept.isDisposed && after.current.model !== kept && !after.current.model.isDisposed,
+          'slot: and its next load replaces it');
+        after.close();
       });
     }));
     var plain = new ModelSlot(api.loadModelAsync, false, function () {});
@@ -786,6 +808,42 @@ function matrixOf(rows, names) {
   check(model.isDisposed, 'isDisposed');
   throws(function () { return model.task; }, /^\[react-native-learnkit\] model has been disposed/, 'use after dispose');
 
+  // dispose() during async calls: they finish normally (docs), and the native
+  // model is freed when the last ends. A first predictAsync still gives
+  // labels; a call split into chunks gets every chunk.
+  var churnText = readText(FIXTURES + '/../fixtures/column_transformer_logistic.lk.json');
+  var labelled = api.loadModel(churnText);
+  var labelRows = JSON.parse(churnText).sample.inputs;
+  var labelsWanted = labelled.predict(labelRows);
+  var fresh = api.loadModel(churnText);
+  var many = [];
+  for (var mi = 0; mi < 1200; mi++) many.push(labelRows[mi % labelRows.length]);
+  var pending = [fresh.predictAsync(labelRows), fresh.predictProbaAsync(many)];
+  fresh.dispose();
+  check(fresh.isDisposed, 'dispose during async calls: isDisposed at once');
+  throws(function () { fresh.predict(labelRows); }, /model has been disposed/, 'dispose during async calls: new calls throw');
+  asyncTests.push(Promise.all(pending).then(function (r) {
+    check(JSON.stringify(r[0]) === JSON.stringify(labelsWanted), 'dispose during predictAsync: labels, not indices');
+    check(r[1].length === 1200, 'dispose during a chunked call: every chunk');
+  }, function (e) { check(false, 'dispose during async calls rejected: ' + e.message); }));
+  var forestDoc2 = fixtureDoc('random_forest_regressor');
+  var forest2 = api.loadModel(forestDoc2);
+  var forestX = new Float64Array(forest2.featureNames.length * 2);
+  var pathPending = forest2.decisionPathAsync(forestX);
+  forest2.dispose();
+  asyncTests.push(pathPending.then(function (p) {
+    check(p.length === 2, 'dispose during decisionPathAsync(Float64Array) resolves');
+  }, function (e) { check(false, 'dispose during decisionPathAsync rejected: ' + e.message); }));
+  // One row object rather than an array: refused, as the sync call refuses it.
+  var single = api.loadModel(churnText);
+  throws(function () { single.predict(labelRows[0]); }, /input must be an array of row objects or a Float64Array/,
+    'predict(row) throws');
+  asyncTests.push(single.predictAsync(labelRows[0]).then(function (r) {
+    check(false, 'predictAsync(row) resolved to ' + JSON.stringify(r));
+  }, function (e) {
+    check(/input must be an array of row objects or a Float64Array/.test(e.message), 'predictAsync(row) rejects');
+  }));
+
   asyncTests.push(api.loadModelAsync(JSON.parse(regressionText)).then(function (m) {
     check(m.task === 'regression', 'wrapper loadModelAsync');
   }));
@@ -844,6 +902,10 @@ function matrixOf(rows, names) {
   var ct = api.loadModel(JSON.parse(readText(fixtureDir + 'column_transformer_logistic.lk.json')));
   check(same(ct.featureCategories.device, ['android', 'ios', 'web']) && ct.featureCategories.age === undefined,
     'featureCategories');
+  // A feature name outside ASCII keys featureCategories as it is.
+  var named = api.loadModel(readText(fixtureDir + 'column_transformer_logistic.lk.json').split('"device"').join('"größe"'));
+  check(named.featureNames.indexOf('größe') >= 0 && same(named.featureCategories['größe'], ['android', 'ios', 'web']),
+    'featureCategories: a non-ASCII feature name');
   check(ct.featureNamesOut === undefined && ct.featureTypesOut === undefined, 'no featureNamesOut without transform');
   throws(function () { ct.transform([]); }, /this model has no transform \(it supports: predict/, 'transform on a classifier');
   throws(function () { ct.apply([]); }, /this model has no apply/, 'apply where sklearn has none');

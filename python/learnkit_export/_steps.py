@@ -10,6 +10,7 @@ cpp/Model.cpp); the two must list the same names.
 
 import math
 import numbers
+import re
 import unicodedata
 import warnings
 
@@ -24,6 +25,12 @@ def sklearn_version():
     import sklearn
 
     return sklearn.__version__
+
+
+def _sklearn_before(major, minor):
+    """Whether the installed scikit-learn is older than major.minor."""
+    m = re.match(r"(\d+)\.(\d+)", sklearn_version())
+    return bool(m) and (int(m.group(1)), int(m.group(2))) < (major, minor)
 
 _EXPORTERS = {}
 
@@ -113,8 +120,10 @@ def _column_kind(values, what):
 # ---------------------------------------------------------------------------
 
 
-def input_kinds(step):
-    """The kinds of `step`'s input columns, or None to read them all as numbers."""
+def input_kinds(step, after=()):
+    """The kinds of `step`'s input columns, or None to read them all as numbers.
+    `after` is the steps that follow it, which decide what a column a
+    ColumnTransformer passes through holds."""
     name = type(step).__name__
     if name in VECTORIZERS:
         return ["text"]
@@ -144,13 +153,34 @@ def input_kinds(step):
                     kinds[j] = "category"
         return kinds
     if name == "ColumnTransformer":
-        kinds = ["unused"] * step.n_features_in_  # build_document leaves these out
-        for _, steps, columns in _column_transformer_branches(step):
-            inner = input_kinds(steps[0]) if steps else None
+        # Each column as its branches read it: one that passes it through
+        # gives it the kind the next step reads its output column as. Two
+        # branches that read one column as different kinds can't both run.
+        after = list(after)
+        downstream = input_kinds(after[0], after[1:]) if after else None
+        read = [None] * step.n_features_in_  # (kind, branch) per column, None where no branch says
+        used = [False] * step.n_features_in_
+        for branch, steps, columns in _column_transformer_branches(step):
+            inner = input_kinds(steps[0], steps[1:]) if steps else None
+            start = step.output_indices_[branch].start
             for k, c in enumerate(columns):
-                # A selector inside a branch still needs every branch column.
-                kinds[c] = inner[k] if inner and inner[k] != "unused" else "number"
-        return kinds
+                used[c] = True
+                if steps:
+                    # A selector inside a branch still needs every branch column.
+                    kind = inner[k] if inner and inner[k] != "unused" else "number"
+                elif downstream and start + k < len(downstream) and downstream[start + k] in ("category", "text"):
+                    kind = downstream[start + k]
+                else:
+                    continue  # passed through to numbers, or to a step that reads anything
+                if read[c] is not None and read[c][0] != kind:
+                    column = step.feature_names_in_[c] if hasattr(step, "feature_names_in_") else f"x{c}"
+                    raise ExportError(
+                        f"ColumnTransformer: column {str(column)!r} is read as {read[c][0]} by {read[c][1]!r} and "
+                        f"as {kind} by {branch!r}; the runtime takes one type per column"
+                    )
+                read[c] = (kind, branch)
+        # build_document leaves the unused columns out.
+        return [("unused" if not used[c] else read[c][0] if read[c] else "number") for c in range(len(read))]
     pre = getattr(step, "_preprocessor", None)
     if pre is not None:
         return input_kinds(pre)
@@ -494,9 +524,22 @@ def _simple_imputer(step):
 # ---------------------------------------------------------------------------
 
 
+def _float64_coef(step, coef):
+    """Refuses a linear model fitted on float32 data: its coef_ stays float32
+    and scikit-learn computes its outputs in float32, which the runtime
+    (float64) doesn't repeat."""
+    if np.issubdtype(coef.dtype, np.floating) and coef.dtype != np.float64:
+        name = type(step).__name__
+        raise ExportError(
+            f"{name} was fitted on {coef.dtype} data; scikit-learn then computes in {coef.dtype}, which the runtime "
+            "doesn't: fit it on float64 (a float32 encoder or vectorizer before it gives float32 data)"
+        )
+    return coef
+
+
 def _coef_matrix(step):
     coef = step.coef_.toarray() if sp.issparse(step.coef_) else np.asarray(step.coef_)
-    return np.atleast_2d(coef)
+    return np.atleast_2d(_float64_coef(step, coef))
 
 
 def _per_target(step, targets, export_one):
@@ -512,7 +555,7 @@ def _per_target(step, targets, export_one):
 @register("LinearRegression", "Ridge", "Lasso", "ElasticNet", "SGDRegressor")
 def _linear_regressor(step, target=None):
     name = type(step).__name__
-    coef = step.coef_.toarray() if sp.issparse(step.coef_) else np.asarray(step.coef_)
+    coef = _float64_coef(step, step.coef_.toarray() if sp.issparse(step.coef_) else np.asarray(step.coef_))
     intercept = np.asarray(step.intercept_, dtype=np.float64)
     if coef.ndim == 2 and coef.shape[0] == 1:
         coef = coef[0]
@@ -1008,7 +1051,14 @@ def _one_vs_rest(step):
             raise ExportError(f"OneVsRestClassifier: class {name!r} was constant in training; it has no model to export")
         members.append(_nested_pipeline("OneVsRestClassifier", name, est, "classification", 2))
     response = "decision_function" if hasattr(step.estimators_[0], "decision_function") else "predict_proba"
-    return {"type": "OneVsRestClassifier", "response": response, "estimators": members}
+    doc = {"type": "OneVsRestClassifier", "response": response, "estimators": members}
+    # Before 1.8, predict took the last of tied classes (the first since);
+    # before 1.7, predict_proba divided a row summing to 0 by 0 (NaN).
+    if _sklearn_before(1, 8):
+        doc["ties"] = "last"
+    if _sklearn_before(1, 7):
+        doc["zero_sum"] = "nan"
+    return doc
 
 
 def _calibrator(cal, method, what):
@@ -1102,9 +1152,11 @@ def _target_inverse(t):
         v = np.asarray(values, dtype=float).ravel()
         return [{"op": op, "value": float(v[0])}]
 
-    if name == "StandardScaler":  # X *= scale_; X += mean_
-        out = ops("multiply", t.scale_) if t.scale_ is not None else []
-        return out + (ops("add", t.mean_) if t.mean_ is not None else [])
+    if name == "StandardScaler":  # X *= scale_ if with_std; X += mean_ if with_mean
+        # mean_ is set with with_mean=False too (unless with_std is off), but
+        # inverse_transform adds it only with with_mean.
+        out = ops("multiply", t.scale_) if t.with_std and t.scale_ is not None else []
+        return out + (ops("add", t.mean_) if t.with_mean and t.mean_ is not None else [])
     if name == "MinMaxScaler":  # X -= min_; X /= scale_ (no clipping on the way back)
         return ops("subtract", t.min_) + ops("divide", t.scale_)
     if name == "MaxAbsScaler":  # X *= scale_
@@ -1193,7 +1245,14 @@ def _unknown_value(categories):
     if _has_strings(categories):
         return _UNKNOWN_STRING
     finite = [float(v) for v in categories if v is not None and not _is_nan(v)]
-    return (max(finite) + 1.0) if finite else 0.0
+    if not finite:
+        return 0.0
+    # Past 2**53, max + 1 is max itself: the next double up is still unknown
+    # (and below the smallest one, where max is infinite).
+    for v in (max(finite) + 1.0, float(np.nextafter(max(finite), np.inf)), float(np.nextafter(min(finite), -np.inf))):
+        if np.isfinite(v) and v not in finite:
+            return v
+    return 0.0 if 0.0 not in finite else 0.5
 
 
 def _categories(step):
@@ -1430,8 +1489,17 @@ def _vocabulary(step):
     return terms
 
 
+def _vectorizer_dtype(step):
+    """Refuses a float dtype other than float64: the counts or weights would
+    be rounded to it, which the runtime (float64) doesn't do."""
+    dtype = np.dtype(step.dtype)
+    if np.issubdtype(dtype, np.floating) and dtype != np.float64:
+        raise ExportError(f"{type(step).__name__}(dtype={dtype.name}) is not supported: use float64")
+
+
 @register("CountVectorizer")
 def _count_vectorizer(step):
+    _vectorizer_dtype(step)
     return {
         "type": "CountVectorizer",
         **_word_analyzer(step),
@@ -1473,6 +1541,7 @@ def _hashing_vectorizer(step):
 
 @register("TfidfVectorizer")
 def _tfidf_vectorizer(step):
+    _vectorizer_dtype(step)
     return {
         "type": "TfidfVectorizer",
         **_word_analyzer(step),

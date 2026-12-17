@@ -15,6 +15,12 @@ jsi::Value NativeLearnkitModule::install(jsi::Runtime& rt, TurboModule& module, 
   learnkit::installLearnkit(rt, [weakInvoker](std::function<void(jsi::Runtime&)>&& work) {
     if (auto invoker = weakInvoker.lock()) {
       invoker->invokeAsync(std::move(work));
+    } else {
+      // The runtime is going or gone (a reload). `work` holds its promise's
+      // resolve and reject, which mustn't be destroyed here, off the JS
+      // thread and maybe after the runtime: leak them instead (one small
+      // allocation per call in flight at a reload).
+      new std::function<void(jsi::Runtime&)>(std::move(work));
     }
   });
   return jsi::Value(true);

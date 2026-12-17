@@ -338,7 +338,10 @@ ModelInfo inspectModel(const char* data, size_t size) {
   if (libraryFormat(data, size) != LibraryFormat::None) return inspectLibraryModel(data, size);
   ModelInfo info;
   info.bytes = size;
-  Scanner scan(data, size);
+  // A UTF-8 byte order mark, which the loader skips too.
+  const auto* bytes = reinterpret_cast<const unsigned char*>(data);
+  const size_t bom = size >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+  Scanner scan(data + bom, size - bom);
   bool sawFormat = false, sawSteps = false, sawOutput = false;
   std::set<std::string> keys;  // a repeated key is skipped: the loader reads the first
   std::vector<std::string> allTypes;

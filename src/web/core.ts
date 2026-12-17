@@ -94,15 +94,19 @@ export function coreInstantiate(
   create: (options: object) => Promise<LearnkitWasm>,
   compiled: WebAssembly.Module,
 ): Promise<LearnkitWasm> {
-  return create({
-    instantiateWasm: function (
-      imports: WebAssembly.Imports,
-      done: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void,
-    ) {
-      WebAssembly.instantiate(compiled, imports).then(function (instance) {
-        done(instance, compiled);
-      });
-      return {};
-    },
+  // The glue waits for done() and has no way to hear of a failure, so one
+  // rejects this promise itself (ready() would never settle otherwise).
+  return new Promise(function (resolve, reject) {
+    create({
+      instantiateWasm: function (
+        imports: WebAssembly.Imports,
+        done: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void,
+      ) {
+        WebAssembly.instantiate(compiled, imports).then(function (instance) {
+          done(instance, compiled);
+        }, reject);
+        return {};
+      },
+    }).then(resolve, reject);
   });
 }

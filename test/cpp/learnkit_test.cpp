@@ -210,6 +210,15 @@ void testJson() {
     const std::string decimal = R"([0.5, 1.25e2])";
     Value d = parseJson(decimal.data(), decimal.size());
     check(d.numberAt(0) == 0.5 && d.numberAt(1) == 125, std::string("decimal point under ") + name);
+    // Writing too: metadata and category names are JSON and text with '.'.
+    check(toJson(parseJson(R"({"lr":0.1})", 10)) == R"({"lr":0.10000000000000001})" && formatDouble(1.5) == "1.5",
+          std::string("numbers written under ") + name);
+    char* end = nullptr;
+    const char* lightgbm = "0.25 -1.5e-3 x";
+    const double first = parseDouble(lightgbm, &end);
+    const double second = parseDouble(end, &end);
+    check(first == 0.25 && second == -1.5e-3 && std::string(end) == " x",
+          std::string("numbers in a library's text read under ") + name);
     break;
   }
   std::setlocale(LC_NUMERIC, saved.c_str());
@@ -504,6 +513,29 @@ void testSteps() {
                 abc + "[\"predict\"]}"));
       },
       "'steps[0].estimators' must have 3 entries (one per class)", "OvR members per class");
+  // scikit-learn before 1.8 takes the last of tied classes ("ties": "last"),
+  // and before 1.7 divides a predict_proba row summing to 0 by 0.
+  const auto ovrSame = [&](const std::string& fields) {
+    return pipeline(1,
+                    "[{\"type\": \"OneVsRestClassifier\", \"response\": \"predict_proba\"" + fields +
+                        ", \"estimators\": [{\"name\": \"a\", \"steps\": [" + lr +
+                        "[[1]]}]}, {\"name\": \"b\", \"steps\": [" + lr + "[[1]]}]}, {\"name\": \"c\", \"steps\": [" +
+                        lr + "[[1]]}]}]}]",
+                    abc + "[\"predict\", \"predict_proba\"]}");
+  };
+  auto old = ovrSame(", \"ties\": \"last\", \"zero_sum\": \"nan\"");
+  auto current = ovrSame("");
+  check(
+      sameValues(runRows(*old, Method::Predict, {1}), {2}) && sameValues(runRows(*current, Method::Predict, {1}), {0}),
+      "OvR ties: the last with \"ties\": \"last\", else the first");
+  const auto zeroOld = runRows(*old, Method::PredictProba, {-1000});
+  check(std::isnan(zeroOld[0]) && std::isnan(zeroOld[2]) &&
+            sameValues(runRows(*current, Method::PredictProba, {-1000}), {0, 0, 0}),
+        "OvR proba summing to 0: NaN with \"zero_sum\": \"nan\", else 0");
+  throwsWith([&] { ovrSame(", \"ties\": \"middle\""); }, "'steps[0].ties' must be \"first\" or \"last\"",
+             "OvR bad ties");
+  throwsWith([&] { ovrSame(", \"zero_sum\": 0"); }, "'steps[0].zero_sum' must be \"zero\" or \"nan\"",
+             "OvR bad zero_sum");
 
   // OneVsOneClassifier: pairs (a, b), (a, c), (b, c) with decisions 1, -2, 3.
   // Votes: b, a, c (one each). Sums: a = -1 + 2 = 1, b = 1 - 3 = -2,
@@ -1665,6 +1697,9 @@ void testInspect() {
             plain.task == "regression" && plain.numFeatures == 1 && !plain.hasSample && plain.metadata.empty() &&
             plain.schemaVersion == 1,
         "inspect a plain file");
+  const ModelInfo marked = inspect("\xEF\xBB\xBF" + doc());
+  check(marked.supported() && marked.steps == plain.steps && load("\xEF\xBB\xBF" + doc()) != nullptr,
+        "inspect skips a UTF-8 byte order mark, as the loader does");
   const ModelInfo meta =
       inspect(doc(kHeader, "[{\"name\": \"x\", \"type\": \"number\"}]",
                   "[{\"type\": \"LinearRegression\", \"coef\": [2], \"intercept\": 1}]",

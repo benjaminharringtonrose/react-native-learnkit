@@ -188,10 +188,8 @@ class KBinsDiscretizer : public Transformer {
         const double given = *in++;
         bin = std::trunc(given);
         if (!(bin >= 0 && bin < static_cast<double>(centers.size()))) {
-          char text[32];
-          std::snprintf(text, sizeof text, "%.17g", given);
-          throw ValueError("'" + inputNames()[j] + "' has bin " + text + " but " + label() + " has bins 0 to " +
-                           std::to_string(centers.size() - 1) + " for it");
+          throw ValueError("'" + inputNames()[j] + "' has bin " + formatDouble(given) + " but " + label() +
+                           " has bins 0 to " + std::to_string(centers.size() - 1) + " for it");
         }
       }
       const double center = centers[static_cast<size_t>(bin)];

@@ -233,7 +233,9 @@ class SimpleImputer : public Transformer {
       fail("'" + path + "statistics' must be an array of " + std::to_string(width) + " values (one per column)");
     }
     statistics_.resize(width);
+    stringColumn_.resize(width);
     for (size_t j = 0; j < width; ++j) {
+      stringColumn_[j] = in.kinds[j] == ColumnKind::String;
       const std::string name = path + "statistics[" + std::to_string(j) + "]";
       const bool isString = stats.type() == Value::Type::Array && stats.at(j).isString();
       if (isString) {
@@ -285,9 +287,9 @@ class SimpleImputer : public Transformer {
   void transform(const double* in, double* out) const override {
     size_t k = 0;
     for (size_t j : keep_) {
-      out[k++] = isMissing(in[j]) ? statistics_[j] : in[j];
+      out[k++] = isMissing(j, in[j]) ? statistics_[j] : in[j];
     }
-    for (size_t j : indicator_) out[k++] = isMissing(in[j]) ? 1.0 : 0.0;
+    for (size_t j : indicator_) out[k++] = isMissing(j, in[j]) ? 1.0 : 0.0;
   }
 
   // scikit-learn has one with add_indicator=True: the imputed values go back
@@ -309,13 +311,20 @@ class SimpleImputer : public Transformer {
   }
 
  private:
-  bool isMissing(double v) const { return missingIsNaN_ ? std::isnan(v) : v == missing_; }
+  // A string column holds string ids, which a numeric missing_values must
+  // never match: to scikit-learn a string is never equal to a number.
+  bool isMissing(size_t j, double v) const {
+    if (missingIsNaN_) return std::isnan(v);
+    if (stringColumn_[j] && !missingIsString_) return false;
+    return v == missing_;
+  }
 
   double missing_ = 0;
   bool addIndicator_ = false;
   bool missingIsNaN_ = true;
   bool missingIsString_ = false;
   std::vector<double> statistics_;
+  std::vector<bool> stringColumn_;
   std::vector<size_t> keep_;
   std::vector<size_t> indicator_;
 };

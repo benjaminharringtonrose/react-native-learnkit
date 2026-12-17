@@ -394,10 +394,8 @@ class NeighborsClassifier : public Neighbors {
     const std::vector<Hit>& hits = neighbours(x);
     if (hits.empty()) {
       if (outlierClass_ < 0) {
-        char r[32];
-        std::snprintf(r, sizeof r, "%.17g", radiusValue_);
-        throw ValueError("no training point lies within radius " + std::string(r) + " of this row, and " + label() +
-                         " has no outlier_label to give it (as in scikit-learn)");
+        throw ValueError("no training point lies within radius " + formatDouble(radiusValue_) + " of this row, and " +
+                         label() + " has no outlier_label to give it (as in scikit-learn)");
       }
       votes[outlierClass_] = 1;
       return true;

@@ -54,6 +54,7 @@ from sklearn.feature_selection import (
     SelectPercentile,
     SequentialFeatureSelector,
     VarianceThreshold,
+    f_regression,
 )
 from sklearn.linear_model import (
     ElasticNet,
@@ -145,6 +146,14 @@ def halves(data):
     return (X.iloc[::2], y.iloc[::2]), lambda _: held.iloc[np.linspace(0, len(held) - 1, 20).astype(int)]
 
 
+def grid_classes():
+    """Small whole-number features: many points at equal distances, so
+    neighbours tie at the k-th place."""
+    rng = np.random.default_rng(7)
+    X = pd.DataFrame(rng.integers(0, 8, size=(240, 4)).astype(float), columns=["a", "b", "c", "d"])
+    return X, pd.Series((X.a + X.b + rng.integers(0, 2, size=240)) % 3, name="target").astype(int)
+
+
 def iris_named():
     """Iris with string class labels."""
     X, y = iris()
@@ -179,6 +188,14 @@ def numpy_regression():
     X = rng.normal(size=(300, 5)) * [1, 10, 100, 0.1, 1000]
     y = X @ [0.5, -0.2, 0.03, 4.0, 0.001] + rng.normal(size=300)
     return X, y
+
+
+def sparse_counts():
+    """Non-negative values, about half of them 0: rows the TF-IDF steps keep
+    sparse."""
+    rng = np.random.default_rng(6)
+    X = rng.random((200, 6)) * (rng.random((200, 6)) > 0.5)
+    return X, X @ [1, 2, 3, 4, 5, 6] + rng.random(200)
 
 
 def diabetes_missing():
@@ -608,6 +625,22 @@ def fixtures():
         (churn()[0], None),
         extra=unseen,
     )
+    # A numeric missing_values never matches a string column's values (the
+    # runtime holds them as ids: 0, 1, ... and -1 for unseen strings).
+    for mv in (-1, 1):
+        add(
+            f"imputer_numeric_missing_strings_{'m' if mv < 0 else ''}{abs(mv)}",
+            make_pipeline(
+                make_column_transformer(
+                    (make_pipeline(SimpleImputer(missing_values=mv, strategy="most_frequent"),
+                                   OneHotEncoder(handle_unknown="ignore")),
+                     ["device", "tier"])
+                ),
+                LogisticRegression(max_iter=1000),
+            ),
+            churn(),
+            extra=lambda X: X.iloc[:6].assign(device=["tablet", "ios", "watch", "web", "android", "tv"]),
+        )
     add(
         "column_transformer_bernoulli_nb",
         make_pipeline(
@@ -890,6 +923,8 @@ def fixtures():
     add("target_log_forest", TransformedTargetRegressor(RandomForestRegressor(n_estimators=10, max_depth=4, random_state=0),
                                                         func=np.log, inverse_func=np.exp), diabetes())
     add("target_standard_scaler", TransformedTargetRegressor(LinearRegression(), transformer=StandardScaler()), diabetes())
+    add("target_standard_scaler_no_mean",
+        TransformedTargetRegressor(LinearRegression(), transformer=StandardScaler(with_mean=False)), diabetes())
     add("target_minmax", TransformedTargetRegressor(GradientBoostingRegressor(n_estimators=20, max_depth=2, random_state=0),
                                                     transformer=MinMaxScaler()), diabetes())
     add("target_identity", TransformedTargetRegressor(Ridge()), diabetes())
@@ -1047,6 +1082,12 @@ def fixtures():
                       TfidfTransformer(sublinear_tf=True),
                       SGDClassifier(random_state=0)),
         messages(), extra=unseen_text)
+    # Two sparse steps of different widths, each before a dense one: the
+    # dense buffer a sparse row is written into must be all zeros.
+    add("sparse_widths",
+        make_pipeline(SelectKBest(f_regression, k=3), Binarizer(threshold=0.3), TfidfTransformer(), PolynomialFeatures(),
+                      TfidfTransformer(), StandardScaler(with_mean=False)),
+        sparse_counts())
     # The default 2^20 columns, written out in full for the tree.
     add("hashing_default_tree", make_pipeline(HashingVectorizer(), DecisionTreeClassifier(max_depth=6, random_state=0)),
         messages(), extra=unseen_text)
@@ -1084,6 +1125,12 @@ def fixtures():
     neighbours("knn_classifier_cosine", KNeighborsClassifier(n_neighbors=6, metric="cosine", weights="distance"), cancer())
     neighbours("knn_classifier_minkowski_p3", KNeighborsClassifier(n_neighbors=4, p=3, weights="distance"), iris())
     neighbours("knn_classifier_chebyshev", KNeighborsClassifier(n_neighbors=8, metric="chebyshev"), iris())
+    # Ensembles pass their members' unsettled rows on.
+    neighbours("voting_knn",
+               VotingClassifier([("knn", KNeighborsClassifier()), ("lr", LogisticRegression(max_iter=1000))],
+                                voting="soft"),
+               grid_classes())
+    neighbours("one_vs_rest_knn", OneVsRestClassifier(KNeighborsClassifier(n_neighbors=4)), grid_classes())
     neighbours("knn_regressor", KNeighborsRegressor(), diabetes())
     neighbours("knn_regressor_distance", KNeighborsRegressor(n_neighbors=10, weights="distance"), diabetes())
     neighbours("knn_regressor_brute_scaled",

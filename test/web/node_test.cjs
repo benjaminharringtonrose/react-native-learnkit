@@ -27,8 +27,23 @@ const files = {
   },
 };
 
-runChecks(api, files, true).then(
-  ({ checks, failures }) => {
+// A module that can't be instantiated rejects, so ready() settles (the
+// glue alone would wait forever). Its one import is never provided.
+async function instantiateFailure() {
+  const { coreInstantiate } = require(path.join(lib, 'web', 'core.js'));
+  const bytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 2, 10, 1, 1, 109, 4, 110, 101, 101, 100, 0, 0]);
+  const compiled = await WebAssembly.compile(bytes);
+  const create = (options) => new Promise((resolve) => options.instantiateWasm({}, () => resolve({})));
+  return Promise.race([
+    coreInstantiate(create, compiled).then(() => 'resolved', () => 'rejected'),
+    new Promise((r) => setTimeout(() => r('never settled'), 2000)),
+  ]);
+}
+
+Promise.all([runChecks(api, files, true), instantiateFailure()]).then(
+  ([{ checks, failures }, instantiated]) => {
+    checks++;
+    if (instantiated !== 'rejected') failures.push(`a failed instantiate: ${instantiated}, not rejected`);
     const version = require(path.join(root, 'package.json')).version;
     if (api.nativeVersion() !== version) failures.push(`nativeVersion ${api.nativeVersion()}, not ${version}`);
     for (const f of failures) console.log('  FAIL: ' + f);

@@ -29,7 +29,19 @@ export class ModelSlot<K> {
     private readonly load: (key: K) => Promise<LearnkitModel>,
     readonly verify: boolean,
     private readonly onChange: (state: ModelSlotState) => void,
-  ) {}
+    previous?: ModelSlot<K>,
+  ) {
+    // Taking over from a slot with other settings: its model stays in use
+    // (the render that replaces the slot still shows it) until this slot's
+    // first load replaces it, and the models it retired wait for commit().
+    if (previous) {
+      this.state = { model: previous.state.model, error: undefined, loading: false };
+      this.retired = previous.retired;
+      previous.retired = [];
+      previous.state = { model: undefined, error: undefined, loading: false };
+      previous.close();
+    }
+  }
 
   get current(): ModelSlotState {
     return this.state;
