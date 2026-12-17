@@ -64,7 +64,7 @@ def models():
     from sklearn.impute import SimpleImputer
     from sklearn.linear_model import LogisticRegression
     from sklearn.naive_bayes import GaussianNB
-    from sklearn.neighbors import KNeighborsClassifier
+    from sklearn.neighbors import KNeighborsClassifier, NearestNeighbors
     from sklearn.neural_network import MLPClassifier
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import OneHotEncoder, StandardScaler
@@ -116,6 +116,9 @@ def models():
         ("iris_svc", make_pipeline(StandardScaler(), SVC(probability=True, random_state=0)), Xi, yi),
         ("iris_mlp", make_pipeline(StandardScaler(), MLPClassifier(hidden_layer_sizes=(8,), max_iter=500,
                                                                    random_state=0)), Xi, yi),
+        # From 0.11 (older exporters refuse it).
+        ("iris_nearest_neighbors", make_pipeline(StandardScaler(), NearestNeighbors(n_neighbors=5, radius=1.0)),
+         Xi, None),
     ]
     try:
         import lightgbm
