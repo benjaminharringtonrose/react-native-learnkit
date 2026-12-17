@@ -20,6 +20,10 @@
   (`.ubj`) and LightGBM's model text, told apart by their first bytes. They
   load as the scikit-learn wrappers would run them, with the libraries' own
   feature names and no parity sample. `inspectModelFile` describes them too.
+- XGBoost and LightGBM models also offer `decisionFunction`, the raw scores
+  (XGBoost's `output_margin=True`, LightGBM's `raw_score=True`), and `apply`,
+  the leaf each tree reaches (XGBoost's `apply`, LightGBM's
+  `pred_leaf=True`), exported files and the libraries' own alike.
 
 ## 0.8.0
 

@@ -61,7 +61,7 @@ constexpr uint8_t kLeaf = 1 << 5;
 // Trees in depth-first pre-order: children always follow their parent.
 struct Node {
   double value = 0;       // threshold, or a leaf's output
-  int32_t feature = 0;    // split column
+  int32_t feature = 0;    // split column; a leaf's number in the library
   int32_t left = -1;      // absolute node index
   int32_t right = -1;     // absolute node index
   uint32_t catBegin = 0;  // first word of the node's category bitset in catBits
@@ -116,7 +116,7 @@ int64_t parseWhole(const std::string& s, const std::string& what, int64_t lo, in
 // A tree in the library's own numbering, before lowering.
 struct SourceNode {
   bool leaf = false;
-  int64_t feature = -1;
+  int64_t feature = -1;  // a leaf's: its number in the library (apply's output)
   double value = 0;
   int64_t left = -1;  // source ids (their meaning depends on the loader)
   int64_t right = -1;
@@ -158,6 +158,7 @@ void appendTree(Ensemble& m, const std::vector<SourceNode>& src, const std::stri
       n.flags = node_flags::kLeaf;
       n.left = outIdx;
       n.right = outIdx;
+      n.feature = static_cast<int32_t>(s.feature);  // the leaf's number, below the node count
     } else {
       if (s.feature < 0 || static_cast<uint64_t>(s.feature) >= m.numFeatures) {
         fail(where + " splits on column " + std::to_string(s.feature) + ", but the step receives " +
@@ -305,6 +306,7 @@ void lowerXGBoostTree(Ensemble& m, const Value& tree, const std::string& path) {
     if (!std::isfinite(cond[i])) fail(node + ": split_conditions must be finite");
     if (left[i] < 0) {
       s.leaf = true;
+      s.feature = static_cast<int64_t>(i);  // XGBoost numbers a leaf as a node
       // XGBoost keeps leaf values as float32.
       s.value = static_cast<double>(static_cast<float>(cond[i]));
     } else {
@@ -513,6 +515,7 @@ void lowerLightGBMTree(Ensemble& m, const KeyValues& kv, const std::string& wher
   for (int64_t l = 0; l < numLeaves; ++l) {
     SourceNode& s = src[static_cast<size_t>(numInternal + l)];
     s.leaf = true;
+    s.feature = l;  // LightGBM numbers leaves on their own
     s.value = leafValue[static_cast<size_t>(l)];
   }
   if (numInternal == 0) {
@@ -719,7 +722,8 @@ int32_t step(const Node& n, double x, bool lessOrEqual, const uint32_t* catBits)
   return x < n.value ? n.left : n.right;
 }
 
-double leafValue(const Ensemble& m, size_t t, const double* x) {
+// The leaf tree t sends row x to.
+const Node& leafOf(const Ensemble& m, size_t t, const double* x) {
   const Node* nodes = m.nodes.data();
   const uint32_t* cats = m.catBits.data();
   const Node* n = nodes + m.treeRoots[t];
@@ -728,7 +732,11 @@ double leafValue(const Ensemble& m, size_t t, const double* x) {
     if (m.xgboost) v = static_cast<double>(static_cast<float>(v));
     n = nodes + step(*n, v, !m.xgboost, cats);
   }
-  return n->value;
+  return *n;
+}
+
+double leafValue(const Ensemble& m, size_t t, const double* x) {
+  return leafOf(m, t, x).value;
 }
 
 class Booster : public Estimator {
@@ -767,12 +775,35 @@ class Booster : public Estimator {
   bool acceptsMissing() const override { return true; }
   // Both libraries take infinities: x < t (or x <= t) sends +inf right.
   bool acceptsInfinite() const override { return true; }
+  // decision_function: the raw scores (XGBoost's output_margin, LightGBM's
+  // raw_score); apply: the leaf each tree reaches (XGBoost's apply,
+  // LightGBM's pred_leaf).
   bool supports(Method m) const override {
-    return m == Method::Predict || (numClasses_ > 0 && m == Method::PredictProba);
+    return m == Method::Predict || m == Method::DecisionFunction || m == Method::Apply ||
+           (numClasses_ > 0 && m == Method::PredictProba);
   }
-  size_t width(Method m) const override { return m == Method::PredictProba ? numClasses_ : 1; }
+  size_t width(Method m) const override {
+    switch (m) {
+      case Method::PredictProba:
+        return numClasses_;
+      case Method::DecisionFunction:
+        return m_.numGroups;
+      case Method::Apply:
+        return m_.numTrees();
+      default:
+        return 1;
+    }
+  }
 
   void compute(Method method, const double* x, double* out) const override {
+    if (method == Method::Apply) {
+      for (size_t t = 0; t < m_.numTrees(); ++t) out[t] = static_cast<double>(leafOf(m_, t, x).feature);
+      return;
+    }
+    if (method == Method::DecisionFunction) {
+      outputs(x, out, true);
+      return;
+    }
     std::vector<double> o(std::max<size_t>(m_.numGroups, 2));
     outputs(x, o.data());
     if (numClasses_ == 0) {
@@ -833,8 +864,9 @@ class Booster : public Estimator {
   }
 
  private:
-  // The library's prediction for row x: one value per output.
-  void outputs(const double* x, double* out) const {
+  // The library's prediction for row x: one value per output; with `raw`,
+  // the scores before the objective's transform.
+  void outputs(const double* x, double* out, bool raw = false) const {
     const size_t groups = m_.numGroups;
     if (m_.xgboost) {
       float margin[kMaxStack];
@@ -855,17 +887,21 @@ class Booster : public Estimator {
           a += weighted;
         }
       }
-      transformXGBoost(acc, out);
+      if (raw) {
+        for (size_t g = 0; g < groups; ++g) out[g] = static_cast<double>(acc[g]);
+      } else {
+        transformXGBoost(acc, out);
+      }
       return;
     }
     for (size_t g = 0; g < groups; ++g) out[g] = 0;
     for (size_t t = 0; t < m_.numTrees(); ++t) out[m_.treeGroups[t]] += leafValue(m_, t, x);
-    if (m_.averageOutput) {
+    if (m_.averageOutput && !raw) {  // raw_score is the sum, even for a random forest
       // Whole iterations: the tree count is a multiple of treesPerIteration.
       const double iterations = static_cast<double>(m_.numTrees() / m_.treesPerIteration);
       for (size_t g = 0; g < groups; ++g) out[g] /= iterations;
     }
-    transformLightGBM(out);
+    if (!raw) transformLightGBM(out);
   }
 
   // XGBoost's PredTransform, in float32.
@@ -1004,6 +1040,8 @@ Value boosterDocument(const char* type, size_t numClasses, const std::vector<std
   } else {
     put(output, "task", text("regression"));
   }
+  methods.mutableArray().push_back(text("decision_function"));
+  methods.mutableArray().push_back(text("apply"));
   put(output, "methods", std::move(methods));
   put(doc, "output", std::move(output));
   return doc;

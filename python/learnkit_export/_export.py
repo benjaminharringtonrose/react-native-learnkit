@@ -151,14 +151,40 @@ def _plain(value):
     raise ExportError(f"can't write a value of type {type(value).__name__} to a model file")
 
 
+# What the runtime computes for XGBoost and LightGBM. Neither wrapper has a
+# decision_function or (LightGBM) an apply: the runtime's are the raw scores
+# (output_margin=True, raw_score=True) and the leaf each tree reaches
+# (XGBoost's apply, LightGBM's pred_leaf=True), and the sample is computed
+# that way (_booster_output).
 _BOOSTER_METHODS = {
-    "XGBClassifier": ("predict", "predict_proba"),
-    "XGBRegressor": ("predict",),
-    "XGBRFClassifier": ("predict", "predict_proba"),
-    "XGBRFRegressor": ("predict",),
-    "LGBMClassifier": ("predict", "predict_proba"),
-    "LGBMRegressor": ("predict",),
+    "XGBClassifier": ("predict", "predict_proba", "decision_function", "apply"),
+    "XGBRegressor": ("predict", "decision_function", "apply"),
+    "XGBRFClassifier": ("predict", "predict_proba", "decision_function", "apply"),
+    "XGBRFRegressor": ("predict", "decision_function", "apply"),
+    "LGBMClassifier": ("predict", "predict_proba", "decision_function", "apply"),
+    "LGBMRegressor": ("predict", "decision_function", "apply"),
 }
+
+
+def _booster_output(estimator, method, X):
+    """decision_function or apply of a pipeline (or model) ending in an XGBoost
+    or LightGBM model, or None for anything else."""
+    if method not in ("decision_function", "apply"):
+        return None
+    final, Xt = estimator, X
+    while hasattr(final, "steps"):  # pipelines, nested ones too
+        if len(final.steps) > 1:
+            Xt = final[:-1].transform(Xt)
+        final = final.steps[-1][1]
+    if type(final).__name__ not in _BOOSTER_METHODS:
+        return None
+    if type(final).__name__.startswith("LGBM"):
+        if method == "apply":
+            return final.predict(Xt, pred_leaf=True)
+        return final.predict(Xt, raw_score=True)
+    if method == "apply":
+        return final.apply(Xt)
+    return final.predict(Xt, output_margin=True)
 
 
 def _lightgbm_name(column):
@@ -197,7 +223,9 @@ def _sample(estimator, X, methods, feature_names, features):
     inputs = [{str(k): _plain(v) for k, v in row.items() if str(k) in keep} for row in rows]
     outputs = {}
     for m in methods:
-        out = getattr(estimator, m)(X)
+        out = _booster_output(estimator, m, X)
+        if out is None:
+            out = getattr(estimator, m)(X)
         if hasattr(out, "toarray"):  # a sparse transform output
             out = out.toarray()
         outputs[m] = _plain(np.asarray(out))
@@ -271,9 +299,7 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
         # score_samples, a log-likelihood, isn't something the runtime computes).
         methods = ["transform"]
     if type(final).__name__ in _BOOSTER_METHODS:
-        # XGBoost's apply (leaf indices) and LightGBM's decision_function
-        # (raw scores) aren't computed yet.
-        methods = [m for m in methods if m in _BOOSTER_METHODS[type(final).__name__]]
+        methods = list(_BOOSTER_METHODS[type(final).__name__])
     if type(final).__name__ == "VotingClassifier" and final.voting == "soft" and not final.flatten_transform:
         methods.remove("transform")  # one 2-D array per member, not rows
     targets = 1

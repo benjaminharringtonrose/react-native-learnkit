@@ -176,6 +176,8 @@ function matrixOf(rows, names) {
   var ubj = lk.loadModel(readBytes(fx + 'xgb_classifier_multiclass.model.ubj'));
   check(ubj.task === 'classification' && ubj.classes.length === 3 &&
         sameBits(ubj.predictProba(iris), xgbRef.predictProba(iris)), 'an XGBoost UBJSON model from an ArrayBuffer');
+  check(sameBits(ubj.decisionFunction(iris), xgbRef.decisionFunction(iris)) &&
+        sameBits(ubj.apply(iris), xgbRef.apply(iris)), 'raw scores and leaves from an XGBoost UBJSON model');
   var diabetes = new Float64Array(10).fill(0.01);
   var lgbmText = lk.loadModel(readText(fx + 'lgbm_regressor.model.txt'));
   check(lgbmText.task === 'regression' &&

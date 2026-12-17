@@ -51,8 +51,8 @@ Parameters and formulas for each step are in
 | `MLPClassifier` (binary and multiclass; any `activation`; fitted on float64 data) | `predict`, `predict_proba` | v0.8 | supported |
 | `MLPRegressor` (one target or several) | `predict` (an array per row for several targets) | v0.8 | supported |
 | `GaussianNB`, `BernoulliNB`, `MultinomialNB`, `ComplementNB` | `predict`, `predict_proba` | M3 | supported |
-| `XGBClassifier`, `XGBRegressor`, `XGBRFClassifier`, `XGBRFRegressor` (`gbtree` and `dart`; objectives `binary:logistic` and `multi:softprob` for classifiers, `reg:squarederror`, `reg:squaredlogerror`, `reg:pseudohubererror`, `reg:absoluteerror`, `reg:logistic`, `count:poisson`, `reg:gamma`, `reg:tweedie` for regressors; one target; NaN as the missing value) | `predict`, `predict_proba` | v0.9 | supported |
-| `LGBMClassifier`, `LGBMRegressor` (`gbdt`, `dart`, `goss`, `rf`; `binary`, `multiclass`, `multiclassova`; the regression objectives, `poisson`, `gamma`, `tweedie`, `cross_entropy`, `cross_entropy_lambda`, `reg_sqrt`; numeric categorical features; `zero_as_missing`, `use_missing`) | `predict`, `predict_proba` | v0.9 | supported |
+| `XGBClassifier`, `XGBRegressor`, `XGBRFClassifier`, `XGBRFRegressor` (`gbtree` and `dart`; objectives `binary:logistic` and `multi:softprob` for classifiers, `reg:squarederror`, `reg:squaredlogerror`, `reg:pseudohubererror`, `reg:absoluteerror`, `reg:logistic`, `count:poisson`, `reg:gamma`, `reg:tweedie` for regressors; one target; NaN as the missing value) | `predict`, `predict_proba`, `decision_function` (the raw scores, `output_margin=True`), `apply` (each tree's leaf, as `apply`) | v0.9 | supported |
+| `LGBMClassifier`, `LGBMRegressor` (`gbdt`, `dart`, `goss`, `rf`; `binary`, `multiclass`, `multiclassova`; the regression objectives, `poisson`, `gamma`, `tweedie`, `cross_entropy`, `cross_entropy_lambda`, `reg_sqrt`; numeric categorical features; `zero_as_missing`, `use_missing`) | `predict`, `predict_proba`, `decision_function` (the raw scores, `raw_score=True`), `apply` (each tree's leaf, `pred_leaf=True`) | v0.9 | supported |
 | `KNeighborsClassifier`, `KNeighborsRegressor`, `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` (single output; `weights` `"uniform"` or `"distance"`; `metric` `euclidean`, `manhattan`, `chebyshev`, `minkowski` with any `p >= 1`, or `cosine`; fitted on dense float64 data) | `predict`, `predict_proba` (classifiers) | v0.8 | supported |
 | `Binarizer`, `Normalizer` (`"l1"`, `"l2"`, `"max"`) | `transform` | v0.4 | supported |
 | `KBinsDiscretizer` (every strategy; `"ordinal"`, `"onehot"`, `"onehot-dense"`; `dtype` float64 or float32) | `transform` | v0.4 | supported |
@@ -92,8 +92,8 @@ arbitrary Python), multi-output classifiers (`MultiOutputClassifier`, `Classifie
 and `CalibratedClassifierCV` with `method="temperature"`. From XGBoost and
 LightGBM: categorical features read from pandas categories (encode them
 first, for example with `OrdinalEncoder`), several targets, multi-output
-trees, LightGBM linear trees, custom objectives, and (for now) raw scores
-and leaf indices.
+trees, LightGBM linear trees, custom objectives, and (for now) iteration ranges
+other than the one `predict` uses.
 
 At run time, `supportedSteps()` returns what the installed runtime can run,
 and `learnkit_export.supported_steps()` what the exporter can write.

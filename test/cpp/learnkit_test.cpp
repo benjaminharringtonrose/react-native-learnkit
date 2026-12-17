@@ -1980,6 +1980,16 @@ void testBoosters() {
         "XGBoost compares the feature rounded to float32 (and reads base_score as XGBoost 1.x writes it)");
   check(sameValues(runRows(*regr, Method::Predict, {nan}), {static_cast<double>(left)}),
         "XGBoost: a missing value follows default_left");
+  auto regrAll =
+      pipeline(1, "[{\"type\": \"XGBRegressor\", \"booster\": " + xgbBooster("reg:squarederror", "5E-1") + "}]",
+               "{\"task\": \"regression\", \"methods\": [\"predict\", \"apply\"]}");
+  check(sameValues(runRows(*regrAll, Method::Apply, {0.25, 0.75}), {1, 0, 2, 0}),
+        "XGBoost apply: each tree's leaf as XGBoost numbers its nodes");
+  auto clsRaw =
+      pipeline(1, "[{\"type\": \"XGBClassifier\", \"booster\": " + xgbBooster("binary:logistic", "[5E-1]") + "}]",
+               "{\"task\": \"classification\", \"classes\": [0, 1], \"methods\": [\"decision_function\"]}");
+  check(sameValues(runRows(*clsRaw, Method::DecisionFunction, {0}), {static_cast<double>(m)}),
+        "XGBoost decision_function: the float32 margin before the sigmoid");
   check(sameValues(runRows(*regr, Method::Predict, {INFINITY, -INFINITY}),
                    {static_cast<double>(right), static_cast<double>(left)}),
         "XGBoost takes infinities");
@@ -1989,6 +1999,11 @@ void testBoosters() {
       pipeline(1, "[{\"type\": \"LGBMRegressor\", \"booster\": " + jsonString(lgbmText("regression", "2")) + "}]", reg);
   check(sameValues(runRows(*lgbm, Method::Predict, {0.5, 0.75, nan, INFINITY}), {1, 2, 1, 2}),
         "LightGBM: x <= threshold, NaN counts as 0 without a missing type");
+  auto lgbmLeaves =
+      pipeline(1, "[{\"type\": \"LGBMRegressor\", \"booster\": " + jsonString(lgbmText("regression", "2")) + "}]",
+               "{\"task\": \"regression\", \"methods\": [\"apply\"]}");
+  check(sameValues(runRows(*lgbmLeaves, Method::Apply, {0.5, 0.75}), {0, 1}),
+        "LightGBM apply: the leaf's own number (pred_leaf)");
   auto lgbmNaN =
       pipeline(1, "[{\"type\": \"LGBMRegressor\", \"booster\": " + jsonString(lgbmText("regression", "8")) + "}]", reg);
   check(sameValues(runRows(*lgbmNaN, Method::Predict, {nan, -1}), {2, 1}),
@@ -2065,7 +2080,8 @@ void testNativeModels() {
   // XGBoost's JSON as XGBoost saves it: a classifier named f0, f1, ...
   auto xgb = load(xgbBooster("binary:logistic", "[5E-1]"));
   check(xgb->task == Task::Classification && xgb->classes.size() == 2 && xgb->features.size() == 1 &&
-            xgb->features[0].name == "f0" && xgb->methods == std::vector<std::string>{"predict", "predict_proba"},
+            xgb->features[0].name == "f0" &&
+            xgb->methods == std::vector<std::string>{"predict", "predict_proba", "decision_function", "apply"},
         "an XGBoost JSON model loads as a classifier with XGBoost's feature names");
   auto cls =
       pipeline(1, "[{\"type\": \"XGBClassifier\", \"booster\": " + xgbBooster("binary:logistic", "[5E-1]") + "}]",
@@ -2074,7 +2090,8 @@ void testNativeModels() {
   check(sameBits(runRows(*xgb, Method::PredictProba, {0, 1, nan}), runRows(*cls, Method::PredictProba, {0, 1, nan})),
         "an XGBoost JSON model predicts as its exported form");
   auto reg = load(xgbBooster("reg:squarederror", "5E-1"));
-  check(reg->task == Task::Regression && reg->methods == std::vector<std::string>{"predict"},
+  check(reg->task == Task::Regression &&
+            reg->methods == std::vector<std::string>{"predict", "decision_function", "apply"},
         "an XGBoost regression objective loads as a regressor");
   auto lgbm = load(lgbmText("regression", "2"));
   check(lgbm->task == Task::Regression && lgbm->features.size() == 1 && lgbm->features[0].name == "Column_0",

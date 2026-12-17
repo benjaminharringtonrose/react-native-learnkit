@@ -990,11 +990,21 @@ def test_booster_documents():
     xgboost, lightgbm = _booster_libraries()
     X, y = load_iris(return_X_y=True)
     doc = build_document(xgboost.XGBClassifier(n_estimators=4, max_depth=2).fit(X, y))
-    assert doc["output"]["methods"] == ["predict", "predict_proba"]  # not apply
+    assert doc["output"]["methods"] == ["predict", "predict_proba", "decision_function", "apply"]
     learner = doc["steps"][0]["booster"]["learner"]
     assert set(learner) == {"learner_model_param", "objective", "gradient_booster"}
     tree = learner["gradient_booster"]["model"]["trees"][0]
     assert "loss_changes" not in tree and "sum_hessian" not in tree
+    # The sample's raw scores and leaves are the libraries' own.
+    xgb = xgboost.XGBClassifier(n_estimators=4, max_depth=2).fit(X, y)
+    outputs = build_document(xgb, sample=X[:5])["sample"]["outputs"]
+    assert outputs["decision_function"] == xgb.predict(X[:5], output_margin=True).tolist()
+    assert outputs["apply"] == xgb.apply(X[:5]).tolist()
+    lgbm = make_pipeline(StandardScaler(), lightgbm.LGBMClassifier(n_estimators=4, verbose=-1)).fit(X, y)
+    outputs = build_document(lgbm, sample=X[:5])["sample"]["outputs"]
+    Xt = lgbm[0].transform(X[:5])
+    assert outputs["apply"] == lgbm[-1].predict(Xt, pred_leaf=True).tolist()
+    assert outputs["decision_function"] == lgbm[-1].predict(Xt, raw_score=True).tolist()
     text = build_document(lightgbm.LGBMClassifier(n_estimators=4, verbose=-1).fit(X, y))["steps"][0]["booster"]
     assert "split_gain=" not in text and "leaf_value=" in text and text.endswith("end of trees\n")
 
