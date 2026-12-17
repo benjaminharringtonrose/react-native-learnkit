@@ -59,13 +59,17 @@ from sklearn.naive_bayes import BernoulliNB, ComplementNB, GaussianNB, Multinomi
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import (
     Binarizer,
+    KBinsDiscretizer,
     Normalizer,
     MaxAbsScaler,
     MinMaxScaler,
     OneHotEncoder,
     OrdinalEncoder,
+    PolynomialFeatures,
+    PowerTransformer,
     RobustScaler,
     StandardScaler,
+    TargetEncoder,
 )
 from sklearn.svm import LinearSVC
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
@@ -557,6 +561,69 @@ def fixtures():
     add("normalizer_l1", Normalizer(norm="l1"), diabetes(), extra=zeros)
     add("normalizer_max", Normalizer(norm="max"), diabetes(), extra=zeros)
     add("normalizer_logistic", make_pipeline(Normalizer(), LogisticRegression(max_iter=1000)), iris())
+
+    # KBinsDiscretizer. Extra rows fall outside the fitted range.
+    beyond = lambda X: X.iloc[:4] * 5
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # quantile_method's default changed in 1.7
+        add("kbins_ordinal_quantile", KBinsDiscretizer(n_bins=5, encode="ordinal", strategy="quantile"), diabetes(), extra=beyond)
+        add("kbins_onehot_dense_uniform", KBinsDiscretizer(n_bins=4, encode="onehot-dense", strategy="uniform"), iris(), extra=beyond)
+        add(
+            "kbins_onehot_kmeans_logistic",
+            make_pipeline(KBinsDiscretizer(n_bins=6, strategy="kmeans", random_state=0), LogisticRegression(max_iter=1000)),
+            cancer(),
+        )
+        add(
+            "kbins_float32",
+            KBinsDiscretizer(n_bins=7, encode="ordinal", strategy="uniform", dtype=np.float32),
+            diabetes(),
+            extra=beyond,
+        )
+
+    # PolynomialFeatures.
+    add("polynomial_degree_2", PolynomialFeatures(degree=2), diabetes())
+    add(
+        "polynomial_interactions_logistic",
+        make_pipeline(PolynomialFeatures(degree=3, interaction_only=True, include_bias=False), StandardScaler(), LogisticRegression(max_iter=2000)),
+        iris(),
+    )
+    add("polynomial_min_degree", PolynomialFeatures(degree=(2, 3)), iris())
+    add("polynomial_min_degree_no_bias", make_pipeline(PolynomialFeatures(degree=(2, 3), include_bias=False), Ridge()), diabetes())
+
+    # PowerTransformer (within the parity tolerance: libm differs).
+    add("power_yeo_johnson", PowerTransformer(), with_missing())
+    add("power_yeo_johnson_raw", PowerTransformer(standardize=False), diabetes(), extra=lambda X: X.iloc[:4] * -20)
+    add("power_box_cox_logistic", make_pipeline(PowerTransformer(method="box-cox"), LogisticRegression(max_iter=1000)), iris())
+
+    # TargetEncoder: binary, multiclass and continuous targets.
+    cats = ["plan", "region", "device"]
+    add(
+        "target_encoder_binary",
+        make_pipeline(
+            ColumnTransformer([("te", TargetEncoder(random_state=0), cats), ("num", SimpleImputer(), ["age", "spend", "visits"])]),
+            LogisticRegression(max_iter=1000),
+        ),
+        churn(),
+        extra=unseen,
+    )
+    add(
+        "target_encoder_multiclass",
+        make_pipeline(
+            ColumnTransformer([("te", TargetEncoder(random_state=0), cats), ("num", make_pipeline(SimpleImputer(), StandardScaler()), ["age", "spend"])]),
+            LogisticRegression(max_iter=1000),
+        ),
+        churn_three(),
+        extra=unseen,
+    )
+    add(
+        "target_encoder_continuous",
+        make_pipeline(
+            ColumnTransformer([("te", TargetEncoder(target_type="continuous", random_state=0), cats + ["tier"])]),
+            Ridge(),
+        ),
+        churn_regression(),
+        extra=unseen,
+    )
 
     # Feature selectors: the columns they keep. A leading selector's dropped
     # columns are left out of the file.

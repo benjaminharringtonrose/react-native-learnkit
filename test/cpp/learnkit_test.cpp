@@ -299,6 +299,47 @@ void testSteps() {
   check(sameValues(runRows(*variance, Method::Transform, {nan, 1, INFINITY, 2}), {nan, INFINITY}),
         "selector with allow_nan passes NaN and infinities");
 
+  auto kbins = pipeline(
+      1,
+      "[{\"type\": \"KBinsDiscretizer\", \"bin_edges\": [[0, 1, 2, 3]], \"encode\": \"ordinal\", \"float32\": false}]",
+      kTransform);
+  check(sameValues(runRows(*kbins, Method::Transform, {-5, 1, 2.5, 9}), {0, 1, 2, 2}),
+        "KBinsDiscretizer: an edge belongs to the bin above it; outside values go to the end bins");
+  auto kbinsHot = pipeline(
+      1,
+      "[{\"type\": \"KBinsDiscretizer\", \"bin_edges\": [[0, 1, 2, 3]], \"encode\": \"onehot\", \"float32\": false}]",
+      kTransform);
+  check(sameValues(runRows(*kbinsHot, Method::Transform, {1.5}), {0, 1, 0}), "KBinsDiscretizer one-hot");
+  auto kbins32 = pipeline(
+      1, "[{\"type\": \"KBinsDiscretizer\", \"bin_edges\": [[0, 0.1, 1]], \"encode\": \"ordinal\", \"float32\": true}]",
+      kTransform);
+  check(sameValues(runRows(*kbins32, Method::Transform, {0.1}), {1}),
+        "KBinsDiscretizer float32: 0.1 rounds up past the edge 0.1");
+  auto poly =
+      pipeline(2,
+               "[{\"type\": \"PolynomialFeatures\", \"terms\": [[-1, -1], [-1, 0], [-1, 1], [1, 0], [1, 1], [2, 1]], "
+               "\"output\": [0, 1, 2, 3, 4, 5]}]",
+               kTransform);
+  check(sameValues(runRows(*poly, Method::Transform, {2, 3}), {1, 2, 3, 4, 6, 9}), "PolynomialFeatures degree 2");
+  auto yeo = pipeline(1,
+                      "[{\"type\": \"PowerTransformer\", \"method\": \"yeo-johnson\", \"lambdas\": [0], "
+                      "\"mean\": null, \"scale\": null}]",
+                      kTransform);
+  const auto y = runRows(*yeo, Method::Transform, {std::expm1(1.0), nan});
+  check(std::fabs(y[0] - 1) < 1e-15 && std::isnan(y[1]), "Yeo-Johnson with lambda 0 is log1p; NaN passes");
+  auto boxCox = pipeline(1,
+                         "[{\"type\": \"PowerTransformer\", \"method\": \"box-cox\", \"lambdas\": [1], "
+                         "\"mean\": [1], \"scale\": [2]}]",
+                         kTransform);
+  check(std::fabs(runRows(*boxCox, Method::Transform, {5})[0] - 1.5) < 1e-14, "Box-Cox with lambda 1, standardized");
+  throwsWith([&] { runRows(*boxCox, Method::Transform, {0}); }, "strictly positive", "Box-Cox refuses 0");
+  auto target = pipeline(1,
+                         "[{\"type\": \"TargetEncoder\", \"categories\": [[1, 2]], \"encodings\": [[[0.1, 0.9], "
+                         "[0.3, 0.7]]], \"unknown\": [0.5, 0.5]}]",
+                         kTransform);
+  check(sameValues(runRows(*target, Method::Transform, {2, 7, nan}), {0.3, 0.7, 0.5, 0.5, 0.5, 0.5}),
+        "TargetEncoder: a category's values, else the target mean");
+
   const std::string binary =
       "{\"task\": \"classification\", \"classes\": [\"no\", \"yes\"], \"methods\": "
       "[\"predict\", \"predict_proba\", \"decision_function\"]}";
@@ -729,6 +770,56 @@ void testErrors() {
              "step 0 (LinearRegression) needs numbers, but its column 'plan' holds category strings",
              "category input straight into an estimator");
   throwsWith([&] { load(doc(kHeader, x, "[]")); }, "'steps' must not be empty", "no steps");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"KBinsDiscretizer\", \"bin_edges\": [[0, 2, 1]], \"encode\": \"ordinal\", "
+                 "\"float32\": false}]"));
+      },
+      "'steps[0].bin_edges[0]' must be in increasing order", "KBins edges out of order");
+  throwsWith(
+      [&] {
+        load(doc(
+            kHeader, x,
+            "[{\"type\": \"KBinsDiscretizer\", \"bin_edges\": [[0]], \"encode\": \"ordinal\", \"float32\": false}]"));
+      },
+      "at least 2 edges", "KBins without a bin");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"KBinsDiscretizer\", \"bin_edges\": [[0, 1]], \"encode\": \"sparse\", "
+                 "\"float32\": false}]"));
+      },
+      "'steps[0].encode' must be 'ordinal' or 'onehot'", "KBins encode");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x, "[{\"type\": \"PolynomialFeatures\", \"terms\": [[-1, 0], [1, 0]], \"output\": [0, 1]}]"));
+      },
+      "steps[0].terms[1][0]", "polynomial term from a later term");
+  throwsWith(
+      [&] { load(doc(kHeader, x, "[{\"type\": \"PolynomialFeatures\", \"terms\": [[-1, 0]], \"output\": [0, 1]}]")); },
+      "steps[0].output[1]", "polynomial output past the terms");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"PowerTransformer\", \"method\": \"log\", \"lambdas\": [1], \"mean\": null, "
+                 "\"scale\": null}]"));
+      },
+      "'steps[0].method' must be 'yeo-johnson' or 'box-cox'", "power method");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"PowerTransformer\", \"method\": \"box-cox\", \"lambdas\": [1], \"mean\": [0], "
+                 "\"scale\": null}]"));
+      },
+      "both be null or both arrays", "power mean without scale");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"TargetEncoder\", \"categories\": [[1]], \"encodings\": [[[0.1, 0.2]]], "
+                 "\"unknown\": [0.5]}]"));
+      },
+      "'steps[0].encodings[0][0]' has 2 values", "target encoding width");
   throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"Normalizer\", \"norm\": \"l3\"}]")); },
              "'steps[0].norm' must be 'l1', 'l2' or 'max'", "Normalizer norm");
   throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"Binarizer\", \"threshold\": null}]")); },

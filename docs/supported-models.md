@@ -32,6 +32,10 @@ Parameters and formulas for each step are in
 | `ColumnTransformer` (`remainder` `"drop"`, `"passthrough"` or a transformer) | all | M3 | supported |
 | `GaussianNB`, `BernoulliNB`, `MultinomialNB`, `ComplementNB` | `predict`, `predict_proba` | M3 | supported |
 | `Binarizer`, `Normalizer` (`"l1"`, `"l2"`, `"max"`) | `transform` | v0.4 | supported |
+| `KBinsDiscretizer` (every strategy; `"ordinal"`, `"onehot"`, `"onehot-dense"`; `dtype` float64 or float32) | `transform` | v0.4 | supported |
+| `PolynomialFeatures` (`degree` a number or `(min, max)`, `interaction_only`, `include_bias`) | `transform` | v0.4 | supported |
+| `PowerTransformer` (`"yeo-johnson"`, `"box-cox"`, with or without `standardize`) | `transform` | v0.4 | supported |
+| `TargetEncoder` (binary, multiclass and continuous targets; string and number categories) | `transform` | v0.4 | supported |
 | Feature selectors: `VarianceThreshold`, `SelectKBest`, `SelectPercentile`, `SelectFpr`, `SelectFdr`, `SelectFwe`, `GenericUnivariateSelect`, `SelectFromModel`, `RFE`, `RFECV`, `SequentialFeatureSelector` | `transform` | v0.4 | supported |
 
 In the app, each method is a camel-cased call with an `*Async` form:

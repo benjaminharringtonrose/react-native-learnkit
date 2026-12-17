@@ -1,8 +1,10 @@
-// Row-wise preprocessing and feature selection: Binarizer, Normalizer, and
-// the fitted feature selectors (VarianceThreshold, SelectKBest,
-// SelectFromModel, RFE and the rest), which all keep a fixed set of columns.
+// Preprocessing that isn't scaling or encoding: Binarizer, Normalizer,
+// KBinsDiscretizer, PolynomialFeatures, PowerTransformer, and the fitted
+// feature selectors (VarianceThreshold, SelectKBest, SelectFromModel, RFE
+// and the rest), which all keep a fixed set of columns.
 //
 // Core file: C++17.
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <string>
@@ -91,6 +93,190 @@ class Normalizer : public Transformer {
   Norm norm_ = Norm::L2;
 };
 
+// KBinsDiscretizer: column j's bin is the number of its inner edges
+// (bin_edges[j][1:-1]) at or below x, as np.searchsorted(..., side="right")
+// gives it. "ordinal" writes the bin; "onehot" a block of n_bins[j] columns
+// with a 1 at the bin. With "float32" (dtype=np.float32), x is rounded to
+// float32 first, as sklearn casts it. NaN and infinities are refused.
+class KBinsDiscretizer : public Transformer {
+ public:
+  explicit KBinsDiscretizer(const StepInput& in) : Transformer(in) {
+    const Value& edges = array(in.json, "bin_edges", in.path);
+    if (edges.size() != in.width()) {
+      fail("'" + in.path + "bin_edges' must have one list per column (" + std::to_string(in.width()) + ")");
+    }
+    const std::string& encode = string(in.json, "encode", in.path);
+    if (encode == "onehot") {
+      onehot_ = true;
+    } else if (encode != "ordinal") {
+      fail("'" + in.path + "encode' must be 'ordinal' or 'onehot' (got '" + encode + "')");
+    }
+    float32_ = boolean(in.json, "float32", in.path);
+    for (size_t j = 0; j < in.width(); ++j) {
+      const std::string name = in.path + "bin_edges[" + std::to_string(j) + "]";
+      std::vector<double> e = numberArray(edges.at(j), name);
+      if (e.size() < 2) fail("'" + name + "' must have at least 2 edges (one bin)");
+      for (size_t k = 0; k < e.size(); ++k) {
+        if (!std::isfinite(e[k])) fail("'" + name + "[" + std::to_string(k) + "]' must be a finite number");
+        if (k > 0 && e[k] < e[k - 1]) fail("'" + name + "' must be in increasing order");
+      }
+      const size_t bins = e.size() - 1;
+      inner_.emplace_back(e.begin() + 1, e.end() - 1);
+      if (onehot_) {
+        for (size_t b = 0; b < bins; ++b) {
+          outputNames_.push_back(in.names[j] + "_" + std::to_string(b));
+          outputKinds_.push_back(ColumnKind::Number);
+        }
+      } else {
+        outputNames_.push_back(in.names[j]);
+        outputKinds_.push_back(ColumnKind::Number);
+      }
+    }
+  }
+
+  bool acceptsMissing() const override { return false; }
+  bool float32Input() const override { return float32_; }
+
+  void transform(const double* in, double* out) const override {
+    for (size_t j = 0; j < inner_.size(); ++j) {
+      double v = in[j];
+      if (float32_) v = static_cast<double>(static_cast<float>(v));
+      const std::vector<double>& e = inner_[j];
+      const auto bin = static_cast<size_t>(std::upper_bound(e.begin(), e.end(), v) - e.begin());
+      if (onehot_) {
+        std::fill(out, out + e.size() + 1, 0.0);
+        out[bin] = 1.0;
+        out += e.size() + 1;
+      } else {
+        *out++ = static_cast<double>(bin);
+      }
+    }
+  }
+
+ private:
+  std::vector<std::vector<double>> inner_;
+  bool onehot_ = false;
+  bool float32_ = false;
+};
+
+// PolynomialFeatures: "terms" builds sklearn's full output, one column at a
+// time, in its order: [-1, -1] is the bias column (1), [-1, j] input column
+// j, and [k, j] an earlier term times input column j (sklearn reuses the
+// lower-degree products the same way). "output" lists the terms written
+// (all of them, or the bias and the terms of min_degree and up).
+class PolynomialFeatures : public Transformer {
+ public:
+  explicit PolynomialFeatures(const StepInput& in) : Transformer(in) {
+    const Value& terms = array(in.json, "terms", in.path);
+    if (terms.size() == 0) fail("'" + in.path + "terms' must not be empty");
+    const auto width = static_cast<int64_t>(in.width());
+    for (size_t t = 0; t < terms.size(); ++t) {
+      const std::string name = in.path + "terms[" + std::to_string(t) + "]";
+      const Value& term = terms.at(t);
+      const std::vector<double> kj = numberArray(term, name);
+      if (kj.size() != 2) fail("'" + name + "' must be a pair [term, column]");
+      const int64_t k = wholeNumber(kj[0], name + "[0]", -1, static_cast<int64_t>(t) - 1);
+      const int64_t j = wholeNumber(kj[1], name + "[1]", -1, width - 1);
+      if (j < 0 && k >= 0) fail("'" + name + "' multiplies by no column");
+      terms_.push_back({k, j});
+    }
+    const std::vector<int64_t> output =
+        integers(in.json, "output", in.path, 0, 0, static_cast<int64_t>(terms.size()) - 1);
+    if (output.empty()) fail("'" + in.path + "output' must not be empty");
+    for (int64_t o : output) {
+      output_.push_back(static_cast<size_t>(o));
+      outputNames_.push_back("term" + std::to_string(o));
+      outputKinds_.push_back(ColumnKind::Number);
+    }
+  }
+
+  bool acceptsMissing() const override { return false; }
+
+  void transform(const double* in, double* out) const override {
+    std::vector<double> xp(terms_.size());
+    for (size_t t = 0; t < terms_.size(); ++t) {
+      const Term& term = terms_[t];
+      if (term.column < 0) {
+        xp[t] = 1.0;
+      } else if (term.from < 0) {
+        xp[t] = in[term.column];
+      } else {
+        xp[t] = xp[static_cast<size_t>(term.from)] * in[term.column];
+      }
+    }
+    for (size_t o = 0; o < output_.size(); ++o) out[o] = xp[output_[o]];
+  }
+
+ private:
+  struct Term {
+    int64_t from;
+    int64_t column;
+  };
+  std::vector<Term> terms_;
+  std::vector<size_t> output_;
+};
+
+// PowerTransformer: each column through its Yeo-Johnson or Box-Cox
+// transform with lambdas[j], as scipy writes them; then, when "mean" and
+// "scale" are not null (standardize=True), x = (x - mean) / scale. NaN
+// passes through; Box-Cox refuses x <= 0. log1p, expm1 and log differ in
+// their last bits between maths libraries, so the output matches within the
+// parity tolerance.
+class PowerTransformer : public Transformer {
+ public:
+  explicit PowerTransformer(const StepInput& in) : Transformer(in) {
+    sameOutputs();
+    const std::string& method = string(in.json, "method", in.path);
+    if (method == "box-cox") {
+      boxCox_ = true;
+    } else if (method != "yeo-johnson") {
+      fail("'" + in.path + "method' must be 'yeo-johnson' or 'box-cox' (got '" + method + "')");
+    }
+    lambdas_ = columns(in.json, "lambdas", in.path, in.width());
+    for (size_t j = 0; j < lambdas_.size(); ++j) {
+      if (!std::isfinite(lambdas_[j])) {
+        fail("'" + in.path + "lambdas[" + std::to_string(j) + "]' must be a finite number");
+      }
+    }
+    mean_ = optionalColumns(in.json, "mean", in.path, in.width());
+    scale_ = optionalColumns(in.json, "scale", in.path, in.width());
+    if (mean_.empty() != scale_.empty()) fail("'" + in.path + "mean' and 'scale' must both be null or both arrays");
+  }
+
+  bool exact() const override { return false; }
+
+  void transform(const double* in, double* out) const override {
+    for (size_t j = 0; j < lambdas_.size(); ++j) {
+      const double x = in[j];
+      const double l = lambdas_[j];
+      double y;
+      if (boxCox_) {
+        if (x <= 0) {
+          throw ValueError("'" + inputNames()[j] + "' is " + std::to_string(x) + "; " + label() +
+                           " (Box-Cox) takes only strictly positive values");
+        }
+        y = std::fabs(l) < 1e-19 ? std::log(x) : std::expm1(l * std::log(x)) / l;
+      } else if (x >= 0) {
+        y = std::fabs(l) < DBL_EPSILON ? std::log1p(x) : std::expm1(l * std::log1p(x)) / l;
+      } else {
+        // NaN lands here too, and stays NaN.
+        y = std::fabs(l - 2) > DBL_EPSILON ? -std::expm1((2 - l) * std::log1p(-x)) / (2 - l) : -std::log1p(-x);
+      }
+      if (!mean_.empty()) {
+        y -= mean_[j];
+        y /= scale_[j];
+      }
+      out[j] = y;
+    }
+  }
+
+ private:
+  bool boxCox_ = false;
+  std::vector<double> lambdas_;
+  std::vector<double> mean_;
+  std::vector<double> scale_;
+};
+
 // A fitted feature selector: "support" lists the input columns it keeps, in
 // order (get_support(indices=True)). "allow_nan" is the selector's
 // allow_nan tag: sklearn then skips its finiteness check, so NaN and
@@ -133,6 +319,18 @@ std::unique_ptr<Transformer> makeBinarizer(const StepInput& in) {
 
 std::unique_ptr<Transformer> makeNormalizer(const StepInput& in) {
   return std::make_unique<Normalizer>(in);
+}
+
+std::unique_ptr<Transformer> makeKBinsDiscretizer(const StepInput& in) {
+  return std::make_unique<KBinsDiscretizer>(in);
+}
+
+std::unique_ptr<Transformer> makePolynomialFeatures(const StepInput& in) {
+  return std::make_unique<PolynomialFeatures>(in);
+}
+
+std::unique_ptr<Transformer> makePowerTransformer(const StepInput& in) {
+  return std::make_unique<PowerTransformer>(in);
 }
 
 std::unique_ptr<Transformer> makeFeatureSelector(const StepInput& in) {

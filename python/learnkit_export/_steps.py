@@ -17,6 +17,12 @@ import scipy.sparse as sp
 
 from .errors import ExportError
 
+
+def sklearn_version():
+    import sklearn
+
+    return sklearn.__version__
+
 _EXPORTERS = {}
 
 
@@ -108,7 +114,7 @@ def _column_kind(values, what):
 def input_kinds(step):
     """The kinds of `step`'s input columns, or None to read them all as numbers."""
     name = type(step).__name__
-    if name in ("OneHotEncoder", "OrdinalEncoder"):
+    if name in ("OneHotEncoder", "OrdinalEncoder", "TargetEncoder"):
         return [_column_kind(c, f"{name}.categories_[{j}]") for j, c in enumerate(step.categories_)]
     if name == "SimpleImputer":
         stats = np.asarray(step.statistics_)
@@ -146,7 +152,7 @@ def input_categories(steps):
         return None
     first, rest = steps[0], steps[1:]
     name = type(first).__name__
-    if name in ("OneHotEncoder", "OrdinalEncoder"):
+    if name in ("OneHotEncoder", "OrdinalEncoder", "TargetEncoder"):
         out = []
         for j, cats in enumerate(first.categories_):
             values = [_category_value(c, f"{name}.categories_[{j}]") for c in cats]
@@ -247,6 +253,90 @@ def _normalizer(step):
     if step.norm not in ("l1", "l2", "max"):
         raise ExportError(f"Normalizer(norm={step.norm!r}) is not supported; use 'l1', 'l2' or 'max'")
     return {"type": "Normalizer", "norm": step.norm}
+
+
+@register("KBinsDiscretizer")
+def _kbins_discretizer(step):
+    # transform: bin = the number of inner edges (bin_edges_[j][1:-1]) <= x,
+    # written as the bin or as a one-hot block of n_bins_[j] columns.
+    encode = "ordinal" if step.encode == "ordinal" else "onehot"
+    dtype = getattr(step, "dtype", None)
+    if dtype not in (None, np.float64, np.float32):
+        raise ExportError(f"KBinsDiscretizer(dtype={dtype!r}) is not supported; use None, np.float64 or np.float32")
+    return {
+        "type": "KBinsDiscretizer",
+        "bin_edges": [_floats(e, f"KBinsDiscretizer.bin_edges_[{j}]") for j, e in enumerate(step.bin_edges_)],
+        "encode": encode,
+        "float32": dtype is np.float32,
+    }
+
+
+def _polynomial_terms(step):
+    """sklearn's PolynomialFeatures.transform, column by column: [-1, -1]
+    for the bias, [-1, j] for input column j, [k, j] for term k times input
+    column j. Mirrors the loop in sklearn/preprocessing/_polynomial.py."""
+    n = step.n_features_in_
+    degree = step.degree
+    min_degree, max_degree = degree if isinstance(degree, tuple) else (0, degree)
+    terms = [[-1, -1]] if step.include_bias else []
+    if max_degree >= 1:
+        index = list(range(len(terms), len(terms) + n))
+        terms += [[-1, j] for j in range(n)]
+        index.append(len(terms))
+        for _ in range(2, max_degree + 1):
+            new_index = []
+            end = index[-1]
+            for f in range(n):
+                start = index[f]
+                new_index.append(len(terms))
+                if step.interaction_only:
+                    start += index[f + 1] - index[f]
+                if end - start <= 0:
+                    break
+                terms += [[c, f] for c in range(start, end)]
+            new_index.append(len(terms))
+            index = new_index
+    full = len(terms)
+    n_out = step.n_output_features_
+    if min_degree > 1:
+        output = ([0] if step.include_bias else []) + list(range(full - n_out + (1 if step.include_bias else 0), full))
+    else:
+        output = list(range(full))
+    return terms, output
+
+
+@register("PolynomialFeatures")
+def _polynomial_features(step):
+    terms, output = _polynomial_terms(step)
+    # The order must be sklearn's: check the terms' exponents against powers_.
+    n = step.n_features_in_
+    powers = []
+    for k, j in terms:
+        p = np.zeros(n, dtype=int) if k < 0 else powers[k].copy()
+        if j >= 0:
+            p[j] += 1
+        powers.append(p)
+    got = np.array([powers[o] for o in output]).reshape(len(output), n)
+    if got.shape != step.powers_.shape or not np.array_equal(got, step.powers_):
+        raise ExportError(
+            f"PolynomialFeatures in scikit-learn {sklearn_version()} orders its terms in a way this exporter "
+            "doesn't know; please report it"
+        )
+    return {"type": "PolynomialFeatures", "terms": terms, "output": output}
+
+
+@register("PowerTransformer")
+def _power_transformer(step):
+    # transform: scipy's Yeo-Johnson or Box-Cox with lambdas_, then the
+    # internal StandardScaler when standardize=True.
+    scaler = step._scaler if step.standardize else None
+    return {
+        "type": "PowerTransformer",
+        "method": step.method,
+        "lambdas": _floats(step.lambdas_, "PowerTransformer.lambdas_"),
+        "mean": _optional_floats(None if scaler is None else scaler.mean_, "PowerTransformer mean"),
+        "scale": _optional_floats(None if scaler is None else scaler.scale_, "PowerTransformer scale"),
+    }
 
 
 SELECTORS = (
@@ -784,6 +874,23 @@ def _ordinal_encoder(step):
         "unknown_error": unknown_error,
         "unknown_value": unknown_value,
     }
+
+
+@register("TargetEncoder")
+def _target_encoder(step):
+    # transform (not fit_transform, which cross-fits): category k of column j
+    # becomes encodings_, one value per class for a multiclass target; any
+    # other value becomes target_mean_. Read back from transform itself.
+    _check_missing_categories(step)
+    raw = [list(c) for c in step.categories_]
+    out = _probe(step, raw)
+    unknown = _floats(np.atleast_1d(step.target_mean_), "TargetEncoder.target_mean_")
+    k = len(unknown)
+    encodings = [
+        [_floats(out[c, j * k : (j + 1) * k], f"TargetEncoder.encodings_[{j}]") for c in range(len(raw[j]))]
+        for j in range(len(raw))
+    ]
+    return {"type": "TargetEncoder", "categories": _categories(step), "encodings": encodings, "unknown": unknown}
 
 
 # ---------------------------------------------------------------------------
