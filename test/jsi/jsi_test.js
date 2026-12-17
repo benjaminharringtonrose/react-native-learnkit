@@ -283,6 +283,124 @@ function matrixOf(rows, names) {
   asyncTests.push(rejects(api.loadModelFromFileAsync(FIXTURES),
     /^\[react-native-learnkit\] (cannot read model file|model file) '/, 'loadModelFromFileAsync rejects for a directory'));
 
+  // Integrity: the expected SHA-256 of test/format/regression_minimal.lk.json
+  // (hand-written, so it never changes).
+  var regHash = 'a1b8a2a604ddb6c45349d5e390cd9d8ddc6dcdfd14602d3ab70f0752c10325b1';
+  var otherHash = '0'.repeat(64);
+  check(api.loadModelFromFile(regPath, { sha256: regHash }) instanceof api.LearnkitModel &&
+        api.loadModel(regressionText, { sha256: regHash.toUpperCase() }) instanceof api.LearnkitModel,
+    'a file with the expected SHA-256 loads');
+  throws(function () { api.loadModelFromFile(regPath, { sha256: otherHash }); },
+    /^\[react-native-learnkit\] model file '.*regression_minimal\.lk\.json': the file's SHA-256 is a1b8a2a6\w+, not the expected 0{64}: it isn't the file the app expects/,
+    'loadModelFromFile refuses another SHA-256');
+  throws(function () { api.loadModel(regressionText, { sha256: 'abc' }); },
+    /^\[react-native-learnkit\] the expected SHA-256 must be 64 hex digits/, 'a malformed SHA-256');
+  throws(function () { api.loadModel(JSON.parse(regressionText), { sha256: regHash }); },
+    /^\[react-native-learnkit\] sha256 checks a file's bytes/, 'sha256 with an imported object');
+  throws(function () { globalThis.__learnkit.loadModel(regressionText, 42); },
+    /^\[react-native-learnkit\] loadModel\(\) takes the expected SHA-256 as a string$/, 'native: the hash must be a string');
+  asyncTests.push(api.loadModelFromFileAsync(regPath, { sha256: regHash }).then(function (m) {
+    check(m.featureNames.length === 2, 'loadModelFromFileAsync with the expected SHA-256');
+  }));
+  asyncTests.push(rejects(api.loadModelFromFileAsync(regPath, { sha256: otherHash }),
+    /^\[react-native-learnkit\] model file '.*': the file's SHA-256 is/, 'loadModelFromFileAsync refuses another SHA-256'));
+  asyncTests.push(rejects(api.loadModelAsync(regressionText, { sha256: otherHash }),
+    /^\[react-native-learnkit\] the file's SHA-256 is/, 'loadModelAsync refuses another SHA-256'));
+
+  // inspectModelFile: what a file is, without loading it.
+  var stackPath = FIXTURES + '/../fixtures/stacking_classifier.lk.json';
+  var stackDoc = JSON.parse(readText(stackPath));
+  var info = api.inspectModelFile(stackPath);
+  check(info.supported === true && info.problems.length === 0 && same(info.steps, stackDoc.steps.map(function (s) { return s.type; })) &&
+        info.task === 'classification' && same(info.methods, stackDoc.output.methods) && info.hasSample === true &&
+        info.numFeatures === stackDoc.input.features.length && info.schemaVersion === 1 &&
+        info.exporterVersion === stackDoc.exporter_version && info.bytes === readBytes(stackPath).byteLength &&
+        info.unsupportedSteps.length === 0 && info.metadata === undefined,
+    'inspectModelFile reads the header and steps (got ' + JSON.stringify(info) + ')');
+  throws(function () { api.inspectModelFile(FIXTURES + '/no-such-model.lk.json'); },
+    /^\[react-native-learnkit\] cannot open model file '.*no-such-model\.lk\.json'/, 'inspectModelFile: a missing file');
+  throws(function () { api.inspectModelFile(7); }, /^\[react-native-learnkit\] inspectModelFile\(\) requires a file path$/,
+    'inspectModelFile needs a string');
+  asyncTests.push(api.inspectModelFileAsync(stackPath).then(function (i) {
+    check(JSON.stringify(i) === JSON.stringify(info), 'inspectModelFileAsync gives the same');
+  }));
+  asyncTests.push(rejects(api.inspectModelFileAsync(FIXTURES + '/no-such-model.lk.json'),
+    /^\[react-native-learnkit\] cannot open model file/, 'inspectModelFileAsync rejects for a missing file'));
+
+  // ModelSlot (behind useModel and useModelFromFile): a new model replaces
+  // the current one only once it has loaded and passed selfTest.
+  (function () {
+    var ModelSlot = req('./modelSlot').ModelSlot;
+    var classifierDoc = JSON.parse(classifierText);
+    var badDoc = JSON.parse(classifierText);
+    // Loads, but its sample says scikit-learn gave other probabilities.
+    badDoc.sample.outputs.predict_proba[0] = badDoc.sample.outputs.predict_proba[0].map(function (v) { return v + 0.25; });
+    var made = [];
+    function loadTracked(src) {
+      return api.loadModelAsync(src).then(function (m) { made.push(m); return m; });
+    }
+    var states = [];
+    var slot = new ModelSlot(loadTracked, true, function (st) { states.push(st); });
+    asyncTests.push(slot.set(classifierDoc).then(function () {
+      var first = slot.current.model;
+      check(first && !slot.current.loading && !slot.current.error && states[0].loading === true && states[0].model === undefined,
+        'slot: the first model loads (loading, then the model)');
+      var p = slot.set(regressionText + '}');  // not JSON
+      check(slot.current.loading === true && slot.current.model === first, 'slot: the current model stays while the next loads');
+      return p.then(function () {
+        check(slot.current.model === first && !first.isDisposed && /^\[react-native-learnkit\]/.test(slot.current.error.message),
+          'slot: a file that fails to load leaves the current model in use (' + slot.current.error.message + ')');
+        return slot.set(badDoc);
+      }).then(function () {
+        var failed = made[made.length - 1];
+        check(slot.current.model === first && failed.isDisposed &&
+              /^\[react-native-learnkit\] the new model failed selfTest \(\d+ of \d+ values differ from scikit-learn\), so the current model stays in use$/.test(slot.current.error.message),
+          'slot: a model that fails selfTest is disposed and the current one stays (' + slot.current.error.message + ')');
+        return slot.set(regressionText);
+      }).then(function () {
+        var second = slot.current.model;
+        check(second !== first && !slot.current.error && !first.isDisposed, 'slot: a good model replaces the current one, which waits for commit');
+        slot.commit();
+        check(first.isDisposed && !second.isDisposed, 'slot: commit disposes the replaced model');
+        // Two updates at once: the later one wins and the earlier is disposed.
+        var a = slot.set(classifierDoc);
+        var b = slot.set(regressionText);
+        return Promise.all([a, b]).then(function () {
+          var third = slot.current.model;
+          slot.commit();
+          var live = made.filter(function (m) { return !m.isDisposed; });
+          check(live.length === 1 && live[0] === third && third.task === 'regression' && second.isDisposed,
+            'slot: of two updates at once the later is used, and every other model is disposed');
+          // close() while loading: everything is disposed, including the late arrival.
+          var pending = slot.set(classifierDoc);
+          slot.close();
+          return pending.then(function () {
+            check(made.every(function (m) { return m.isDisposed; }) && slot.current.model === undefined,
+              'slot: close disposes the current model and a load that finishes after it');
+          });
+        });
+      });
+    }));
+    var plain = new ModelSlot(api.loadModelAsync, false, function () {});
+    asyncTests.push(plain.set(badDoc).then(function () {
+      check(plain.current.model && !plain.current.error, 'slot without verify: no selfTest');
+      var m = plain.current.model;
+      return plain.set(null).then(function () {
+        check(plain.current.model === undefined && !m.isDisposed, 'slot: null drops the model');
+        plain.commit();
+        check(m.isDisposed, 'slot: and commit disposes it');
+      });
+    }));
+  })();
+
+  // metadata: the app's own fields, as written.
+  var withMeta = JSON.parse(regressionText);
+  withMeta.metadata = { version: '2026.12.1', auc: 0.93, tags: ['a', null], nested: { ok: true }, note: 'é "q"\n' };
+  var metaModel = api.loadModel(withMeta);
+  check(JSON.stringify(metaModel.metadata) === JSON.stringify(withMeta.metadata), 'metadata reads back as written');
+  check(metaModel.metadata === metaModel.metadata, 'the wrapper reads metadata once');
+  check(fromText.metadata === undefined && globalThis.__learnkit.loadModel(regressionText).metadata === undefined, 'no metadata: undefined');
+
   check(same(model.predict(sampleRows), expected.predict), 'predict gives labels');
   check(model.predictOne(sampleRows[2]) === 'stay', 'predictOne');
   var churnDoc = JSON.parse(readText(FIXTURES + '/../fixtures/column_transformer_logistic.lk.json'));

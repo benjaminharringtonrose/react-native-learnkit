@@ -16,6 +16,8 @@ add_library(react-native-learnkit STATIC
   ${CMAKE_CURRENT_LIST_DIR}/Ensembles.cpp
   ${CMAKE_CURRENT_LIST_DIR}/NaiveBayes.cpp
   ${CMAKE_CURRENT_LIST_DIR}/Inference.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/Inspect.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/Sha256.cpp
   ${CMAKE_CURRENT_LIST_DIR}/LearnkitJsi.cpp
   ${CMAKE_CURRENT_LIST_DIR}/NativeLearnkitModule.cpp)
 

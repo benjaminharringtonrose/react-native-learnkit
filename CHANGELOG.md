@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+- Checking downloaded models: the loaders take `{ sha256 }`, the file's
+  expected SHA-256, and refuse a file with any other content before
+  parsing it. `learnkit_export.file_sha256(path)` computes it.
+- `inspectModelFile(path)` (and `inspectModelFileAsync`): a file's
+  versions, task, methods, steps, metadata and size, and whether this
+  runtime can run it (`supported`, `problems`, `unsupportedSteps`), without
+  loading it. It skips the large arrays, so it is several times cheaper
+  than loading (3.7 ms against 15.7 ms for a 4.7 MB forest on a Mac).
+- Safe updates: when its path changes, `useModelFromFile` keeps the
+  current model in use until the new file has loaded, matched `sha256`
+  (a new option) and passed `selfTest()` (if it has a sample; on by
+  default, `selfTest: false` to skip). If any of that fails, `error` says
+  why and the current model stays.
+- **Changed:** `useModel` also keeps the current model while a new
+  `source` loads, and if it fails, instead of returning no model in the
+  meantime. It takes `{ selfTest: true }` to check new models too.
+- Metadata: `export(..., metadata={...})` writes your own fields (a model
+  version, the training date, metrics); `model.metadata` reads them. The
+  file gains an optional `metadata` object, which older runtimes ignore.
+- The Expo example's Updates tab downloads model versions, checks each with
+  `inspectModelFileAsync` and its SHA-256, and swaps it in with
+  `useModelFromFile`, refusing a tampered file and one that needs a newer
+  app.
+
 ## 0.5.0
 
 Models built from other models: ensembles, one-vs-rest and one-vs-one,

@@ -16,6 +16,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "Steps.h"
@@ -72,6 +73,9 @@ struct Model {
   int schemaVersion = 0;
   std::string exporterVersion;
   std::string sklearnVersion;
+  // The file's "metadata" object as JSON text ("" when absent): fields the
+  // app wrote at export (a model version, a training date, metrics).
+  std::string metadata;
 
   std::vector<Feature> features;
   std::vector<Step> steps;
@@ -119,7 +123,9 @@ const char* taskName(Task t);
 const char* featureTypeName(FeatureType t);
 
 // Parses and validates a .lk.json document. Throws std::runtime_error.
-std::shared_ptr<Model> loadModel(const char* data, size_t size);
+// With `expectedSha256` (64 hex digits), the bytes are checked against it
+// first, and a file with any other content is refused.
+std::shared_ptr<Model> loadModel(const char* data, size_t size, const std::string& expectedSha256 = "");
 
 // The file path in `pathOrUri`: a plain path, or a file:// URI (as
 // expo-file-system returns), percent-decoded. Throws std::runtime_error for
@@ -127,9 +133,13 @@ std::shared_ptr<Model> loadModel(const char* data, size_t size);
 // can open.
 std::string modelFilePath(const std::string& pathOrUri);
 
+// The bytes of the file at `pathOrUri` (see modelFilePath); `resolvedPath`
+// gets the file path. Errors name the file.
+std::string readModelFile(const std::string& pathOrUri, std::string* resolvedPath = nullptr);
+
 // Reads the model file at `pathOrUri` (see modelFilePath) and loads it.
 // Errors name the file.
-std::shared_ptr<Model> loadModelFile(const std::string& pathOrUri);
+std::shared_ptr<Model> loadModelFile(const std::string& pathOrUri, const std::string& expectedSha256 = "");
 
 // For steps that hold whole pipelines (ensembles): reads the "steps" array
 // of `json` (at `path`, e.g. "steps[0].estimators[1].") as a pipeline that
@@ -141,5 +151,12 @@ std::unique_ptr<Estimator> readNestedPipeline(const Value& json, const std::stri
 
 // The step kinds this runtime can run (sklearn class names).
 const std::vector<std::string>& supportedSteps();
+
+// Whether `type` is a step kind this runtime runs as an estimator (not a
+// transformer).
+bool isEstimatorStep(const std::string& type);
+
+// The sklearn method names a file may list in output.methods.
+const std::unordered_set<std::string>& knownMethods();
 
 }  // namespace learnkit

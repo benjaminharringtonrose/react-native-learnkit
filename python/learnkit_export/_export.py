@@ -1,5 +1,6 @@
 """Turns a fitted estimator or Pipeline into a .lk.json document."""
 
+import hashlib
 import json
 import math
 import numbers
@@ -166,8 +167,28 @@ def _sample(estimator, X, methods, feature_names):
     return {"inputs": inputs, "outputs": outputs}
 
 
-def build_document(estimator, *, sample=None):
+def _metadata(metadata):
+    """A copy of `metadata` as plain JSON: an object with string keys, made of
+    strings, finite numbers, booleans, None, lists and objects. Anything else
+    (NaN, a datetime, a numpy array) is refused rather than changed."""
+    if not isinstance(metadata, dict):
+        raise ExportError(f"metadata must be a dict, not {type(metadata).__name__}")
+    try:
+        text = json.dumps(metadata, allow_nan=False)
+    except (TypeError, ValueError) as e:
+        raise ExportError(f"metadata must be plain JSON (strings, finite numbers, booleans, None, lists, dicts): {e}") from e
+    copy = json.loads(text)
+    if copy != metadata:
+        raise ExportError("metadata must have string keys and lists, not tuples or other keys")
+    return copy
+
+
+def build_document(estimator, *, sample=None, metadata=None):
     """Returns the .lk.json document for a fitted estimator or Pipeline, as a dict.
+
+    `metadata` is an optional dict of your own fields (a model version, the
+    training date, metrics), written as the file's "metadata" and read in the
+    app as `model.metadata`.
 
     Raises UnsupportedStepError naming the first step the runtime can't run,
     and ExportError for anything else that would stop the app from
@@ -222,6 +243,10 @@ def build_document(estimator, *, sample=None):
         "schema_version": SCHEMA_VERSION,
         "exporter_version": _exporter_version(),
         "sklearn_version": sklearn.__version__,
+    }
+    if metadata is not None:
+        doc["metadata"] = _metadata(metadata)
+    doc |= {
         "input": input_schema,
         "steps": exported,
         "output": output,
@@ -232,16 +257,21 @@ def build_document(estimator, *, sample=None):
     return doc
 
 
-def export(estimator, path=None, *, sample=None):
+def export(estimator, path=None, *, sample=None, metadata=None):
     """Writes a fitted estimator or Pipeline to `path` as .lk.json.
 
     `sample` is optional input rows (a DataFrame or 2-D array). Their inputs
     and scikit-learn's outputs are embedded so the app can check, on the
     device, that it reproduces them (`model.selfTest()`).
 
-    Returns the document as a dict; with `path=None` nothing is written.
+    `metadata` is an optional dict of your own fields, read in the app as
+    `model.metadata` (see build_document).
+
+    Returns the document as a dict; with `path=None` nothing is written. To
+    check the file in the app, publish `file_sha256(path)` with it and pass
+    that to `loadModelFromFile(path, { sha256 })`.
     """
-    doc = build_document(estimator, sample=sample)
+    doc = build_document(estimator, sample=sample, metadata=metadata)
     if path is not None:
         with open(path, "w", encoding="utf-8") as f:
             # Python's float repr is the shortest string that reads back to
@@ -249,3 +279,13 @@ def export(estimator, path=None, *, sample=None):
             # allow_nan=False keeps the file strict JSON (NaN is null).
             json.dump(doc, f, separators=(",", ":"), allow_nan=False)
     return doc
+
+
+def file_sha256(path):
+    """The SHA-256 of the file at `path`, as 64 lowercase hex digits: what
+    the app passes as `sha256` to check that it loads exactly this file."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()

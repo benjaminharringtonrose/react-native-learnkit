@@ -3,6 +3,7 @@ import type {
   ClassLabel,
   DecisionValues,
   FeatureType,
+  ModelMetadata,
   NativeLearnkitModel,
   NativeTransformOutput,
   Prediction,
@@ -77,6 +78,7 @@ function settle<T>(promise: Promise<T>, first: number): Promise<{ value?: T; err
 export class LearnkitModel {
   private readonly native: NativeLearnkitModel;
   private cachedClasses: ClassLabel[] | undefined;
+  private cachedMetadata: ModelMetadata | undefined | null = null;
   // Read once: an async call that finishes after dispose() still shapes its
   // result.
   private readonly targetCount: number;
@@ -165,6 +167,16 @@ export class LearnkitModel {
   /** Whether the file embeds a parity sample for `selfTest()`. */
   get hasSample(): boolean {
     return this.live().hasSample;
+  }
+
+  /**
+   * The fields the app wrote at export (`export(..., metadata={...})`), such
+   * as a model version or training metrics; `undefined` if there are none.
+   */
+  get metadata(): ModelMetadata | undefined {
+    const live = this.live();
+    if (this.cachedMetadata === null) this.cachedMetadata = live.metadata;
+    return this.cachedMetadata;
   }
 
   get isDisposed(): boolean {

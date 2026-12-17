@@ -1,6 +1,6 @@
 """Export fitted scikit-learn models for react-native-learnkit."""
 
-from ._export import build_document, export
+from ._export import build_document, export, file_sha256
 from ._format import FORMAT, SCHEMA_VERSION
 from ._steps import supported_steps
 from .errors import ExportError, UnsupportedStepError
@@ -14,6 +14,7 @@ __all__ = [
     "UnsupportedStepError",
     "build_document",
     "export",
+    "file_sha256",
     "supported_steps",
     "__version__",
 ]

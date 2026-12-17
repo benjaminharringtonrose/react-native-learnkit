@@ -83,4 +83,8 @@ class Value {
 // Throws std::runtime_error.
 Value parseJson(const char* data, size_t size);
 
+// Writes `v` as strict JSON: NaN and infinities as null, numbers so they read
+// back to the same double, strings with only the escapes JSON requires.
+std::string toJson(const Value& v);
+
 }  // namespace learnkit

@@ -9,54 +9,89 @@ Everything below is exported from `react-native-learnkit`. Errors are `Error`s w
 
 ## Loaders
 
-### `loadModel(source)`
+### `loadModel(source, options?)`
 
 ```ts
-function loadModel(source: ModelSource): LearnkitModel;
+function loadModel(source: ModelSource, options?: LoadOptions): LearnkitModel;
+
+interface LoadOptions {
+  sha256?: string; // 64 hex digits
+}
 ```
 
 Parses a model on the JS thread. `source` is an imported `.lk.json` object, the file's text, or its bytes as an `ArrayBuffer`. Throws if the file isn't a valid model.
 
-### `loadModelAsync(source)`
+With `sha256`, every loader checks the bytes first and refuses a file with any other content: `the file's SHA-256 is …, not the expected …`. It can't check an imported object, which is no longer the file's bytes, so that combination throws.
+
+### `loadModelAsync(source, options?)`
 
 ```ts
-function loadModelAsync(source: ModelSource): Promise<LearnkitModel>;
+function loadModelAsync(source: ModelSource, options?: LoadOptions): Promise<LearnkitModel>;
 ```
 
 Like `loadModel`, but parses on a background thread. An imported object is first turned back into text on the JS thread; see [Loading models](loading-models.md#bundling-a-model-with-the-app).
 
-### `loadModelFromFile(path)`, `loadModelFromFileAsync(path)`
+### `loadModelFromFile(path, options?)`, `loadModelFromFileAsync(path, options?)`
 
 ```ts
-function loadModelFromFile(path: string): LearnkitModel;
-function loadModelFromFileAsync(path: string): Promise<LearnkitModel>;
+function loadModelFromFile(path: string, options?: LoadOptions): LearnkitModel;
+function loadModelFromFileAsync(path: string, options?: LoadOptions): Promise<LearnkitModel>;
 ```
 
 Reads and parses the model file at `path` in native code (the async form on a background thread), so the file's text never passes through JavaScript. `path` is a plain path or a `file://` URI; other URIs, such as Android `content://` ones, are refused. See [Paths and URIs](loading-models.md#paths-and-uris).
 
-### `useModel(source)`
+### `inspectModelFile(path)`, `inspectModelFileAsync(path)`
 
 ```ts
-function useModel(source: ModelSource | null | undefined): {
-  model: LearnkitModel | undefined;
-  error: Error | undefined;
+function inspectModelFile(path: string): ModelInfo;
+function inspectModelFileAsync(path: string): Promise<ModelInfo>;
+
+interface ModelInfo {
+  bytes: number;
+  schemaVersion: number; // 0 when missing or invalid
+  exporterVersion: string;
+  sklearnVersion: string;
+  task: string;
+  methods: string[];
+  steps: string[]; // the pipeline's step types, in order
+  unsupportedSteps: string[]; // step types, nested ones too, this runtime lacks
+  numFeatures: number;
+  hasSample: boolean;
+  metadata?: ModelMetadata;
+  supported: boolean; // problems is empty
+  problems: string[];
+}
+```
+
+What the file at `path` is, and whether this runtime can run it, without loading it. It reads the header fields and the step types, and skips the rest (trees, coefficients, the sample) without parsing it, so it is several times cheaper than loading. `problems` says, in the loader's words, why this runtime can't run the file: a newer `schema_version`, a step it lacks (`this runtime can't run KNeighborsClassifier; upgrade react-native-learnkit`), an unknown task or method, or text that isn't JSON. A file with no problems should load, but its contents are only checked when it does.
+
+It throws only when the file can't be read.
+
+### `useModel(source, options?)`
+
+```ts
+function useModel(
+  source: ModelSource | null | undefined,
+  options?: { selfTest?: boolean }, // default false
+): {
+  model: LearnkitModel | undefined; // the model in use
+  error: Error | undefined; // why the last load failed
   loading: boolean;
 };
 ```
 
-A React hook that loads `source` with `loadModelAsync`. It disposes the model when the component unmounts or `source` changes. `null` or `undefined` loads nothing. Pass a stable `source`: a new object on every render reloads the model every render.
+A React hook that loads `source` with `loadModelAsync`. When `source` changes, the current model stays in use until the new one has loaded; then it is replaced, and disposed after the render that stopped using it. If the new one fails, `error` says why and the current model stays. With `selfTest: true`, a model with a sample must also pass [`selfTest()`](checking-parity.md) to be used. `null` or `undefined` drops the model. The model is disposed when the component unmounts. Pass a stable `source`: a new object on every render reloads the model every render.
 
-### `useModelFromFile(path)`
+### `useModelFromFile(path, options?)`
 
 ```ts
-function useModelFromFile(path: string | null | undefined): {
-  model: LearnkitModel | undefined;
-  error: Error | undefined;
-  loading: boolean;
-};
+function useModelFromFile(
+  path: string | null | undefined,
+  options?: { sha256?: string; selfTest?: boolean }, // selfTest defaults to true
+): { model: LearnkitModel | undefined; error: Error | undefined; loading: boolean };
 ```
 
-`useModel` for a file: loads `path` with `loadModelFromFileAsync`, reloads when it changes, disposes the model on change and on unmount. `null` or `undefined` loads nothing.
+`useModel` for a file, for models the app downloads. The new file replaces the current model only once it has loaded, matched `sha256` if given, and passed `selfTest()` if it has a sample. So a bad update never replaces a good model: the current one stays in use, and `error` says what was wrong. See [Updating a model](loading-models.md#updating-a-model).
 
 ### `nativeVersion()`, `supportedSteps()`
 
@@ -108,6 +143,7 @@ All read-only.
 | `sklearnVersion` | `string` | scikit-learn version at export |
 | `exporterVersion` | `string` | learnkit-export version |
 | `hasSample` | `boolean` | whether `selfTest()` can run |
+| `metadata` | `ModelMetadata \| undefined` | the fields written with `export(..., metadata={...})` |
 | `isDisposed` | `boolean` | |
 | `worklet` | `WorkletModel` | the native model, for a worklet to capture; see [Worklets](worklets.md) |
 

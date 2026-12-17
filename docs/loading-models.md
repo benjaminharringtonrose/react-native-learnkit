@@ -73,6 +73,44 @@ For a small model, fetching the text works too: `loadModelAsync(await response.t
 
 The loader checks everything it reads (see [Errors](#errors)), so a truncated or corrupted download fails cleanly. If the file has a sample, run [`selfTest()`](checking-parity.md) once after downloading to confirm the device reproduces scikit-learn before you use it.
 
+To make sure the app runs exactly the file you published, publish its SHA-256 next to it (`file_sha256` in the exporter; see [Exporting models](exporting-models.md#export)) and pass it to the loader. A file with any other content is refused before it is parsed, whether it was changed, corrupted or cut short:
+
+```ts
+const { url, sha256 } = await (await fetch('https://example.com/models/churn.json')).json();
+const file = await File.downloadFileAsync(url, dir);
+const model = await loadModelFromFileAsync(file.uri, { sha256 });
+```
+
+The hash is only as trustworthy as the place it comes from: serve it over HTTPS from your own server, not next to the file on a CDN anyone else can write to.
+
+Fields you passed as `metadata` when exporting come back as `model.metadata`, for example to show or log which model version is running.
+
+Before switching to a downloaded model, [`inspectModelFile`](api-reference.md#inspectmodelfile-path-inspectmodelfileasync-path) tells you whether this version of the library can run it, and why not, without loading it. Use it when the server may publish models that need a newer app:
+
+```ts
+const info = await inspectModelFileAsync(file.uri);
+if (!info.supported) {
+  // e.g. "this runtime can't run KNeighborsClassifier; upgrade react-native-learnkit"
+  log(`model ${info.metadata?.version} needs a newer app: ${info.problems.join('; ')}`);
+  return; // keep the current model
+}
+```
+
+## Updating a model
+
+`useModelFromFile` handles switching to a new version. Give it the downloaded file's path and the SHA-256 your server published; it keeps the current model in use until the new one has loaded, matched the hash and passed `selfTest()`, so a bad update never replaces a good model:
+
+```tsx
+function ChurnScore({ row }: { row: Row }) {
+  const update = useLatestModel(); // your code: { path, sha256 } of the newest downloaded file
+  const { model, error } = useModelFromFile(update.path, { sha256: update.sha256 });
+  if (error) log(error.message); // e.g. a corrupted download; the previous model is still in use
+  return model ? <Text>{String(model.predictOne(row))}</Text> : null;
+}
+```
+
+Point it back at the previous file to roll back. Exporting with a `sample` is what makes the `selfTest()` check possible: without one, a model that loads is used.
+
 ## Swapping and freeing models
 
 Native memory is freed when the model object is garbage-collected. Call `dispose()` to free it at once, for example when swapping a large model for a new version:

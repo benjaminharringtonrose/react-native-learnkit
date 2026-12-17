@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "Inference.h"
+#include "Inspect.h"
 #include "Model.h"
 
 namespace learnkit {
@@ -434,6 +435,13 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
     if (name == "sklearnVersion") return jsi::String::createFromUtf8(rt, m->sklearnVersion);
     if (name == "task") return jsi::String::createFromAscii(rt, taskName(m->task));
     if (name == "hasSample") return jsi::Value(m->hasSample);
+    if (name == "metadata") {
+      if (m->metadata.empty()) return jsi::Value::undefined();
+      return rt.global()
+          .getPropertyAsObject(rt, "JSON")
+          .getPropertyAsFunction(rt, "parse")
+          .call(rt, jsi::String::createFromUtf8(rt, m->metadata));
+    }
     if (name == "targets") return jsi::Value(static_cast<double>(m->targets));
     if (name == "methods") return stringArray(rt, m->methods);
     if (name == "featureNames") {
@@ -492,9 +500,8 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
   std::vector<jsi::PropNameID> getPropertyNames(jsi::Runtime& rt) override {
     std::vector<jsi::PropNameID> names;
     for (const char* n : {"schemaVersion", "exporterVersion", "sklearnVersion", "task", "classes", "targets",
-                          "featureNames",
-                          "featureTypes", "featureCategories", "featureNamesOut", "featureTypesOut", "steps", "methods",
-                          "hasSample", "isDisposed", "dispose", "selfTest"}) {
+                          "metadata", "featureNames", "featureTypes", "featureCategories", "featureNamesOut",
+                          "featureTypesOut", "steps", "methods", "hasSample", "isDisposed", "dispose", "selfTest"}) {
       names.push_back(jsi::PropNameID::forAscii(rt, n));
     }
     const bool async = dispatcher_ && &rt == home_;
@@ -590,6 +597,38 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
   }
 };
 
+// The expected SHA-256 a loader may take as its second argument: a string,
+// or undefined / null for none.
+std::string expectedHash(jsi::Runtime& rt, const jsi::Value* args, size_t count, const char* name) {
+  if (count < 2 || args[1].isUndefined() || args[1].isNull()) return "";
+  if (!args[1].isString()) throwJs(rt, std::string(name) + "() takes the expected SHA-256 as a string");
+  return args[1].asString(rt).utf8(rt);
+}
+
+jsi::Value infoObject(jsi::Runtime& rt, const ModelInfo& info) {
+  jsi::Object o(rt);
+  o.setProperty(rt, "bytes", jsi::Value(static_cast<double>(info.bytes)));
+  o.setProperty(rt, "schemaVersion", jsi::Value(info.schemaVersion));
+  o.setProperty(rt, "exporterVersion", jsi::String::createFromUtf8(rt, info.exporterVersion));
+  o.setProperty(rt, "sklearnVersion", jsi::String::createFromUtf8(rt, info.sklearnVersion));
+  o.setProperty(rt, "task", jsi::String::createFromUtf8(rt, info.task));
+  o.setProperty(rt, "methods", stringArray(rt, info.methods));
+  o.setProperty(rt, "steps", stringArray(rt, info.steps));
+  o.setProperty(rt, "unsupportedSteps", stringArray(rt, info.unsupportedSteps));
+  o.setProperty(rt, "numFeatures", jsi::Value(static_cast<double>(info.numFeatures)));
+  o.setProperty(rt, "hasSample", jsi::Value(info.hasSample));
+  if (!info.metadata.empty()) {
+    o.setProperty(rt, "metadata",
+                  rt.global()
+                      .getPropertyAsObject(rt, "JSON")
+                      .getPropertyAsFunction(rt, "parse")
+                      .call(rt, jsi::String::createFromUtf8(rt, info.metadata)));
+  }
+  o.setProperty(rt, "supported", jsi::Value(info.supported()));
+  o.setProperty(rt, "problems", stringArray(rt, info.problems));
+  return o;
+}
+
 jsi::Value wrapModel(jsi::Runtime& rt, std::shared_ptr<Model> m, const JsDispatcher& dispatcher) {
   return jsi::Object::createFromHostObject(rt, std::make_shared<ModelHostObject>(std::move(m), dispatcher, rt));
 }
@@ -610,9 +649,10 @@ void installLearnkit(jsi::Runtime& rt, JsDispatcher dispatcher) {
       fn(rt, "loadModel", 1, [dispatcher](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
         if (count < 1) throwJs(rt, "loadModel() requires a model source");
         const std::string text = readModelSource(rt, args[0]);
+        const std::string hash = expectedHash(rt, args, count, "loadModel");
         std::shared_ptr<Model> m;
         try {
-          m = loadModel(text.data(), text.size());
+          m = loadModel(text.data(), text.size(), hash);
         } catch (const std::exception& e) {
           throwJs(rt, e.what());
         }
@@ -627,9 +667,11 @@ void installLearnkit(jsi::Runtime& rt, JsDispatcher dispatcher) {
                            if (count < 1) throwJs(rt, "loadModelAsync() requires a model source");
                            // Copied on the JS thread: the JS value can't be touched off it.
                            auto text = std::make_shared<std::string>(readModelSource(rt, args[0]));
-                           return makePromise(rt, [dispatcher, text](jsi::Runtime&, std::shared_ptr<Deferred> d) {
+                           std::string hash = expectedHash(rt, args, count, "loadModelAsync");
+                           return makePromise(rt, [dispatcher, text, hash](jsi::Runtime&, std::shared_ptr<Deferred> d) {
                              runInBackground<std::shared_ptr<Model>>(
-                                 dispatcher, std::move(d), [text]() { return loadModel(text->data(), text->size()); },
+                                 dispatcher, std::move(d),
+                                 [text, hash]() { return loadModel(text->data(), text->size(), hash); },
                                  [dispatcher](jsi::Runtime& rt, std::shared_ptr<Model>& m) {
                                    return wrapModel(rt, m, dispatcher);
                                  });
@@ -645,9 +687,10 @@ void installLearnkit(jsi::Runtime& rt, JsDispatcher dispatcher) {
                      [dispatcher](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
                        if (count < 1 || !args[0].isString()) throwJs(rt, "loadModelFromFile() requires a file path");
                        const std::string path = args[0].asString(rt).utf8(rt);
+                       const std::string hash = expectedHash(rt, args, count, "loadModelFromFile");
                        std::shared_ptr<Model> m;
                        try {
-                         m = loadModelFile(path);
+                         m = loadModelFile(path, hash);
                        } catch (const std::exception& e) {
                          throwJs(rt, e.what());
                        }
@@ -663,12 +706,45 @@ void installLearnkit(jsi::Runtime& rt, JsDispatcher dispatcher) {
                              throwJs(rt, "loadModelFromFileAsync() requires a file path");
                            }
                            auto path = std::make_shared<std::string>(args[0].asString(rt).utf8(rt));
-                           return makePromise(rt, [dispatcher, path](jsi::Runtime&, std::shared_ptr<Deferred> d) {
+                           std::string hash = expectedHash(rt, args, count, "loadModelFromFileAsync");
+                           return makePromise(rt, [dispatcher, path, hash](jsi::Runtime&, std::shared_ptr<Deferred> d) {
                              runInBackground<std::shared_ptr<Model>>(
-                                 dispatcher, std::move(d), [path]() { return loadModelFile(*path); },
+                                 dispatcher, std::move(d), [path, hash]() { return loadModelFile(*path, hash); },
                                  [dispatcher](jsi::Runtime& rt, std::shared_ptr<Model>& m) {
                                    return wrapModel(rt, m, dispatcher);
                                  });
+                           });
+                         });
+                       }));
+  }
+
+  // What a file is, and whether this runtime can run it, without loading it.
+  api.setProperty(
+      rt, "inspectModelFile",
+      fn(rt, "inspectModelFile", 1, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+        if (count < 1 || !args[0].isString()) throwJs(rt, "inspectModelFile() requires a file path");
+        const std::string path = args[0].asString(rt).utf8(rt);
+        ModelInfo info;
+        try {
+          info = inspectModelFile(path);
+        } catch (const std::exception& e) {
+          throwJs(rt, e.what());
+        }
+        return infoObject(rt, info);
+      }));
+  if (dispatcher) {
+    api.setProperty(rt, "inspectModelFileAsync",
+                    fn(rt, "inspectModelFileAsync", 1,
+                       [dispatcher](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+                         return rejectOnThrow(rt, [&] {
+                           if (count < 1 || !args[0].isString()) {
+                             throwJs(rt, "inspectModelFileAsync() requires a file path");
+                           }
+                           auto path = std::make_shared<std::string>(args[0].asString(rt).utf8(rt));
+                           return makePromise(rt, [dispatcher, path](jsi::Runtime&, std::shared_ptr<Deferred> d) {
+                             runInBackground<ModelInfo>(
+                                 dispatcher, std::move(d), [path]() { return inspectModelFile(*path); },
+                                 [](jsi::Runtime& rt, ModelInfo& info) { return infoObject(rt, info); });
                            });
                          });
                        }));

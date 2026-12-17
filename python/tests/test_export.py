@@ -580,3 +580,27 @@ def test_one_vs_one_members_are_named_by_pair():
     assert doc["output"]["methods"] == ["predict", "decision_function"]
     with pytest.raises(ExportError, match="precomputed kernel"):
         build_document(OneVsOneClassifier(SVC(kernel="precomputed")).fit(X @ X.T, y))
+
+
+def test_metadata_is_written_as_plain_json(tmp_path):
+    import hashlib
+
+    from learnkit_export import file_sha256
+
+    X, y = iris_frame()
+    model = LogisticRegression(max_iter=500).fit(X, y)
+    meta = {"version": "2026.12.1", "auc": 0.93, "trained_on": 150, "tags": ["churn", None], "ok": True}
+    path = tmp_path / "m.lk.json"
+    doc = export(model, path, metadata=meta)
+    assert doc["metadata"] == meta and list(doc)[:5] == ["format", "schema_version", "exporter_version", "sklearn_version", "metadata"]
+    assert file_sha256(path) == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert "metadata" not in build_document(model)
+    for bad, match in [
+        ({"auc": float("nan")}, "plain JSON"),
+        ({"when": __import__("datetime").date(2026, 12, 17)}, "plain JSON"),
+        ({"pair": (1, 2)}, "lists, not tuples"),
+        ({1: "a"}, "string keys"),
+        (["not", "a", "dict"], "must be a dict"),
+    ]:
+        with pytest.raises(ExportError, match=match):
+            build_document(model, metadata=bad)

@@ -20,7 +20,9 @@ add_executable(learnkit_test
   ${LEARNKIT_CPP}/Encoders.cpp
   ${LEARNKIT_CPP}/Ensembles.cpp
   ${LEARNKIT_CPP}/NaiveBayes.cpp
-  ${LEARNKIT_CPP}/Inference.cpp)
+  ${LEARNKIT_CPP}/Inference.cpp
+  ${LEARNKIT_CPP}/Inspect.cpp
+  ${LEARNKIT_CPP}/Sha256.cpp)
 target_include_directories(learnkit_test PRIVATE ${LEARNKIT_CPP})
 # runParallel() starts threads.
 find_package(Threads REQUIRED)
