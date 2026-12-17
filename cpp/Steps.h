@@ -380,6 +380,10 @@ std::unique_ptr<Estimator> makeSvmClassifier(const StepInput& in);
 std::unique_ptr<Estimator> makeSvmRegressor(const StepInput& in);
 std::unique_ptr<Estimator> makeOneClassSvm(const StepInput& in);
 
+// Multi-layer perceptrons (Mlp.cpp).
+std::unique_ptr<Estimator> makeMlpClassifier(const StepInput& in);
+std::unique_ptr<Estimator> makeMlpRegressor(const StepInput& in);
+
 // Naive Bayes (NaiveBayes.cpp).
 std::unique_ptr<Estimator> makeGaussianNB(const StepInput& in);
 // MultinomialNB, BernoulliNB, ComplementNB: linear in x.

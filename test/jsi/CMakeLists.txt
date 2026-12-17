@@ -32,6 +32,7 @@ add_executable(jsi_host
   ${LEARNKIT_CPP}/NaiveBayes.cpp
   ${LEARNKIT_CPP}/Neighbors.cpp
   ${LEARNKIT_CPP}/Svm.cpp
+  ${LEARNKIT_CPP}/Mlp.cpp
   ${LEARNKIT_CPP}/Inference.cpp
   ${LEARNKIT_CPP}/Inspect.cpp
   ${LEARNKIT_CPP}/Packed.cpp
