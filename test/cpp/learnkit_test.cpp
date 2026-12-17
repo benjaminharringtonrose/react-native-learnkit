@@ -1770,6 +1770,93 @@ void testLocalOutlierFactor() {
              "'steps[0].offset' must be a finite number", "a missing offset");
 }
 
+void testSvm() {
+  std::printf("svm\n");
+  const std::string reg = "{\"task\": \"regression\", \"methods\": [\"predict\"]}";
+  const auto svr = [&](const std::string& kernel, const std::string& sv, const std::string& coef) {
+    return pipeline(sv == "[[1, 2]]" ? 2 : 1,
+                    "[{\"type\": \"SVR\", \"support_vectors\": " + sv + ", \"dual_coef\": " + coef + ", \"rho\": 1, " +
+                        kernel + "}]",
+                    reg);
+  };
+  auto linear = svr("\"kernel\": \"linear\", \"gamma\": 0.5, \"coef0\": 0, \"degree\": 3", "[[1, 2]]", "[2]");
+  check(sameValues(runRows(*linear, Method::Predict, {3, 4}), {21}), "SVR linear: 2 * (x . sv) - rho");
+  auto rbf = svr("\"kernel\": \"rbf\", \"gamma\": 0.5, \"coef0\": 0, \"degree\": 3", "[[0]]", "[1]");
+  check(sameValues(runRows(*rbf, Method::Predict, {2}), {std::exp(-0.5 * 4) - 1}), "SVR rbf");
+  auto poly = svr("\"kernel\": \"poly\", \"gamma\": 1, \"coef0\": 1, \"degree\": 2", "[[1]]", "[1]");
+  check(sameValues(runRows(*poly, Method::Predict, {2}), {8}), "SVR poly: (gamma x.y + coef0)^degree");
+  auto sigmoid = svr("\"kernel\": \"sigmoid\", \"gamma\": 1, \"coef0\": 0, \"degree\": 3", "[[1]]", "[1]");
+  check(sameValues(runRows(*sigmoid, Method::Predict, {0.5}), {std::tanh(0.5) - 1}), "SVR sigmoid");
+
+  auto ocsvm = pipeline(2,
+                        "[{\"type\": \"OneClassSVM\", \"support_vectors\": [[1, 2]], \"dual_coef\": [2], \"rho\": 1,"
+                        " \"offset\": 1, \"kernel\": \"linear\", \"gamma\": 1, \"coef0\": 0, \"degree\": 3}]",
+                        "{\"task\": \"anomaly_detection\", \"methods\": [\"predict\", \"decision_function\", "
+                        "\"score_samples\"]}");
+  check(sameValues(runRows(*ocsvm, Method::DecisionFunction, {3, 4}), {21}), "OneClassSVM decision_function");
+  check(sameValues(runRows(*ocsvm, Method::ScoreSamples, {3, 4}), {22}), "OneClassSVM score_samples");
+  check(sameValues(runRows(*ocsvm, Method::Predict, {3, 4, 0, 0}), {1, -1}), "OneClassSVM predict");
+
+  const std::string two =
+      "{\"task\": \"classification\", \"classes\": [\"a\", \"b\"], \"methods\": [\"predict\", "
+      "\"decision_function\"]}";
+  const auto svc = [&](const std::string& fields) {
+    return pipeline(
+        1, "[{\"type\": \"SVC\", \"kernel\": \"linear\", \"gamma\": 1, \"coef0\": 0, \"degree\": 3, " + fields + "}]",
+        two);
+  };
+  const std::string fitted =
+      "\"support_vectors\": [[0], [1]], \"n_support\": [1, 1], \"dual_coef\": [[1, -1]], \"rho\": [0.5],"
+      " \"decision_function_shape\": \"ovr\", \"break_ties\": false";
+  auto binary = svc(fitted + ", \"prob_a\": null, \"prob_b\": null");
+  // libsvm's decision is -x - 0.5; scikit-learn's decision_function flips it.
+  check(sameValues(runRows(*binary, Method::DecisionFunction, {1, -1}), {1.5, -0.5}), "SVC binary decision");
+  check(sameValues(runRows(*binary, Method::Predict, {1, -1}), {1, 0}), "SVC binary predict");
+
+  const auto bad = [&](const std::string& fields, const std::string& message, const std::string& what) {
+    throwsWith([&] { svc(fields); }, message, what);
+  };
+  const std::string nulls = ", \"prob_a\": null, \"prob_b\": null";
+  bad("\"support_vectors\": [[0], [1]], \"n_support\": [1, 2], \"dual_coef\": [[1, -1]], \"rho\": [0.5],"
+      " \"decision_function_shape\": \"ovr\", \"break_ties\": false" +
+          nulls,
+      "steps[0].n_support", "n_support past the support vectors");
+  bad("\"support_vectors\": [[0], [1]], \"n_support\": [1, 0], \"dual_coef\": [[1, -1]], \"rho\": [0.5],"
+      " \"decision_function_shape\": \"ovr\", \"break_ties\": false" +
+          nulls,
+      "'steps[0].n_support' adds up to 1, but support_vectors has 2 rows", "n_support short of the vectors");
+  bad("\"support_vectors\": [[0], [1]], \"n_support\": [1, 1], \"dual_coef\": [[1]], \"rho\": [0.5],"
+      " \"decision_function_shape\": \"ovr\", \"break_ties\": false" +
+          nulls,
+      "steps[0].dual_coef", "dual_coef too short");
+  bad("\"support_vectors\": [[0], [1]], \"n_support\": [1, 1], \"dual_coef\": [[1, -1]], \"rho\": [0.5, 1],"
+      " \"decision_function_shape\": \"ovr\", \"break_ties\": false" +
+          nulls,
+      "steps[0].rho", "one rho per pair of classes");
+  bad("\"support_vectors\": [], \"n_support\": [0, 0], \"dual_coef\": [[]], \"rho\": [0.5],"
+      " \"decision_function_shape\": \"ovr\", \"break_ties\": false" +
+          nulls,
+      "'steps[0].support_vectors' must be a non-empty array", "no support vectors");
+  bad(fitted + ", \"prob_a\": [1, 2], \"prob_b\": [1]", "steps[0].prob_a", "one Platt A per pair");
+  bad("\"support_vectors\": [[0], [1]], \"n_support\": [1, 1], \"dual_coef\": [[1, -1]], \"rho\": [0.5],"
+      " \"decision_function_shape\": \"ovo\", \"break_ties\": true" +
+          nulls,
+      "'steps[0].break_ties' needs decision_function_shape 'ovr'", "break_ties with ovo");
+  bad("\"support_vectors\": [[0], [1]], \"n_support\": [1, 1], \"dual_coef\": [[1, -1]], \"rho\": [0.5],"
+      " \"decision_function_shape\": \"ovx\", \"break_ties\": false" +
+          nulls,
+      "'steps[0].decision_function_shape' must be 'ovr' or 'ovo'", "an unknown shape");
+  throwsWith([&] { svr("\"kernel\": \"precomputed\", \"gamma\": 1, \"coef0\": 0, \"degree\": 3", "[[0]]", "[1]"); },
+             "'steps[0].kernel' must be 'linear', 'poly', 'rbf' or 'sigmoid' (got 'precomputed')",
+             "a precomputed kernel");
+  throwsWith([&] { svr("\"kernel\": \"poly\", \"gamma\": 1, \"coef0\": 0, \"degree\": -1", "[[0]]", "[1]"); },
+             "steps[0].degree", "a negative degree");
+  throwsWith([&] { svr("\"kernel\": \"rbf\", \"gamma\": null, \"coef0\": 0, \"degree\": 3", "[[0]]", "[1]"); },
+             "'steps[0].gamma' must be a finite number", "a missing gamma");
+  throwsWith([&] { svr("\"kernel\": \"rbf\", \"gamma\": 1, \"coef0\": 0, \"degree\": 3", "[[0]]", "[1, 2]"); },
+             "steps[0].dual_coef", "a dual_coef per support vector");
+}
+
 void testPacked() {
   std::printf("packed\n");
   const auto bytes = [](const std::string& b64) {
@@ -1964,6 +2051,7 @@ int main(int argc, char** argv) {
       testPacked();
       testNeighbors();
       testLocalOutlierFactor();
+      testSvm();
       if (argc >= 3) testFixtures(argv[2]);
     }
   } catch (const std::exception& e) {

@@ -876,3 +876,50 @@ def test_refuses_a_local_outlier_factor_without_novelty():
     X, _ = load_iris(return_X_y=True)
     with pytest.raises(ExportError, match="novelty=True"):
         build_document(LocalOutlierFactor().fit(X))
+
+
+def test_svm_documents():
+    from sklearn.svm import SVC, SVR, OneClassSVM
+
+    X, y = load_iris(return_X_y=True)
+    model = SVC(gamma="scale").fit(X, y)
+    step = build_document(model)["steps"][0]
+    assert step["gamma"] == model._gamma and step["kernel"] == "rbf"
+    assert step["n_support"] == model._n_support.tolist() and len(step["support_vectors"]) == sum(step["n_support"])
+    assert step["rho"] == (-model._intercept_).tolist() and step["prob_a"] is None
+    assert build_document(model)["output"]["methods"] == ["predict", "decision_function"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # probability=True is deprecated in 1.9
+        prob = build_document(SVC(probability=True, random_state=0).fit(X, y))
+    assert "predict_proba" in prob["output"]["methods"] and len(prob["steps"][0]["prob_a"]) == 3
+    reg = build_document(SVR(kernel="poly", degree=2).fit(X, y))["steps"][0]
+    assert reg["degree"] == 2 and isinstance(reg["rho"], float) and "offset" not in reg
+    one = build_document(OneClassSVM().fit(X))
+    assert one["output"]["task"] == "anomaly_detection" and "offset" in one["steps"][0]
+
+
+def test_svm_refusals():
+    import scipy.sparse as sp
+    from sklearn.svm import SVC, SVR
+
+    X, y = load_iris(return_X_y=True)
+    with pytest.raises(ExportError, match="kernel='precomputed'"):
+        build_document(SVC(kernel="precomputed").fit(X @ X.T, y))
+    with pytest.raises(ExportError, match="kernel="):
+        build_document(SVR(kernel=lambda a, b: a @ b.T).fit(X, y))
+    with pytest.raises(ExportError, match="sparse"):
+        build_document(SVR().fit(sp.csr_matrix(X), y))
+
+
+def test_runtime_runs_svms(tmp_path):
+    from sklearn.svm import NuSVC, NuSVR
+
+    binary = ROOT / "build" / "test" / "learnkit_test"
+    if not binary.exists():
+        pytest.skip("run `npm run test:cpp` first to build the C++ tests")
+    X, y = load_iris(return_X_y=True)
+    for name, model in {"nu_svc": NuSVC(kernel="poly"), "nu_svr": NuSVR(kernel="sigmoid", gamma=0.05)}.items():
+        model.fit(X, y.astype(float) if name == "nu_svr" else y)
+        export(model, tmp_path / f"{name}.lk.json", sample=X[::5], packed=True)
+    result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
