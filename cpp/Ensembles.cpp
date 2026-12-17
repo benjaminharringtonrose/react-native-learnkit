@@ -9,6 +9,7 @@
 //
 // Core file: C++17.
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -395,7 +396,315 @@ class Stacking : public Estimator {
   std::unique_ptr<Estimator> final_;
 };
 
+// One binary classifier per class ("estimators", named by class), each
+// scoring its class with "response" (decision_function, or the second
+// probability of predict_proba). predict: the class with the largest score,
+// the first on a tie; with two classes there is one member, and class 1
+// wins when its score is above 0 (decision_function) or 0.5.
+class OneVsRest : public Estimator {
+ public:
+  explicit OneVsRest(const StepInput& in) : Estimator(in), classes_(in.numClasses) {
+    const std::string& response = string(in.json, "response", in.path);
+    if (response != "decision_function" && response != "predict_proba") {
+      fail("'" + in.path + "response' must be \"decision_function\" or \"predict_proba\"");
+    }
+    decision_ = response == "decision_function";
+    StepInput binary = in;
+    binary.numClasses = 2;
+    members_ = readMembers(binary, Task::Classification, "OneVsRestClassifier");
+    const size_t expected = classes_ == 2 ? 1 : classes_;
+    if (members_.size() != expected) {
+      fail("'" + in.path + "estimators' must have " + std::to_string(expected) + " entries (one per class" +
+           (classes_ == 2 ? ", one for two classes)" : ")"));
+    }
+    for (const auto& m : members_) {
+      if (!m.pipeline->supports(decision_ ? Method::DecisionFunction : Method::PredictProba)) {
+        fail(in.label + ", estimator '" + m.name + "' has no " + response);
+      }
+      proba_ = proba_ && m.pipeline->supports(Method::PredictProba);
+      decisionFunction_ = decisionFunction_ && m.pipeline->supports(Method::DecisionFunction);
+    }
+  }
+
+  bool acceptsMissing() const override { return true; }
+  bool acceptsInfinite() const override { return true; }
+  bool acceptsStrings() const override { return true; }
+  bool isClassifier() const override { return true; }
+  bool supports(Method m) const override {
+    return m == Method::Predict || (m == Method::PredictProba && proba_) ||
+           (m == Method::DecisionFunction && decisionFunction_);
+  }
+  size_t width(Method m) const override {
+    if (m == Method::Predict) return 1;
+    if (m == Method::DecisionFunction) return members_.size();
+    return classes_;
+  }
+
+  void compute(Method m, const double* x, double* out) const override {
+    if (m == Method::DecisionFunction) {
+      for (size_t i = 0; i < members_.size(); ++i) members_[i].pipeline->compute(m, x, &out[i]);
+      return;
+    }
+    if (m == Method::PredictProba) {
+      // Each member's second probability; two classes: [1 - p, p]. Rows
+      // that don't sum to 0 are divided by their sum.
+      std::vector<double> p(2);
+      for (size_t i = 0; i < members_.size(); ++i) {
+        members_[i].pipeline->compute(Method::PredictProba, x, p.data());
+        out[i] = p[1];
+      }
+      if (members_.size() == 1) {
+        out[1] = out[0];
+        out[0] = 1 - out[1];
+      }
+      double sum = 0;
+      for (size_t k = 0; k < classes_; ++k) sum += out[k];
+      if (sum != 0) {
+        for (size_t k = 0; k < classes_; ++k) out[k] /= sum;
+      }
+      return;
+    }
+    std::vector<double> scores = scoresOf(x);
+    if (members_.size() == 1) {
+      out[0] = scores[0] > (decision_ ? 0.0 : 0.5) ? 1 : 0;
+    } else {
+      out[0] = static_cast<double>(argmax(scores));
+    }
+  }
+
+  double magnitude(const double* x) const override { return largestMagnitude(members_, x); }
+
+  bool predictScores(const double* x, std::vector<double>& out) const override {
+    out = scoresOf(x);
+    if (out.size() == 1 && !decision_) out[0] -= 0.5;
+    return true;
+  }
+
+ private:
+  std::vector<double> scoresOf(const double* x) const {
+    std::vector<double> scores(members_.size());
+    std::vector<double> p(2);
+    for (size_t i = 0; i < members_.size(); ++i) {
+      if (decision_) {
+        members_[i].pipeline->compute(Method::DecisionFunction, x, &scores[i]);
+      } else {
+        members_[i].pipeline->compute(Method::PredictProba, x, p.data());
+        scores[i] = p[1];
+      }
+    }
+    return scores;
+  }
+
+  size_t classes_;
+  bool decision_ = true;
+  bool proba_ = true;
+  bool decisionFunction_ = true;
+  std::vector<Member> members_;
+};
+
+// CalibratedClassifierCV with method "sigmoid" or "isotonic": the mean over
+// "calibrated" (one per fold) of each fold's calibrated probabilities.
+class Calibrated : public Estimator {
+ public:
+  explicit Calibrated(const StepInput& in) : Estimator(in), classes_(in.numClasses) {
+    const std::string& method = string(in.json, "method", in.path);
+    if (method != "sigmoid" && method != "isotonic") {
+      fail("'" + in.path + "method' must be \"sigmoid\" or \"isotonic\"");
+    }
+    sigmoid_ = method == "sigmoid";
+    const Value& list = array(in.json, "calibrated", in.path);
+    if (list.size() == 0) fail("'" + in.path + "calibrated' must not be empty");
+    for (size_t f = 0; f < list.size(); ++f) {
+      const std::string path = in.path + "calibrated[" + std::to_string(f) + "].";
+      const Value& json = list.at(f);
+      Fold fold;
+      const std::string& response = string(json, "response", path);
+      if (response != "decision_function" && response != "predict_proba") {
+        fail("'" + path + "response' must be \"decision_function\" or \"predict_proba\"");
+      }
+      fold.decision = response == "decision_function";
+      fold.logit = boolean(json, "logit", path);
+      // The member's classes, as indices into the model's.
+      const Value& cv = member(json, "classes", path);
+      const std::vector<int64_t> cls =
+          integers(json, "classes", path, cv.isArray() ? cv.size() : 0, 0, static_cast<int64_t>(classes_) - 1);
+      if (cls.size() < 2) fail("'" + path + "classes' must list at least two classes");
+      for (int64_t c : cls) fold.classes.push_back(static_cast<size_t>(c));
+      StepInput inner = in;
+      inner.numClasses = cls.size();
+      fold.pipeline = readNestedPipeline(json, path, in.label + ", calibrated classifier " + std::to_string(f), inner,
+                                         Task::Classification, "CalibratedClassifierCV");
+      fold.columns = cls.size() == 2 ? 1 : cls.size();
+      if (!fold.pipeline->supports(fold.decision ? Method::DecisionFunction : Method::PredictProba)) {
+        fail(in.label + ", calibrated classifier " + std::to_string(f) + " has no " + response);
+      }
+      readCalibrators(json, path, fold);
+      folds_.push_back(std::move(fold));
+    }
+  }
+
+  bool acceptsMissing() const override { return true; }
+  bool acceptsInfinite() const override { return true; }
+  bool acceptsStrings() const override { return true; }
+  bool isClassifier() const override { return true; }
+  bool supports(Method m) const override { return m == Method::Predict || m == Method::PredictProba; }
+  size_t width(Method m) const override { return m == Method::Predict ? 1 : classes_; }
+
+  void compute(Method m, const double* x, double* out) const override {
+    std::vector<double> mean;
+    predictScores(x, mean);
+    if (m == Method::PredictProba) {
+      std::copy(mean.begin(), mean.end(), out);
+    } else {
+      out[0] = static_cast<double>(argmax(mean));
+    }
+  }
+
+  // The member's scale, times the steepest calibrator, times the logit's
+  // slope 1 / (p (1 - p)) where the probabilities go through a logit: near 0
+  // or 1 it turns a last-bit difference in p into a large one.
+  double magnitude(const double* x) const override {
+    double m = 1.0;
+    for (const auto& fold : folds_) {
+      double f = fold.pipeline->magnitude(x) * fold.slope;
+      if (fold.logit) {
+        std::vector<double> p(fold.pipeline->width(Method::PredictProba));
+        fold.pipeline->compute(Method::PredictProba, x, p.data());
+        double steepest = 1.0;
+        for (double v : p) {
+          v = std::min(std::max(v, DBL_EPSILON), 1 - DBL_EPSILON);
+          steepest = std::fmax(steepest, 1 / (v * (1 - v)));
+        }
+        f *= steepest;
+      }
+      m = std::fmax(m, f);
+    }
+    return m;
+  }
+
+  // The mean calibrated probabilities.
+  bool predictScores(const double* x, std::vector<double>& out) const override {
+    out.assign(classes_, 0.0);
+    std::vector<double> proba(classes_);
+    for (const auto& fold : folds_) {
+      calibrate(fold, x, proba.data());
+      for (size_t k = 0; k < classes_; ++k) out[k] += proba[k];
+    }
+    for (size_t k = 0; k < classes_; ++k) out[k] /= static_cast<double>(folds_.size());
+    return true;
+  }
+
+ private:
+  struct Calibrator {
+    double a = 0, b = 0;       // sigmoid: expit(-(a * v + b))
+    std::vector<double> x, y;  // isotonic: thresholds, interpolated
+    double low = 0, high = 0;  // isotonic: the input is clipped to these
+  };
+  struct Fold {
+    std::unique_ptr<Estimator> pipeline;
+    bool decision = true;
+    bool logit = false;
+    std::vector<size_t> classes;
+    size_t columns = 0;
+    std::vector<Calibrator> calibrators;
+    double slope = 1.0;  // the steepest calibrator, for the tolerance
+  };
+
+  void readCalibrators(const Value& json, const std::string& path, Fold& fold) {
+    const Value& list = array(json, "calibrators", path);
+    if (list.size() != fold.columns) {
+      fail("'" + path + "calibrators' must have " + std::to_string(fold.columns) + " entries (one per score)");
+    }
+    for (size_t c = 0; c < list.size(); ++c) {
+      const std::string cp = path + "calibrators[" + std::to_string(c) + "].";
+      const Value& cj = list.at(c);
+      Calibrator cal;
+      if (sigmoid_) {
+        cal.a = number(cj, "a", cp);
+        cal.b = number(cj, "b", cp);
+        if (!std::isfinite(cal.a) || !std::isfinite(cal.b)) fail("'" + cp + "a' and 'b' must be finite numbers");
+        fold.slope = std::fmax(fold.slope, std::fabs(cal.a));
+      } else {
+        cal.x = numbers(cj, "x", cp, 0);
+        cal.y = numbers(cj, "y", cp, cal.x.size());
+        cal.low = number(cj, "low", cp);
+        cal.high = number(cj, "high", cp);
+        if (cal.x.empty()) fail("'" + cp + "x' must not be empty");
+        for (size_t i = 0; i < cal.x.size(); ++i) {
+          if (!std::isfinite(cal.x[i]) || !std::isfinite(cal.y[i])) {
+            fail("'" + cp + "x' and 'y' must hold finite numbers");
+          }
+          if (i > 0 && !(cal.x[i] > cal.x[i - 1])) fail("'" + cp + "x' must be increasing");
+          if (i > 0) {
+            fold.slope = std::fmax(fold.slope, std::fabs(cal.y[i] - cal.y[i - 1]) / (cal.x[i] - cal.x[i - 1]));
+          }
+        }
+      }
+      fold.calibrators.push_back(std::move(cal));
+    }
+  }
+
+  double apply(const Calibrator& c, double v) const {
+    if (sigmoid_) return expitOf(-(c.a * v + c.b));
+    // IsotonicRegression(out_of_bounds="clip"): np.clip, then scipy's
+    // interp1d (linear).
+    if (v < c.low) v = c.low;
+    if (v > c.high) v = c.high;
+    const size_t n = c.x.size();
+    if (n == 1) return c.y[0];
+    size_t i = static_cast<size_t>(std::lower_bound(c.x.begin(), c.x.end(), v) - c.x.begin());
+    i = std::min(std::max<size_t>(i, 1), n - 1);
+    const double xlo = c.x[i - 1], xhi = c.x[i];
+    return ((v - xlo) / (xhi - xlo)) * c.y[i] + ((xhi - v) / (xhi - xlo)) * c.y[i - 1];
+  }
+
+  static double expitOf(double v) { return 1.0 / (1.0 + std::exp(-v)); }
+
+  void calibrate(const Fold& fold, const double* x, double* proba) const {
+    std::vector<double> scores(fold.decision ? fold.pipeline->width(Method::DecisionFunction)
+                                             : fold.pipeline->width(Method::PredictProba));
+    fold.pipeline->compute(fold.decision ? Method::DecisionFunction : Method::PredictProba, x, scores.data());
+    // A binary member's probabilities: the second only.
+    if (!fold.decision && fold.columns == 1) scores.erase(scores.begin());
+    std::fill(proba, proba + classes_, 0.0);
+    for (size_t c = 0; c < fold.columns; ++c) {
+      double v = scores[c];
+      if (fold.logit) {
+        // scikit-learn 1.10: probabilities clipped to [eps, 1 - eps], then
+        // scipy.special.logit.
+        v = std::min(std::max(v, DBL_EPSILON), 1 - DBL_EPSILON);
+        v = std::log(v / (1 - v));
+      }
+      const size_t k = classes_ == 2 ? fold.classes[c] + 1 : fold.classes[c];
+      if (k < classes_) proba[k] = apply(fold.calibrators[c], v);
+    }
+    if (classes_ == 2) {
+      proba[0] = 1.0 - proba[1];
+    } else {
+      const double denominator = numpySum(proba, classes_);
+      for (size_t k = 0; k < classes_; ++k) {
+        proba[k] = denominator != 0 ? proba[k] / denominator : 1.0 / static_cast<double>(classes_);
+      }
+    }
+    for (size_t k = 0; k < classes_; ++k) {
+      if (proba[k] > 1.0 && proba[k] <= 1.0 + 1e-5) proba[k] = 1.0;
+    }
+  }
+
+  size_t classes_;
+  bool sigmoid_ = true;
+  std::vector<Fold> folds_;
+};
+
 }  // namespace
+
+std::unique_ptr<Estimator> makeOneVsRestClassifier(const StepInput& in) {
+  return std::make_unique<OneVsRest>(in);
+}
+
+std::unique_ptr<Estimator> makeCalibratedClassifierCV(const StepInput& in) {
+  return std::make_unique<Calibrated>(in);
+}
 
 std::unique_ptr<Estimator> makePipelineEstimator(const StepInput& in,
                                                  std::vector<std::unique_ptr<Transformer>> transformers,

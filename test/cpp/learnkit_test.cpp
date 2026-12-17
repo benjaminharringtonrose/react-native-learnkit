@@ -418,7 +418,8 @@ void testSteps() {
   };
   const std::string member = "{\"name\": \"a\", \"steps\": [" + lin + "2], \"intercept\": 1}]}";
   throwsWith([&] { load(votingDoc("[]")); }, "'steps[0].estimators' must not be empty", "no members");
-  throwsWith([&] { load(votingDoc("[1]")); }, "'steps[0].estimators' must be an array of objects", "member not an object");
+  throwsWith([&] { load(votingDoc("[1]")); }, "'steps[0].estimators' must be an array of objects",
+             "member not an object");
   throwsWith([&] { load(votingDoc("[" + member + "]", "[1, 2]")); },
              "'steps[0].weights' has 2 values but 'estimators' has 1", "weights per member");
   throwsWith([&] { load(votingDoc("[{\"name\": \"a\", \"steps\": [{\"type\": \"FastICA\"}]}]")); },
@@ -472,6 +473,72 @@ void testSteps() {
       },
       "passes its input through to the final estimator, but its column 'c' holds category strings",
       "passthrough refuses strings");
+
+  // OneVsRestClassifier: a binary member per class.
+  const std::string abc = "{\"task\": \"classification\", \"classes\": [\"a\", \"b\", \"c\"], \"methods\": ";
+  auto ovr = pipeline(1,
+                      "[{\"type\": \"OneVsRestClassifier\", \"response\": \"decision_function\", \"estimators\": ["
+                      "{\"name\": \"a\", \"steps\": [" +
+                          lr + "[[1]]}]}, {\"name\": \"b\", \"steps\": [" + lr +
+                          "[[2]]}]}, "
+                          "{\"name\": \"c\", \"steps\": [" +
+                          lr + "[[2]]}]}]}]",
+                      abc + "[\"predict\", \"predict_proba\", \"decision_function\"]}");
+  check(sameValues(runRows(*ovr, Method::DecisionFunction, {1}), {1, 2, 2}), "OvR decision: each member");
+  check(sameValues(runRows(*ovr, Method::Predict, {1}), {1}), "OvR predict: the first of two equal scores");
+  const auto op = runRows(*ovr, Method::PredictProba, {0});
+  check(op.size() == 3 && std::fabs(op[0] - 1.0 / 3) < 1e-15, "OvR proba: second probabilities, normalized");
+  throwsWith(
+      [&] {
+        load(
+            doc(kHeader, x,
+                "[{\"type\": \"OneVsRestClassifier\", \"response\": \"decision_function\", \"estimators\": [{\"name\": "
+                "\"a\", \"steps\": [" +
+                    lr + "[[1]]}]}]}]",
+                abc + "[\"predict\"]}"));
+      },
+      "'steps[0].estimators' must have 3 entries (one per class)", "OvR members per class");
+
+  // CalibratedClassifierCV: per fold, calibrators on the member's scores.
+  auto calibrated = pipeline(
+      1,
+      "[{\"type\": \"CalibratedClassifierCV\", \"method\": \"isotonic\", \"calibrated\": [{\"steps\": [" + lr +
+          "[[1]]}], \"response\": \"decision_function\", \"logit\": false, \"classes\": [0, 1], \"calibrators\": [{"
+          "\"x\": [-1, 1], \"y\": [0.2, 0.6], \"low\": -1, \"high\": 1}]}]}]",
+      twoClasses + "[\"predict\", \"predict_proba\"]}");
+  // decision 0.5: 0.2 + 0.75 * 0.4 = 0.5; decision 3 clips to 1: 0.6.
+  const auto cp = runRows(*calibrated, Method::PredictProba, {0.5, 3});
+  check(std::fabs(cp[1] - 0.5) < 1e-15 && std::fabs(cp[0] - 0.5) < 1e-15 && std::fabs(cp[3] - 0.6) < 1e-15,
+        "isotonic calibration: interpolated, clipped");
+  auto sigmoid =
+      pipeline(1,
+               "[{\"type\": \"CalibratedClassifierCV\", \"method\": \"sigmoid\", \"calibrated\": [{\"steps\": [" + lr +
+                   "[[1]]}], \"response\": \"predict_proba\", \"logit\": true, \"classes\": [0, 1], \"calibrators\": [{"
+                   "\"a\": -1, \"b\": 0}]}]}]",
+               twoClasses + "[\"predict_proba\"]}");
+  // logit(expit(x)) = x, then expit(x): the member's probability back.
+  const auto sp = runRows(*sigmoid, Method::PredictProba, {0.75});
+  check(std::fabs(sp[1] - 1 / (1 + std::exp(-0.75))) < 1e-15, "sigmoid calibration of a logit");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"CalibratedClassifierCV\", \"method\": \"isotonic\", \"calibrated\": [{\"steps\": [" +
+                     lr +
+                     "[[1]]}], \"response\": \"decision_function\", \"logit\": false, \"classes\": [0, 1], "
+                     "\"calibrators\": [{\"x\": [1, 1], \"y\": [0, 1], \"low\": 1, \"high\": 1}]}]}]",
+                 twoClasses + "[\"predict\"]}"));
+      },
+      "'steps[0].calibrated[0].calibrators[0].x' must be increasing", "isotonic thresholds increase");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"CalibratedClassifierCV\", \"method\": \"sigmoid\", \"calibrated\": [{\"steps\": [" +
+                     lr +
+                     "[[1]]}], \"response\": \"decision_function\", \"logit\": false, \"classes\": [0, 5], "
+                     "\"calibrators\": [{\"a\": 1, \"b\": 0}]}]}]",
+                 twoClasses + "[\"predict\"]}"));
+      },
+      "'steps[0].calibrated[0].classes", "calibrated classes in range");
 
   const std::string binary =
       "{\"task\": \"classification\", \"classes\": [\"no\", \"yes\"], \"methods\": "

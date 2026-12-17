@@ -39,6 +39,7 @@ from sklearn.ensemble import (
     VotingClassifier,
     VotingRegressor,
 )
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer, make_column_transformer
 from sklearn.cluster import KMeans, MiniBatchKMeans
 from sklearn.decomposition import PCA, IncrementalPCA, TruncatedSVD
@@ -77,6 +78,7 @@ from sklearn.preprocessing import (
     StandardScaler,
     TargetEncoder,
 )
+from sklearn.multiclass import OneVsRestClassifier
 from sklearn.svm import LinearSVC
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
@@ -745,6 +747,32 @@ def fixtures():
         ),
         diabetes(),
     )
+
+    # One-vs-rest and calibration.
+    add("ovr_logistic", OneVsRestClassifier(scaled_logistic()), iris())
+    add("ovr_forest", OneVsRestClassifier(RandomForestClassifier(n_estimators=10, max_depth=3, random_state=0)), iris())
+    add("ovr_binary_svc", OneVsRestClassifier(make_pipeline(StandardScaler(), LinearSVC(random_state=0))), cancer())
+    add("calibrated_sigmoid_logistic", CalibratedClassifierCV(scaled_logistic(), method="sigmoid", cv=3), cancer())
+    add("calibrated_isotonic_forest",
+        CalibratedClassifierCV(RandomForestClassifier(n_estimators=10, max_depth=4, random_state=0), method="isotonic",
+                               cv=3),
+        iris())
+    add("calibrated_sigmoid_svc_single",
+        CalibratedClassifierCV(make_pipeline(StandardScaler(), LinearSVC(random_state=0)), method="sigmoid",
+                               ensemble=False, cv=3),
+        iris())
+    add("calibrated_isotonic_nb", CalibratedClassifierCV(GaussianNB(), method="isotonic", cv=4), cancer())
+    add("calibrated_strings",
+        CalibratedClassifierCV(make_pipeline(churn_columns(), LogisticRegression(max_iter=1000)), cv=3),
+        churn(), extra=unseen)
+    try:
+        from sklearn.frozen import FrozenEstimator
+
+        Xc, yc = cancer()
+        add("calibrated_frozen", CalibratedClassifierCV(FrozenEstimator(GaussianNB().fit(Xc, yc)), method="sigmoid"),
+            cancer())
+    except ImportError:  # scikit-learn < 1.6
+        pass
 
     # Clustering: predict (the nearest centre) and transform (distances).
     # Extra rows sit on a centre and halfway between two.

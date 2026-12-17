@@ -7,6 +7,11 @@
   `stack_method`, with or without `passthrough`). Their members and a
   stacking model's final estimator can be whole pipelines, ensembles
   included; `transform` gives the members' outputs side by side.
+- `OneVsRestClassifier` (single-label) and `CalibratedClassifierCV`
+  (`sigmoid` and `isotonic`, one calibrated classifier per fold or one,
+  `FrozenEstimator` members too). The exporter writes which member method
+  feeds the calibrators, which changed in scikit-learn 1.10, so a file
+  doesn't depend on the version that reads it.
 
 ## 0.4.0
 
