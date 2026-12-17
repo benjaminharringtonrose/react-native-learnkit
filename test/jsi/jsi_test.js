@@ -53,6 +53,13 @@ function flatten(rows) {
   return out;
 }
 
+// Any nesting of arrays and typed arrays as one flat list; null as NaN.
+function flat(x) {
+  return Array.prototype.concat.apply([], Array.from(x, function (r) {
+    return typeof r === 'number' || r === null ? [r === null ? NaN : r] : flat(r);
+  }));
+}
+
 var asyncTests = [];
 var regressionText = readText(FIXTURES + '/regression_minimal.lk.json');
 var classifierText = readText(FIXTURES + '/classifier_with_sample.lk.json');
@@ -189,6 +196,29 @@ function matrixOf(rows, names) {
                  lk.loadModel(readText(fx + 'xgb_classifier_binary.lk.json')).predictProba(cancer)),
         'an XGBoost JSON model from a file');
   throws(function () { xgbFile.selfTest(); }, /has no parity sample/, 'a library model has no sample');
+
+  // iterationRange: react-native-forest's xgb_iteration_limit, with what
+  // XGBoost gave for iteration_range=(0, 5).
+  var lib = FIXTURES + '/../library/';
+  var limit = JSON.parse(readText(lib + 'xgb_iteration_limit.expected.json'));
+  var limitX = new Float64Array(flat(limit.input));
+  var limitText = readText(lib + 'xgb_iteration_limit.json');
+  var five = lk.loadModel(limitText, undefined, [0, 5]);
+  check(sameBits(flat(five.decisionFunction(limitX)), flat(limit.raw)) && five.hasSample === false,
+        'iterationRange keeps the rounds asked for');
+  check(flat(five.apply(limitX)).length * 12 === flat(lk.loadModel(limitText).apply(limitX)).length * 5,
+        'iterationRange: apply reports the rounds kept');
+  throws(function () { lk.loadModel(limitText, undefined, [0, 99]); },
+         /^\[react-native-learnkit\] iterationRange \[0, 99\] must be whole numbers/, 'iterationRange past the rounds');
+  throws(function () { lk.loadModel(limitText, undefined, [1]); }, /takes iterationRange as \[begin, end\]/,
+         'iterationRange not a pair');
+  throws(function () { lk.loadModel(regressionText, undefined, [0, 1]); }, /is for a model whose final step is XGBoost/,
+         'iterationRange on a linear model');
+  asyncTests.push(lk.loadModelFromFileAsync(lib + 'xgb_iteration_limit.json', undefined, [0, 5]).then(function (m) {
+    check(sameBits(flat(m.decisionFunction(limitX)), flat(limit.raw)), 'iterationRange, from a file in the background');
+  }));
+  asyncTests.push(rejects(lk.loadModelAsync(limitText, undefined, [3, 2]), /0 <= begin < end/,
+                          'iterationRange checked in the background'));
 
   throws(function () { lk.loadModel(); }, /requires a model source/, 'no source');
   throws(function () { lk.loadModel(42); }, /must be a string or an ArrayBuffer/, 'bad source type');
@@ -332,6 +362,20 @@ function matrixOf(rows, names) {
     return cache[path];
   }
   var api = req('./index');
+
+  var rangeX = new Float64Array(6).fill(0.5);
+  var rangePath = FIXTURES + '/../library/xgb_iteration_limit.json';
+  check(sameBits(flat(api.loadModelFromFile(rangePath, { iterationRange: [0, 5] }).decisionFunction(rangeX)),
+                 flat(globalThis.__learnkit.loadModelFromFile(rangePath, undefined, [0, 5]).decisionFunction(rangeX))),
+        'loadModelFromFile passes iterationRange');
+
+  // A Uint8Array is read as its own bytes, even inside a larger buffer.
+  var ubjBytes = new Uint8Array(readBytes(FIXTURES + '/../fixtures/xgb_classifier_multiclass.model.ubj'));
+  var padded = new Uint8Array(ubjBytes.length + 16);
+  padded.set(ubjBytes, 8);
+  check(sameBits(api.loadModel(padded.subarray(8, 8 + ubjBytes.length)).predictProba(rangeX.subarray(0, 4)),
+                 globalThis.__learnkit.loadModel(ubjBytes.buffer).predictProba(rangeX.subarray(0, 4))),
+        'loadModel takes a Uint8Array view');
 
   check(api.nativeVersion() === globalThis.__learnkit.version, 'nativeVersion');
   check(Array.isArray(api.supportedSteps()), 'supportedSteps');

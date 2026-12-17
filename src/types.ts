@@ -34,11 +34,12 @@ export interface LearnkitModelFile {
 
 /**
  * A model to load: the imported JSON object, the file's text, or its bytes
- * (for example read from an asset or the file system). A `.lk.json` file, or
+ * as an `ArrayBuffer` or `Uint8Array` (for example read from an asset or the
+ * file system). A `.lk.json` file, or
  * an XGBoost (JSON or UBJSON) or LightGBM (text) model as `save_model`
  * writes it.
  */
-export type ModelSource = LearnkitModelFile | string | ArrayBuffer;
+export type ModelSource = LearnkitModelFile | string | ArrayBuffer | Uint8Array;
 
 /** Options for the `loadModel*` functions. */
 export interface LoadOptions {
@@ -50,6 +51,13 @@ export interface LoadOptions {
    * object is no longer the file's bytes.
    */
   sha256?: string;
+  /**
+   * For a model whose final step is XGBoost or LightGBM: use only boosting
+   * rounds `[begin, end)`, as XGBoost's `iteration_range` (LightGBM's
+   * `start_iteration=begin, num_iteration=end - begin`). Every method uses
+   * them. The file's parity sample, computed with every round, is dropped.
+   */
+  iterationRange?: readonly [number, number];
 }
 
 /** What `inspectModelFile` finds in a model file, without loading it. */
@@ -243,13 +251,21 @@ export interface NativeLearnkit {
   readonly schemaVersion: number;
   /** scikit-learn classes this runtime can run. */
   readonly supportedSteps: string[];
-  loadModel(source: string | ArrayBuffer, sha256?: string): NativeLearnkitModel;
+  loadModel(source: string | ArrayBuffer, sha256?: string, iterationRange?: readonly [number, number]): NativeLearnkitModel;
   /** Absent only outside React Native (no JS-thread dispatcher). */
-  loadModelAsync?(source: string | ArrayBuffer, sha256?: string): Promise<NativeLearnkitModel>;
+  loadModelAsync?(
+    source: string | ArrayBuffer,
+    sha256?: string,
+    iterationRange?: readonly [number, number],
+  ): Promise<NativeLearnkitModel>;
   /** Reads and parses the file at a path or `file://` URI in native code. */
-  loadModelFromFile(path: string, sha256?: string): NativeLearnkitModel;
+  loadModelFromFile(path: string, sha256?: string, iterationRange?: readonly [number, number]): NativeLearnkitModel;
   /** Absent only outside React Native (no JS-thread dispatcher). */
-  loadModelFromFileAsync?(path: string, sha256?: string): Promise<NativeLearnkitModel>;
+  loadModelFromFileAsync?(
+    path: string,
+    sha256?: string,
+    iterationRange?: readonly [number, number],
+  ): Promise<NativeLearnkitModel>;
   inspectModelFile(path: string): ModelInfo;
   /** Absent where there is no background thread (a worklet runtime). */
   inspectModelFileAsync?(path: string): Promise<ModelInfo>;

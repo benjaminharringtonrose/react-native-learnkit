@@ -28,6 +28,10 @@ export function learnkit(): NativeLearnkit {
 // native loader reads text, so it is serialized once here.
 function toNativeSource(source: ModelSource, options?: LoadOptions): string | ArrayBuffer {
   if (typeof source === 'string' || source instanceof ArrayBuffer) return source;
+  // The view's own bytes, not the whole buffer it may share.
+  if (source instanceof Uint8Array) {
+    return source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength) as ArrayBuffer;
+  }
   if (source !== null && typeof source === 'object') {
     if (options?.sha256 !== undefined) {
       throw new Error(
@@ -36,7 +40,7 @@ function toNativeSource(source: ModelSource, options?: LoadOptions): string | Ar
     }
     return JSON.stringify(source);
   }
-  throw new Error('[react-native-learnkit] model source must be an imported .lk.json file, a string or an ArrayBuffer');
+  throw new Error('[react-native-learnkit] model source must be an imported .lk.json file, a string, an ArrayBuffer or a Uint8Array');
 }
 
 /**
@@ -52,15 +56,17 @@ function toNativeSource(source: ModelSource, options?: LoadOptions): string | Ar
  * hundred kilobytes.
  */
 export function loadModel(source: ModelSource, options?: LoadOptions): LearnkitModel {
-  return new LearnkitModel(learnkit().loadModel(toNativeSource(source, options), options?.sha256));
+  return new LearnkitModel(learnkit().loadModel(toNativeSource(source, options), options?.sha256, options?.iterationRange));
 }
 
 /** Like `loadModel`, but parses on a background thread. */
 export async function loadModelAsync(source: ModelSource, options?: LoadOptions): Promise<LearnkitModel> {
   const native = learnkit();
   const text = toNativeSource(source, options);
-  if (!native.loadModelAsync) return new LearnkitModel(native.loadModel(text, options?.sha256));
-  return new LearnkitModel(await native.loadModelAsync(text, options?.sha256));
+  if (!native.loadModelAsync) {
+    return new LearnkitModel(native.loadModel(text, options?.sha256, options?.iterationRange));
+  }
+  return new LearnkitModel(await native.loadModelAsync(text, options?.sha256, options?.iterationRange));
 }
 
 function checkPath(path: unknown, fn: string): string {
@@ -87,15 +93,17 @@ function checkPath(path: unknown, fn: string): string {
  * (`{ sha256 }`): a changed, corrupted or half-written file is refused.
  */
 export function loadModelFromFile(path: string, options?: LoadOptions): LearnkitModel {
-  return new LearnkitModel(learnkit().loadModelFromFile(checkPath(path, 'loadModelFromFile'), options?.sha256));
+  return new LearnkitModel(learnkit().loadModelFromFile(checkPath(path, 'loadModelFromFile'), options?.sha256, options?.iterationRange));
 }
 
 /** Like `loadModelFromFile`, but reads and parses on a background thread. */
 export async function loadModelFromFileAsync(path: string, options?: LoadOptions): Promise<LearnkitModel> {
   const native = learnkit();
   const p = checkPath(path, 'loadModelFromFileAsync');
-  if (!native.loadModelFromFileAsync) return new LearnkitModel(native.loadModelFromFile(p, options?.sha256));
-  return new LearnkitModel(await native.loadModelFromFileAsync(p, options?.sha256));
+  if (!native.loadModelFromFileAsync) {
+    return new LearnkitModel(native.loadModelFromFile(p, options?.sha256, options?.iterationRange));
+  }
+  return new LearnkitModel(await native.loadModelFromFileAsync(p, options?.sha256, options?.iterationRange));
 }
 
 /**

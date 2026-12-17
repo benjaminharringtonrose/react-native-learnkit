@@ -250,6 +250,10 @@ class Transformer : public StepBase {
 class Estimator : public StepBase {
  public:
   using StepBase::StepBase;
+  // A boosted model's rounds (XGBoost, LightGBM), or 0 for anything else.
+  virtual size_t iterations() const { return 0; }
+  // Keeps only rounds [begin, end), checked against iterations().
+  virtual void keepIterations(size_t /*begin*/, size_t /*end*/) {}
   virtual bool isClassifier() const = 0;
   bool acceptsMissing() const override { return false; }
   virtual bool supports(Method m) const = 0;

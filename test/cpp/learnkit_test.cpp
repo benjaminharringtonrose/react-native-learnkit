@@ -2025,10 +2025,10 @@ void testBoosters() {
   bad("XGBRegressor", "{}", reg, "the XGBoost model has no 'steps[0].booster.learner'", "no learner");
   bad("XGBRegressor", xgbBooster("reg:squarederror", "5E-1", "", "\"2\""), reg,
       "the XGBoost model takes 2 columns, but the step receives 1", "a column count that disagrees");
-  bad("XGBRegressor", xgbBooster("rank:pairwise", "5E-1"), reg, "XGBoost objective 'rank:pairwise' isn't supported",
+  bad("XGBRegressor", xgbBooster("reg:made_up", "5E-1"), reg, "XGBoost objective 'reg:made_up' isn't supported",
       "an unsupported objective");
-  bad("XGBClassifier", xgbBooster("reg:squarederror", "5E-1"), two,
-      "objective 'reg:squarederror' doesn't give class probabilities", "a classifier with a regression objective");
+  bad("XGBClassifier", xgbBooster("reg:squarederror", "5E-1"), two, "objective 'reg:squarederror' doesn't give classes",
+      "a classifier with a regression objective");
   bad("XGBRegressor", xgbBooster("binary:logistic", "[2]"), reg, "must be between 0 and 1 for binary:logistic",
       "a logistic base_score out of range");
   bad("XGBRegressor",
@@ -2059,7 +2059,7 @@ void testBoosters() {
                      "split_conditions": [0.5, 0.1, 0.2], "default_left": [1, 0, 0]})"),
       reg, "has node arrays of different lengths", "node arrays of different lengths");
   bad("LGBMRegressor", "{}", reg, "'steps[0].booster' must be the LightGBM model text", "LightGBM text not a string");
-  bad("LGBMRegressor", jsonString(lgbmText("lambdarank", "2")), reg, "LightGBM objective 'lambdarank' isn't supported",
+  bad("LGBMRegressor", jsonString(lgbmText("custom", "2")), reg, "LightGBM objective 'custom' isn't supported",
       "an unsupported LightGBM objective");
   bad("LGBMRegressor",
       jsonString(
@@ -2116,6 +2116,33 @@ void testNativeModels() {
   throwsWith([] { load("{\"learner\": {}}"); }, "XGBoost model: the XGBoost model has no",
              "an XGBoost JSON without a model");
   throwsWith([] { load("{\"steps\": []}"); }, "not a learnkit model file", "other JSON is still refused");
+
+  // reg:linear, XGBoost 1.x's name for reg:squarederror.
+  check(sameValues(runRows(*load(xgbBooster("reg:linear", "5E-1")), Method::Predict, {0.25}),
+                   runRows(*load(xgbBooster("reg:squarederror", "5E-1")), Method::Predict, {0.25})),
+        "reg:linear predicts as reg:squarederror");
+
+  // iterationRange: rounds [begin, end) of a booster; tree 1 alone adds 0.3.
+  auto two = load(xgbBooster("reg:squarederror", "5E-1"));
+  keepIterations(*two, 1, 2);
+  float one = 0.5f;
+  one += 0.3f;
+  check(sameValues(runRows(*two, Method::Predict, {0.25}), {static_cast<double>(one)}) &&
+            runRows(*two, Method::Apply, {0.25}).size() == 1 && !two->hasSample,
+        "keepIterations keeps the rounds asked for, base margin included");
+  throwsWith([] { keepIterations(*load(xgbBooster("reg:squarederror", "5E-1")), 0, 3); },
+             "iterationRange [0, 3] must be whole numbers [begin, end] with 0 <= begin < end <= 2",
+             "an iteration range past the model's rounds");
+  throwsWith([] { keepIterations(*load(xgbBooster("reg:squarederror", "5E-1")), 1, 1); }, "0 <= begin < end",
+             "an empty iteration range");
+  throwsWith(
+      [] {
+        keepIterations(*pipeline(1, "[{\"type\": \"LinearRegression\", \"coef\": [1], \"intercept\": 0}]",
+                                 "{\"task\": \"regression\", \"methods\": [\"predict\"]}"),
+                       0, 1);
+      },
+      "iterationRange is for a model whose final step is XGBoost or LightGBM (this one ends in LinearRegression)",
+      "an iteration range on a linear model");
 
   // UBJSON: a hand-written `{"learner": ...}` cut short, and lengths that
   // claim more than the input holds.
@@ -2298,6 +2325,107 @@ void testFixtures(const std::string& dir) {
 
 }  // namespace
 
+// test/library (scripts/generate_library_fixtures.py, from react-native-forest):
+// models trained with XGBoost and LightGBM directly, saved in their own
+// formats, with what the library's predict, raw scores and leaves were on 60
+// rows. Each loads as it is and must give the same: raw scores
+// (decisionFunction) within the parity rule, leaves (apply) exactly, and
+// predict as the library's (probabilities, classes or values).
+// One float32 step (unit in the last place) at |x|.
+double float32Ulp(double x) {
+  const float f = std::fabs(static_cast<float>(x));
+  return static_cast<double>(std::nextafter(f, std::numeric_limits<float>::infinity()) - f);
+}
+
+// `otherPlatform`: the expected outputs may come from XGBoost on another
+// platform (the committed test/library files come from macOS). XGBoost's
+// base margin (logf) and transforms (expf) use the platform's float32 libm,
+// and glibc's and Apple's round a few inputs one step apart, so a value
+// within two float32 steps passes: at the row's magnitude for raw scores (the
+// base margin's step), at the value for outputs. Files generated on the
+// platform the tests run on (--library) are held to the parity rule.
+void testLibrary(const std::string& dir, bool otherPlatform) {
+  std::vector<std::string> cases;
+  DIR* d = opendir(dir.c_str());
+  if (!d) throw std::runtime_error("cannot open " + dir);
+  while (dirent* e = readdir(d)) {
+    const std::string name = e->d_name;
+    const std::string ext = ".expected.json";
+    if (name.size() > ext.size() && name.compare(name.size() - ext.size(), ext.size(), ext) == 0) {
+      cases.push_back(dir + "/" + name);
+    }
+  }
+  closedir(d);
+  std::sort(cases.begin(), cases.end());
+  std::printf("library models (%zu in %s)\n", cases.size(), dir.c_str());
+  check(!cases.empty(), "library models found in " + dir);
+  const auto matrix = [](const Value& rows, size_t* width) {
+    std::vector<double> out;
+    *width = rows.size() ? rows.at(0).size() : 0;
+    for (size_t r = 0; r < rows.size(); ++r) {
+      const Value& row = rows.at(r);
+      for (size_t c = 0; c < row.size(); ++c) {
+        out.push_back(row.type() == Value::Type::NumberArray || row.at(c).isNumber()
+                          ? row.numberAt(c)
+                          : std::numeric_limits<double>::quiet_NaN());
+      }
+    }
+    return out;
+  };
+  for (const auto& path : cases) {
+    const std::string text = readFile(path);
+    const Value expected = parseJson(text.data(), text.size());
+    const std::string name = expected["name"].string();
+    std::shared_ptr<Model> m;
+    try {
+      m = loadModelFile(dir + "/" + expected["model"].string());
+    } catch (const std::exception& e) {
+      check(false, name + ": " + e.what());
+      continue;
+    }
+    if (const Value* limit = expected.find("iterations")) keepIterations(*m, 0, limit->number());
+    size_t nf = 0, rawWidth = 0, leafWidth = 0, predWidth = 0;
+    const std::vector<double> X = matrix(expected["input"], &nf);
+    const size_t rows = X.size() / std::max<size_t>(nf, 1);
+    const std::vector<double> raw = matrix(expected["raw"], &rawWidth);
+    const std::vector<double> leaf = matrix(expected["leaf"], &leafWidth);
+    const std::vector<double> pred = matrix(expected["predict"], &predWidth);
+    check(nf == m->numFeatures(), name + ": takes the model's features");
+    if (nf != m->numFeatures()) continue;
+
+    const bool xgboost = expected["format"].string() == "xgboost";
+    const auto within = [&](const std::vector<double>& got, const std::vector<double>& want, size_t width,
+                            const char* what) {
+      const bool raw = std::strcmp(what, "raw scores") == 0;
+      bool ok = got.size() == want.size();
+      for (size_t i = 0; ok && i < got.size(); ++i) {
+        const double scale = m->estimator->magnitude(&X[(i / width) * nf]);
+        const double step = float32Ulp(raw ? std::max(std::fabs(want[i]), scale) : want[i]);
+        const bool libm = otherPlatform && xgboost && std::fabs(want[i] - got[i]) <= 2 * step;
+        if (!closeEnough(want[i], got[i], scale) && !libm) {
+          std::printf("    %s row %zu: expected %.17g, got %.17g\n", what, i / width, want[i], got[i]);
+          ok = false;
+        }
+      }
+      check(ok, name + ": " + what + " as the library's");
+    };
+    within(runRows(*m, Method::DecisionFunction, X), raw, rawWidth, "raw scores");
+    check(sameValues(runRows(*m, Method::Apply, X), leaf), name + ": leaves as the library's");
+    if (m->task == Task::Classification && supports(*m, Method::PredictProba)) {
+      std::vector<double> proba = runRows(*m, Method::PredictProba, X);
+      if (predWidth == 1) {  // binary: the library predicts p, the second column
+        std::vector<double> p;
+        for (size_t r = 0; r < rows; ++r) p.push_back(proba[r * 2 + 1]);
+        proba = p;
+      }
+      within(proba, pred, predWidth, "probabilities");
+    } else {
+      // Classes (multi:softmax, binary:hinge) or values.
+      within(runRows(*m, Method::Predict, X), pred, predWidth, "predictions");
+    }
+  }
+}
+
 // `learnkit_test --load a.lk.json ...` only loads the files and reports
 // errors. The exporter's tests use it to check that the runtime reads what
 // learnkit-export writes.
@@ -2345,7 +2473,8 @@ void testFiles(const std::string& dir) {
 int main(int argc, char** argv) {
   if (argc < 2) {
     std::fprintf(stderr,
-                 "usage: learnkit_test <test/format dir> [<fixtures dir>] | --fixtures <dir> | --load <file>...\n");
+                 "usage: learnkit_test <test/format dir> [<fixtures dir> [<library dir>]] | --fixtures <dir> | "
+                 "--library <dir> | --load <file>...\n");
     return 2;
   }
   const std::string first = argv[1];
@@ -2354,6 +2483,9 @@ int main(int argc, char** argv) {
     if (first == "--fixtures") {
       if (argc < 3) throw std::runtime_error("--fixtures needs a directory");
       testFixtures(argv[2]);
+    } else if (first == "--library") {
+      if (argc < 3) throw std::runtime_error("--library needs a directory");
+      testLibrary(argv[2], false);
     } else {
       testJson();
       testValidFiles(first);
@@ -2377,6 +2509,7 @@ int main(int argc, char** argv) {
       testBoosters();
       testNativeModels();
       if (argc >= 3) testFixtures(argv[2]);
+      if (argc >= 4) testLibrary(argv[3], true);
     }
   } catch (const std::exception& e) {
     std::printf("  FAIL: uncaught exception: %s\n", e.what());

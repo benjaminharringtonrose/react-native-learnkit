@@ -154,6 +154,12 @@ std::string readModelFile(const std::string& pathOrUri, std::string* resolvedPat
 // Errors name the file.
 std::shared_ptr<Model> loadModelFile(const std::string& pathOrUri, const std::string& expectedSha256 = "");
 
+// Keeps only boosting rounds [begin, end) of a model whose final step is
+// XGBoost or LightGBM (the iterationRange load option), right after loading
+// and before the model is shared. The parity sample, computed with every
+// round, is dropped. Throws for any other model or a range outside its rounds.
+void keepIterations(Model& m, double begin, double end);
+
 // For steps that hold whole pipelines (ensembles): reads the "steps" array
 // of `json` (at `path`, e.g. "steps[0].estimators[1].") as a pipeline that
 // takes the columns `in` describes and ends in an estimator for `task`, and

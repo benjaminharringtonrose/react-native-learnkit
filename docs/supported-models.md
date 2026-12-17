@@ -91,9 +91,16 @@ Not supported yet: `FunctionTransformer` with a function (never: it is
 arbitrary Python), multi-output classifiers (`MultiOutputClassifier`, `ClassifierChain`, and trees or forests fitted on several class columns), `RegressorChain`, `CategoricalNB`, multilabel `OneVsRestClassifier` and `MLPClassifier`,
 and `CalibratedClassifierCV` with `method="temperature"`. From XGBoost and
 LightGBM: categorical features read from pandas categories (encode them
-first, for example with `OrdinalEncoder`), several targets, multi-output
-trees, LightGBM linear trees, custom objectives, and (for now) iteration ranges
-other than the one `predict` uses.
+first, for example with `OrdinalEncoder`), several targets in an exported
+wrapper, multi-output trees, LightGBM linear trees, and custom objectives.
+To use fewer boosting rounds than `predict` does, load with the
+`iterationRange` option ([API reference](api-reference.md#loadmodel-source-options)).
+
+The libraries' own model files ([Loading models](loading-models.md#xgboost-and-lightgbm-files))
+also take ranking objectives (`rank:pairwise`, `rank:ndcg`, `rank:map`,
+`lambdarank`, `rank_xendcg`), `survival:cox`, `survival:aft`, `binary:logitraw`,
+`binary:hinge`, `multi:softmax` and several targets (`reg:quantileerror`
+with several quantiles): every objective react-native-forest ran.
 
 At run time, `supportedSteps()` returns what the installed runtime can run,
 and `learnkit_export.supported_steps()` what the exporter can write.

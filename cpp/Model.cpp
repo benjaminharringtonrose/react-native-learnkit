@@ -806,6 +806,24 @@ std::string readModelFile(const std::string& pathOrUri, std::string* resolvedPat
   return text;
 }
 
+void keepIterations(Model& m, double begin, double end) {
+  const size_t rounds = m.estimator ? m.estimator->iterations() : 0;
+  if (rounds == 0) {
+    fail("iterationRange is for a model whose final step is XGBoost or LightGBM (this one ends in " +
+         (m.steps.empty() ? std::string("no estimator") : m.steps.back().type) + ")");
+  }
+  const bool whole = begin == std::floor(begin) && end == std::floor(end);
+  if (!whole || !(begin >= 0) || !(end > begin) || !(end <= static_cast<double>(rounds))) {
+    char text[96];
+    std::snprintf(text, sizeof text, "[%.17g, %.17g]", begin, end);
+    fail("iterationRange " + std::string(text) + " must be whole numbers [begin, end] with 0 <= begin < end <= " +
+         std::to_string(rounds) + " (the model's boosting rounds)");
+  }
+  m.estimator->keepIterations(static_cast<size_t>(begin), static_cast<size_t>(end));
+  m.hasSample = false;
+  m.sample = Sample();
+}
+
 std::shared_ptr<Model> loadModelFile(const std::string& pathOrUri, const std::string& expectedSha256) {
   std::string path;
   const std::string text = readModelFile(pathOrUri, &path);
