@@ -56,14 +56,44 @@ from sklearn.feature_selection import (
     VarianceThreshold,
     f_regression,
 )
+import sklearn.linear_model as linear_model
+from sklearn.dummy import DummyClassifier, DummyRegressor
 from sklearn.linear_model import (
+    ARDRegression,
+    BayesianRidge,
     ElasticNet,
+    ElasticNetCV,
+    GammaRegressor,
+    HuberRegressor,
+    Lars,
+    LarsCV,
     Lasso,
+    LassoCV,
+    LassoLars,
+    LassoLarsCV,
+    LassoLarsIC,
     LinearRegression,
     LogisticRegression,
+    LogisticRegressionCV,
+    MultiTaskElasticNet,
+    MultiTaskElasticNetCV,
+    MultiTaskLasso,
+    MultiTaskLassoCV,
+    OrthogonalMatchingPursuit,
+    OrthogonalMatchingPursuitCV,
+    Perceptron,
+    PoissonRegressor,
+    QuantileRegressor,
+    RANSACRegressor,
     Ridge,
+    RidgeClassifier,
+    RidgeClassifierCV,
+    RidgeCV,
     SGDClassifier,
+    SGDOneClassSVM,
     SGDRegressor,
+    TheilSenRegressor,
+    TweedieRegressor,
 )
 from sklearn.neural_network import MLPClassifier, MLPRegressor
 from sklearn.naive_bayes import BernoulliNB, ComplementNB, GaussianNB, MultinomialNB
@@ -92,7 +122,7 @@ from sklearn.preprocessing import (
 )
 from sklearn.multiclass import OneVsOneClassifier, OneVsRestClassifier
 from sklearn.multioutput import MultiOutputRegressor
-from sklearn.svm import SVC, SVR, LinearSVC, NuSVC, NuSVR, OneClassSVM
+from sklearn.svm import SVC, SVR, LinearSVC, LinearSVR, NuSVC, NuSVR, OneClassSVM
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from learnkit_export import export
@@ -426,6 +456,51 @@ def fixtures():
     add("elastic_net", make_pipeline(MinMaxScaler(), ElasticNet(alpha=0.01, l1_ratio=0.3)), diabetes())
     add("sgd_regressor", make_pipeline(StandardScaler(), SGDRegressor(random_state=0)), diabetes())
 
+    # The rest of the linear family (0.12): other solvers and the CV forms,
+    # all predicting X @ coef_ + intercept_.
+    add("ridge_cv", make_pipeline(StandardScaler(), RidgeCV(alphas=(0.1, 1.0, 10.0))), diabetes())
+    add("lasso_cv", make_pipeline(StandardScaler(), LassoCV(cv=3, random_state=0)), diabetes())
+    add("elastic_net_cv", make_pipeline(StandardScaler(), ElasticNetCV(l1_ratio=(0.2, 0.8), cv=3)), diabetes())
+    add("lars", make_pipeline(StandardScaler(), Lars(n_nonzero_coefs=6)), diabetes())
+    add("lars_cv", LarsCV(cv=3), diabetes())
+    add("lasso_lars", make_pipeline(StandardScaler(), LassoLars(alpha=0.05)), diabetes())
+    add("lasso_lars_cv", make_pipeline(StandardScaler(), LassoLarsCV(cv=3)), diabetes())
+    add("lasso_lars_ic", make_pipeline(StandardScaler(), LassoLarsIC(criterion="bic")), diabetes())
+    add("omp", make_pipeline(StandardScaler(), OrthogonalMatchingPursuit(n_nonzero_coefs=4)), diabetes())
+    add("omp_cv", OrthogonalMatchingPursuitCV(cv=3), diabetes())
+    add("huber", make_pipeline(StandardScaler(), HuberRegressor(max_iter=500)), diabetes())
+    add("quantile_regressor", make_pipeline(StandardScaler(), QuantileRegressor(quantile=0.8, alpha=0.01)), diabetes())
+    add("theil_sen", make_pipeline(StandardScaler(), TheilSenRegressor(random_state=0)), diabetes())
+    add("ard_regression", ARDRegression(), diabetes())
+    add("bayesian_ridge", make_pipeline(StandardScaler(), BayesianRidge()), diabetes())
+    add("linear_svr", make_pipeline(StandardScaler(), LinearSVR(random_state=0, max_iter=5000)), diabetes())
+    add("ransac", RANSACRegressor(random_state=0), diabetes())
+    add("ransac_pipeline", RANSACRegressor(make_pipeline(StandardScaler(), Ridge()), min_samples=50, random_state=0),
+        diabetes())
+    add("multi_task_lasso", make_pipeline(StandardScaler(), MultiTaskLasso(alpha=0.5)), two_targets())
+    add("multi_task_elastic_net", make_pipeline(StandardScaler(), MultiTaskElasticNet(alpha=0.5)), two_targets())
+    add("multi_task_lasso_cv", make_pipeline(StandardScaler(), MultiTaskLassoCV(cv=3)), two_targets())
+    add("multi_task_elastic_net_cv", make_pipeline(StandardScaler(), MultiTaskElasticNetCV(cv=3)), two_targets())
+    if hasattr(linear_model, "PassiveAggressiveRegressor"):  # removed in scikit-learn 1.10
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            add("passive_aggressive_regressor",
+                make_pipeline(StandardScaler(), linear_model.PassiveAggressiveRegressor(random_state=0)), diabetes())
+
+    # The GLMs: predict is exp of the linear predictor (a log link), or the
+    # predictor itself (Tweedie with power <= 0).
+    add("poisson", make_pipeline(StandardScaler(), PoissonRegressor(alpha=0.1)), diabetes())
+    add("gamma", make_pipeline(StandardScaler(), GammaRegressor(alpha=0.1)), diabetes())
+    add("tweedie", make_pipeline(StandardScaler(), TweedieRegressor(power=1.5, alpha=0.1)), diabetes())
+    add("tweedie_identity", make_pipeline(StandardScaler(), TweedieRegressor(power=0)), diabetes())
+    add("tweedie_log_normal", make_pipeline(StandardScaler(), TweedieRegressor(power=0, link="log")), diabetes())
+
+    # The Dummy models' fixed strategies. They read no column, so missing
+    # values pass.
+    add("dummy_regressor", DummyRegressor(), diabetes())
+    add("dummy_regressor_quantile", DummyRegressor(strategy="quantile", quantile=0.9), with_missing())
+    add("dummy_regressor_two_targets", DummyRegressor(strategy="median"), two_targets())
+
     # Logistic regression.
     add("logistic_binary", make_pipeline(StandardScaler(), LogisticRegression()), cancer())
     add("logistic_multinomial", LogisticRegression(max_iter=1000), iris())
@@ -461,6 +536,22 @@ def fixtures():
         make_pipeline(StandardScaler(), LinearSVC(multi_class="crammer_singer", random_state=0)),
         iris(),
     )
+
+    # The rest of the linear classifiers (0.12).
+    add("logistic_cv", make_pipeline(StandardScaler(), LogisticRegressionCV(cv=3, max_iter=1000)), iris())
+    add("logistic_cv_binary", make_pipeline(StandardScaler(), LogisticRegressionCV(cv=3, Cs=4)), cancer())
+    add("ridge_classifier", make_pipeline(StandardScaler(), RidgeClassifier()), iris_named())
+    add("ridge_classifier_binary", make_pipeline(StandardScaler(), RidgeClassifier(alpha=3.0)), cancer())
+    add("ridge_classifier_cv", make_pipeline(StandardScaler(), RidgeClassifierCV(alphas=(0.1, 1.0, 10.0))), iris())
+    add("perceptron", make_pipeline(StandardScaler(), Perceptron(random_state=0)), iris())
+    if hasattr(linear_model, "PassiveAggressiveClassifier"):  # removed in scikit-learn 1.10
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            add("passive_aggressive_classifier",
+                make_pipeline(StandardScaler(), linear_model.PassiveAggressiveClassifier(random_state=0)), cancer())
+    add("dummy_classifier", DummyClassifier(), iris_named())
+    add("dummy_classifier_prior", DummyClassifier(strategy="prior"), with_missing())
+    add("dummy_classifier_constant", DummyClassifier(strategy="constant", constant="virginica"), iris_named())
 
     # Decision trees, random forests and extra trees.
     add("decision_tree_classifier", DecisionTreeClassifier(max_depth=5, random_state=0), iris(), extra=with_nan)
@@ -1180,6 +1271,8 @@ def fixtures():
     add("svr_rbf_scaled", make_pipeline(StandardScaler(), SVR(C=50.0, epsilon=2.0)), diabetes())
     add("nu_svr_poly", NuSVR(kernel="poly", degree=2, coef0=0.5, C=100.0), diabetes())
     add("one_class_svm", make_pipeline(StandardScaler(), OneClassSVM(nu=0.1)), cancer(), extra=lambda X: X.iloc[:3] * 3)
+    add("sgd_one_class_svm", make_pipeline(StandardScaler(), SGDOneClassSVM(nu=0.1, random_state=0)), cancer(),
+        extra=lambda X: X.iloc[:3] * 3)
 
     # Multi-layer perceptrons (BLAS products, so within the tolerance).
     add("mlp_classifier_relu", MLPClassifier(hidden_layer_sizes=(20, 10), max_iter=500, random_state=0), iris())

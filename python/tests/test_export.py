@@ -1193,3 +1193,47 @@ def test_string_column_passed_through(tmp_path):
         (tmp_path / "passthrough.lk.json").write_text(json.dumps(doc))
         result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
         assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_glm_links():
+    from sklearn.linear_model import PoissonRegressor, TweedieRegressor
+
+    X, _ = iris_frame()
+    y = X["petal length (cm)"] + 1
+    X = X.drop(columns="petal length (cm)")
+    assert build_document(PoissonRegressor().fit(X, y))["steps"][0]["link"] == "log"
+    assert build_document(TweedieRegressor(power=0).fit(X, y))["steps"][0]["link"] == "identity"
+    assert build_document(TweedieRegressor(power=0, link="log").fit(X, y))["steps"][0]["link"] == "log"
+    assert "link" not in build_document(Ridge().fit(X, y))["steps"][0]
+
+
+def test_dummy_classifier_refuses_random_strategies():
+    from sklearn.dummy import DummyClassifier
+
+    X, y = iris_frame()
+    for strategy in ("stratified", "uniform"):
+        with pytest.raises(ExportError, match=f"strategy='{strategy}' draws at random"):
+            export(DummyClassifier(strategy=strategy).fit(X, y))
+    doc = build_document(DummyClassifier(strategy="constant", constant=1).fit(X, y))
+    assert doc["steps"][0] == {"type": "DummyClassifier", "proba": [0.0, 1.0, 0.0], "predict": 1}
+
+
+def test_ridge_classifier_refuses_multilabel():
+    from sklearn.linear_model import RidgeClassifier
+
+    X, y = iris_frame()
+    Y = np.column_stack([y == 0, y == 1, y == 2]).astype(int)
+    with pytest.raises(ExportError, match="multilabel"):
+        export(RidgeClassifier().fit(X, Y))
+
+
+def test_ransac_is_written_as_its_estimator():
+    from sklearn.linear_model import RANSACRegressor
+
+    X, _ = iris_frame()
+    y = X.pop("petal length (cm)")
+    model = RANSACRegressor(make_pipeline(StandardScaler(), Ridge()), min_samples=40, random_state=0).fit(X, y)
+    doc = build_document(model, sample=X.iloc[:5])
+    assert [s["type"] for s in doc["steps"]] == ["StandardScaler", "Ridge"]
+    assert [f["name"] for f in doc["input"]["features"]] == list(X.columns)
+    np.testing.assert_allclose(doc["sample"]["outputs"]["predict"], model.predict(X.iloc[:5]))

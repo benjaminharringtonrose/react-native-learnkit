@@ -1378,6 +1378,30 @@ void testErrors() {
       "'steps[0].proba' must be logistic, softmax or modified_huber", "bad proba kind");
   throwsWith(
       [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"PoissonRegressor\", \"coef\": [1], \"intercept\": 0, \"link\": \"logit\"}]"));
+      },
+      "'steps[0].link' must be identity or log (got 'logit')", "bad link");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x, "[{\"type\": \"DummyClassifier\", \"proba\": [0.5, 0.5], \"predict\": 2}]",
+                 "{\"task\": \"classification\", \"classes\": [0, 1], \"methods\": [\"predict\"]}"));
+      },
+      "steps[0].predict", "dummy predict out of range");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x, "[{\"type\": \"DummyClassifier\", \"proba\": [1], \"predict\": 0}]",
+                 "{\"task\": \"classification\", \"classes\": [0, 1], \"methods\": [\"predict\"]}"));
+      },
+      "steps[0].proba", "dummy proba length");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x, "[{\"type\": \"SGDOneClassSVM\", \"coef\": [1]}]",
+                 "{\"task\": \"anomaly_detection\", \"methods\": [\"predict\"]}"));
+      },
+      "offset", "one-class offset missing");
+  throwsWith(
+      [&] {
         load(doc(kHeader, x, "[{\"type\": \"LinearSVC\", \"coef\": [[1]], \"intercept\": [0]}]",
                  "{\"task\": \"classification\", \"classes\": [0, 1], \"methods\": [\"predict_proba\"]}"));
       },

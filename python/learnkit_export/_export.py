@@ -16,7 +16,7 @@ from sklearn.utils.validation import check_is_fitted
 
 from ._format import FORMAT, METHODS, PACKED_SCHEMA_VERSION, PLAIN_SCHEMA_VERSION, SKLEARN_TESTED
 from ._packed import pack_arrays
-from ._steps import SELECTORS, exporter_for, input_categories, input_kinds, is_identity
+from ._steps import SELECTORS, exporter_for, input_categories, input_kinds, is_identity, unwrapped
 from .errors import ExportError, UnsupportedStepError
 
 
@@ -53,7 +53,9 @@ def _check_sklearn_version(version):
 
 
 def _steps_of(estimator):
-    """The pipeline's steps in order, with nested pipelines flattened."""
+    """The pipeline's steps in order, with nested pipelines flattened and
+    wrappers (RANSACRegressor) replaced by what they run."""
+    estimator = unwrapped(estimator)
     if isinstance(estimator, Pipeline):
         steps = []
         for _, step in estimator.steps:

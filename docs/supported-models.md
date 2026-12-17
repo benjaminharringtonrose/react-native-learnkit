@@ -31,6 +31,15 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `LinearRegression`, `Ridge`, `Lasso`, `ElasticNet` (single target) | `predict` | M1 | supported |
 | `LogisticRegression` (binary, multinomial, one-vs-rest) | `predict`, `predict_proba`, `decision_function` | M1 | supported |
 | `SGDClassifier`, `SGDRegressor`, `LinearSVC` | `predict`, `decision_function`, `predict_proba` where scikit-learn has it | M1 | supported |
+| The rest of the linear regressors: `RidgeCV`, `LassoCV`, `ElasticNetCV`, `Lars`, `LarsCV`, `LassoLars`, `LassoLarsCV`, `LassoLarsIC`, `OrthogonalMatchingPursuit`, `OrthogonalMatchingPursuitCV`, `HuberRegressor`, `QuantileRegressor`, `TheilSenRegressor`, `ARDRegression`, `BayesianRidge` (without `return_std`), `LinearSVR`, `PassiveAggressiveRegressor` (scikit-learn 1.6 to 1.9) | `predict` | v0.12 | supported |
+| `MultiTaskLasso`, `MultiTaskElasticNet`, `MultiTaskLassoCV`, `MultiTaskElasticNetCV` | `predict` (an array per row) | v0.12 | supported |
+| `PoissonRegressor`, `GammaRegressor`, `TweedieRegressor` (`link` `"auto"`, `"identity"` or `"log"`) | `predict` | v0.12 | supported |
+| `RANSACRegressor` (exported as its fitted `estimator_`, a model or a pipeline from this table) | `predict` | v0.12 | supported |
+| `LogisticRegressionCV` | `predict`, `predict_proba`, `decision_function` | v0.12 | supported |
+| `RidgeClassifier`, `RidgeClassifierCV` (single-label), `Perceptron`, `PassiveAggressiveClassifier` (scikit-learn 1.6 to 1.9) | `predict`, `decision_function` | v0.12 | supported |
+| `SGDOneClassSVM` | `predict`, `decision_function`, `score_samples` | v0.12 | supported |
+| `DummyClassifier` (`"most_frequent"`, `"prior"`, `"constant"`; one target) | `predict`, `predict_proba` | v0.12 | supported |
+| `DummyRegressor` (every strategy; one target or several) | `predict` | v0.12 | supported |
 | `DecisionTreeClassifier`, `DecisionTreeRegressor`, with categorical features from scikit-learn 1.10 (also in the forests) | `predict`, `predict_proba`, `apply`, `decision_path` | M2, M3 | supported |
 | `RandomForestClassifier`, `RandomForestRegressor`, `ExtraTreesClassifier`, `ExtraTreesRegressor` | `predict`, `predict_proba`, `apply`, `decision_path` | M2 | supported |
 | `GradientBoostingClassifier`, `GradientBoostingRegressor` (default or `"zero"` init) | `predict`, `predict_proba`, `decision_function`, `apply`, `staged_predict`, `staged_predict_proba`, `staged_decision_function` | M2, v0.11 | supported |

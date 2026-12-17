@@ -390,7 +390,9 @@ class LinearModel : public Estimator {
 
 thread_local const SparseRow* LinearModel::sparseRow_ = nullptr;
 
-// "coef": [n_features], "intercept": number.
+// "coef": [n_features], "intercept": number, "link": "identity" (absent) or
+// "log" (the GLMs: predict is exp of the linear predictor, as
+// LogLink.inverse).
 class LinearRegressor : public LinearModel {
  public:
   explicit LinearRegressor(const StepInput& in) : LinearModel(in) {
@@ -400,12 +402,59 @@ class LinearRegressor : public LinearModel {
     nOut_ = 1;
     coef_ = columns(json, "coef", path, width);
     intercept_ = {number(json, "intercept", path)};
+    const Value* link = json.find("link");
+    if (link && !link->isNull()) {
+      const std::string& kind = string(json, "link", path);
+      if (kind == "log") {
+        logLink_ = true;
+      } else if (kind != "identity") {
+        fail("'" + path + "link' must be identity or log (got '" + kind + "')");
+      }
+    }
   }
 
   bool isClassifier() const override { return false; }
   bool supports(Method m) const override { return m == Method::Predict; }
   size_t width(Method) const override { return 1; }
-  void compute(Method, const double* x, double* out) const override { out[0] = decision(0, x); }
+  void compute(Method, const double* x, double* out) const override {
+    const double eta = decision(0, x);
+    out[0] = logLink_ ? std::exp(eta) : eta;
+  }
+
+ private:
+  bool logLink_ = false;
+};
+
+// SGDOneClassSVM: "coef": [n_features], "offset": number.
+// decision_function = x . coef - offset, score_samples = that + offset,
+// predict = 1 where the decision is >= 0, else -1.
+class LinearOneClass : public LinearModel {
+ public:
+  explicit LinearOneClass(const StepInput& in) : LinearModel(in) {
+    nOut_ = 1;
+    coef_ = columns(in.json, "coef", in.path, in.width());
+    offset_ = number(in.json, "offset", in.path);
+    intercept_ = {-offset_};  // s + -offset is s - offset, bit for bit
+  }
+
+  bool isClassifier() const override { return false; }
+  bool supports(Method m) const override {
+    return m == Method::Predict || m == Method::DecisionFunction || m == Method::ScoreSamples;
+  }
+  size_t width(Method) const override { return 1; }
+  void compute(Method m, const double* x, double* out) const override {
+    const double dec = decision(0, x);
+    if (m == Method::DecisionFunction) {
+      out[0] = dec;
+    } else if (m == Method::ScoreSamples) {
+      out[0] = dec + offset_;
+    } else {
+      out[0] = dec >= 0 ? 1 : -1;
+    }
+  }
+
+ private:
+  double offset_ = 0;
 };
 
 enum class Proba { None, Logistic, Softmax, ModifiedHuber };
@@ -575,6 +624,53 @@ class LinearClassifier : public LinearModel {
 
   size_t numClasses_ = 0;
   Proba proba_ = Proba::None;
+};
+
+// The Dummy models' deterministic strategies: the same answer for every row,
+// whatever its values (scikit-learn doesn't check them). DummyClassifier:
+// "proba": [n_classes], "predict": the index of the class predict gives.
+// DummyRegressor: "constant": number.
+class DummyClassifier : public Estimator {
+ public:
+  explicit DummyClassifier(const StepInput& in) : Estimator(in) {
+    proba_ = numbersOf(member(in.json, "proba", in.path), in.path + "proba", in.numClasses, "classes has");
+    predict_ = static_cast<size_t>(wholeNumber(number(in.json, "predict", in.path), in.path + "predict", 0,
+                                               static_cast<int64_t>(in.numClasses) - 1));
+  }
+
+  bool acceptsMissing() const override { return true; }
+  bool acceptsInfinite() const override { return true; }
+  bool isClassifier() const override { return true; }
+  bool supports(Method m) const override { return m == Method::Predict || m == Method::PredictProba; }
+  size_t width(Method m) const override { return m == Method::PredictProba ? proba_.size() : 1; }
+  void compute(Method m, const double*, double* out) const override {
+    if (m == Method::PredictProba) {
+      std::copy(proba_.begin(), proba_.end(), out);
+    } else {
+      out[0] = static_cast<double>(predict_);
+    }
+  }
+  double magnitude(const double*) const override { return 1; }
+
+ private:
+  std::vector<double> proba_;
+  size_t predict_ = 0;
+};
+
+class DummyRegressor : public Estimator {
+ public:
+  explicit DummyRegressor(const StepInput& in) : Estimator(in), constant_(number(in.json, "constant", in.path)) {}
+
+  bool acceptsMissing() const override { return true; }
+  bool acceptsInfinite() const override { return true; }
+  bool isClassifier() const override { return false; }
+  bool supports(Method m) const override { return m == Method::Predict; }
+  size_t width(Method) const override { return 1; }
+  void compute(Method, const double*, double* out) const override { out[0] = constant_; }
+  double magnitude(const double*) const override { return std::fabs(constant_); }
+
+ private:
+  double constant_;
 };
 
 }  // namespace
@@ -831,6 +927,18 @@ std::unique_ptr<Estimator> makeLinearRegressor(const StepInput& in) {
 
 std::unique_ptr<Estimator> makeLinearClassifier(const StepInput& in) {
   return std::make_unique<LinearClassifier>(in);
+}
+
+std::unique_ptr<Estimator> makeLinearOneClass(const StepInput& in) {
+  return std::make_unique<LinearOneClass>(in);
+}
+
+std::unique_ptr<Estimator> makeDummyClassifier(const StepInput& in) {
+  return std::make_unique<DummyClassifier>(in);
+}
+
+std::unique_ptr<Estimator> makeDummyRegressor(const StepInput& in) {
+  return std::make_unique<DummyRegressor>(in);
 }
 
 }  // namespace learnkit
