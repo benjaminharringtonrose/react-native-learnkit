@@ -12,6 +12,21 @@
   `inspectModel` do. CI checks it against scikit-learn on the 61 fixtures
   that have it (`test/fixtures/*.expected.json`), on iOS, Android, the web
   and in a worklet.
+- `inverseTransform` (and `inverseTransformOne`, `inverseTransformAsync`,
+  `workletInverseTransform`): scikit-learn's `inverse_transform`, for a
+  pipeline of transformers that all have one: the scalers,
+  `PowerTransformer`, `KBinsDiscretizer`, `PCA`, `IncrementalPCA`,
+  `TruncatedSVD`, the feature selectors, `OneHotEncoder` and
+  `OrdinalEncoder` (without infrequent categories) and `SimpleImputer` (with
+  `add_indicator`). It takes rows of `transform` output and gives row
+  objects keyed by feature name, category strings included, or a
+  `Float64Array` for a `Float64Array`. Each step's inverse is
+  scikit-learn's, refusing what scikit-learn's refuses. The runtime adds it
+  as it adds `predict_log_proba`, so older files get it, except a `PCA`
+  exported before 0.11: the exporter now writes `PCA`'s `mean` (and
+  `inverse_scale` when whitened), fields older runtimes ignore.
+  `inspectModel` leaves it out of `methods`, since it depends on the
+  steps' settings. CI checks it against scikit-learn on 27 fixtures.
 - Compatibility in CI: `test/compat` holds model files written by every
   released learnkit-export, 0.1.0 to 0.10.0 (92 models: pipelines with
   category strings, trees, boosting, naive Bayes, anomaly detection,

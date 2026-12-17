@@ -14,6 +14,7 @@ export { useModel, useModelFromFile } from './useModel';
 export {
   workletApply,
   workletDecisionFunction,
+  workletInverseTransform,
   workletPredict,
   workletPredictProba,
   workletPredictLogProba,
@@ -26,6 +27,7 @@ export type {
   DecisionValues,
   FeatureType,
   FeatureValue,
+  InverseRows,
   LearnkitModelFile,
   LoadOptions,
   ModelInfo,

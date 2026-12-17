@@ -589,6 +589,83 @@ function matrixOf(rows, names) {
     /^\[react-native-learnkit\] this model has no predict_log_proba \(it supports: predict\)/,
     'a regressor has no predictLogProba');
 
+  // inverse_transform, which files don't carry either: scikit-learn's
+  // output for the sample's transform output is in the .expected.json, a
+  // category feature's value as its string.
+  function fixtureDoc(name) {
+    return JSON.parse(readText(FIXTURES + '/../fixtures/' + name + '.lk.json'));
+  }
+  function sameInverse(m, want, got) {
+    if (got.length !== want.length) return false;
+    var ok = true;
+    got.forEach(function (row, r) {
+      m.featureNames.forEach(function (f, j) {
+        var w = want[r][j], g = row[f];
+        if (m.featureTypes[j] !== 'number') ok = ok && g === w;
+        else if (w === null) ok = ok && Number.isNaN(g);
+        else ok = ok && closeTo([w], [g]);
+      });
+    });
+    return ok;
+  }
+  ['standard_scaler', 'pca', 'kbins_onehot_dense_uniform', 'one_hot_encoder', 'ordinal_encoder',
+    'simple_imputer_mean_indicator', 'variance_threshold_scaler'].forEach(function (name) {
+    var doc = fixtureDoc(name);
+    var m = api.loadModel(doc);
+    var want = JSON.parse(readText(FIXTURES + '/../fixtures/' + name + '.expected.json')).inverse_transform;
+    check(m.methods[m.methods.length - 1] === 'inverse_transform' &&
+      sameInverse(m, want, m.inverseTransform(doc.sample.outputs.transform)),
+      name + ': inverseTransform matches scikit-learn');
+  });
+  var scalerDoc = fixtureDoc('standard_scaler');
+  var scalerModel = api.loadModel(scalerDoc);
+  var scaled = scalerModel.transform(scalerDoc.sample.inputs);
+  var restored = scalerModel.inverseTransform(scaled);
+  check(Object.keys(restored[0]).join() === scalerModel.featureNames.join() &&
+    closeTo(flatten(scalerDoc.sample.inputs.map(function (row) {
+      return scalerModel.featureNames.map(function (f) { return row[f]; });
+    })), flatten(restored.map(function (row) {
+      return scalerModel.featureNames.map(function (f) { return row[f]; });
+    }))), 'inverseTransform(transform(rows)) gives the rows back, keyed by feature');
+  var scaledMatrix = new Float64Array(flatten(scaled));
+  var restoredMatrix = scalerModel.inverseTransform(scaledMatrix);
+  check(restoredMatrix instanceof Float64Array && sameBits(restoredMatrix, flatten(restored.map(function (row) {
+    return scalerModel.featureNames.map(function (f) { return row[f]; });
+  }))), 'inverseTransform: a Float64Array gives a Float64Array, the same bits');
+  check(scalerModel.inverseTransformOne(scaled[0])[scalerModel.featureNames[0]] === restored[0][scalerModel.featureNames[0]],
+    'inverseTransformOne');
+  asyncTests.push(scalerModel.inverseTransformAsync(scaledMatrix).then(function (r) {
+    check(sameBits(r, restoredMatrix), 'inverseTransformAsync: same bits as sync');
+  }));
+  var oheDoc = fixtureDoc('one_hot_encoder');
+  var ohe = api.loadModel(oheDoc);
+  asyncTests.push(ohe.inverseTransformAsync(oheDoc.sample.outputs.transform).then(function (rows) {
+    check(JSON.stringify(rows) === JSON.stringify(ohe.inverseTransform(oheDoc.sample.outputs.transform)),
+      'inverseTransformAsync: category strings as sync gives them');
+  }));
+  throws(function () { ohe.inverseTransform(new Float64Array(oheDoc.sample.outputs.transform[0])); },
+    /^\[react-native-learnkit\] this model has category features \('[^']+'\), which a Float64Array can't hold/,
+    'inverseTransform: a Float64Array for a model with category features');
+  throws(function () { scalerModel.inverseTransform([[1]]); },
+    /^\[react-native-learnkit\] row 0 must be an array of \d+ numbers \(transform's output columns\)/,
+    'inverseTransform: a row of the wrong width');
+  throws(function () { scalerModel.inverseTransform(new Float64Array(scalerModel.featureNamesOut.length + 1)); },
+    /^\[react-native-learnkit\] Float64Array length \d+ is not a multiple of the model's \d+ transform output columns/,
+    'inverseTransform: a Float64Array of the wrong length');
+  throws(function () { scalerModel.worklet.inverseTransform([[1]]); },
+    /^\[react-native-learnkit\] inverse_transform takes a Float64Array of rows \* \d+ values/,
+    'native inverseTransform takes only a Float64Array');
+  throws(function () { model.inverseTransform([[1]]); },
+    /^\[react-native-learnkit\] this model has no inverse_transform \(it supports: predict, predict_proba/,
+    'a classifier has no inverseTransform');
+  throws(function () { model.worklet.inverseTransform(new Float64Array(1)); },
+    /^\[react-native-learnkit\] this model has no inverse_transform/, 'native: a classifier has no inverseTransform');
+  var kbinsDoc = fixtureDoc('kbins_ordinal_quantile');
+  throws(function () {
+    api.loadModel(kbinsDoc).inverseTransform([kbinsDoc.sample.outputs.transform[0].map(function () { return 99; })]);
+  }, /^\[react-native-learnkit\] row 0: '[^']+' has bin 99 but step 0 \(KBinsDiscretizer\) has bins 0 to \d+/,
+  'inverseTransform: a bin out of range names the row, column and step');
+
   asyncTests.push(model.predictAsync(sampleRows).then(function (labels) {
     check(same(labels, expected.predict), 'wrapper predictAsync');
   }));
@@ -871,10 +948,10 @@ function matrixOf(rows, names) {
   var moduleSource = readText(LIB + '/../module/worklet.js');
   var declared = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{/g) || [];
   var marked = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{\s*'worklet';/g) || [];
-  check(declared.length === 11 && marked.length === declared.length,
+  check(declared.length === 14 && marked.length === declared.length,
     'every worklet.ts function is a worklet (' + marked.length + ' of ' + declared.length + ')');
   ['workletPredict', 'workletPredictProba', 'workletDecisionFunction', 'workletTransform', 'workletScoreSamples',
-    'workletApply', 'workletPredictLogProba'].forEach(function (name) {
+    'workletApply', 'workletPredictLogProba', 'workletInverseTransform'].forEach(function (name) {
     check(typeof api[name] === 'function', name + ' is exported');
   });
 
@@ -951,6 +1028,17 @@ function matrixOf(rows, names) {
   var scaler = fixture('standard_scaler');
   compare('workletTransform (numbers)', scaler.model,
     'W.workletTransform(model, ' + JSON.stringify(scaler.rows) + ')', scaler.model.transform(scaler.rows));
+
+  // inverse_transform: row objects with category strings, and a Float64Array.
+  var oheDocW = JSON.parse(readText(FIXTURES + '/../fixtures/one_hot_encoder.lk.json'));
+  var oheW = api.loadModel(oheDocW);
+  compare('workletInverseTransform (strings)', oheW,
+    'W.workletInverseTransform(model, ' + JSON.stringify(oheDocW.sample.outputs.transform) + ')',
+    oheW.inverseTransform(oheDocW.sample.outputs.transform));
+  var scaledW = new Float64Array([].concat.apply([], scaler.model.transform(scaler.rows)));
+  compare('workletInverseTransform (Float64Array)', scaler.model,
+    'W.workletInverseTransform(model, new Float64Array(' + JSON.stringify(Array.from(scaledW)) + '))',
+    scaler.model.inverseTransform(scaledW));
 
   var iso = fixture('isolation_forest');
   compare('workletScoreSamples', iso.model, 'W.workletScoreSamples(model, ' + JSON.stringify(iso.rows) + ')',

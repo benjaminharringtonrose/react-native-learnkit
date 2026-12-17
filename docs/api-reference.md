@@ -55,7 +55,7 @@ interface ModelInfo {
   exporterVersion: string;
   sklearnVersion: string;
   task: string;
-  methods: string[];
+  methods: string[]; // as model.methods, but without inverse_transform, which depends on the steps' settings
   steps: string[]; // the pipeline's step types, in order
   unsupportedSteps: string[]; // step types, nested ones too, this runtime lacks
   numFeatures: number;
@@ -128,12 +128,14 @@ A loaded model. Rows are `Rows`: an array of row objects, or a `Float64Array` of
 | `decisionFunction(rows)` | `number[]` or `number[][]` | `number[]` for a binary classifier and `IsolationForest` |
 | `transform(rows)` | `TransformValue[][]` | pipelines that end in a transformer |
 | `transformOne(row)` | `TransformValue[]` | |
+| `inverseTransform(rows)` | `Row[]` | rows of `transform` output (`InverseRows`) back to the features; see [Predicting](predicting.md#inversetransform) |
+| `inverseTransformOne(row)` | `Row` | |
 | `scoreSamples(rows)` | `number[]` | `IsolationForest` |
 | `apply(rows)` | `number[][]` | leaf index per tree: trees, forests, `GradientBoosting*` |
 | `selfTest()` | `SelfTestResult` | see [Checking parity](checking-parity.md) |
 | `dispose()` | `void` | frees native memory now; later calls throw |
 
-Each of `predict`, `predictProba`, `predictLogProba`, `decisionFunction`, `transform`, `scoreSamples`, `apply` and `selfTest` has an `*Async` form that returns a promise and computes off the JS thread. See [Async and threads](async-and-threads.md).
+Each of `predict`, `predictProba`, `predictLogProba`, `decisionFunction`, `transform`, `inverseTransform`, `scoreSamples`, `apply` and `selfTest` has an `*Async` form that returns a promise and computes off the JS thread. See [Async and threads](async-and-threads.md).
 
 A method the model doesn't have throws `this model has no <method> (it supports: ...)`.
 
@@ -180,10 +182,13 @@ type ClassLabel = string | number;
 type Prediction = ClassLabel;
 type DecisionValues = number[] | number[][];
 type TransformValue = number | string | null;
+type InverseRows = ReadonlyArray<ReadonlyArray<number | null>> | Float64Array; // transform output
 
 type Task = 'classification' | 'regression' | 'anomaly_detection' | 'transform' | 'clustering';
 type FeatureType = 'number' | 'category' | 'text'; // text: a document, as a string
-type SklearnMethod = 'predict' | 'predict_proba' | 'decision_function' | 'transform' | 'score_samples' | 'apply';
+type SklearnMethod =
+  | 'predict' | 'predict_proba' | 'decision_function' | 'transform' | 'score_samples' | 'apply'
+  | 'predict_log_proba' | 'inverse_transform'; // the last two added by the runtime
 
 interface SelfTestResult {
   passed: boolean;

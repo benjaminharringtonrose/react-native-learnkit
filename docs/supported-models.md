@@ -18,11 +18,13 @@ wherever scikit-learn has it (the classifiers below with `predict_proba`,
 except the neighbour, histogram gradient boosting, calibrated, voting,
 stacking, one-vs-rest and XGBoost/LightGBM models, which scikit-learn and the
 libraries give none); see [Predicting](predicting.md#predictlogproba).
+`inverse_transform` is offered for a pipeline of the transformers marked
+with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 
 | Component | Methods | Milestone | Status |
 | --- | --- | --- | --- |
-| `StandardScaler`, `MinMaxScaler`, `RobustScaler`, `MaxAbsScaler` | `transform` | M1 | supported |
-| `SimpleImputer` (numeric and string columns; `add_indicator`, `keep_empty_features`) | `transform` | M1, M3 | supported |
+| `StandardScaler`, `MinMaxScaler`, `RobustScaler`, `MaxAbsScaler` | `transform`, `inverse_transform` | M1 | supported |
+| `SimpleImputer` (numeric and string columns; `add_indicator`, `keep_empty_features`) | `transform`, `inverse_transform` (with `add_indicator`) | M1, M3 | supported |
 | `Pipeline`, including nested pipelines | all | M1 | supported |
 | `LinearRegression`, `Ridge`, `Lasso`, `ElasticNet` (single target) | `predict` | M1 | supported |
 | `LogisticRegression` (binary, multinomial, one-vs-rest) | `predict`, `predict_proba`, `decision_function` | M1 | supported |
@@ -43,7 +45,7 @@ libraries give none); see [Predicting](predicting.md#predictlogproba).
 | `CalibratedClassifierCV` (`sigmoid`, `isotonic`; with `FrozenEstimator` too) | `predict`, `predict_proba` | v0.5 | supported |
 | `MultiOutputRegressor`, and `LinearRegression`, `Ridge`, `Lasso`, `ElasticNet`, decision trees, random forests and extra trees fitted on several targets | `predict` (an array per row) | v0.5 | supported |
 | `TransformedTargetRegressor` (one target; `func`/`inverse_func` numpy functions such as `np.log1p`/`np.expm1`, or a `StandardScaler`, `MinMaxScaler`, `MaxAbsScaler` or `RobustScaler` on the target) | `predict` | v0.5 | supported |
-| `OneHotEncoder`, `OrdinalEncoder` (string and number categories; `drop`, infrequent categories, every `handle_unknown`) | `transform` | M3 | supported |
+| `OneHotEncoder`, `OrdinalEncoder` (string and number categories; `drop`, infrequent categories, every `handle_unknown`) | `transform`, `inverse_transform` (without infrequent categories) | M3 | supported |
 | `ColumnTransformer` (`remainder` `"drop"`, `"passthrough"` or a transformer) | all | M3 | supported |
 | `CountVectorizer` (`analyzer="word"` with the default token pattern or `r"(?u)\b\w+\b"`, `lowercase`, `ngram_range`, `stop_words`, `binary`; alone, first in a `Pipeline`, or on one text column of a `ColumnTransformer`) | `transform` | v0.7 | supported |
 | `TfidfVectorizer` (`CountVectorizer`'s settings, plus `norm="l1"`, `"l2"` or `None`, `use_idf`, `smooth_idf`, `sublinear_tf`) | `transform` | v0.7 | supported |
@@ -59,12 +61,12 @@ libraries give none); see [Predicting](predicting.md#predictlogproba).
 | `LGBMClassifier`, `LGBMRegressor` (`gbdt`, `dart`, `goss`, `rf`; `binary`, `multiclass`, `multiclassova`; the regression objectives, `poisson`, `gamma`, `tweedie`, `cross_entropy`, `cross_entropy_lambda`, `reg_sqrt`; numeric categorical features; `zero_as_missing`, `use_missing`) | `predict`, `predict_proba`, `decision_function` (the raw scores, `raw_score=True`), `apply` (each tree's leaf, `pred_leaf=True`) | v0.9 | supported |
 | `KNeighborsClassifier`, `KNeighborsRegressor`, `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` (single output; `weights` `"uniform"` or `"distance"`; `metric` `euclidean`, `manhattan`, `chebyshev`, `minkowski` with any `p >= 1`, or `cosine`; fitted on dense float64 data) | `predict`, `predict_proba` (classifiers) | v0.8 | supported |
 | `Binarizer`, `Normalizer` (`"l1"`, `"l2"`, `"max"`) | `transform` | v0.4 | supported |
-| `KBinsDiscretizer` (every strategy; `"ordinal"`, `"onehot"`, `"onehot-dense"`; `dtype` float64 or float32) | `transform` | v0.4 | supported |
+| `KBinsDiscretizer` (every strategy; `"ordinal"`, `"onehot"`, `"onehot-dense"`; `dtype` float64 or float32) | `transform`, `inverse_transform` | v0.4 | supported |
 | `PolynomialFeatures` (`degree` a number or `(min, max)`, `interaction_only`, `include_bias`) | `transform` | v0.4 | supported |
-| `PowerTransformer` (`"yeo-johnson"`, `"box-cox"`, with or without `standardize`) | `transform` | v0.4 | supported |
-| `PCA`, `IncrementalPCA` (with or without `whiten`), `TruncatedSVD` | `transform` | v0.4 | supported |
+| `PowerTransformer` (`"yeo-johnson"`, `"box-cox"`, with or without `standardize`) | `transform`, `inverse_transform` | v0.4 | supported |
+| `PCA`, `IncrementalPCA` (with or without `whiten`), `TruncatedSVD` | `transform`, `inverse_transform` (`PCA` files from 0.11) | v0.4 | supported |
 | `TargetEncoder` (binary, multiclass and continuous targets; string and number categories) | `transform` | v0.4 | supported |
-| Feature selectors: `VarianceThreshold`, `SelectKBest`, `SelectPercentile`, `SelectFpr`, `SelectFdr`, `SelectFwe`, `GenericUnivariateSelect`, `SelectFromModel`, `RFE`, `RFECV`, `SequentialFeatureSelector` | `transform` | v0.4 | supported |
+| Feature selectors: `VarianceThreshold`, `SelectKBest`, `SelectPercentile`, `SelectFpr`, `SelectFdr`, `SelectFwe`, `GenericUnivariateSelect`, `SelectFromModel`, `RFE`, `RFECV`, `SequentialFeatureSelector` | `transform`, `inverse_transform` | v0.4 | supported |
 
 The XGBoost and LightGBM fixtures come from XGBoost 3.4 and LightGBM 4.7.
 Their own model files load too, without exporting: see

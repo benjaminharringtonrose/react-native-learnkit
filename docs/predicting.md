@@ -48,6 +48,7 @@ A row takes a few microseconds, so these are fine to call on every keystroke or 
 | `predictLogProba` | as `predictProba`, with the log of each probability | `rows × classes.length` values |
 | `decisionFunction` | a number per row for a binary classifier or an `IsolationForest`; an array per row (one per class) otherwise | `rows × width` values |
 | `transform` | an array per row: numbers, and strings (or `null`) in string columns | `rows × width` values |
+| `inverseTransform` | takes rows of `transform` output (arrays of numbers); gives a row object per row, keyed by feature name | `rows × featureNames.length` values (no category features) |
 | `scoreSamples` | a number per row | `rows` values |
 | `apply` | an array per row: the leaf index in each tree | `rows × trees` values |
 
@@ -72,6 +73,27 @@ prep.transformOne(row); // [0, 0, 1, 0, 0, 1, 0, -0.62, 0.04, 1.3]
 ```
 
 To see what a full model's estimator receives, export its preprocessing separately, as the [example app](example-apps.md) does.
+
+## `inverseTransform`
+
+`inverseTransform` is scikit-learn's `inverse_transform`: it takes rows of `transform` output back to the features. As in scikit-learn, a pipeline has one when every step does: the scalers, `PowerTransformer`, `KBinsDiscretizer`, `PCA`, `IncrementalPCA`, `TruncatedSVD`, the feature selectors, `OneHotEncoder` and `OrdinalEncoder` (without infrequent categories) and `SimpleImputer` (with `add_indicator`). `model.methods` lists `inverse_transform` when the model has it. Like `predictLogProba`, files don't list it, so files from any exporter get it, except a `PCA` exported before 0.11, which lacks the mean it needs.
+
+Its input is what `transform` gives: rows as arrays of `featureNamesOut.length` numbers (`null` or `NaN` for missing), or a `Float64Array`. Rows give row objects keyed by feature name, with a category feature's string (`null` where missing), so the result can go straight back into `predict` or `transform`:
+
+```ts
+const scaler = loadModel(scalerFile);
+const scaled = scaler.transform(rows);     // [[-0.41, 1.2, ...], ...]
+scaler.inverseTransform(scaled);           // [{ age: 41, income: 52000, ... }, ...]
+scaler.inverseTransformOne([0, 0, 0]);     // the feature means, as a row
+```
+
+A `Float64Array` gives a `Float64Array` of `rows × featureNames.length` values, for a model with no category features (it can't hold their strings: pass rows instead).
+
+Each step's inverse is scikit-learn's ([Methods the runtime adds](model-format.md#methods-the-runtime-adds) has the details). A few things follow from scikit-learn's:
+
+- What a transform loses stays lost: clipped values stay clipped, a `KBinsDiscretizer` bin becomes its centre, a column a selector dropped comes back as 0 (or isn't in the output, for a selector at the start of the pipeline, whose dropped columns aren't features).
+- `OneHotEncoder` reads each block's largest column as its category. A block of zeros is the dropped category, or missing for an encoder with `handle_unknown="ignore"`, or an error.
+- Values scikit-learn's inverse refuses throw, naming the row, column and step: an infinity, or NaN for the steps that don't take it (`KBinsDiscretizer`, `OneHotEncoder`, `PCA`, `TruncatedSVD`, the selectors), or a bin or code that isn't one.
 
 ## Model information
 

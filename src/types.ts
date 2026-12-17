@@ -13,7 +13,8 @@ export type ClassLabel = string | number;
 
 /**
  * scikit-learn method names a model offers. A model file declares all but
- * `predict_log_proba`, which the runtime offers wherever scikit-learn has it.
+ * `predict_log_proba` and `inverse_transform`, which the runtime offers
+ * wherever scikit-learn has them.
  */
 export type SklearnMethod =
   | 'predict'
@@ -22,7 +23,8 @@ export type SklearnMethod =
   | 'transform'
   | 'score_samples'
   | 'apply'
-  | 'predict_log_proba';
+  | 'predict_log_proba'
+  | 'inverse_transform';
 
 /**
  * The top of a `.lk.json` file, as Metro gives it to you when you import the
@@ -133,6 +135,13 @@ export type DecisionValues = number[] | number[][];
 export type TransformValue = number | string | null;
 
 /**
+ * Input to `inverseTransform`: rows of `transform` output, each an array of
+ * `featureNamesOut.length` numbers (null or NaN for missing), or a
+ * `Float64Array` of `rows * featureNamesOut.length` values.
+ */
+export type InverseRows = ReadonlyArray<ReadonlyArray<number | null>> | Float64Array;
+
+/**
  * Native `transform` output when some output columns hold category strings:
  * in those columns, `values` holds an index into `strings` (NaN for missing).
  */
@@ -216,6 +225,11 @@ export interface NativeLearnkitModel {
   apply(input: Rows): Float64Array;
   /** Row-major, `classes.length` values per row. */
   predictLogProba(input: Rows): Float64Array;
+  /**
+   * Reads `featureNamesOut.length` values per row; writes `featureNames.length`
+   * per row, a category feature's as an index into `strings`.
+   */
+  inverseTransform(input: Float64Array): Float64Array | NativeTransformOutput;
   selfTest(): SelfTestResult;
   /** The async methods are absent only outside React Native (no JS-thread dispatcher). */
   predictAsync?(input: Rows): Promise<Float64Array>;
@@ -225,6 +239,7 @@ export interface NativeLearnkitModel {
   scoreSamplesAsync?(input: Rows): Promise<Float64Array>;
   applyAsync?(input: Rows): Promise<Float64Array>;
   predictLogProbaAsync?(input: Rows): Promise<Float64Array>;
+  inverseTransformAsync?(input: Float64Array): Promise<Float64Array | NativeTransformOutput>;
   selfTestAsync?(): Promise<SelfTestResult>;
   dispose(): void;
 }
@@ -257,6 +272,7 @@ export type WorkletModel = Pick<
   | 'scoreSamples'
   | 'apply'
   | 'predictLogProba'
+  | 'inverseTransform'
 >;
 
 /** The raw object installed by the native module at `globalThis.__learnkit`. */

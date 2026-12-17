@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -122,6 +123,9 @@ class KBinsDiscretizer : public Transformer {
       }
       const size_t bins = e.size() - 1;
       inner_.emplace_back(e.begin() + 1, e.end() - 1);
+      std::vector<double> centers(bins);
+      for (size_t b = 0; b < bins; ++b) centers[b] = (e[b + 1] + e[b]) * 0.5;
+      centers_.push_back(std::move(centers));
       if (onehot_) {
         for (size_t b = 0; b < bins; ++b) {
           outputNames_.push_back(in.names[j] + "_" + std::to_string(b));
@@ -153,8 +157,51 @@ class KBinsDiscretizer : public Transformer {
     }
   }
 
+  // scikit-learn's: "onehot" first undoes its OneHotEncoder (each block's
+  // first largest value; a block summing to 0 is an error), then a bin
+  // becomes its centre, (edges[b + 1] + edges[b]) * 0.5, as float32 when the
+  // output was. scikit-learn truncates a bin to an integer and indexes with
+  // it; one outside the bins is an error here.
+  bool hasInverse() const override { return true; }
+  void inverseTransform(const double* in, double* out) const override {
+    for (size_t j = 0; j < centers_.size(); ++j) {
+      const std::vector<double>& centers = centers_[j];
+      double bin;
+      if (onehot_) {
+        size_t best = 0;
+        double sum = 0;
+        for (size_t b = 0; b < centers.size(); ++b) sum += in[b];
+        for (size_t b = 0; b < centers.size(); ++b) {
+          if (std::isnan(in[b])) {  // numpy's argmax stops at the first NaN
+            best = b;
+            break;
+          }
+          if (in[b] > in[best]) best = b;
+        }
+        if (sum == 0) {
+          throw ValueError("'" + inputNames()[j] + "' can't be inverted: its one-hot block of " + label() +
+                           " is all zeros");
+        }
+        bin = static_cast<double>(best);
+        in += centers.size();
+      } else {
+        const double given = *in++;
+        bin = std::trunc(given);
+        if (!(bin >= 0 && bin < static_cast<double>(centers.size()))) {
+          char text[32];
+          std::snprintf(text, sizeof text, "%.17g", given);
+          throw ValueError("'" + inputNames()[j] + "' has bin " + text + " but " + label() + " has bins 0 to " +
+                           std::to_string(centers.size() - 1) + " for it");
+        }
+      }
+      const double center = centers[static_cast<size_t>(bin)];
+      out[j] = float32_ ? static_cast<double>(static_cast<float>(center)) : center;
+    }
+  }
+
  private:
   std::vector<std::vector<double>> inner_;
+  std::vector<std::vector<double>> centers_;
   bool onehot_ = false;
   bool float32_ = false;
 };
@@ -270,6 +317,33 @@ class PowerTransformer : public Transformer {
     }
   }
 
+  // The standardizing undone (x *= scale; x += mean), then scipy's
+  // inv_boxcox (exp(x) for lambda 0, else exp(log1p(lambda * x) / lambda)) or
+  // scikit-learn's _yeo_johnson_inverse_transform, with np.power.
+  bool hasInverse() const override { return true; }
+  InverseInput inverseInput() const override { return InverseInput::AllowNaN; }
+  bool inverseExact() const override { return false; }
+  void inverseTransform(const double* in, double* out) const override {
+    for (size_t j = 0; j < lambdas_.size(); ++j) {
+      double x = in[j];
+      if (!mean_.empty()) {
+        x *= scale_[j];
+        x += mean_[j];
+      }
+      const double l = lambdas_[j];
+      double y;
+      if (boxCox_) {
+        y = l == 0 ? std::exp(x) : std::exp(std::log1p(l * x) / l);
+      } else if (x >= 0) {
+        y = std::fabs(l) < DBL_EPSILON ? std::exp(x) - 1 : std::pow(x * l + 1, 1 / l) - 1;
+      } else {
+        // NaN lands here too, and stays NaN.
+        y = std::fabs(l - 2) > DBL_EPSILON ? 1 - std::pow(-(2 - l) * x + 1, 1 / (2 - l)) : 1 - std::exp(-x);
+      }
+      out[j] = y;
+    }
+  }
+
  private:
   bool boxCox_ = false;
   std::vector<double> lambdas_;
@@ -304,6 +378,13 @@ class FeatureSelector : public Transformer {
 
   void transform(const double* in, double* out) const override {
     for (size_t k = 0; k < columns_.size(); ++k) out[k] = in[columns_[k]];
+  }
+
+  // The kept columns back in place, zeros in the dropped ones.
+  bool hasInverse() const override { return true; }
+  void inverseTransform(const double* in, double* out) const override {
+    std::fill(out, out + inputWidth(), 0.0);
+    for (size_t k = 0; k < columns_.size(); ++k) out[columns_[k]] = in[k];
   }
 
  private:

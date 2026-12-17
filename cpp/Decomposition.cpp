@@ -54,6 +54,28 @@ double project(const std::vector<double>& c, const double* x, double* size) {
   return sum;
 }
 
+// inverse_transform's x @ components (+ mean): out[j] = sum over i of
+// x[i] * components[i][j], summed in order, then + mean[j]. `size`, when
+// given, becomes the largest sum of the terms' sizes (the tolerance scale).
+void backProject(const std::vector<std::vector<double>>& c, const double* x, const double* mean, double* out,
+                 double* size) {
+  const size_t width = c[0].size();
+  for (size_t j = 0; j < width; ++j) {
+    double sum = 0, abs = 0;
+    for (size_t i = 0; i < c.size(); ++i) {
+      const double t = x[i] * c[i][j];
+      sum += t;
+      abs += std::fabs(t);
+    }
+    if (mean) {
+      sum += mean[j];
+      abs += std::fabs(mean[j]);
+    }
+    out[j] = sum;
+    if (size) *size = std::fmax(*size, abs);
+  }
+}
+
 // PCA: y = x . components[i] - offset[i], then y / scale[i] when "scale" is
 // not null (whiten=True). offset is mean_ @ components_.T, which sklearn
 // subtracts after projecting; scale is sqrt(explained_variance_), at least
@@ -72,6 +94,24 @@ class PCA : public Transformer {
     for (size_t i = 0; i < k; ++i) {
       outputNames_.push_back("pca" + std::to_string(i));
       outputKinds_.push_back(ColumnKind::Number);
+    }
+    // inverse_transform's (files from 0.11 on): X @ components + mean, with
+    // each component times inverse_scale[i] first when whitened.
+    const Value* mean = in.json.find("mean");
+    if (mean && !mean->isNull()) {
+      mean_ = numbersOf(*mean, in.path + "mean", in.width(), "the step receives columns:");
+      if (mean_.size() != in.width()) fail("'" + in.path + "mean' must have " + std::to_string(in.width()) + " values");
+      const Value* inverseScale = in.json.find("inverse_scale");
+      if (!scale_.empty()) {
+        if (!inverseScale || inverseScale->isNull())
+          fail("'" + in.path + "inverse_scale' is needed with 'mean' and 'scale'");
+        const std::vector<double> s = numbersOf(*inverseScale, in.path + "inverse_scale", k, "'components' has");
+        if (s.size() != k) fail("'" + in.path + "inverse_scale' must have " + std::to_string(k) + " values");
+        inverse_ = components_;
+        for (size_t i = 0; i < k; ++i) {
+          for (double& w : inverse_[i]) w = s[i] * w;  // sqrt(explained_variance_)[:, None] * components_
+        }
+      }
     }
   }
 
@@ -99,10 +139,24 @@ class PCA : public Transformer {
     return m;
   }
 
+  bool hasInverse() const override { return !mean_.empty(); }
+  bool inverseExact() const override { return false; }
+  void inverseTransform(const double* in, double* out) const override {
+    backProject(scale_.empty() ? components_ : inverse_, in, mean_.data(), out, nullptr);
+  }
+  double inverseMagnitude(const double* in) const override {
+    std::vector<double> out(inputWidth());
+    double m = 1.0;
+    backProject(scale_.empty() ? components_ : inverse_, in, mean_.data(), out.data(), &m);
+    return m;
+  }
+
  private:
   std::vector<std::vector<double>> components_;
   std::vector<double> offset_;
   std::vector<double> scale_;
+  std::vector<double> mean_;
+  std::vector<std::vector<double>> inverse_;  // whitened: the components scaled back
 };
 
 // TruncatedSVD: y = x . components[i].
@@ -129,6 +183,19 @@ class TruncatedSVD : public Transformer {
       project(c, in, &size);
       m = std::fmax(m, size);
     }
+    return m;
+  }
+
+  // np.dot(X, components_).
+  bool hasInverse() const override { return true; }
+  bool inverseExact() const override { return false; }
+  void inverseTransform(const double* in, double* out) const override {
+    backProject(components_, in, nullptr, out, nullptr);
+  }
+  double inverseMagnitude(const double* in) const override {
+    std::vector<double> out(inputWidth());
+    double m = 1.0;
+    backProject(components_, in, nullptr, out.data(), &m);
     return m;
   }
 

@@ -3,6 +3,7 @@ import type {
   ClassLabel,
   DecisionValues,
   FeatureType,
+  InverseRows,
   ModelMetadata,
   NativeLearnkitModel,
   NativeTransformOutput,
@@ -15,7 +16,7 @@ import type {
   TransformValue,
   WorkletModel,
 } from './types';
-import { labelsOf, shapeRows, toArray, transformRows } from './worklet';
+import { inverseInput, inverseRows, labelsOf, shapeRows, toArray, transformRows } from './worklet';
 
 /**
  * A loaded scikit-learn model or pipeline.
@@ -336,6 +337,45 @@ export class LearnkitModel {
   transformAsync(input: Rows): Promise<TransformValue[][] | Float64Array>;
   async transformAsync(input: Rows): Promise<TransformValue[][] | Float64Array> {
     return this.runAsync('transform', input, (part, out) => this.transformed(part, out));
+  }
+
+  // --- inverse_transform -----------------------------------------------------
+
+  /**
+   * scikit-learn's `inverse_transform`, for a pipeline of transformers that
+   * all have one (`methods` lists it): rows of `transform` output back to
+   * the features. Rows (arrays of `featureNamesOut.length` numbers) give row
+   * objects keyed by feature name, a category feature's value as its
+   * string (`null` where missing), which `predict` and `transform` take. A
+   * `Float64Array` gives a flat `Float64Array`, for a model with no category
+   * features.
+   */
+  inverseTransform(rows: ReadonlyArray<ReadonlyArray<number | null>>): Row[];
+  inverseTransform(matrix: Float64Array): Float64Array;
+  inverseTransform(input: InverseRows): Row[] | Float64Array;
+  inverseTransform(input: InverseRows): Row[] | Float64Array {
+    const native = this.live();
+    const names = native.featureNames;
+    const types = native.featureTypes;
+    return inverseRows(input, native.inverseTransform(inverseInput(native, input, names, types)), names, types);
+  }
+
+  /** `inverseTransform` for one row of `transform` output. */
+  inverseTransformOne(row: ReadonlyArray<number | null>): Row {
+    return this.inverseTransform([row])[0] as Row;
+  }
+
+  /** `inverseTransform` off the JS thread; see "Async calls" above. */
+  inverseTransformAsync(rows: ReadonlyArray<ReadonlyArray<number | null>>): Promise<Row[]>;
+  inverseTransformAsync(matrix: Float64Array): Promise<Float64Array>;
+  inverseTransformAsync(input: InverseRows): Promise<Row[] | Float64Array>;
+  async inverseTransformAsync(input: InverseRows): Promise<Row[] | Float64Array> {
+    const native = this.live();
+    const names = native.featureNames;
+    const types = native.featureTypes;
+    const X = inverseInput(native, input, names, types);
+    const out = await (native.inverseTransformAsync ? native.inverseTransformAsync(X) : native.inverseTransform(X));
+    return inverseRows(input, out, names, types);
   }
 
   // --- score_samples ---------------------------------------------------------

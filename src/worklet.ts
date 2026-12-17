@@ -1,6 +1,8 @@
 import type {
   ClassLabel,
   DecisionValues,
+  FeatureType,
+  InverseRows,
   NativeTransformOutput,
   Prediction,
   Row,
@@ -90,6 +92,92 @@ export function transformRows(
 }
 
 /**
+ * @internal inverse_transform's input as the native method reads it: rows
+ * of transform output values, in one Float64Array (null is NaN). A
+ * Float64Array input can't hold the strings of category features, so that
+ * is refused, as the input side refuses it.
+ */
+export function inverseInput(
+  model: WorkletModel,
+  input: InverseRows,
+  names: ReadonlyArray<string>,
+  types: ReadonlyArray<FeatureType>,
+): Float64Array {
+  'worklet';
+  const methods = model.methods;
+  if (methods.indexOf('inverse_transform') < 0) {
+    throw new Error(
+      `[react-native-learnkit] this model has no inverse_transform (it supports: ${methods.join(', ')})`,
+    );
+  }
+  const width = (model.featureNamesOut ?? []).length;
+  if (input instanceof Float64Array) {
+    for (let j = 0; j < types.length; j++) {
+      if (types[j] !== 'number') {
+        throw new Error(
+          `[react-native-learnkit] this model has category features ('${names[j]}'), which a Float64Array ` +
+            "can't hold; pass an array of rows",
+        );
+      }
+    }
+    return input;
+  }
+  if (!Array.isArray(input)) {
+    throw new Error('[react-native-learnkit] inverseTransform takes an array of rows or a Float64Array');
+  }
+  const rows = input.length;
+  const X = new Float64Array(rows * width);
+  for (let r = 0; r < rows; r++) {
+    const row = input[r];
+    if (!Array.isArray(row) || row.length !== width) {
+      throw new Error(
+        `[react-native-learnkit] row ${r} must be an array of ${width} numbers (transform's output columns)`,
+      );
+    }
+    for (let j = 0; j < width; j++) {
+      const v: unknown = row[j];
+      if (v === null) {
+        X[r * width + j] = NaN;
+      } else if (typeof v === 'number') {
+        X[r * width + j] = v;
+      } else {
+        throw new Error(`[react-native-learnkit] row ${r}, column ${j} must be a number or null`);
+      }
+    }
+  }
+  return X;
+}
+
+/**
+ * @internal Rows of inverse_transform output: objects keyed by feature name,
+ * a category feature's value as its string (null where missing). A
+ * Float64Array input gets the native result as it is.
+ */
+export function inverseRows(
+  input: InverseRows,
+  out: Float64Array | NativeTransformOutput,
+  names: ReadonlyArray<string>,
+  types: ReadonlyArray<FeatureType>,
+): Row[] | Float64Array {
+  'worklet';
+  if (input instanceof Float64Array && out instanceof Float64Array) return out;
+  const values = out instanceof Float64Array ? out : out.values;
+  const strings = out instanceof Float64Array ? [] : out.strings;
+  const width = names.length;
+  const rows = width === 0 ? 0 : values.length / width;
+  const result: Row[] = new Array(rows);
+  for (let r = 0; r < rows; r++) {
+    const row: Record<string, number | string | null> = {};
+    for (let j = 0; j < width; j++) {
+      const v = values[r * width + j] as number;
+      row[names[j] as string] = types[j] === 'number' ? v : Number.isNaN(v) ? null : (strings[v] as string);
+    }
+    result[r] = row;
+  }
+  return result;
+}
+
+/**
  * `predict` inside a worklet: a class label per row for a classifier, a
  * value per row for a regressor. `model` is `LearnkitModel.worklet`.
  */
@@ -141,6 +229,20 @@ export function workletTransform(model: WorkletModel, input: Rows): TransformVal
   const stringColumns: boolean[] = new Array(types.length);
   for (let j = 0; j < types.length; j++) stringColumns[j] = types[j] !== 'number';
   return transformRows(input, out, stringColumns);
+}
+
+/** `inverseTransform` inside a worklet, shaped as `LearnkitModel.inverseTransform`. */
+export function workletInverseTransform(
+  model: WorkletModel,
+  rows: ReadonlyArray<ReadonlyArray<number | null>>,
+): Row[];
+export function workletInverseTransform(model: WorkletModel, matrix: Float64Array): Float64Array;
+export function workletInverseTransform(model: WorkletModel, input: InverseRows): Row[] | Float64Array;
+export function workletInverseTransform(model: WorkletModel, input: InverseRows): Row[] | Float64Array {
+  'worklet';
+  const names = model.featureNames;
+  const types = model.featureTypes;
+  return inverseRows(input, model.inverseTransform(inverseInput(model, input, names, types)), names, types);
 }
 
 /** `scoreSamples` inside a worklet: one score per row. */

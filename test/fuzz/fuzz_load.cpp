@@ -75,6 +75,23 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
       }
     }
   }
+  // inverse_transform reads transform-width rows: values a step may refuse
+  // (NaN, infinities, codes and bins out of range, fractions), each row a
+  // different mix.
+  if (learnkit::supports(*m, Method::InverseTransform)) {
+    const double values[] = {0, 1, -1, 0.5, 2, 1e9, -1e300, std::nan(""), HUGE_VAL, -HUGE_VAL, 7, 1e300};
+    const size_t n = sizeof values / sizeof values[0];
+    const size_t in = learnkit::inputWidth(*m, Method::InverseTransform);
+    const size_t width = learnkit::outputWidth(*m, Method::InverseTransform);
+    std::vector<double> row(in), out(width);
+    for (size_t r = 0; r < 2 * n; ++r) {
+      for (size_t j = 0; j < in; ++j) row[j] = r < n ? values[(r + j) % n] : values[(r * 7 + j * 3) % n];
+      try {
+        learnkit::run(*m, Method::InverseTransform, row.data(), 1, out.data());
+      } catch (const std::exception&) {
+      }
+    }
+  }
   if (m->hasSample) {
     try {
       learnkit::selfTest(*m);
