@@ -51,6 +51,8 @@ Parameters and formulas for each step are in
 | `MLPClassifier` (binary and multiclass; any `activation`; fitted on float64 data) | `predict`, `predict_proba` | v0.8 | supported |
 | `MLPRegressor` (one target or several) | `predict` (an array per row for several targets) | v0.8 | supported |
 | `GaussianNB`, `BernoulliNB`, `MultinomialNB`, `ComplementNB` | `predict`, `predict_proba` | M3 | supported |
+| `XGBClassifier`, `XGBRegressor`, `XGBRFClassifier`, `XGBRFRegressor` (`gbtree` and `dart`; objectives `binary:logistic` and `multi:softprob` for classifiers, `reg:squarederror`, `reg:squaredlogerror`, `reg:pseudohubererror`, `reg:absoluteerror`, `reg:logistic`, `count:poisson`, `reg:gamma`, `reg:tweedie` for regressors; one target; NaN as the missing value) | `predict`, `predict_proba` | v0.9 | supported |
+| `LGBMClassifier`, `LGBMRegressor` (`gbdt`, `dart`, `goss`, `rf`; `binary`, `multiclass`, `multiclassova`; the regression objectives, `poisson`, `gamma`, `tweedie`, `cross_entropy`, `cross_entropy_lambda`, `reg_sqrt`; numeric categorical features; `zero_as_missing`, `use_missing`) | `predict`, `predict_proba` | v0.9 | supported |
 | `KNeighborsClassifier`, `KNeighborsRegressor`, `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` (single output; `weights` `"uniform"` or `"distance"`; `metric` `euclidean`, `manhattan`, `chebyshev`, `minkowski` with any `p >= 1`, or `cosine`; fitted on dense float64 data) | `predict`, `predict_proba` (classifiers) | v0.8 | supported |
 | `Binarizer`, `Normalizer` (`"l1"`, `"l2"`, `"max"`) | `transform` | v0.4 | supported |
 | `KBinsDiscretizer` (every strategy; `"ordinal"`, `"onehot"`, `"onehot-dense"`; `dtype` float64 or float32) | `transform` | v0.4 | supported |
@@ -59,6 +61,8 @@ Parameters and formulas for each step are in
 | `PCA`, `IncrementalPCA` (with or without `whiten`), `TruncatedSVD` | `transform` | v0.4 | supported |
 | `TargetEncoder` (binary, multiclass and continuous targets; string and number categories) | `transform` | v0.4 | supported |
 | Feature selectors: `VarianceThreshold`, `SelectKBest`, `SelectPercentile`, `SelectFpr`, `SelectFdr`, `SelectFwe`, `GenericUnivariateSelect`, `SelectFromModel`, `RFE`, `RFECV`, `SequentialFeatureSelector` | `transform` | v0.4 | supported |
+
+The XGBoost and LightGBM fixtures come from XGBoost 3.4 and LightGBM 4.7.
 
 In the app, each method is a camel-cased call with an `*Async` form:
 `predict`, `predictProba`, `decisionFunction`, `transform`, `scoreSamples`
@@ -69,7 +73,7 @@ pipeline of transformers only; its output keeps category strings as strings
 Tree models take missing values and infinities exactly where the fitted
 scikit-learn model does: `HistGradientBoosting*` and `IsolationForest` take both,
 `DecisionTree*` and the forests take NaN when the scikit-learn version supports it,
-`GradientBoosting*` takes neither.
+`GradientBoosting*` takes neither. XGBoost and LightGBM take both.
 
 A feature selector is written as the columns it keeps. When it is the
 pipeline's first step, the columns it drops are left out of the file, so
@@ -83,7 +87,11 @@ whole pipelines of supported steps, other ensembles included.
 
 Not supported yet: `FunctionTransformer` with a function (never: it is
 arbitrary Python), multi-output classifiers (`MultiOutputClassifier`, `ClassifierChain`, and trees or forests fitted on several class columns), `RegressorChain`, `CategoricalNB`, multilabel `OneVsRestClassifier` and `MLPClassifier`,
-and `CalibratedClassifierCV` with `method="temperature"`.
+and `CalibratedClassifierCV` with `method="temperature"`. From XGBoost and
+LightGBM: categorical features read from pandas categories (encode them
+first, for example with `OrdinalEncoder`), several targets, multi-output
+trees, LightGBM linear trees, custom objectives, and (for now) raw scores
+and leaf indices.
 
 At run time, `supportedSteps()` returns what the installed runtime can run,
 and `learnkit_export.supported_steps()` what the exporter can write.

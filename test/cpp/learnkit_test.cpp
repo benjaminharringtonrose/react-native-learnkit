@@ -1914,6 +1914,152 @@ void testMlp() {
       "'output.targets' is 2 but the model predicts 1", "targets that disagree with the output units");
 }
 
+// A hand-written XGBoost model: one feature, tree 0 splits at x < 0.5, tree 1
+// is a single leaf. `extra` is spliced into learner_model_param.
+std::string xgbBooster(const std::string& objective, const std::string& baseScore, const std::string& tree0 = "",
+                       const std::string& numFeature = "\"1\"") {
+  const std::string t0 = tree0.empty() ? R"({"left_children": [1, -1, -1], "right_children": [2, -1, -1],
+      "split_indices": [0, 0, 0], "split_conditions": [0.5, 0.1, 0.2], "default_left": [1, 0, 0]})"
+                                       : tree0;
+  return R"({"learner": {"learner_model_param": {"num_feature": )" + numFeature +
+         R"(, "num_class": "0", "base_score": ")" + baseScore + R"("}, "objective": {"name": ")" + objective +
+         R"("}, "gradient_booster": {"name": "gbtree", "model": {"trees": [)" + t0 +
+         R"(, {"left_children": [-1], "right_children": [-1], "split_indices": [0], "split_conditions": [0.3],
+      "default_left": [0]}], "tree_info": [0, 0]}}}})";
+}
+
+std::string lgbmText(const std::string& objective, const std::string& decisionType, const std::string& extra = "") {
+  return "tree\nversion=v4\nnum_class=1\nnum_tree_per_iteration=1\nmax_feature_idx=0\nobjective=" + objective +
+         "\n\nTree=0\nnum_leaves=2\nnum_cat=0\nsplit_feature=0\nthreshold=0.5\ndecision_type=" + decisionType +
+         "\nleft_child=-1\nright_child=-2\nleaf_value=1 2\n" + extra + "\nend of trees\n";
+}
+
+std::string jsonString(const std::string& text) {
+  std::string out = "\"";
+  for (char c : text) {
+    if (c == '\n') {
+      out += "\\n";
+    } else if (c == '"') {
+      out += "\\\"";
+    } else {
+      out += c;
+    }
+  }
+  return out + "\"";
+}
+
+void testBoosters() {
+  std::printf("boosters\n");
+  const std::string reg = "{\"task\": \"regression\", \"methods\": [\"predict\"]}";
+  const std::string two =
+      "{\"task\": \"classification\", \"classes\": [0, 1], \"methods\": [\"predict\", \"predict_proba\"]}";
+  const auto xgb = [&](const std::string& type, const std::string& booster, const std::string& out) {
+    return pipeline(1, "[{\"type\": \"" + type + "\", \"booster\": " + booster + "}]", out);
+  };
+
+  // XGBoost: float32 throughout. 0.1f + 0.3f in float32, from the margin of
+  // base_score 0.5 (-log(1/0.5 - 1) = 0).
+  auto cls = xgb("XGBClassifier", xgbBooster("binary:logistic", "[5E-1]"), two);
+  float m = -std::log(1.0f / 0.5f - 1.0f);
+  m += 0.1f;
+  m += 0.3f;
+  const float p = 1.0f / (1.0f + std::exp(-m));
+  check(sameValues(runRows(*cls, Method::PredictProba, {0}), {static_cast<double>(1.0f - p), static_cast<double>(p)}),
+        "XGBClassifier: float32 sum and sigmoid, [1 - p, p] in float32");
+  check(sameValues(runRows(*cls, Method::Predict, {0}), {1}), "XGBClassifier: class 1 when p > 0.5");
+  // 0.49999999999 is 0.5 in float32, so x < 0.5 fails: the right leaf.
+  auto regr = xgb("XGBRegressor", xgbBooster("reg:squarederror", "5E-1"), reg);
+  float right = 0.5f;
+  right += 0.2f;
+  right += 0.3f;
+  float left = 0.5f;
+  left += 0.1f;
+  left += 0.3f;
+  check(sameValues(runRows(*regr, Method::Predict, {0.49999999999, 0.25}),
+                   {static_cast<double>(right), static_cast<double>(left)}),
+        "XGBoost compares the feature rounded to float32 (and reads base_score as XGBoost 1.x writes it)");
+  check(sameValues(runRows(*regr, Method::Predict, {nan}), {static_cast<double>(left)}),
+        "XGBoost: a missing value follows default_left");
+  check(sameValues(runRows(*regr, Method::Predict, {INFINITY, -INFINITY}),
+                   {static_cast<double>(right), static_cast<double>(left)}),
+        "XGBoost takes infinities");
+
+  // LightGBM: double, x <= threshold.
+  auto lgbm =
+      pipeline(1, "[{\"type\": \"LGBMRegressor\", \"booster\": " + jsonString(lgbmText("regression", "2")) + "}]", reg);
+  check(sameValues(runRows(*lgbm, Method::Predict, {0.5, 0.75, nan, INFINITY}), {1, 2, 1, 2}),
+        "LightGBM: x <= threshold, NaN counts as 0 without a missing type");
+  auto lgbmNaN =
+      pipeline(1, "[{\"type\": \"LGBMRegressor\", \"booster\": " + jsonString(lgbmText("regression", "8")) + "}]", reg);
+  check(sameValues(runRows(*lgbmNaN, Method::Predict, {nan, -1}), {2, 1}),
+        "LightGBM: missing type NaN sends NaN the default way (right here)");
+  auto lgbmZero =
+      pipeline(1, "[{\"type\": \"LGBMRegressor\", \"booster\": " + jsonString(lgbmText("regression", "4")) + "}]", reg);
+  check(sameValues(runRows(*lgbmZero, Method::Predict, {0, 1e-36, -1}), {2, 2, 1}),
+        "LightGBM: zero as missing (|x| <= 1e-35) goes the default way");
+  auto lgbmCls = pipeline(
+      1, "[{\"type\": \"LGBMClassifier\", \"booster\": " + jsonString(lgbmText("binary sigmoid:1", "2")) + "}]", two);
+  const double q = 1.0 / (1.0 + std::exp(-2.0));
+  check(sameValues(runRows(*lgbmCls, Method::PredictProba, {1}), {1.0 - q, q}), "LGBMClassifier: [1 - p, p] in double");
+
+  const auto bad = [&](const std::string& type, const std::string& booster, const std::string& out,
+                       const std::string& message, const std::string& what) {
+    throwsWith([&] { pipeline(1, "[{\"type\": \"" + type + "\", \"booster\": " + booster + "}]", out); }, message,
+               what);
+  };
+  bad("XGBRegressor", "{}", reg, "the XGBoost model has no 'steps[0].booster.learner'", "no learner");
+  bad("XGBRegressor", xgbBooster("reg:squarederror", "5E-1", "", "\"2\""), reg,
+      "the XGBoost model takes 2 columns, but the step receives 1", "a column count that disagrees");
+  bad("XGBRegressor", xgbBooster("rank:pairwise", "5E-1"), reg, "XGBoost objective 'rank:pairwise' isn't supported",
+      "an unsupported objective");
+  bad("XGBClassifier", xgbBooster("reg:squarederror", "5E-1"), two,
+      "objective 'reg:squarederror' doesn't give class probabilities", "a classifier with a regression objective");
+  bad("XGBRegressor", xgbBooster("binary:logistic", "[2]"), reg, "must be between 0 and 1 for binary:logistic",
+      "a logistic base_score out of range");
+  bad("XGBRegressor",
+      xgbBooster("reg:squarederror", "5E-1",
+                 R"({"left_children": [7, -1, -1], "right_children": [2, -1, -1], "split_indices": [0, 0, 0],
+                     "split_conditions": [0.5, 0.1, 0.2], "default_left": [1, 0, 0]})"),
+      reg, "node 0 left_children must be a whole number from 1 to 2", "a child out of range");
+  bad("XGBRegressor",
+      xgbBooster("reg:squarederror", "5E-1",
+                 R"({"left_children": [1, 1, -1], "right_children": [2, 2, -1], "split_indices": [0, 0, 0],
+                     "split_conditions": [0.5, 0.1, 0.2], "default_left": [1, 0, 0]})"),
+      reg, "has a cycle", "a node reached twice");
+  bad("XGBRegressor",
+      xgbBooster("reg:squarederror", "5E-1",
+                 R"({"left_children": [1, -1, -1], "right_children": [2, -1, -1], "split_indices": [3, 0, 0],
+                     "split_conditions": [0.5, 0.1, 0.2], "default_left": [1, 0, 0]})"),
+      reg, "splits on column 3, but the step receives 1", "a split on a column the step doesn't have");
+  bad("XGBRegressor",
+      xgbBooster("reg:squarederror", "5E-1",
+                 R"({"left_children": [1, -1, -1], "right_children": [2, -1, -1], "split_indices": [0, 0, 0],
+                     "split_conditions": [0.5, 0.1, 0.2], "default_left": [1, 0, 0], "split_type": [1, 0, 0],
+                     "categories": [1], "categories_nodes": [0], "categories_segments": [1],
+                     "categories_sizes": [1]})"),
+      reg, "categories_sizes must be a whole number from 0 to 0", "a category segment past the list");
+  bad("XGBRegressor",
+      xgbBooster("reg:squarederror", "5E-1",
+                 R"({"left_children": [1, -1, -1], "right_children": [2, -1], "split_indices": [0, 0, 0],
+                     "split_conditions": [0.5, 0.1, 0.2], "default_left": [1, 0, 0]})"),
+      reg, "has node arrays of different lengths", "node arrays of different lengths");
+  bad("LGBMRegressor", "{}", reg, "'steps[0].booster' must be the LightGBM model text", "LightGBM text not a string");
+  bad("LGBMRegressor", jsonString(lgbmText("lambdarank", "2")), reg, "LightGBM objective 'lambdarank' isn't supported",
+      "an unsupported LightGBM objective");
+  bad("LGBMRegressor",
+      jsonString(
+          lgbmText("regression", "2").replace(lgbmText("regression", "2").find("leaf_value=1 2"), 14, "leaf_value=1")),
+      reg, "num_leaves must be a whole number from 1 to 1", "a leaf count the values don't back");
+  bad("LGBMRegressor",
+      jsonString(lgbmText("regression", "2")
+                     .replace(lgbmText("regression", "2").find("right_child=-2"), 14, "right_child=-9")),
+      reg, "right_child must be a whole number from -2 to 0", "a LightGBM child out of range");
+  bad("LGBMRegressor",
+      jsonString(lgbmText("regression", "3", "num_cat=1\ncat_boundaries=0 1\ncat_threshold=6")
+                     .replace(lgbmText("regression", "3").find("num_cat=0"), 10, "")),
+      reg, "categorical threshold must be a whole number from 0 to 0", "a categorical split past cat_boundaries");
+}
+
 void testPacked() {
   std::printf("packed\n");
   const auto bytes = [](const std::string& b64) {
@@ -2110,6 +2256,7 @@ int main(int argc, char** argv) {
       testLocalOutlierFactor();
       testSvm();
       testMlp();
+      testBoosters();
       if (argc >= 3) testFixtures(argv[2]);
     }
   } catch (const std::exception& e) {

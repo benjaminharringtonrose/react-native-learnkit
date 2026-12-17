@@ -346,6 +346,11 @@ std::unique_ptr<Estimator> makeGradientBoostingRegressor(const StepInput& in);
 // HistGradientBoosting*: baseline + the sum of the iterations.
 std::unique_ptr<Estimator> makeHistGradientBoostingClassifier(const StepInput& in);
 std::unique_ptr<Estimator> makeHistGradientBoostingRegressor(const StepInput& in);
+// Boosters.cpp: XGBoost and LightGBM, from the library's own model.
+std::unique_ptr<Estimator> makeXGBClassifier(const StepInput& in);
+std::unique_ptr<Estimator> makeXGBRegressor(const StepInput& in);
+std::unique_ptr<Estimator> makeLGBMClassifier(const StepInput& in);
+std::unique_ptr<Estimator> makeLGBMRegressor(const StepInput& in);
 std::unique_ptr<Estimator> makeIsolationForest(const StepInput& in);
 
 // Ensembles.cpp. A pipeline held by another step (an ensemble's member):

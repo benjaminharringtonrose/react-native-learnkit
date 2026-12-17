@@ -151,12 +151,37 @@ def _plain(value):
     raise ExportError(f"can't write a value of type {type(value).__name__} to a model file")
 
 
+_BOOSTER_METHODS = {
+    "XGBClassifier": ("predict", "predict_proba"),
+    "XGBRegressor": ("predict",),
+    "XGBRFClassifier": ("predict", "predict_proba"),
+    "XGBRFRegressor": ("predict",),
+    "LGBMClassifier": ("predict", "predict_proba"),
+    "LGBMRegressor": ("predict",),
+}
+
+
+def _lightgbm_name(column):
+    """A column name as LightGBM keeps it: each space becomes an underscore."""
+    return str(column).replace(" ", "_")
+
+
 def _sample(estimator, X, methods, feature_names, features):
     try:
         import pandas as pd
     except ImportError:  # pragma: no cover - pandas is optional
         pd = None
     if pd is not None and isinstance(X, pd.DataFrame):
+        names = getattr(estimator, "feature_names_in_", None)
+        if (
+            type(estimator).__name__ in ("LGBMClassifier", "LGBMRegressor")
+            and names is not None
+            and len(names) == X.shape[1]
+            and [_lightgbm_name(c) for c in X.columns] == [str(n) for n in names]
+        ):
+            # LightGBM fitted on a DataFrame keeps its own column names
+            # (spaces as underscores); the sample has the originals.
+            X = X.set_axis([str(n) for n in names], axis=1)
         rows = X.to_dict(orient="records")
     elif len(features) == 1 and features[0]["type"] == "text" and np.asarray(X, dtype=object).ndim == 1:
         rows = [{features[0]["name"]: text} for text in X]  # a list of texts, as the vectorizer takes
@@ -245,6 +270,10 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
         # A pipeline of transformers runs transform only (PCA's
         # score_samples, a log-likelihood, isn't something the runtime computes).
         methods = ["transform"]
+    if type(final).__name__ in _BOOSTER_METHODS:
+        # XGBoost's apply (leaf indices) and LightGBM's decision_function
+        # (raw scores) aren't computed yet.
+        methods = [m for m in methods if m in _BOOSTER_METHODS[type(final).__name__]]
     if type(final).__name__ == "VotingClassifier" and final.voting == "soft" and not final.flatten_transform:
         methods.remove("transform")  # one 2-D array per member, not rows
     targets = 1

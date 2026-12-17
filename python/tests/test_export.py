@@ -953,3 +953,82 @@ def test_mlp_refusals():
         build_document(multilabel)
     with pytest.raises(ExportError, match="float32"):
         build_document(float32)
+
+
+def _booster_libraries():
+    """xgboost and lightgbm, or skip: they're optional."""
+    try:
+        import lightgbm
+        import xgboost
+    except (ImportError, OSError) as e:  # OSError: no OpenMP runtime on macOS
+        pytest.skip(f"xgboost and lightgbm aren't usable here: {e}")
+    return xgboost, lightgbm
+
+
+def test_booster_refusals():
+    xgboost, lightgbm = _booster_libraries()
+    X, y = load_breast_cancer(return_X_y=True)
+    small = dict(n_estimators=3, max_depth=2)
+    with pytest.raises(ExportError, match="missing=0"):
+        build_document(xgboost.XGBClassifier(missing=0.0, **small).fit(X, y))
+    with pytest.raises(ExportError, match="objective 'binary:hinge' isn't supported"):
+        build_document(xgboost.XGBClassifier(objective="binary:hinge", **small).fit(X, y))
+    with pytest.raises(ExportError, match="several targets"):
+        build_document(xgboost.XGBRegressor(**small).fit(X, np.column_stack([y, y])))
+    frame = pd.DataFrame({"a": pd.Categorical(["x", "y"] * 50), "b": np.arange(100.0)})
+    with pytest.raises(ExportError, match="enable_categorical"):
+        build_document(xgboost.XGBClassifier(enable_categorical=True, **small).fit(frame, np.arange(100) % 2))
+    with pytest.raises(ExportError, match="pandas categorical"):
+        build_document(lightgbm.LGBMClassifier(verbose=-1, **small).fit(frame, np.arange(100) % 2))
+    with pytest.raises(ExportError, match="linear_tree=True"):
+        build_document(lightgbm.LGBMRegressor(linear_tree=True, verbose=-1, **small).fit(X, y.astype(float)))
+    with pytest.raises(ExportError, match="LGBMRegressor with objective 'binary' isn't supported"):
+        build_document(lightgbm.LGBMRegressor(objective="binary", verbose=-1, **small).fit(X, y))
+
+
+def test_booster_documents():
+    xgboost, lightgbm = _booster_libraries()
+    X, y = load_iris(return_X_y=True)
+    doc = build_document(xgboost.XGBClassifier(n_estimators=4, max_depth=2).fit(X, y))
+    assert doc["output"]["methods"] == ["predict", "predict_proba"]  # not apply
+    learner = doc["steps"][0]["booster"]["learner"]
+    assert set(learner) == {"learner_model_param", "objective", "gradient_booster"}
+    tree = learner["gradient_booster"]["model"]["trees"][0]
+    assert "loss_changes" not in tree and "sum_hessian" not in tree
+    text = build_document(lightgbm.LGBMClassifier(n_estimators=4, verbose=-1).fit(X, y))["steps"][0]["booster"]
+    assert "split_gain=" not in text and "leaf_value=" in text and text.endswith("end of trees\n")
+
+
+def test_boosters_export_the_early_stopping_iteration(tmp_path):
+    xgboost, lightgbm = _booster_libraries()
+    binary = ROOT / "build" / "test" / "learnkit_test"
+    if not binary.exists():
+        pytest.skip("run `npm run test:cpp` first to build the C++ tests")
+    X, y = load_breast_cancer(return_X_y=True)
+    fit, valid = slice(0, 400), slice(400, None)
+    xgb = xgboost.XGBClassifier(n_estimators=300, learning_rate=0.5, early_stopping_rounds=3)
+    xgb.fit(X[fit], y[fit], eval_set=[(X[valid], y[valid])], verbose=False)
+    assert xgb.best_iteration < 299
+    doc = build_document(xgb)
+    assert len(doc["steps"][0]["booster"]["learner"]["gradient_booster"]["model"]["trees"]) == xgb.best_iteration + 1
+    lgbm = lightgbm.LGBMClassifier(n_estimators=300, learning_rate=0.5, verbose=-1)
+    lgbm.fit(X[fit], y[fit], eval_set=[(X[valid], y[valid])], callbacks=[lightgbm.early_stopping(3, verbose=False)])
+    assert lgbm.best_iteration_ < 300
+    assert build_document(lgbm)["steps"][0]["booster"].count("Tree=") == lgbm.best_iteration_
+    export(xgb, tmp_path / "xgb.lk.json", sample=X[valid])
+    export(lgbm, tmp_path / "lgbm.lk.json", sample=X[valid])
+    result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_lightgbm_keeps_its_column_names():
+    _, lightgbm = _booster_libraries()
+    X, y = load_breast_cancer(return_X_y=True, as_frame=True)
+    model = lightgbm.LGBMClassifier(n_estimators=3, verbose=-1).fit(X, y)
+    doc = build_document(model, sample=X.iloc[:3])
+    names = [f["name"] for f in doc["input"]["features"]]
+    assert names[0] == "mean_radius"  # as LightGBM keeps it
+    assert set(doc["sample"]["inputs"][0]) == set(names)
+    # In a pipeline the first step keeps the original names.
+    piped = make_pipeline(StandardScaler(), lightgbm.LGBMClassifier(n_estimators=3, verbose=-1)).fit(X, y)
+    assert build_document(piped)["input"]["features"][0]["name"] == "mean radius"

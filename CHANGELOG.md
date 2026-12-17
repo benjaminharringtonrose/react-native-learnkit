@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- XGBoost and LightGBM: `XGBClassifier`, `XGBRegressor`, `XGBRFClassifier`,
+  `XGBRFRegressor`, `LGBMClassifier` and `LGBMRegressor` run on the phone,
+  alone or last in a scikit-learn pipeline, and match the libraries exactly:
+  XGBoost's float32 arithmetic is repeated as XGBoost does it. The step
+  carries the library's own model (XGBoost's JSON, LightGBM's model text),
+  trimmed to what the runtime reads. The evaluator comes from
+  react-native-forest. Missing
+  values and infinities are taken as the libraries take them, categorical
+  splits included; a model trained with early stopping is exported with
+  the trees its `predict` uses. The parity fixtures come from XGBoost 3.4
+  and LightGBM 4.7.
+
 ## 0.8.0
 
 The rest of the classic models: nearest neighbours, `LocalOutlierFactor`,

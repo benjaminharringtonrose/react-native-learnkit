@@ -33,6 +33,7 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `cpp/NaiveBayes.cpp` | `GaussianNB` and the discrete naive Bayes models |
 | `cpp/Neighbors.cpp` | `KNeighbors*`, `RadiusNeighbors*` and `LocalOutlierFactor` (novelty): brute force over the stored points, exact distances; `unsettled()` marks rows sklearn's BLAS rounding decides (ties at the cut-off), which `selfTest()` skips |
 | `cpp/Mlp.cpp` | `MLPClassifier`, `MLPRegressor`: `_forward_pass_fast` per row, layer by layer |
+| `cpp/Boosters.cpp` | XGBoost and LightGBM (`XGB*`, `LGBM*`): the library's own model (XGBoost JSON object, LightGBM text) lowered into one node array, from react-native-forest's loader; XGBoost's arithmetic in float32 as XGBoost does it (DART weights and the softmax sum in double), LightGBM's in double |
 | `cpp/Svm.cpp` | Kernel SVMs (`SVC`, `NuSVC`, `SVR`, `NuSVR`, `OneClassSVM`) as libsvm predicts: kernels, pairwise decisions and votes, Platt probabilities with `multiclass_probability` |
 | `cpp/Text.*` | Python's `str.lower()` and `re` word splitting, per Unicode version, from `cpp/UnicodeTables.h` (written by `scripts/generate_unicode_tables.py`, which asks Python 3.10 to 3.14 about every code point); tested against `test/text/cases.json` (`scripts/generate_text_cases.py`) |
 | `cpp/Vectorizers.cpp` | `CountVectorizer` (word analyzer, `WordAnalyzer`), `TfidfVectorizer`, `TfidfTransformer`, `HashingVectorizer` (MurmurHash3; up to 2^20 columns, named on demand by `ColumnNames`; `kMaxOutputColumns` caps what a call returns); a text column holds string ids, read back with `textOf()` from the call's strings (`CallStringsScope`, set by `run()`). They write `SparseRow`s (`Steps.h`), which `forward()` in `Inference.cpp` passes to steps that take them (`sparseInput()`: TF-IDF, linear models, discrete naive Bayes) and writes out densely before any other; both paths must give the same bits |
@@ -60,6 +61,8 @@ npm run test:cpp     # C++ core + parity fixtures (cmake + a C++17 compiler; sec
 npm run test:jsi     # needs npm install, ninja, CMake >= 3.21; builds Hermes into .hermes/ on first run (slow)
 npm run test:python  # exporter; needs pip install -e "python[test]"; run test:cpp first so the cross-checks run
 python scripts/generate_fixtures.py  # rewrite test/fixtures after changing a step or the generator
+# XGBoost and LightGBM fixtures need both installed; on macOS they need an OpenMP runtime:
+# DYLD_LIBRARY_PATH=.venv/lib/python3.12/site-packages/sklearn/.dylibs .venv/bin/python scripts/generate_fixtures.py
 npm test             # all three
 npm run typecheck    # tsc --noEmit
 npm run build        # lib/module, lib/commonjs, lib/typescript
