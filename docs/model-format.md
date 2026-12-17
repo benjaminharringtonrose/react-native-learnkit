@@ -78,6 +78,7 @@ Some of scikit-learn's methods are computed from what a file already holds, so f
 | `inverse_transform` (0.11) | a pipeline of transformers, each with an inverse (below), whose `transform` writes numbers only | each step's inverse, last step first, as scikit-learn's `Pipeline.inverse_transform` runs them |
 | `kneighbors` (0.11) | the final step is `KNeighborsClassifier`, `KNeighborsRegressor` or `LocalOutlierFactor`, after any other steps | the `n_neighbors` nearest stored points, as [Nearest neighbours](#nearest-neighbours) finds them |
 | `radius_neighbors` (0.11) | the final step is `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` or `NearestNeighbors`, after any other steps | every stored point within `radius`, as [Nearest neighbours](#nearest-neighbours) finds them |
+| `staged_predict`, `staged_predict_proba`, `staged_decision_function` (0.11) | the final step is `GradientBoostingClassifier` or `HistGradientBoostingClassifier` (all three), or `GradientBoostingRegressor` or `HistGradientBoostingRegressor` (`staged_predict`), after any other steps | `predict`, `predict_proba` or `decision_function` after each stage, as [Boosting](#trees) adds the stages |
 | `decision_path` (0.11) | the final step is `DecisionTreeClassifier`, `DecisionTreeRegressor`, `RandomForestClassifier`, `RandomForestRegressor`, `ExtraTreesClassifier` or `ExtraTreesRegressor`, after any other steps | the nodes each tree's walk visits, as `predict` walks it |
 
 `decision_path` gives, per row, each tree's path: its node ids (scikit-learn's numbering, as `apply`'s) from the root, 0, to the leaf. scikit-learn returns a sparse indicator matrix over every tree's nodes (and, for a forest, each tree's first column); the runtime writes the nodes the indicator marks instead, which holds the same information. In a `Float64Array`, each tree has a slot of its depth + 1 values, the path then `-1`s, the trees side by side.
@@ -358,6 +359,14 @@ with the largest score. `proba` is `"logistic"` (`[1 - p, p]` with
 `loss="exponential"`) or `"softmax"` (as for the linear models).
 
 The exporter refuses a `GradientBoosting*` with a custom `init` estimator.
+
+The staged methods (`staged_predict`, `staged_predict_proba`,
+`staged_decision_function`) give the method's values after each stage, as
+scikit-learn's generators do: the raw scores after stage `s` are the start
+plus stages `0..s`, added in the same order, and the last stage's values are
+the method's own, to the bit. In a `Float64Array`, a row holds its stages
+one after another, each the method's width (`predict` gives a class index
+for a classifier).
 
 ### Kernel SVMs
 

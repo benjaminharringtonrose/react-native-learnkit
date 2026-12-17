@@ -96,7 +96,7 @@ from sklearn.svm import SVC, SVR, LinearSVC, NuSVC, NuSVR, OneClassSVM
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from learnkit_export import export
-from learnkit_export._export import kneighbors_output, radius_neighbors_output
+from learnkit_export._export import STAGED_METHODS, _final_and_input, kneighbors_output, radius_neighbors_output, staged_output
 
 # XGBoost and LightGBM are optional: without them their fixtures are left out.
 # On macOS XGBoost needs an OpenMP runtime: `brew install libomp`, or point
@@ -1351,6 +1351,11 @@ def expected_outputs(model, rows, doc):
         out["kneighbors"] = kneighbors_output(model, rows).tolist()
     if doc["steps"][-1]["type"] in ("RadiusNeighborsClassifier", "RadiusNeighborsRegressor", "NearestNeighbors"):
         out["radius_neighbors"] = radius_neighbors_output(model, rows)
+    if "GradientBoosting" in doc["steps"][-1]["type"]:
+        final = _final_and_input(model, rows)[0]
+        for method in STAGED_METHODS:
+            if hasattr(final, method):
+                out[method] = staged_output(model, rows, method)
     for method in EXTRA_METHODS:
         if hasattr(model, method):
             values = np.asarray(getattr(model, method)(rows), dtype=float)

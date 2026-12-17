@@ -117,6 +117,9 @@ const METHODS = [
   'decisionPath',
   'kneighbors',
   'radiusNeighbors',
+  'stagedPredict',
+  'stagedPredictProba',
+  'stagedDecisionFunction',
 ] as const;
 type MethodName = (typeof METHODS)[number];
 
@@ -237,6 +240,9 @@ const SKLEARN_NAMES = [
   'decision_path',
   'kneighbors',
   'radius_neighbors',
+  'staged_predict',
+  'staged_predict_proba',
+  'staged_decision_function',
 ];
 
 // What a model holds in the module, on the page and in the worker. A model
@@ -367,6 +373,15 @@ class WebModel {
   radiusNeighbors(input: Rows): Float64Array {
     return this.run('radiusNeighbors', input) as Float64Array;
   }
+  stagedPredict(input: Rows): Float64Array {
+    return this.run('stagedPredict', input) as Float64Array;
+  }
+  stagedPredictProba(input: Rows): Float64Array {
+    return this.run('stagedPredictProba', input) as Float64Array;
+  }
+  stagedDecisionFunction(input: Rows): Float64Array {
+    return this.run('stagedDecisionFunction', input) as Float64Array;
+  }
   predictAsync(input: Rows): Promise<Float64Array> {
     return this.runAsync('predict', input) as Promise<Float64Array>;
   }
@@ -399,6 +414,15 @@ class WebModel {
   }
   radiusNeighborsAsync(input: Rows): Promise<Float64Array> {
     return this.runAsync('radiusNeighbors', input) as Promise<Float64Array>;
+  }
+  stagedPredictAsync(input: Rows): Promise<Float64Array> {
+    return this.runAsync('stagedPredict', input) as Promise<Float64Array>;
+  }
+  stagedPredictProbaAsync(input: Rows): Promise<Float64Array> {
+    return this.runAsync('stagedPredictProba', input) as Promise<Float64Array>;
+  }
+  stagedDecisionFunctionAsync(input: Rows): Promise<Float64Array> {
+    return this.runAsync('stagedDecisionFunction', input) as Promise<Float64Array>;
   }
 
   selfTest(): SelfTestResult {

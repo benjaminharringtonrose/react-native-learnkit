@@ -58,6 +58,15 @@
   `[count, distances, indices]`, packed one after another, so a batch
   costs only its neighbours' memory. CI checks it against scikit-learn on
   12 fixtures.
+- `stagedPredict`, `stagedPredictProba` and `stagedDecisionFunction`
+  (with `*One`, `*Async` and `worklet*` forms): scikit-learn's
+  `staged_predict`, `staged_predict_proba` and `staged_decision_function`
+  for `GradientBoosting*` and `HistGradientBoosting*` (the regressors have
+  `stagedPredict`), after any preprocessing. Per row, the answer after each
+  boosting stage, the last equal to `predict`'s (`predictProba`'s,
+  `decisionFunction`'s) to the bit. The runtime adds them, so files from
+  any exporter get them. CI checks them against scikit-learn on 15
+  fixtures.
 - Compatibility in CI: `test/compat` holds model files written by every
   released learnkit-export, 0.1.0 to 0.10.0 (92 models: pipelines with
   category strings, trees, boosting, naive Bayes, anomaly detection,

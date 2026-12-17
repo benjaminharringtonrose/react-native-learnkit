@@ -48,7 +48,8 @@ int g_next = 1;
 constexpr Method kMethods[] = {Method::Predict,      Method::PredictProba, Method::DecisionFunction, Method::Transform,
                                Method::ScoreSamples, Method::Apply,        Method::PredictLogProba,
                                Method::InverseTransform, Method::DecisionPath,
-                               Method::KNeighbors, Method::RadiusNeighbors};
+                               Method::KNeighbors, Method::RadiusNeighbors, Method::StagedPredict,
+                               Method::StagedPredictProba, Method::StagedDecisionFunction};
 
 const char* give(std::string s) {
   g_text = std::move(s);

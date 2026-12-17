@@ -492,12 +492,14 @@ class Boosting : public TreeModel {
   bool isClassifier() const override { return numClasses_ > 0; }
 
   bool supports(Method m) const override {
-    if (m == Method::Predict) return true;
+    if (m == Method::Predict || m == Method::StagedPredict) return true;
     if (m == Method::Apply) return !hist_;
-    return numClasses_ > 0 && (m == Method::PredictProba || m == Method::DecisionFunction);
+    return numClasses_ > 0 && (m == Method::PredictProba || m == Method::DecisionFunction ||
+                               m == Method::StagedPredictProba || m == Method::StagedDecisionFunction);
   }
 
   size_t width(Method m) const override {
+    if (isStaged(m)) return stages_ * width(stagedBase(m));
     if (m == Method::PredictProba) return numClasses_;
     if (m == Method::DecisionFunction) return k_;
     if (m == Method::Apply) return stages_ * k_;
@@ -511,36 +513,22 @@ class Boosting : public TreeModel {
       return;
     }
     std::vector<double> raw(numClasses_ > k_ ? numClasses_ : k_);
-    this->raw(x, raw.data());
-    switch (m) {
-      case Method::DecisionFunction:
-        for (size_t k = 0; k < k_; ++k) out[k] = raw[k];
-        return;
-      case Method::Predict:
-        if (numClasses_ == 0) {
-          out[0] = link_ == Link::Log ? std::exp(raw[0]) : raw[0];
-        } else if (k_ == 1) {
-          // GradientBoosting: raw >= 0; HistGradientBoosting: raw > 0.
-          out[0] = (hist_ ? raw[0] > 0 : raw[0] >= 0) ? 1 : 0;
-        } else {
-          out[0] = static_cast<double>(argmax(raw.data(), k_));
-        }
-        return;
-      case Method::PredictProba:
-        if (proba_ == BoostProba::Softmax) {
-          softmax(raw.data(), k_);
-          for (size_t k = 0; k < k_; ++k) out[k] = raw[k];
-        } else {
-          // HalfBinomialLoss / ExponentialLoss.predict_proba
-          const double p = proba_ == BoostProba::Exponential ? expit(2 * raw[0]) : expit(raw[0]);
-          out[1] = p;
-          out[0] = 1 - out[1];
-        }
-        return;
-      default:
-        break;
+    if (isStaged(m)) {
+      // _staged_raw_predict: the raw values after each stage, as raw()
+      // adds them, each written out as the method writes the last.
+      const Method base = stagedBase(m);
+      const size_t w = width(base);
+      std::vector<double> stage(raw.size());
+      for (size_t k = 0; k < k_; ++k) raw[k] = start_[k];
+      for (size_t st = 0; st < stages_; ++st) {
+        addStage(x, st, raw.data());
+        std::copy(raw.begin(), raw.end(), stage.begin());
+        finish(base, stage.data(), out + st * w);
+      }
+      return;
     }
-    fail(std::string("this model has no ") + methodName(m));
+    this->raw(x, raw.data());
+    finish(m, raw.data(), out);
   }
 
   double magnitude(const double* x) const override {
@@ -559,18 +547,55 @@ class Boosting : public TreeModel {
   }
 
  private:
+  // predict, predict_proba or decision_function from the raw values (which
+  // softmax overwrites).
+  void finish(Method m, double* raw, double* out) const {
+    switch (m) {
+      case Method::DecisionFunction:
+        for (size_t k = 0; k < k_; ++k) out[k] = raw[k];
+        return;
+      case Method::Predict:
+        if (numClasses_ == 0) {
+          out[0] = link_ == Link::Log ? std::exp(raw[0]) : raw[0];
+        } else if (k_ == 1) {
+          // GradientBoosting: raw >= 0; HistGradientBoosting: raw > 0.
+          out[0] = (hist_ ? raw[0] > 0 : raw[0] >= 0) ? 1 : 0;
+        } else {
+          out[0] = static_cast<double>(argmax(raw, k_));
+        }
+        return;
+      case Method::PredictProba:
+        if (proba_ == BoostProba::Softmax) {
+          softmax(raw, k_);
+          for (size_t k = 0; k < k_; ++k) out[k] = raw[k];
+        } else {
+          // HalfBinomialLoss / ExponentialLoss.predict_proba
+          const double p = proba_ == BoostProba::Exponential ? expit(2 * raw[0]) : expit(raw[0]);
+          out[1] = p;
+          out[0] = 1 - out[1];
+        }
+        return;
+      default:
+        break;
+    }
+    fail(std::string("this model has no ") + methodName(m));
+  }
+
   void raw(const double* x, double* out) const {
     for (size_t k = 0; k < k_; ++k) out[k] = start_[k];
-    for (size_t st = 0; st < stages_; ++st) {
-      for (size_t k = 0; k < k_; ++k) {
-        const size_t t = st * k_ + k;
-        const double v = trees_.value(t, trees_.leaf(t, x))[0];
-        if (hist_) {
-          out[k] += v;
-        } else {
-          const double scaled = scale_ * v;
-          out[k] += scaled;
-        }
+    for (size_t st = 0; st < stages_; ++st) addStage(x, st, out);
+  }
+
+  // Stage `st`'s trees added to the raw values.
+  void addStage(const double* x, size_t st, double* out) const {
+    for (size_t k = 0; k < k_; ++k) {
+      const size_t t = st * k_ + k;
+      const double v = trees_.value(t, trees_.leaf(t, x))[0];
+      if (hist_) {
+        out[k] += v;
+      } else {
+        const double scaled = scale_ * v;
+        out[k] += scaled;
       }
     }
   }

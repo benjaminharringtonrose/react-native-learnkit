@@ -37,6 +37,10 @@ class Value;
 // 1 + 2 * the stored points, and a row is [count, its count distances
 // nearest first, their count indices], the rest of the width zeros.
 // isRagged() says which methods do this; runRagged() packs their rows.
+// StagedPredict, StagedPredictProba and StagedDecisionFunction (never in a
+// file's output.methods; gradient boosting) write predict's,
+// predict_proba's or decision_function's values after each boosting stage,
+// the stages one after another: width() is stages * the method's width.
 enum class Method {
   Predict,
   PredictProba,
@@ -48,8 +52,29 @@ enum class Method {
   InverseTransform,
   DecisionPath,
   KNeighbors,
-  RadiusNeighbors
+  RadiusNeighbors,
+  StagedPredict,
+  StagedPredictProba,
+  StagedDecisionFunction
 };
+
+// The method a staged method gives after each stage (Predict for
+// StagedPredict), or `m` itself.
+inline Method stagedBase(Method m) {
+  switch (m) {
+    case Method::StagedPredict:
+      return Method::Predict;
+    case Method::StagedPredictProba:
+      return Method::PredictProba;
+    case Method::StagedDecisionFunction:
+      return Method::DecisionFunction;
+    default:
+      return m;
+  }
+}
+inline bool isStaged(Method m) {
+  return stagedBase(m) != m;
+}
 
 // Whether `m`'s rows have a length of their own (RadiusNeighbors): a row
 // starting with count c holds 1 + 2 c values.

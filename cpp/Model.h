@@ -204,6 +204,11 @@ bool hasKNeighbors(const std::string& finalType);
 // NearestNeighbors.
 bool hasRadiusNeighbors(const std::string& finalType);
 
+// The staged methods (never listed) a model whose final step has this type
+// has: gradient boosting's, staged_predict, and for a classifier
+// staged_predict_proba and staged_decision_function.
+std::vector<Method> stagedMethods(const std::string& finalType);
+
 // The sklearn method names a file may list in output.methods.
 const std::unordered_set<std::string>& knownMethods();
 

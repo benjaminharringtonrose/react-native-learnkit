@@ -249,6 +249,9 @@ constexpr MethodBinding kMethods[] = {
     {"decisionPath", "decisionPathAsync", Method::DecisionPath},
     {"kneighbors", "kneighborsAsync", Method::KNeighbors},
     {"radiusNeighbors", "radiusNeighborsAsync", Method::RadiusNeighbors},
+    {"stagedPredict", "stagedPredictAsync", Method::StagedPredict},
+    {"stagedPredictProba", "stagedPredictProbaAsync", Method::StagedPredictProba},
+    {"stagedDecisionFunction", "stagedDecisionFunctionAsync", Method::StagedDecisionFunction},
 };
 
 // The result of a method: its Float64Array, except for a transform or

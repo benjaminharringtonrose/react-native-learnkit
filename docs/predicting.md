@@ -54,6 +54,7 @@ A row takes a few microseconds, so these are fine to call on every keystroke or 
 | `decisionPath` | an array per row with one array per tree: the node ids from the root to the leaf | the same arrays |
 | `kneighbors` | `{ distances, indices }`: an array of `n_neighbors` per row each | the same |
 | `radiusNeighbors` | `{ distances, indices }`: an array per row each, of the points within the radius | the same |
+| `stagedPredict`, `stagedPredictProba`, `stagedDecisionFunction` | an array per row, an entry per boosting stage: `predict`'s, `predictProba`'s or `decisionFunction`'s answer after that stage | the same arrays |
 
 A multi-output regressor (`targets` above 1) predicts several values per row. TypeScript can't know that from the file, so name the type: `model.predict<number[]>(rows)` gives `number[][]`, and `predictOne<number[]>(row)` gives `number[]`.
 
@@ -76,6 +77,18 @@ forest.decisionPath(rows);   // [[[0, 2, 3], [0, 1, 7, 8], ...], ...]: per row, 
 ```
 
 scikit-learn returns a sparse indicator matrix (and, for a forest, the column each tree starts at); the arrays hold the same nodes. Like `predictLogProba`, files don't list it, so files from any exporter get it, and `model.methods` lists `decision_path`. scikit-learn has none for gradient boosting or `IsolationForest`, so neither does the runtime. A missing value takes the branch `predict` takes, as in scikit-learn 1.8 and later; scikit-learn 1.6 and 1.7's `decision_path` sent it the other way, so their paths can differ for rows with missing values.
+
+## Staged predictions
+
+`stagedPredict`, `stagedPredictProba` and `stagedDecisionFunction` are scikit-learn's `staged_predict`, `staged_predict_proba` and `staged_decision_function`, for `GradientBoostingClassifier`, `GradientBoostingRegressor`, `HistGradientBoostingClassifier` and `HistGradientBoostingRegressor` (after any preprocessing; the regressors have `stagedPredict` only). For each row they give the answer after each boosting stage, first to last, so the last is what `predict`, `predictProba` or `decisionFunction` gives. Use them to show how a prediction built up, or to see how many stages a row needs before its answer settles.
+
+```ts
+const churn = loadModel(churnFile);           // GradientBoostingClassifier(n_estimators=100)
+const steps = churn.stagedPredictProbaOne(row); // 100 arrays of [p(stay), p(churn)]
+steps.map((p) => p[1]);                         // the churn probability, stage by stage
+```
+
+scikit-learn yields a batch per stage; here each row holds its own stages, as every other method gives a row's answer. A row costs as much as `predict` (the stages are the same additions), but its output is the number of stages times larger, so ask for many rows `*Async`. As with `predictLogProba`, files don't list them, so files from any exporter get them, and `model.methods` lists them.
 
 ## `kneighbors`
 

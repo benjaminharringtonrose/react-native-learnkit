@@ -22,6 +22,9 @@ export {
   workletPredictLogProba,
   workletRadiusNeighbors,
   workletScoreSamples,
+  workletStagedDecisionFunction,
+  workletStagedPredict,
+  workletStagedPredictProba,
   workletTransform,
 } from './worklet';
 export type { UseModelFromFileOptions, UseModelOptions, UseModelResult } from './useModel';

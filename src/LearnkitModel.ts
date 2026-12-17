@@ -26,6 +26,7 @@ import {
   labelsOf,
   neighborsOf,
   radiusNeighborsOf,
+  stagedOf,
   pathsOf,
   shapeRows,
   toArray,
@@ -440,6 +441,72 @@ export class LearnkitModel {
     return { distances: rows.map((r) => r[0] as number[]), indices: rows.map((r) => r[1] as number[]) };
   }
 
+  // --- staged_predict, staged_predict_proba, staged_decision_function -------
+
+  /**
+   * scikit-learn's `staged_predict`, for gradient boosting
+   * (`GradientBoosting*`, `HistGradientBoosting*`, after any preprocessing):
+   * per row, `predict`'s answer after each boosting stage, first to last;
+   * the last is `predict`'s. Always arrays, a `Float64Array` input too.
+   */
+  stagedPredict<P = Prediction>(input: Rows): P[][] {
+    return this.staged(input, this.live().stagedPredict(input), 'predict') as P[][];
+  }
+
+  /** `stagedPredict` for one row: an answer per stage. */
+  stagedPredictOne<P = Prediction>(row: Row): P[] {
+    return this.stagedPredict<P>([row])[0] as P[];
+  }
+
+  /** `stagedPredict` off the JS thread; see "Async calls" above. */
+  async stagedPredictAsync<P = Prediction>(input: Rows): Promise<P[][]> {
+    return this.runAsync('stagedPredict', input, (part, out) =>
+      this.staged(part, out as Float64Array, 'predict'),
+    ) as Promise<P[][]>;
+  }
+
+  /**
+   * scikit-learn's `staged_predict_proba` (gradient boosting classifiers):
+   * per row, `predictProba`'s probabilities after each stage.
+   */
+  stagedPredictProba(input: Rows): number[][][] {
+    return this.staged(input, this.live().stagedPredictProba(input), 'proba') as number[][][];
+  }
+
+  /** `stagedPredictProba` for one row: the probabilities per stage. */
+  stagedPredictProbaOne(row: Row): number[][] {
+    return this.stagedPredictProba([row])[0] as number[][];
+  }
+
+  /** `stagedPredictProba` off the JS thread; see "Async calls" above. */
+  async stagedPredictProbaAsync(input: Rows): Promise<number[][][]> {
+    return this.runAsync('stagedPredictProba', input, (part, out) =>
+      this.staged(part, out as Float64Array, 'proba'),
+    ) as Promise<number[][][]>;
+  }
+
+  /**
+   * scikit-learn's `staged_decision_function` (gradient boosting
+   * classifiers): per row, `decisionFunction`'s scores after each stage, a
+   * number per stage for two classes and an array (a score per class)
+   * otherwise.
+   */
+  stagedDecisionFunction(input: Rows): DecisionValues[] {
+    return this.staged(input, this.live().stagedDecisionFunction(input), 'decision') as DecisionValues[];
+  }
+
+  /** `stagedDecisionFunction` for one row: the scores per stage. */
+  stagedDecisionFunctionOne(row: Row): DecisionValues {
+    return this.stagedDecisionFunction([row])[0] as DecisionValues;
+  }
+
+  /** `stagedDecisionFunction` off the JS thread; see "Async calls" above. */
+  async stagedDecisionFunctionAsync(input: Rows): Promise<DecisionValues[]> {
+    return this.runAsync('stagedDecisionFunction', input, (part, out) =>
+      this.staged(part, out as Float64Array, 'decision'),
+    ) as Promise<DecisionValues[]>;
+  }
+
   // --- inverse_transform -----------------------------------------------------
 
   /**
@@ -663,6 +730,16 @@ export class LearnkitModel {
   private labels(out: Float64Array): Prediction[] {
     if (this.cachedClasses === undefined) this.cachedClasses = this.native.classes ?? [];
     return labelsOf(out, this.cachedClasses, this.targetCount);
+  }
+
+  // A staged method's output, an array per row with an entry per stage.
+  private staged(input: Rows, out: Float64Array, kind: 'predict' | 'proba' | 'decision'): unknown[][] {
+    if (this.cachedClasses === undefined) this.cachedClasses = this.native.classes ?? [];
+    const classes = this.cachedClasses;
+    const rows = this.rowCount(input);
+    if (kind === 'predict') return stagedOf(out, rows, 1, classes.length > 0 ? classes : null, true);
+    if (kind === 'proba') return stagedOf(out, rows, classes.length, null, false);
+    return stagedOf(out, rows, classes.length > 2 ? classes.length : 1, null, true);
   }
 
   private shape(input: Rows, out: Float64Array, flatSingle: boolean): number[][] | number[] | Float64Array {
