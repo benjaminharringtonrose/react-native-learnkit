@@ -16,7 +16,13 @@ from sklearn.decomposition import FastICA
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge, SGDClassifier
-from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor, RadiusNeighborsClassifier, RadiusNeighborsRegressor
+from sklearn.neighbors import (
+    KNeighborsClassifier,
+    KNeighborsRegressor,
+    LocalOutlierFactor,
+    RadiusNeighborsClassifier,
+    RadiusNeighborsRegressor,
+)
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import LinearSVC
@@ -840,6 +846,7 @@ def test_runtime_runs_neighbors(tmp_path):
     models = {
         "knn": make_pipeline(StandardScaler(), KNeighborsClassifier(weights="distance")),
         "radius": make_pipeline(StandardScaler(), RadiusNeighborsRegressor(radius=5.0, weights="distance")),
+        "lof": make_pipeline(StandardScaler(), LocalOutlierFactor(n_neighbors=12, novelty=True)),
     }
     for name, model in models.items():
         # Float targets: with integer ones, scikit-learn's NaN for a row with
@@ -848,3 +855,24 @@ def test_runtime_runs_neighbors(tmp_path):
         export(model, tmp_path / f"{name}.lk.json", sample=X[1::10], packed=True)
     result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_local_outlier_factor_document():
+    X, _ = load_iris(return_X_y=True)
+    model = LocalOutlierFactor(n_neighbors=200, novelty=True, contamination=0.1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # n_neighbors above the sample count
+        model.fit(X)
+    doc = build_document(model)
+    step = doc["steps"][0]
+    assert doc["output"]["task"] == "anomaly_detection"
+    assert set(doc["output"]["methods"]) == {"predict", "decision_function", "score_samples"}
+    assert step["n_neighbors"] == 149 and "weights" not in step
+    assert step["k_distance"] == model._distances_fit_X_[:, -1].tolist() and step["lrd"] == model._lrd.tolist()
+    assert step["offset"] == model.offset_
+
+
+def test_refuses_a_local_outlier_factor_without_novelty():
+    X, _ = load_iris(return_X_y=True)
+    with pytest.raises(ExportError, match="novelty=True"):
+        build_document(LocalOutlierFactor().fit(X))

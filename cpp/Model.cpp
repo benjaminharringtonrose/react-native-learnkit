@@ -139,6 +139,7 @@ const std::vector<StepKind>& stepKinds() {
       {"KNeighborsRegressor", Role::Regressor, nullptr, makeKNeighborsRegressor},
       {"RadiusNeighborsClassifier", Role::Classifier, nullptr, makeRadiusNeighborsClassifier},
       {"RadiusNeighborsRegressor", Role::Regressor, nullptr, makeRadiusNeighborsRegressor},
+      {"LocalOutlierFactor", Role::AnomalyDetector, nullptr, makeLocalOutlierFactor},
   };
   return kinds;
 }

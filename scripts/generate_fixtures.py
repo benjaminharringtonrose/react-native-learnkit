@@ -64,7 +64,13 @@ from sklearn.linear_model import (
     SGDRegressor,
 )
 from sklearn.naive_bayes import BernoulliNB, ComplementNB, GaussianNB, MultinomialNB
-from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor, RadiusNeighborsClassifier, RadiusNeighborsRegressor
+from sklearn.neighbors import (
+    KNeighborsClassifier,
+    KNeighborsRegressor,
+    LocalOutlierFactor,
+    RadiusNeighborsClassifier,
+    RadiusNeighborsRegressor,
+)
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import (
     Binarizer,
@@ -1067,6 +1073,14 @@ def fixtures():
     neighbours("radius_regressor", RadiusNeighborsRegressor(radius=0.1), diabetes(), far=5.0)
     neighbours("radius_regressor_distance_manhattan",
                RadiusNeighborsRegressor(radius=0.25, weights="distance", metric="manhattan"), diabetes())
+    # LocalOutlierFactor(novelty=True): far rows are outliers.
+    neighbours("local_outlier_factor", LocalOutlierFactor(novelty=True), cancer(), far=1e4)
+    neighbours("local_outlier_factor_scaled_manhattan",
+               make_pipeline(StandardScaler(), LocalOutlierFactor(n_neighbors=10, metric="manhattan", novelty=True,
+                                                                  contamination=0.1)),
+               cancer(), far=30.0)
+    neighbours("local_outlier_factor_cosine", LocalOutlierFactor(n_neighbors=15, metric="cosine", novelty=True),
+               diabetes())
 
     # Packed arrays (export(..., packed=True), schema_version 2): the same
     # answers from base64 lists. Trees (i32 node indices, f64 thresholds),
@@ -1095,7 +1109,8 @@ def generate(out_dir):
         # imputer's warning about the empty column, are expected here.
         warnings.simplefilter("ignore")
         for name, model, (X, y), extra, packed in fixtures():
-            model.fit(X, None if isinstance(model, IsolationForest) else y)
+            final = model.steps[-1][1] if hasattr(model, "steps") else model
+            model.fit(X, None if isinstance(final, (IsolationForest, LocalOutlierFactor)) else y)
             rows = sample_rows(model, X, extra(X) if extra else None)
             doc = export(model, out_dir / f"{name}.lk.json", sample=rows, packed=packed)
             if packed and doc["schema_version"] != 2:
