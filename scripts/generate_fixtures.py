@@ -40,7 +40,7 @@ from sklearn.ensemble import (
     VotingRegressor,
 )
 from sklearn.calibration import CalibratedClassifierCV
-from sklearn.compose import ColumnTransformer, make_column_transformer
+from sklearn.compose import ColumnTransformer, TransformedTargetRegressor, make_column_transformer
 from sklearn.cluster import KMeans, MiniBatchKMeans
 from sklearn.decomposition import PCA, IncrementalPCA, TruncatedSVD
 from sklearn.impute import SimpleImputer
@@ -773,6 +773,18 @@ def fixtures():
             cancer())
     except ImportError:  # scikit-learn < 1.6
         pass
+
+    # TransformedTargetRegressor: the regressor, then the target's inverse.
+    add("target_log1p", TransformedTargetRegressor(make_pipeline(StandardScaler(), Ridge()), func=np.log1p,
+                                                   inverse_func=np.expm1), diabetes())
+    add("target_log_forest", TransformedTargetRegressor(RandomForestRegressor(n_estimators=10, max_depth=4, random_state=0),
+                                                        func=np.log, inverse_func=np.exp), diabetes())
+    add("target_standard_scaler", TransformedTargetRegressor(LinearRegression(), transformer=StandardScaler()), diabetes())
+    add("target_minmax", TransformedTargetRegressor(GradientBoostingRegressor(n_estimators=20, max_depth=2, random_state=0),
+                                                    transformer=MinMaxScaler()), diabetes())
+    add("target_identity", TransformedTargetRegressor(Ridge()), diabetes())
+    add("target_strings", TransformedTargetRegressor(make_pipeline(churn_columns(), Ridge()), transformer=RobustScaler()),
+        churn_regression(), extra=unseen)
 
     # Clustering: predict (the nearest centre) and transform (distances).
     # Extra rows sit on a centre and halfway between two.

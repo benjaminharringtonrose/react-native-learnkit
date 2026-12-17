@@ -834,6 +834,7 @@ ENSEMBLES = (
     "StackingRegressor",
     "OneVsRestClassifier",
     "CalibratedClassifierCV",
+    "TransformedTargetRegressor",
 )
 
 
@@ -854,6 +855,8 @@ def ensemble_members(step):
         return [(str(c), e) for c, e in zip(step.classes_, step.estimators_)]
     if name == "CalibratedClassifierCV":
         return [(str(k), cc.estimator) for k, cc in enumerate(step.calibrated_classifiers_)]
+    if name == "TransformedTargetRegressor":
+        return [("regressor", step.regressor_)]
     if hasattr(step, "named_estimators_"):
         pairs = [(n, e) for n, e in step.named_estimators_.items() if not _is_drop(e)]
     else:
@@ -1023,6 +1026,53 @@ def _calibrated_classifier(step):
         ]
         folds.append(doc)
     return {"type": "CalibratedClassifierCV", "method": step.calibrated_classifiers_[0].method, "calibrated": folds}
+
+
+def _target_inverse(t):
+    """TransformedTargetRegressor's transformer_.inverse_transform as
+    operations in sklearn's order."""
+    name = type(t).__name__
+    if name == "FunctionTransformer":
+        fn = t.inverse_func
+        if fn is None:
+            return []
+        known = {np.exp: "exp", np.expm1: "expm1", np.exp2: "exp2", np.square: "square", np.sqrt: "sqrt",
+                 np.log: "log", np.log1p: "log1p"}
+        for f, op in known.items():
+            if fn is f:
+                return [{"op": op}]
+        raise ExportError(
+            f"TransformedTargetRegressor: inverse_func {getattr(fn, '__name__', fn)!r} is Python code the runtime "
+            "can't run; supported: None, " + ", ".join(f"np.{v}" for v in known.values())
+        )
+
+    def ops(op, values):
+        v = np.asarray(values, dtype=float).ravel()
+        return [{"op": op, "value": float(v[0])}]
+
+    if name == "StandardScaler":  # X *= scale_; X += mean_
+        out = ops("multiply", t.scale_) if t.scale_ is not None else []
+        return out + (ops("add", t.mean_) if t.mean_ is not None else [])
+    if name == "MinMaxScaler":  # X -= min_; X /= scale_ (no clipping on the way back)
+        return ops("subtract", t.min_) + ops("divide", t.scale_)
+    if name == "MaxAbsScaler":  # X *= scale_
+        return ops("multiply", t.scale_)
+    if name == "RobustScaler":  # X *= scale_; X += center_
+        out = ops("multiply", t.scale_) if t.scale_ is not None else []
+        return out + (ops("add", t.center_) if t.center_ is not None else [])
+    raise ExportError(
+        f"TransformedTargetRegressor: a {name} on the target isn't supported; supported: StandardScaler, "
+        "MinMaxScaler, MaxAbsScaler, RobustScaler, or func/inverse_func numpy functions"
+    )
+
+
+@register("TransformedTargetRegressor")
+def _transformed_target(step):
+    if step._training_dim != 1:
+        raise ExportError("TransformedTargetRegressor: a target with several columns isn't supported yet")
+    regressor = _nested_pipeline("TransformedTargetRegressor", "regressor", step.regressor_, "regression")
+    del regressor["name"]
+    return {"type": "TransformedTargetRegressor", "regressor": regressor, "inverse": _target_inverse(step.transformer_)}
 
 
 @register("IsolationForest")

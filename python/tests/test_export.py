@@ -541,3 +541,15 @@ def test_refuses_multilabel_one_vs_rest():
     model = OneVsRestClassifier(LogisticRegression(max_iter=1000)).fit(X, Y)
     with pytest.raises(ExportError, match="multilabel"):
         build_document(model)
+
+
+def test_transformed_target_writes_numpy_inverses_and_refuses_python_ones():
+    from sklearn.compose import TransformedTargetRegressor
+
+    X, y = iris_frame()
+    model = TransformedTargetRegressor(Ridge(), func=np.log1p, inverse_func=np.expm1).fit(X, y)
+    assert build_document(model)["steps"][0]["inverse"] == [{"op": "expm1"}]
+    custom = TransformedTargetRegressor(Ridge(), func=lambda v: v * 2, inverse_func=lambda v: v / 2,
+                                        check_inverse=False).fit(X, y)
+    with pytest.raises(ExportError, match="is Python code the runtime can't run"):
+        build_document(custom)

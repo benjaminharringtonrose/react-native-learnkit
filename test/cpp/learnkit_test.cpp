@@ -540,6 +540,31 @@ void testSteps() {
       },
       "'steps[0].calibrated[0].classes", "calibrated classes in range");
 
+  // TransformedTargetRegressor: the regressor, then the inverse operations.
+  auto ttr =
+      pipeline(1,
+               "[{\"type\": \"TransformedTargetRegressor\", \"regressor\": {\"steps\": [" + lin +
+                   "2], \"intercept\": 1}]}, \"inverse\": [{\"op\": \"multiply\", \"value\": 3}, {\"op\": \"add\", "
+                   "\"value\": -1}, {\"op\": \"expm1\"}]}]",
+               reg);
+  check(sameValues(runRows(*ttr, Method::Predict, {0}), {std::expm1(2.0)}), "target: (2 * 0 + 1) * 3 - 1, expm1");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"TransformedTargetRegressor\", \"regressor\": {\"steps\": [" + lin +
+                     "2], \"intercept\": 1}]}, \"inverse\": [{\"op\": \"tanh\"}]}]",
+                 reg));
+      },
+      "'steps[0].inverse[0].op' must be add, subtract", "unknown inverse operation");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"TransformedTargetRegressor\", \"regressor\": {\"steps\": [" + lin +
+                     "2], \"intercept\": 1}]}, \"inverse\": [{\"op\": \"divide\", \"value\": 0}]}]",
+                 reg));
+      },
+      "'steps[0].inverse[0].value' must not be 0", "division by zero");
+
   const std::string binary =
       "{\"task\": \"classification\", \"classes\": [\"no\", \"yes\"], \"methods\": "
       "[\"predict\", \"predict_proba\", \"decision_function\"]}";

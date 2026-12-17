@@ -696,7 +696,100 @@ class Calibrated : public Estimator {
   std::vector<Fold> folds_;
 };
 
+// TransformedTargetRegressor: the regressor's prediction, then "inverse",
+// operations in order: the inverse of the target's transformation (a numpy
+// function, or a fitted scaler's inverse_transform).
+class TransformedTarget : public Estimator {
+ public:
+  explicit TransformedTarget(const StepInput& in) : Estimator(in) {
+    const Value& reg = member(in.json, "regressor", in.path);
+    if (!reg.isObject()) fail("'" + in.path + "regressor' must be an object");
+    regressor_ = readNestedPipeline(reg, in.path + "regressor.", in.label + ", regressor", in, Task::Regression,
+                                    "TransformedTargetRegressor");
+    const Value& ops = array(in.json, "inverse", in.path);
+    for (size_t i = 0; i < ops.size(); ++i) {
+      const std::string path = in.path + "inverse[" + std::to_string(i) + "].";
+      const std::string& name = string(ops.at(i), "op", path);
+      Op op;
+      if (name == "add" || name == "subtract" || name == "multiply" || name == "divide") {
+        op.value = number(ops.at(i), "value", path);
+        if (!std::isfinite(op.value)) fail("'" + path + "value' must be a finite number");
+        if (name == "divide" && op.value == 0) fail("'" + path + "value' must not be 0");
+      } else if (name != "exp" && name != "expm1" && name != "exp2" && name != "square" && name != "sqrt" &&
+                 name != "log" && name != "log1p") {
+        fail("'" + path + "op' must be add, subtract, multiply, divide, exp, expm1, exp2, square, sqrt, log or log1p");
+      }
+      op.name = name;
+      ops_.push_back(op);
+    }
+  }
+
+  bool acceptsMissing() const override { return true; }
+  bool acceptsInfinite() const override { return true; }
+  bool acceptsStrings() const override { return true; }
+  bool isClassifier() const override { return false; }
+  bool supports(Method m) const override { return m == Method::Predict; }
+  size_t width(Method) const override { return 1; }
+
+  void compute(Method, const double* x, double* out) const override {
+    double y = 0;
+    regressor_->compute(Method::Predict, x, &y);
+    for (const Op& op : ops_) y = apply(op, y);
+    out[0] = y;
+  }
+
+  // The regressor's scale, carried through each operation by its slope.
+  double magnitude(const double* x) const override {
+    double y = 0;
+    regressor_->compute(Method::Predict, x, &y);
+    double scale = regressor_->magnitude(x);
+    for (const Op& op : ops_) {
+      const double next = apply(op, y);
+      double slope = 1;
+      if (op.name == "multiply") slope = std::fabs(op.value);
+      if (op.name == "divide") slope = 1 / std::fabs(op.value);
+      if (op.name == "exp" || op.name == "expm1") slope = std::fabs(op.name == "exp" ? next : next + 1);
+      if (op.name == "exp2") slope = std::fabs(next) * M_LN2;
+      if (op.name == "square") slope = 2 * std::fabs(y);
+      if (op.name == "sqrt" || op.name == "log" || op.name == "log1p") {
+        const double d = op.name == "sqrt" ? 2 * next : (op.name == "log" ? y : 1 + y);
+        slope = d != 0 && std::isfinite(d) ? 1 / std::fabs(d) : 1;
+      }
+      if (std::isfinite(slope)) scale *= std::fmax(slope, 1e-300);
+      y = next;
+    }
+    return std::fmax(scale, 1.0);
+  }
+
+ private:
+  struct Op {
+    std::string name;
+    double value = 0;
+  };
+
+  static double apply(const Op& op, double y) {
+    if (op.name == "add") return y + op.value;
+    if (op.name == "subtract") return y - op.value;
+    if (op.name == "multiply") return y * op.value;
+    if (op.name == "divide") return y / op.value;
+    if (op.name == "exp") return std::exp(y);
+    if (op.name == "expm1") return std::expm1(y);
+    if (op.name == "exp2") return std::exp2(y);
+    if (op.name == "square") return y * y;
+    if (op.name == "sqrt") return std::sqrt(y);
+    if (op.name == "log") return std::log(y);
+    return std::log1p(y);
+  }
+
+  std::unique_ptr<Estimator> regressor_;
+  std::vector<Op> ops_;
+};
+
 }  // namespace
+
+std::unique_ptr<Estimator> makeTransformedTargetRegressor(const StepInput& in) {
+  return std::make_unique<TransformedTarget>(in);
+}
 
 std::unique_ptr<Estimator> makeOneVsRestClassifier(const StepInput& in) {
   return std::make_unique<OneVsRest>(in);

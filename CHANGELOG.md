@@ -12,6 +12,8 @@
   `FrozenEstimator` members too). The exporter writes which member method
   feeds the calibrators, which changed in scikit-learn 1.10, so a file
   doesn't depend on the version that reads it.
+- `TransformedTargetRegressor` with a numpy `inverse_func` (`np.expm1`,
+  `np.exp`, ...) or a scaler on the target.
 
 ## 0.4.0
 
