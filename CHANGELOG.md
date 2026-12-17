@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- The web: on react-native-web (an Expo app's web target, or your own
+  bundler setup) the package runs the same C++ core built as WebAssembly
+  (about 410 KB, embedded in a JavaScript file, so bundlers need no `.wasm`
+  setup), through the package's `.web.js` files. The API is the same, and
+  so are the results: CI runs every parity fixture through the web entry in
+  Node and in headless Chrome. `ready()` resolves when the module has
+  loaded; the async loaders and the hooks wait for it. On the web there are
+  no files (`loadModelFromFile` throws: fetch the model and pass its bytes),
+  and the `*Async` methods run on the page's thread for now.
+
 ## 0.9.0
 
 Gradient boosting libraries: XGBoost and LightGBM models run on the phone

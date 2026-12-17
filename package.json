@@ -19,7 +19,9 @@
     "!**/.*"
   ],
   "scripts": {
-    "build": "rm -rf lib && tsc -p tsconfig.build.json --declaration --declarationDir lib/typescript && tsc -p tsconfig.build.json --module node16 --moduleResolution node16 --outDir lib/commonjs",
+    "build": "rm -rf lib && tsc -p tsconfig.build.json --declaration --declarationDir lib/typescript && tsc -p tsconfig.build.json --module node16 --moduleResolution node16 --outDir lib/commonjs && node scripts/copy-wasm.mjs",
+    "build:wasm": "scripts/build-wasm.sh",
+    "test:web": "scripts/build-wasm.sh && npm run build && node test/web/node_test.cjs && node test/web/browser_test.mjs",
     "typecheck": "tsc --noEmit",
     "test": "npm run test:cpp && npm run test:jsi && npm run test:python",
     "test:cpp": "cmake -S test/cpp -B build/test -DCMAKE_BUILD_TYPE=Release && cmake --build build/test -j && ./build/test/learnkit_test test/format test/fixtures test/library",
@@ -50,8 +52,10 @@
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@types/react": "^19.1.1",
+    "esbuild": "0.28.2",
     "highlight.js": "11.12.0",
     "marked": "18.3.0",
+    "playwright-core": "1.66.0",
     "react": "19.3.0",
     "react-native": "0.89.0",
     "typescript": "^5.6.0"

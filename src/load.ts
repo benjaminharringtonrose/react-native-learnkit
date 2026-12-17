@@ -1,27 +1,23 @@
 import { LearnkitModel } from './LearnkitModel';
+import { nativeRuntime, runtimeReady } from './runtime';
 import type { LoadOptions, ModelInfo, ModelSource, NativeLearnkit } from './types';
-
-declare global {
-  // eslint-disable-next-line no-var
-  var __learnkit: NativeLearnkit | undefined;
-}
 
 let cached: NativeLearnkit | undefined;
 
-/** The JSI bindings, installed through the TurboModule on first use. */
+/** The runtime: the JSI bindings, or on the web the WebAssembly build. */
 export function learnkit(): NativeLearnkit {
-  if (cached) return cached;
-  if (!globalThis.__learnkit) {
-    // Required lazily so this module can be imported where the native module
-    // is unavailable (tests, web) without throwing at import time.
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const NativeLearnkitModule = require('./NativeLearnkit').default as { install(): boolean };
-    if (!NativeLearnkitModule.install() || !globalThis.__learnkit) {
-      throw new Error('[react-native-learnkit] failed to install the JSI bindings');
-    }
-  }
-  cached = globalThis.__learnkit as NativeLearnkit;
+  if (!cached) cached = nativeRuntime();
   return cached;
+}
+
+/**
+ * Resolves when the runtime can take sync calls. On iOS and Android that is
+ * at once. On the web the WebAssembly module loads in the background, so
+ * await this before calling `loadModel` (the async loaders and the hooks
+ * wait by themselves).
+ */
+export function ready(): Promise<void> {
+  return runtimeReady();
 }
 
 // An imported .lk.json arrives as an object (Metro parses JSON imports); the

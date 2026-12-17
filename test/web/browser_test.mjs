@@ -1,0 +1,99 @@
+// Runs the web entry's checks (web_checks.js) in headless Chrome: the
+// package's lib/module bundled as a react-native-web app bundles it (.web.js
+// first), served with the test files from a local server.
+//
+//   node test/web/browser_test.mjs            # the installed Chrome
+//   CHROME=/path/to/chrome node test/web/browser_test.mjs
+import { build } from 'esbuild';
+import { createServer } from 'node:http';
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const testDir = join(root, 'test');
+
+const bundle = await build({
+  stdin: {
+    contents: `
+      import * as api from './lib/module/index.js';
+      import { runChecks } from './test/web/web_checks.js';
+      window.__run = (names) => runChecks(api, {
+        list: () => names,
+        text: (p) => window.__files[p].text,
+        bytes: (p) => window.__files[p].bytes,
+      });`,
+    resolveDir: root,
+  },
+  bundle: true,
+  write: false,
+  format: 'iife',
+  resolveExtensions: ['.web.js', '.js'],
+  // The iOS and Android path (runtime.ts) isn't in a web bundle; nothing else
+  // imports react-native.
+  external: ['react-native'],
+  define: { 'process.env.NODE_ENV': '"production"' },
+  logLevel: 'error',
+});
+const script = bundle.outputFiles[0].text;
+
+const names = readdirSync(join(testDir, 'fixtures')).sort();
+const server = createServer((req, res) => {
+  const url = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  if (url === '/') {
+    res.setHeader('content-type', 'text/html');
+    res.end('<!doctype html><meta charset="utf-8"><title>learnkit web</title>');
+  } else if (url === '/bundle.js') {
+    res.setHeader('content-type', 'text/javascript');
+    res.end(script);
+  } else if (url.startsWith('/test/')) {
+    const file = normalize(join(root, url));
+    if (!file.startsWith(testDir)) return res.writeHead(403).end();
+    try {
+      res.end(readFileSync(file));
+    } catch {
+      res.writeHead(404).end();
+    }
+  } else {
+    res.writeHead(404).end();
+  }
+});
+await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME || undefined,
+  channel: process.env.CHROME ? undefined : 'chrome',
+});
+let exitCode = 1;
+try {
+  const page = await browser.newPage();
+  page.on('pageerror', (e) => console.log('page error: ' + e.message));
+  await page.goto(base + '/');
+  // The test files, fetched by the page as an app would fetch a model.
+  const wanted = [
+    ...names.map((n) => 'fixtures/' + n),
+    'library/xgb_iteration_limit.json',
+    'library/xgb_iteration_limit.expected.json',
+  ];
+  await page.evaluate(async (paths) => {
+    window.__files = {};
+    await Promise.all(
+      paths.map(async (p) => {
+        const buf = await (await fetch('/test/' + p)).arrayBuffer();
+        window.__files[p] = { bytes: buf, text: new TextDecoder().decode(buf) };
+      }),
+    );
+  }, wanted);
+  await page.addScriptTag({ url: '/bundle.js' });
+  const { checks, failures } = await page.evaluate((list) => window.__run(list), names);
+  console.log(`browser: ${await browser.version()}`);
+  for (const f of failures) console.log('  FAIL: ' + f);
+  console.log(`${checks} checks, ${failures.length} failures`);
+  exitCode = failures.length ? 1 : 0;
+} finally {
+  await browser.close();
+  server.close();
+}
+process.exit(exitCode);

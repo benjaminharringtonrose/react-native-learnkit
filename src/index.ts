@@ -8,6 +8,7 @@ export {
   loadModelAsync,
   loadModelFromFile,
   loadModelFromFileAsync,
+  ready,
 } from './load';
 export { useModel, useModelFromFile } from './useModel';
 export {

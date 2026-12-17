@@ -31,6 +31,25 @@ jobs:
           cmake --build build/tsan -j
           ./build/tsan/learnkit_test test/format test/fixtures test/library
 
+  web:
+    name: Web (WebAssembly in Node and headless Chrome)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/cache@v4
+        with:
+          path: .emsdk
+          key: emsdk-${{ runner.os }}-${{ hashFiles('scripts/build-wasm.sh') }}
+      - run: npm ci
+      # Builds the module (scripts/build-wasm.sh sets up .emsdk), then runs
+      # every parity fixture through the web entry in Node and in the
+      # runner's Chrome.
+      - run: npm run test:web
+
   fuzz:
     name: Fuzz the model loader
     runs-on: ubuntu-latest

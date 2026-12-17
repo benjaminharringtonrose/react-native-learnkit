@@ -45,6 +45,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run test:cpp
+      - run: npm run test:web
       - run: pip install -e "python[test]"
       - run: python -m pytest -q
         working-directory: python
@@ -64,6 +65,8 @@ jobs:
           cache: npm
           registry-url: https://registry.npmjs.org
       - run: npm ci
+      # The web entry's module: built here, so the package carries it.
+      - run: scripts/build-wasm.sh && npm run build && node scripts/copy-wasm.mjs --require
       - run: npm install -g npm@12
       - name: Stage on npm
         shell: bash

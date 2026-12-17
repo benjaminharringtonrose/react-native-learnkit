@@ -96,6 +96,14 @@ function useModelFromFile(
 
 `useModel` for a file, for models the app downloads. The new file replaces the current model only once it has loaded, matched `sha256` if given, and passed `selfTest()` if it has a sample. So a bad update never replaces a good model: the current one stays in use, and `error` says what was wrong. See [Updating a model](loading-models.md#updating-a-model).
 
+### `ready()`
+
+```ts
+function ready(): Promise<void>;
+```
+
+Resolves when the runtime can take sync calls: at once on iOS and Android. On the web the WebAssembly module loads in the background, and a sync call before it has loaded throws `the WebAssembly runtime is still loading: await ready() before a sync call, or use loadModelAsync or useModel`. The async loaders and the hooks wait by themselves. See [Web](installation.md#web).
+
 ### `nativeVersion()`, `supportedSteps()`
 
 ```ts

@@ -10,3 +10,5 @@ __pycache__/
 dist/
 .hermes/
 fuzz-crash.lk.json
+.emsdk/
+src/web/learnkit-wasm.js

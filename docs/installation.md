@@ -37,6 +37,24 @@ npx expo run:ios      # or: npx expo run:android
 
 The [Expo example](example-apps.md#example-expo) is a complete development build that loads a pipeline and runs the parity check on launch.
 
+## Web
+
+With react-native-web (an Expo app's web target, or your own bundler setup), the package runs the same C++ core built as WebAssembly. There is nothing to install or configure. The module (about 410 KB, embedded in a JavaScript file, so bundlers need no `.wasm` setup) comes from the package's `.web.js` files, which Metro and the usual react-native-web webpack setups pick for the web. Every method gives the same results as on iOS and Android, and CI runs every parity fixture in headless Chrome.
+
+Three differences:
+
+- **The module loads in the background.** `loadModelAsync`, `useModel` and the other hooks wait for it. Before a sync call (`loadModel`), `await ready()` once:
+
+  ```ts
+  import { loadModel, ready } from 'react-native-learnkit';
+
+  await ready(); // resolves at once on iOS and Android
+  const model = loadModel(churnFile);
+  ```
+
+- **There are no files.** `loadModelFromFile`, `useModelFromFile` and `inspectModelFile` throw. Fetch the model, then pass its text or bytes: `loadModelAsync(await (await fetch(url)).arrayBuffer())`.
+- **`*Async` methods run on the page's thread** for now, so a large batch can hold up the page. Worklets aren't available on the web.
+
 ## The exporter
 
 ```sh
@@ -58,4 +76,4 @@ If the native module isn't in the build, the first call throws `[react-native-le
 
 ## How the module is loaded
 
-The package is a TurboModule with one method, `install()`. The first call to any API installs the JSI bindings on `globalThis.__learnkit`; after that, every call goes straight to C++ without the bridge. Importing the package doesn't touch native code, so it is safe in tests and on the web, until you call it.
+The package is a TurboModule with one method, `install()`. The first call to any API installs the JSI bindings on `globalThis.__learnkit`; after that, every call goes straight to C++ without the bridge. Importing the package doesn't touch native code, so it is safe in tests, until you call it. On the web the package uses its WebAssembly build instead (see [Web](#web)).
