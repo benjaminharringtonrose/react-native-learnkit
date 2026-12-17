@@ -2,8 +2,15 @@
 
 FORMAT = "learnkit"
 
-# Bump together with kSchemaVersion in cpp/Model.h and docs/model-format.md.
-SCHEMA_VERSION = 1
+# The newest schema_version the exporter writes. Bump together with
+# kSchemaVersion in cpp/Model.h and docs/model-format.md.
+SCHEMA_VERSION = 2
+
+# A file is written with the oldest version that can hold it, so it loads in
+# as many runtimes as possible: 1, or 2 when it has packed arrays
+# (kPackedSchemaVersion; 0.8 and later).
+PLAIN_SCHEMA_VERSION = 1
+PACKED_SCHEMA_VERSION = 2
 
 # scikit-learn method names a model file can declare, in this order.
 METHODS = ("predict", "predict_proba", "decision_function", "transform", "score_samples", "apply")

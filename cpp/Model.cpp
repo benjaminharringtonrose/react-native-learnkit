@@ -12,6 +12,7 @@
 
 #include "Inference.h"
 #include "JsonValue.h"
+#include "Packed.h"
 #include "Sha256.h"
 
 namespace learnkit {
@@ -640,10 +641,15 @@ const std::vector<std::string>& supportedSteps() {
 std::shared_ptr<Model> loadModel(const char* data, size_t size, const std::string& expectedSha256) {
   checkSha256(data, size, expectedSha256);
   if (size == 0) fail("model file is empty");
-  const Value root = parseJson(data, size);
+  Value root = parseJson(data, size);
   if (!root.isObject()) fail("model file must be a JSON object");
   auto m = std::make_shared<Model>();
   readHeader(root, *m);
+  if (m->schemaVersion >= kPackedSchemaVersion) {
+    for (auto& [key, value] : root.mutableObject()) {
+      if (key == "steps") unpackArrays(value, "steps");
+    }
+  }
   readInput(root, *m);
   readOutput(root, *m);
   readSteps(root, *m);

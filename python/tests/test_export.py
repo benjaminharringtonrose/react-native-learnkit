@@ -1,3 +1,4 @@
+import base64
 import json
 import math
 import re
@@ -9,8 +10,10 @@ import numpy as np
 import pandas as pd
 import pytest
 import sklearn
-from sklearn.datasets import load_iris
+from sklearn.cluster import KMeans
+from sklearn.datasets import load_breast_cancer, load_iris
 from sklearn.decomposition import FastICA
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge, SGDClassifier
 from sklearn.pipeline import make_pipeline
@@ -720,3 +723,64 @@ def test_hashing_vectorizer_refusals(settings, message):
     pipe[0].set_params(**settings)
     with pytest.raises(ExportError, match=re.escape(message)):
         build_document(pipe)
+
+
+def test_packed_arrays_decode_to_the_plain_values():
+    from learnkit_export._packed import PACK_MIN, pack_arrays
+
+    floats = [i / 7 for i in range(PACK_MIN)]
+    big_ints = [100_000 + i for i in range(PACK_MIN)]
+    doc, count = pack_arrays({
+        "floats": floats,
+        "big_ints": big_ints,
+        "small_ints": list(range(PACK_MIN)),  # shorter as JSON: stays
+        "short": [0.123456789] * (PACK_MIN - 1),  # under the threshold: stays
+        "nan": [None] + floats,  # None stays None
+        "bools": [True] * PACK_MIN,
+        "matrix": [floats[:8]] * 4,
+        "ragged": [floats, floats[:3]],
+        "nested": [{"coef": floats}],
+    })
+    assert count == 5
+    assert doc["small_ints"] == list(range(PACK_MIN))
+    assert doc["short"] == [0.123456789] * (PACK_MIN - 1)
+    assert doc["nan"][0] is None and doc["bools"][0] is True
+    assert doc["ragged"][0]["packed"] == "f64" and doc["ragged"][1] == floats[:3]
+
+    def decode(p):
+        dtype = "<i4" if p["packed"] == "i32" else "<f8"
+        return np.frombuffer(base64.b64decode(p["base64"]), dtype=dtype).reshape(p["shape"]).tolist()
+
+    assert doc["floats"]["packed"] == "f64" and decode(doc["floats"]) == floats
+    assert doc["big_ints"]["packed"] == "i32" and decode(doc["big_ints"]) == big_ints
+    assert doc["matrix"]["shape"] == [4, 8] and decode(doc["matrix"]) == [floats[:8]] * 4
+    assert decode(doc["nested"][0]["coef"]) == floats
+
+
+def test_packed_export_is_schema_2_only_when_something_is_packed(tmp_path):
+    X, y = iris_frame()
+    small = LogisticRegression(max_iter=500).fit(X, y)  # 3 x 4 coefficients: too few to pack
+    assert build_document(small, packed=True)["schema_version"] == 1
+    data = load_breast_cancer(as_frame=True)
+    forest = RandomForestClassifier(n_estimators=3, max_depth=6, random_state=0).fit(data.data, data.target)
+    doc = build_document(forest, packed=True)
+    assert doc["schema_version"] == 2
+    assert build_document(forest)["schema_version"] == 1
+    assert '"packed"' in json.dumps(doc) and '"packed"' not in json.dumps(build_document(forest))
+
+
+def test_runtime_reads_packed_files(tmp_path):
+    binary = ROOT / "build" / "test" / "learnkit_test"
+    if not binary.exists():
+        pytest.skip("run `npm run test:cpp` first to build the C++ tests")
+    data = load_breast_cancer(as_frame=True)
+    models = {
+        "forest": RandomForestClassifier(n_estimators=5, max_depth=6, random_state=0),
+        "scaled_kmeans": make_pipeline(StandardScaler(), KMeans(n_clusters=6, n_init=1, random_state=0)),
+    }
+    for name, model in models.items():
+        model.fit(data.data, data.target)
+        doc = export(model, tmp_path / f"{name}.lk.json", sample=data.data.iloc[::25], packed=True)
+        assert doc["schema_version"] == 2, name
+    result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr

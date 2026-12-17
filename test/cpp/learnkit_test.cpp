@@ -30,6 +30,7 @@
 #include "Inspect.h"
 #include "JsonValue.h"
 #include "Model.h"
+#include "Packed.h"
 #include "Sha256.h"
 #include "Text.h"
 
@@ -1032,7 +1033,7 @@ void testErrors() {
   throwsWith([] { load("[1, 2]"); }, "JSON object", "not an object");
   throwsWith([] { load(doc("\"format\": \"onnx\", \"schema_version\": 1")); }, "not a learnkit model file",
              "wrong format");
-  throwsWith([] { load(doc("\"format\": \"learnkit\", \"schema_version\": 2")); }, "upgrade react-native-learnkit",
+  throwsWith([] { load(doc("\"format\": \"learnkit\", \"schema_version\": 3")); }, "upgrade react-native-learnkit",
              "newer schema");
   throwsWith([] { load(doc("\"format\": \"learnkit\", \"schema_version\": 1.5")); }, "positive integer",
              "fractional schema");
@@ -1601,6 +1602,103 @@ void testTfidf() {
              "TfidfTransformer refuses missing values");
 }
 
+void testPacked() {
+  std::printf("packed\n");
+  const auto bytes = [](const std::string& b64) {
+    const std::vector<unsigned char> v = decodeBase64(b64);
+    return std::string(v.begin(), v.end());
+  };
+  check(bytes("") == "" && bytes("Zg==") == "f" && bytes("Zm8=") == "fo" && bytes("Zm9v") == "foo" &&
+            bytes("Zm9vYmFy") == "foobar",
+        "base64 decodes RFC 4648's examples");
+  for (const char* bad : {"Zg=", "Zm9v!A==", "Z===", "====", "Zg==Zg=="}) {
+    bool threw = false;
+    try {
+      decodeBase64(bad);
+    } catch (const std::invalid_argument&) {
+      threw = true;
+    }
+    check(threw, std::string("base64 refuses '") + bad + "'");
+  }
+
+  const std::string v2 = "\"format\": \"learnkit\", \"schema_version\": 2";
+  const std::string x3 =
+      "[{\"name\": \"a\", \"type\": \"number\"}, {\"name\": \"b\", \"type\": \"number\"}, {\"name\": \"c\", \"type\": "
+      "\"number\"}]";
+  const auto linear = [&](const std::string& coef, const std::string& header) {
+    return load(doc(header, x3, "[{\"type\": \"LinearRegression\", \"coef\": " + coef + ", \"intercept\": 1}]"));
+  };
+  const std::vector<double> X = {1, 2, 3, -4, 0.5, 8};
+  const auto plain = linear("[2.5, -1, 0.1]", kHeader);
+  const auto f64 =
+      linear("{\"packed\": \"f64\", \"shape\": [3], \"base64\": \"AAAAAAAABEAAAAAAAADwv5qZmZmZmbk/\"}", v2);
+  check(sameBits(runRows(*f64, Method::Predict, X), runRows(*plain, Method::Predict, X)),
+        "a packed f64 list gives the plain list's bits");
+  const auto f32 = linear("{\"packed\": \"f32\", \"shape\": [3], \"base64\": \"AAAgQAAAgL/NzMw9\"}", v2);
+  const auto f32plain = linear("[2.5, -1, 0.10000000149011612]", kHeader);
+  check(sameBits(runRows(*f32, Method::Predict, X), runRows(*f32plain, Method::Predict, X)),
+        "a packed f32 list is the float32 values, widened");
+  const auto i32 = linear("{\"packed\": \"i32\", \"shape\": [3], \"base64\": \"AgAAAP////8HAAAA\"}", v2);
+  const auto i32plain = linear("[2, -1, 7]", kHeader);
+  check(sameBits(runRows(*i32, Method::Predict, X), runRows(*i32plain, Method::Predict, X)), "a packed i32 list");
+
+  const std::string x2 = "[{\"name\": \"a\", \"type\": \"number\"}, {\"name\": \"b\", \"type\": \"number\"}]";
+  const std::string classes =
+      "{\"task\": \"classification\", \"methods\": [\"predict\", \"decision_function\"], \"classes\": [\"p\", \"q\", "
+      "\"r\"]}";
+  const auto logistic = [&](const std::string& coef, const std::string& header) {
+    return load(doc(header, x2,
+                    "[{\"type\": \"LogisticRegression\", \"coef\": " + coef + ", \"intercept\": [0, 1, -1]}]",
+                    classes));
+  };
+  const auto matrixPlain = logistic("[[1, 2], [3, 4], [5, 6]]", kHeader);
+  const auto matrixPacked = logistic(
+      "{\"packed\": \"f64\", \"shape\": [3, 2], \"base64\": "
+      "\"AAAAAAAA8D8AAAAAAAAAQAAAAAAAAAhAAAAAAAAAEEAAAAAAAAAUQAAAAAAAABhA\"}",
+      v2);
+  const std::vector<double> X2 = {1, -1, 0.5, 2};
+  check(sameBits(runRows(*matrixPacked, Method::DecisionFunction, X2),
+                 runRows(*matrixPlain, Method::DecisionFunction, X2)),
+        "a packed matrix gives the plain rows");
+
+  {
+    const std::string text =
+        doc(v2, x3,
+            "[{\"type\": \"LinearRegression\", \"coef\": {\"packed\": \"f64\", \"shape\": [3], \"base64\": "
+            "\"AAAAAAAABEAAAAAAAADwv5qZmZmZmbk/\"}, \"intercept\": 1}]");
+    const ModelInfo info = inspectModel(text.data(), text.size());
+    check(info.supported() && info.schemaVersion == 2, "inspectModel reads a packed file");
+  }
+
+  const std::string good = "\"shape\": [3], \"base64\": \"AAAAAAAABEAAAAAAAADwv5qZmZmZmbk/\"";
+  throwsWith([&] { linear("{\"packed\": \"f16\", " + good + "}", v2); },
+             "'steps[0].coef.packed' must be 'f64', 'f32' or 'i32'", "an unknown element type");
+  throwsWith([&] { linear("{\"packed\": \"f64\", \"shape\": [3], \"base64\": \"AAAA!AAA\"}", v2); },
+             "'steps[0].coef.base64' is not base64", "data that isn't base64");
+  throwsWith([&] { linear("{\"packed\": \"f64\", \"shape\": [3], \"base64\": \"AAAAAAAA\"}", v2); },
+             "holds 6 bytes, not a whole number of f64 values", "a partial value");
+  throwsWith(
+      [&] { linear("{\"packed\": \"f64\", \"shape\": [4], \"base64\": \"AAAAAAAABEAAAAAAAADwv5qZmZmZmbk/\"}", v2); },
+      "'steps[0].coef.shape[0]' must be a whole number from 1 to 3", "a shape longer than the data");
+  throwsWith(
+      [&] { linear("{\"packed\": \"f64\", \"shape\": [1, 2], \"base64\": \"AAAAAAAABEAAAAAAAADwv5qZmZmZmbk/\"}", v2); },
+      "'steps[0].coef' has 3 values but its shape asks for 1 x 2", "a shape that doesn't multiply out");
+  throwsWith([&] { linear("{\"packed\": \"f64\", \"shape\": [0], \"base64\": \"\"}", v2); },
+             "'steps[0].coef.shape[0]' must be a whole number from 1 to 1", "an empty shape");
+  throwsWith(
+      [&] {
+        linear("{\"packed\": \"f64\", \"shape\": [1, 1, 3], \"base64\": \"AAAAAAAABEAAAAAAAADwv5qZmZmZmbk/\"}", v2);
+      },
+      "'steps[0].coef.shape' must be [length] or [rows, columns]", "three dimensions");
+  throwsWith([&] { linear("{\"packed\": \"f64\", " + good + ", \"dtype\": 1}", v2); },
+             "only 'packed', 'shape' and 'base64' (found 'dtype')", "an extra field");
+  throwsWith([&] { linear("{\"packed\": \"f64\", " + good + "}", kHeader); }, "steps[0].coef",
+             "a packed array in a schema_version 1 file is not decoded");
+  // A huge first dimension with nothing behind it must not allocate.
+  throwsWith([&] { logistic("{\"packed\": \"f64\", \"shape\": [1000000000, 0], \"base64\": \"\"}", v2); },
+             "must be a whole number from 1 to 1", "rows without data");
+}
+
 void testFixtures(const std::string& dir) {
   const auto files = fixtureFiles(dir);
   std::printf("fixtures (%zu in %s)\n", files.size(), dir.c_str());
@@ -1695,6 +1793,7 @@ int main(int argc, char** argv) {
       testVectorizer();
       testTfidf();
       testHashing();
+      testPacked();
       if (argc >= 3) testFixtures(argv[2]);
     }
   } catch (const std::exception& e) {

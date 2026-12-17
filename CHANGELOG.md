@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Packed arrays: `export(..., packed=True)` writes long lists of numbers as
+  base64 of their binary values (float64 or int32), inside the JSON. Float
+  arrays come out about 45% smaller and load faster: a 4.9 MB TF-IDF
+  classifier becomes 2.7 MB and loads in 7.5 ms instead of 9.7 ms on a Mac.
+  A list is packed only when that makes it shorter, so tree models change
+  little. A file with packed arrays has `schema_version` 2 and needs this
+  release; other files keep version 1 and still load in 0.7.
+
 ## 0.7.0
 
 Text features: a scikit-learn text classifier (a vectorizer and a linear

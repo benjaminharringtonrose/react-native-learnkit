@@ -78,7 +78,7 @@ function matrixOf(rows, names) {
   var lk = globalThis.__learnkit;
   check(typeof lk === 'object', '__learnkit installed');
   check(/^\d+\.\d+\.\d+/.test(lk.version), 'version');
-  check(lk.schemaVersion === 1, 'schemaVersion');
+  check(lk.schemaVersion === 2, 'schemaVersion: the newest file version this runtime reads');
   check(Array.isArray(lk.supportedSteps), 'supportedSteps');
 
   var m = lk.loadModel(classifierText);
@@ -154,6 +154,19 @@ function matrixOf(rows, names) {
   check(r.task === 'regression' && r.classes === undefined, 'ArrayBuffer source, no classes');
   r.dispose();
   check(r.isDisposed === true && r.task === undefined, 'dispose');
+
+  // Packed arrays (schema_version 2) load from text and from a file.
+  var packedPath = FIXTURES + '/../fixtures/packed_tfidf_logistic.lk.json';
+  var packed = lk.loadModel(readBytes(packedPath));
+  var packedTest = packed.selfTest();
+  check(packedTest.passed && packedTest.values > 0, 'a packed model passes its selfTest');
+  var packedRow = { text: 'where is my order' };
+  var fromFile = lk.loadModelFromFile(packedPath);
+  check(sameBits(fromFile.predictProba([packedRow]), packed.predictProba([packedRow])), 'a packed model from a file');
+  check(lk.inspectModelFile(packedPath).schemaVersion === 2 && lk.inspectModelFile(packedPath).supported,
+        'inspectModelFile reads a packed file');
+  packed.dispose();
+  fromFile.dispose();
 
   throws(function () { lk.loadModel(); }, /requires a model source/, 'no source');
   throws(function () { lk.loadModel(42); }, /must be a string or an ArrayBuffer/, 'bad source type');

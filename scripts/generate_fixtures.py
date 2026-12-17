@@ -339,8 +339,8 @@ def fixtures():
     """(name, model, X, y, extra sample rows or None). Models are unfitted."""
     out = []
 
-    def add(name, model, data, extra=None):
-        out.append((name, model, data, extra))
+    def add(name, model, data, extra=None, packed=False):
+        out.append((name, model, data, extra, packed))
 
     # Scalers alone (transform) and in front of an estimator.
     add("standard_scaler", StandardScaler(), diabetes())
@@ -1028,6 +1028,19 @@ def fixtures():
             ]),
             LogisticRegression(max_iter=1000)),
         messages_frame(), extra=unseen_text)
+
+    # Packed arrays (export(..., packed=True), schema_version 2): the same
+    # answers from base64 lists. Trees (i32 node indices, f64 thresholds),
+    # a coefficient matrix, cluster centres, a TF-IDF's idf and coefficients.
+    add("packed_random_forest", RandomForestClassifier(n_estimators=10, max_depth=6, random_state=0), cancer(),
+        extra=with_nan, packed=True)
+    add("packed_gradient_boosting_regressor",
+        GradientBoostingRegressor(n_estimators=10, max_depth=5, random_state=0), diabetes(), packed=True)
+    add("packed_hist_gradient_boosting", HistGradientBoostingClassifier(max_iter=20, random_state=0), with_missing(),
+        packed=True)
+    add("packed_kmeans", KMeans(n_clusters=4, n_init=1, random_state=0), cancer(), packed=True)
+    add("packed_tfidf_logistic", make_pipeline(TfidfVectorizer(ngram_range=(1, 2)), LogisticRegression(max_iter=1000)),
+        messages(), extra=unseen_text, packed=True)
     return out
 
 
@@ -1040,10 +1053,12 @@ def generate(out_dir):
         # Convergence warnings from the small max_iter defaults, and the
         # imputer's warning about the empty column, are expected here.
         warnings.simplefilter("ignore")
-        for name, model, (X, y), extra in fixtures():
+        for name, model, (X, y), extra, packed in fixtures():
             model.fit(X, None if isinstance(model, IsolationForest) else y)
             rows = sample_rows(model, X, extra(X) if extra else None)
-            export(model, out_dir / f"{name}.lk.json", sample=rows)
+            doc = export(model, out_dir / f"{name}.lk.json", sample=rows, packed=packed)
+            if packed and doc["schema_version"] != 2:
+                raise SystemExit(f"{name}: nothing was packed")
             names.append(name)
     return names
 

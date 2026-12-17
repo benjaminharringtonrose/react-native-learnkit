@@ -198,8 +198,8 @@ interface SelfTestFailure {
 
 | | |
 |---|---|
-| `export(estimator, path=None, *, sample=None, metadata=None, text_feature="text")` | writes the file and returns the document as a dict; nothing is written with `path=None` |
-| `build_document(estimator, *, sample=None, metadata=None, text_feature="text")` | the document as a dict |
+| `export(estimator, path=None, *, sample=None, metadata=None, text_feature="text", packed=False)` | writes the file and returns the document as a dict; nothing is written with `path=None` |
+| `build_document(estimator, *, sample=None, metadata=None, text_feature="text", packed=False)` | the document as a dict |
 | `file_sha256(path)` | a written file's SHA-256, for `loadModelFromFile(path, { sha256 })` |
 | `supported_steps()` | the scikit-learn classes the exporter can write |
 | `ExportError` | the model can't be exported; a `ValueError` |

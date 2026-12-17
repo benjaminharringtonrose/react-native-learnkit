@@ -55,7 +55,7 @@ each other, and both check `schema_version`.
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `format` | `"learnkit"` | yes | Identifies the file |
-| `schema_version` | integer | yes | Version of this spec. The runtime refuses a file newer than it reads |
+| `schema_version` | integer | yes | Version of this spec: 1, or 2 for a file with [packed arrays](#packed-arrays). The runtime refuses a file newer than it reads |
 | `exporter_version` | string | yes | `learnkit-export` version that wrote the file |
 | `sklearn_version` | string | yes | scikit-learn version the model was fitted with |
 | `metadata` | object | no | The app's own fields, written at export and read as `model.metadata`. Any JSON object; the runtime only checks that it is one |
@@ -80,6 +80,32 @@ each other, and both check `schema_version`.
 - The runtime's parser also reads the tokens `NaN`, `Infinity` and
   `-Infinity`, but `learnkit-export` never writes them.
 - Other numbers are never written as strings; the runtime rejects them.
+
+### Packed arrays
+
+From `schema_version` 2, any array of numbers under `steps` may be written
+packed: its values as base64 (RFC 4648, padded) of little-endian binary.
+
+```json
+{ "packed": "f64", "shape": [4], "base64": "AAAAAAAA8D8AAAAAAAAAQAAAAAAAAAhAAAAAAAAAEEA=" }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `packed` | The element type: `"f64"` (float64), `"f32"` (float32, widened to float64) or `"i32"` (int32) |
+| `shape` | `[n]` for a list of `n` numbers, or `[rows, columns]` for a list of `rows` lists of `columns` numbers each, in row-major order. Every size is at least 1, and their product is the number of values the data holds |
+| `base64` | The values |
+
+An object with a `packed` field is a packed array, and has only these three
+fields. The runtime reads it as exactly the plain list it stands for, so
+any step field that takes a list of numbers (or a list of lists) takes a
+packed one, with the same bits. NaN is a NaN value; `null` can't appear.
+
+`export(..., packed=True)` packs the long lists that come out shorter
+packed: float arrays such as coefficients, stored points and weights
+(about 45% smaller, and faster to load) but not small whole numbers such as
+tree node indices, which are shorter as JSON. A file with nothing packed
+keeps `schema_version` 1. `learnkit-export` doesn't write `f32` yet.
 
 ## Categories
 
@@ -387,6 +413,9 @@ scikit-learn has more (`PCA.score_samples`). Every other transform listed on thi
 
 - A runtime reads every `schema_version` up to its own (`schemaVersion` on
   `globalThis.__learnkit`).
+- Version 2 adds [packed arrays](#packed-arrays) (react-native-learnkit 0.8).
+  The exporter writes 2 only for a file that has one, so other files still
+  load in 0.7 and earlier.
 - Adding an optional field doesn't change the version. Changing the meaning of
   a field, or adding a required one, does. A new step kind doesn't: an older
   runtime refuses a file with a step it doesn't know and names the step.
