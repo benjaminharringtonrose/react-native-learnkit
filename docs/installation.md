@@ -55,6 +55,8 @@ Differences from iOS and Android:
 - **There are no files.** `loadModelFromFile`, `useModelFromFile` and `inspectModelFile` throw. Fetch the model, then pass its text or bytes: `loadModelAsync(await (await fetch(url)).arrayBuffer())`.
 - **Async calls run in a Web Worker.** `loadModelAsync` (and so the hooks) parses the model there, and the `*Async` methods compute there, so the page stays responsive. The module is downloaded once and shared with the worker. A model is loaded on the page as well the first time a sync method is called on it, and it keeps its file's bytes for that, so it takes its file's size in memory besides the loaded model. Where a worker can't be started (a Content-Security-Policy without `blob:` in `worker-src`), the async calls run on the page. Worklets aren't available on the web.
 
+The [Expo example](https://github.com/benjaminharringtonrose/react-native-learnkit/tree/main/example-expo) runs on the web too (`npm run web`): `App.web.tsx` is the web's version of the app, and CI runs it in headless Chrome.
+
 ## The exporter
 
 ```sh

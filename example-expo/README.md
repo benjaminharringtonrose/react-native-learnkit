@@ -40,6 +40,31 @@ comes from inside the APK and expo-asset copies it to the cache.
 The `.lkmodel` extension is in `resolver.assetExts` in `metro.config.js`, so
 Metro ships the file as it is instead of bundling it as JSON.
 
+## On the web
+
+The app also runs on react-native-web, with the library's WebAssembly
+build. Build the module once at the repository root, then start the web
+target:
+
+```sh
+# from the repository root (sets up the Emscripten toolchain on first run)
+scripts/build-wasm.sh
+cd example-expo
+npm run web
+```
+
+Metro picks [`App.web.tsx`](App.web.tsx) for the web: the Checks tab
+(`useModel`, the web's own checks, `selfTestAsync` on every parity fixture
+in learnkit's Web Worker, the Messages model) and the Messages tab. Files,
+worklets, the camera and updates are native only, so they stay in
+`App.tsx`. On the web Metro would read the package's `module` field
+(`../lib`, blocked), so `metro.config.js` points `react-native-learnkit`
+at `../src` on every platform.
+
+`npm run check:web` exports the web build and runs it in headless Chrome
+(the installed Chrome, or `CHROME=/path/to/chrome`); CI runs it. It logs
+`[learnkit-expo] parity: 239/239 passed` and fails if any check does.
+
 ## Classifying messages
 
 The Messages tab routes a support message (billing, delivery, account,

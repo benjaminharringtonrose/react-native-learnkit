@@ -15,6 +15,10 @@
   responsive. The page compiles the module once and shares it with the
   worker; a model is loaded on the page too only when a sync method needs
   it.
+- The Expo example runs on react-native-web (`npm run web`), with every
+  parity fixture checked in the Web Worker and the Messages tab's text
+  classifier (about 6 µs a message in Chrome). CI runs it in headless
+  Chrome.
 
 ## 0.9.0
 

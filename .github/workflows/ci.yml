@@ -40,6 +40,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            example-expo/package-lock.json
       - uses: actions/cache@v4
         with:
           path: .emsdk
@@ -49,6 +52,12 @@ jobs:
       # every parity fixture through the web entry in Node and in the
       # runner's Chrome.
       - run: npm run test:web
+      # The Expo example on react-native-web: exported, then run in Chrome
+      # (parity on every fixture in the Web Worker, the web's own checks).
+      - run: npm ci
+        working-directory: example-expo
+      - run: npm run check:web
+        working-directory: example-expo
 
   fuzz:
     name: Fuzz the model loader

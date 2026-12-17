@@ -18,6 +18,13 @@ config.resolver.blockList = [
     dir => new RegExp(`^${escape(path.join(root, dir))}\\/.*$`),
   ),
 ];
+// On the web Metro reads a package's `browser` or `module` field, which
+// would be ../lib (blocked above, so edits to ../src show up). Point it at
+// ../src as the `react-native` field does on the phones.
+config.resolver.resolveRequest = (context, moduleName, platform) =>
+  moduleName === 'react-native-learnkit'
+    ? context.resolveRequest(context, path.join(root, 'src', 'index.ts'), platform)
+    : context.resolveRequest(context, moduleName, platform);
 // A model shipped as an asset file (loaded with loadModelFromFile), not
 // bundled as JSON: Metro copies files with these extensions as they are.
 config.resolver.assetExts.push('lkmodel');
