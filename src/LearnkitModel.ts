@@ -241,8 +241,9 @@ export class LearnkitModel {
   // --- transform -------------------------------------------------------------
 
   /**
-   * scikit-learn's `transform`, for a pipeline of transformers (as in
-   * scikit-learn, a pipeline that ends in an estimator has none). Row objects
+   * scikit-learn's `transform`, for a pipeline of transformers, or a
+   * clusterer's distance to each centre (as in scikit-learn, a pipeline that
+   * ends in another estimator has none). Row objects
    * give one array per row, aligned with `featureNamesOut`; a column of
    * category strings gives strings, `null` where missing. A `Float64Array`
    * gives a flat `Float64Array`.

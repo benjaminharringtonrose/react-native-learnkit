@@ -156,6 +156,11 @@ class Estimator : public StepBase {
   // max over outputs of |intercept| + sum |coef * x|). Parity tolerances scale
   // with it, since the summation order is all that differs from sklearn.
   virtual double magnitude(const double* x) const = 0;
+  // The tolerance scale for transform's outputs (a clusterer's distances),
+  // where it differs from magnitude().
+  virtual double transformMagnitude(const double* x) const { return magnitude(x); }
+  // A clusterer's transform: the names of its output columns.
+  virtual std::vector<std::string> transformNames() const { return {}; }
   // Classifiers: the scores whose largest entry predict picks (one score for
   // a binary decision compared with 0), for telling a near-tie from a wrong
   // label. Returns false when there are none.
@@ -216,6 +221,9 @@ std::unique_ptr<Estimator> makeGradientBoostingRegressor(const StepInput& in);
 std::unique_ptr<Estimator> makeHistGradientBoostingClassifier(const StepInput& in);
 std::unique_ptr<Estimator> makeHistGradientBoostingRegressor(const StepInput& in);
 std::unique_ptr<Estimator> makeIsolationForest(const StepInput& in);
+
+// Clustering.cpp: KMeans, MiniBatchKMeans.
+std::unique_ptr<Estimator> makeKMeans(const StepInput& in);
 
 // Naive Bayes (NaiveBayes.cpp).
 std::unique_ptr<Estimator> makeGaussianNB(const StepInput& in);
