@@ -785,6 +785,107 @@ class TransformedTarget : public Estimator {
   std::vector<Op> ops_;
 };
 
+// OneVsOneClassifier: one binary member per pair of classes (i, j), i < j,
+// in that order, fitted on 0 (class i) and 1 (class j). The decision is
+// sklearn's _ovr_decision_function: each member's predict votes for i or j,
+// its score (decision_function, or the second probability) is subtracted
+// from i's sum and added to j's, in pair order, and the decision is
+// votes + sum / (3 * (|sum| + 1)). Two classes: class 1's column only.
+class OneVsOne : public Estimator {
+ public:
+  explicit OneVsOne(const StepInput& in) : Estimator(in), classes_(in.numClasses) {
+    const std::string& response = string(in.json, "response", in.path);
+    if (response != "decision_function" && response != "predict_proba") {
+      fail("'" + in.path + "response' must be \"decision_function\" or \"predict_proba\"");
+    }
+    decision_ = response == "decision_function";
+    StepInput binary = in;
+    binary.numClasses = 2;
+    members_ = readMembers(binary, Task::Classification, "OneVsOneClassifier");
+    const size_t expected = classes_ * (classes_ - 1) / 2;
+    if (members_.size() != expected) {
+      fail("'" + in.path + "estimators' must have " + std::to_string(expected) + " entries (one per pair of classes)");
+    }
+    for (const auto& m : members_) {
+      if (!m.pipeline->supports(decision_ ? Method::DecisionFunction : Method::PredictProba)) {
+        fail(in.label + ", estimator '" + m.name + "' has no " + response);
+      }
+    }
+  }
+
+  bool acceptsMissing() const override { return true; }
+  bool acceptsInfinite() const override { return true; }
+  bool acceptsStrings() const override { return true; }
+  bool isClassifier() const override { return true; }
+  bool supports(Method m) const override { return m == Method::Predict || m == Method::DecisionFunction; }
+  size_t width(Method m) const override { return m == Method::DecisionFunction && classes_ > 2 ? classes_ : 1; }
+
+  void compute(Method m, const double* x, double* out) const override {
+    std::vector<double> y = decisionOf(x);
+    if (m == Method::DecisionFunction) {
+      if (classes_ == 2) {
+        out[0] = y[1];
+      } else {
+        for (size_t k = 0; k < classes_; ++k) out[k] = y[k];
+      }
+      return;
+    }
+    if (classes_ == 2) {
+      out[0] = y[1] > (decision_ ? 0.0 : 0.5) ? 1 : 0;
+    } else {
+      out[0] = static_cast<double>(argmax(y));
+    }
+  }
+
+  // A vote is exact; the scores' error reaches each class's sum once per
+  // member, and the squashing has slope at most 1/3.
+  double magnitude(const double* x) const override {
+    return largestMagnitude(members_, x) * static_cast<double>(classes_);
+  }
+
+  bool predictScores(const double* x, std::vector<double>& out) const override {
+    std::vector<double> y = decisionOf(x);
+    if (classes_ == 2) {
+      out.assign(1, y[1] - (decision_ ? 0.0 : 0.5));
+    } else {
+      out = std::move(y);
+    }
+    return true;
+  }
+
+ private:
+  std::vector<double> decisionOf(const double* x) const {
+    std::vector<double> votes(classes_, 0.0);
+    std::vector<double> sums(classes_, 0.0);
+    std::vector<double> p(2);
+    size_t k = 0;
+    for (size_t i = 0; i < classes_; ++i) {
+      for (size_t j = i + 1; j < classes_; ++j, ++k) {
+        const Estimator& member = *members_[k].pipeline;
+        double label = 0;
+        member.compute(Method::Predict, x, &label);
+        double score = 0;
+        if (decision_) {
+          member.compute(Method::DecisionFunction, x, &score);
+        } else {
+          member.compute(Method::PredictProba, x, p.data());
+          score = p[1];
+        }
+        sums[i] -= score;
+        sums[j] += score;
+        if (label == 0) votes[i] += 1;
+        if (label == 1) votes[j] += 1;
+      }
+    }
+    for (size_t c = 0; c < classes_; ++c) votes[c] = votes[c] + sums[c] / (3 * (std::fabs(sums[c]) + 1));
+    return votes;
+  }
+
+  size_t classes_;
+  bool decision_ = true;
+  std::vector<Member> members_;
+};
+
 // MultiOutputRegressor: one single-target regressor per target, in order.
 // The exporter also writes a model that predicts several targets on its own
 // (a linear model, a tree or forest) this way, one copy per target.
@@ -817,6 +918,10 @@ class MultiOutputRegressor : public Estimator {
 };
 
 }  // namespace
+
+std::unique_ptr<Estimator> makeOneVsOneClassifier(const StepInput& in) {
+  return std::make_unique<OneVsOne>(in);
+}
 
 std::unique_ptr<Estimator> makeMultiOutputRegressor(const StepInput& in) {
   return std::make_unique<MultiOutputRegressor>(in);

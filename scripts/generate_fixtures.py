@@ -78,7 +78,7 @@ from sklearn.preprocessing import (
     StandardScaler,
     TargetEncoder,
 )
-from sklearn.multiclass import OneVsRestClassifier
+from sklearn.multiclass import OneVsOneClassifier, OneVsRestClassifier
 from sklearn.multioutput import MultiOutputRegressor
 from sklearn.svm import LinearSVC
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
@@ -759,6 +759,11 @@ def fixtures():
     add("ovr_logistic", OneVsRestClassifier(scaled_logistic()), iris())
     add("ovr_forest", OneVsRestClassifier(RandomForestClassifier(n_estimators=10, max_depth=3, random_state=0)), iris())
     add("ovr_binary_svc", OneVsRestClassifier(make_pipeline(StandardScaler(), LinearSVC(random_state=0))), cancer())
+    add("ovo_logistic", OneVsOneClassifier(scaled_logistic()), iris())
+    add("ovo_svc", OneVsOneClassifier(make_pipeline(StandardScaler(), LinearSVC(random_state=0))), iris())
+    add("ovo_forest", OneVsOneClassifier(RandomForestClassifier(n_estimators=10, max_depth=3, random_state=0)), iris())
+    add("ovo_binary", OneVsOneClassifier(scaled_logistic()), cancer())
+    add("ovo_binary_nb", OneVsOneClassifier(GaussianNB()), cancer())
     add("calibrated_sigmoid_logistic", CalibratedClassifierCV(scaled_logistic(), method="sigmoid", cv=3), cancer())
     add("calibrated_isotonic_forest",
         CalibratedClassifierCV(RandomForestClassifier(n_estimators=10, max_depth=4, random_state=0), method="isotonic",

@@ -14,6 +14,7 @@
   doesn't depend on the version that reads it.
 - `TransformedTargetRegressor` with a numpy `inverse_func` (`np.expm1`,
   `np.exp`, ...) or a scaler on the target.
+- `OneVsOneClassifier` (`predict` and `decision_function`).
 - Multi-output regression: `MultiOutputRegressor`, and linear models,
   trees and forests fitted on several targets. `predict` gives an array per
   row (`model.predict<number[]>(rows)` in TypeScript), and the new

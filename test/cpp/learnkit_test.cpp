@@ -499,6 +499,32 @@ void testSteps() {
       },
       "'steps[0].estimators' must have 3 entries (one per class)", "OvR members per class");
 
+  // OneVsOneClassifier: pairs (a, b), (a, c), (b, c) with decisions 1, -2, 3.
+  // Votes: b, a, c (one each). Sums: a = -1 + 2 = 1, b = 1 - 3 = -2,
+  // c = -2 + 3 = 1. Decision: votes + sum / (3 * (|sum| + 1)).
+  const auto ovoMember = [&](const char* name, const char* w) {
+    return std::string("{\"name\": \"") + name + "\", \"steps\": [" + lr + "[[" + w + "]]}]}";
+  };
+  const std::string ovoSteps =
+      "[{\"type\": \"OneVsOneClassifier\", \"response\": \"decision_function\", "
+      "\"estimators\": [" +
+      ovoMember("a vs b", "1") + ", " + ovoMember("a vs c", "-2") + ", " + ovoMember("b vs c", "3") + "]}]";
+  auto ovo = pipeline(1, ovoSteps, abc + "[\"predict\", \"decision_function\"]}");
+  const auto od = runRows(*ovo, Method::DecisionFunction, {1});
+  check(od.size() == 3 && od[0] == 1 + 1.0 / (3 * 2.0) && od[1] == 1 + -2.0 / (3 * 3.0) && od[2] == od[0],
+        "OvO decision: votes plus squashed confidence sums");
+  check(sameValues(runRows(*ovo, Method::Predict, {1}), {0}), "OvO predict: the first of two equal decisions");
+  throwsWith([&] { load(doc(kHeader, x, ovoSteps, abc + "[\"predict_proba\"]}")); }, "predict_proba",
+             "OvO has no predict_proba");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"OneVsOneClassifier\", \"response\": \"decision_function\", \"estimators\": [" +
+                     ovoMember("a vs b", "1") + "]}]",
+                 abc + "[\"predict\"]}"));
+      },
+      "'steps[0].estimators' must have 3 entries (one per pair of classes)", "OvO members per pair");
+
   // CalibratedClassifierCV: per fold, calibrators on the member's scores.
   auto calibrated = pipeline(
       1,

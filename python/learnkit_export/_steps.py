@@ -850,6 +850,7 @@ ENSEMBLES = (
     "StackingClassifier",
     "StackingRegressor",
     "OneVsRestClassifier",
+    "OneVsOneClassifier",
     "CalibratedClassifierCV",
     "TransformedTargetRegressor",
     "MultiOutputRegressor",
@@ -871,6 +872,10 @@ def ensemble_members(step):
     name = type(step).__name__
     if name == "OneVsRestClassifier":
         return [(str(c), e) for c, e in zip(step.classes_, step.estimators_)]
+    if name == "OneVsOneClassifier":
+        c = [str(x) for x in step.classes_]
+        pairs = [f"{a} vs {b}" for i, a in enumerate(c) for b in c[i + 1 :]]
+        return list(zip(pairs, step.estimators_))
     if name == "CalibratedClassifierCV":
         return [(str(k), cc.estimator) for k, cc in enumerate(step.calibrated_classifiers_)]
     if name == "TransformedTargetRegressor":
@@ -1007,6 +1012,23 @@ def _calibrator(cal, method, what):
         "low": float(cal.X_min_),
         "high": float(cal.X_max_),
     }
+
+
+@register("OneVsOneClassifier")
+def _one_vs_one(step):
+    # One binary member per pair (i, j), i < j, fitted on 0 (class i) and 1
+    # (class j). Scores as OneVsRestClassifier's (multiclass._predict_binary).
+    if getattr(step, "pairwise_indices_", None) is not None:
+        raise ExportError("OneVsOneClassifier with a precomputed kernel isn't supported")
+    classes = [str(c) for c in step.classes_]
+    pairs = [(a, b) for i, a in enumerate(classes) for b in classes[i + 1 :]]
+    members = []
+    for (a, b), est in zip(pairs, step.estimators_):
+        if type(est).__name__ == "_ConstantPredictor" or not hasattr(est, "classes_"):
+            raise ExportError(f"OneVsOneClassifier: the member for classes {a!r} and {b!r} isn't a classifier")
+        members.append(_nested_pipeline("OneVsOneClassifier", f"{a} vs {b}", est, "classification", 2))
+    response = "decision_function" if hasattr(step.estimators_[0], "decision_function") else "predict_proba"
+    return {"type": "OneVsOneClassifier", "response": response, "estimators": members}
 
 
 @register("CalibratedClassifierCV")

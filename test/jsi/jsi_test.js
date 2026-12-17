@@ -495,7 +495,7 @@ function matrixOf(rows, names) {
   asyncTests.push(mo.predictAsync(moDoc.sample.inputs).then(function (p) {
     check(JSON.stringify(p) === JSON.stringify(moPred), 'multi-output predictAsync');
   }));
-  ['ovr_logistic', 'calibrated_sigmoid_logistic', 'calibrated_isotonic_forest'].forEach(function (name) {
+  ['ovr_logistic', 'ovo_logistic', 'calibrated_sigmoid_logistic', 'calibrated_isotonic_forest'].forEach(function (name) {
     var d = JSON.parse(readText(fixtureDir + name + '.lk.json'));
     var model = api.loadModel(d);
     check(model.selfTest().passed && same(model.classes, d.output.classes), name + ': selfTest and classes');

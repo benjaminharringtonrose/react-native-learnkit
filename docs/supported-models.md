@@ -34,6 +34,7 @@ Parameters and formulas for each step are in
 | `StackingClassifier` (any `stack_method`, `passthrough`) | `predict`, `predict_proba`, `decision_function` (as the final estimator has them), `transform` | v0.5 | supported |
 | `StackingRegressor` | `predict`, `transform` | v0.5 | supported |
 | `OneVsRestClassifier` (single-label) | `predict`, `predict_proba`, `decision_function` (as the members have them) | v0.5 | supported |
+| `OneVsOneClassifier` (not with a precomputed kernel) | `predict`, `decision_function` | v0.5 | supported |
 | `CalibratedClassifierCV` (`sigmoid`, `isotonic`; with `FrozenEstimator` too) | `predict`, `predict_proba` | v0.5 | supported |
 | `MultiOutputRegressor`, and `LinearRegression`, `Ridge`, `Lasso`, `ElasticNet`, decision trees, random forests and extra trees fitted on several targets | `predict` (an array per row) | v0.5 | supported |
 | `TransformedTargetRegressor` (one target; `func`/`inverse_func` numpy functions such as `np.log1p`/`np.expm1`, or a `StandardScaler`, `MinMaxScaler`, `MaxAbsScaler` or `RobustScaler` on the target) | `predict` | v0.5 | supported |
