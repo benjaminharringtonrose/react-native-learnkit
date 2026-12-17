@@ -256,6 +256,23 @@ first on a tie; `predict_proba` is `exp(jll - logsumexp(jll))`.
 | `GaussianNB` | `class_log_prior` (`log(class_prior_)`), `norm` (`-0.5 * sum(log(2 pi var_))` per class), `theta`, `var` (one row per class) | `jll_k = class_log_prior_k + (norm_k - 0.5 * sum_j (x_j - theta_kj)^2 / var_kj)`, the sum taken as numpy's `np.sum` takes it, so it matches scikit-learn bit for bit |
 | `MultinomialNB`, `BernoulliNB`, `ComplementNB` | `coef` (one row per class), `intercept` (one per class), `binarize` (`BernoulliNB`'s threshold, else `null`) | `jll_k = sum_j x_j * coef_kj + intercept_k`, with `x_j` first mapped to 1 when above `binarize`, else 0. `coef` is `feature_log_prob_` (`BernoulliNB`: `feature_log_prob_ - log(1 - exp(feature_log_prob_))`); `intercept` is `class_log_prior_` (`BernoulliNB`: plus that log term summed; `ComplementNB`: 0) |
 
+### Ensembles
+
+An ensemble holds whole pipelines. Each member is `{"name", "steps"}`, its
+`steps` read as a pipeline is (transformers, then one estimator) and given
+the ensemble's own input columns. A classifier member was fitted on the
+encoded labels, so its class indices are the ensemble's (`output.classes`).
+
+| `type` | Parameters | Output |
+| --- | --- | --- |
+| `VotingClassifier` | `voting` (`"soft"` or `"hard"`), `weights` (one per member, or `null`), `estimators` (classifiers) | `predict_proba` (soft): the members' probabilities averaged as `np.average(probas, axis=0, weights)` takes it (the sum in member order, divided by the count or by the sum of the weights). `predict`: soft, the class with the largest average; hard, the class with the most votes (each member's vote weighted), the first on a tie. `transform`: each member's probabilities (soft) or class (hard), side by side |
+| `VotingRegressor` | `weights`, `estimators` (regressors) | `predict`: the members' predictions averaged as above. `transform`: each member's prediction |
+| `StackingClassifier`, `StackingRegressor` | `stack_methods` (per member: `predict_proba`, `decision_function` or `predict`), `passthrough`, `estimators`, `final_estimator` (`{"steps"}`, a pipeline) | `transform`: each member's output for its method (a classifier's `predict` is the class index; with two classes, `predict_proba` keeps only the second probability), then, with `passthrough`, the step's own input (numbers only). The final estimator reads that row, and gives `predict`, `predict_proba` and `decision_function` |
+
+Ensembles match scikit-learn within the tolerance; `scale` is the largest
+of the members' and the final estimator's. Output column names follow
+scikit-learn's `get_feature_names_out` (`votingclassifier_lr0`, ...).
+
 ### Clustering
 
 | `type` | Parameters | Output |

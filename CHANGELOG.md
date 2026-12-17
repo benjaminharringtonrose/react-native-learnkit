@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Ensembles: `VotingClassifier` (soft and hard, with weights),
+  `VotingRegressor`, `StackingClassifier` and `StackingRegressor` (any
+  `stack_method`, with or without `passthrough`). Their members and a
+  stacking model's final estimator can be whole pipelines, ensembles
+  included; `transform` gives the members' outputs side by side.
+
 ## 0.4.0
 
 More of the pipelines people write: 22 more scikit-learn classes, from

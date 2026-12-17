@@ -364,6 +364,115 @@ void testSteps() {
   throwsWith([&] { runRows(*kmeans, Method::Predict, {nan, 1}); }, "doesn't accept missing values",
              "KMeans refuses NaN");
 
+  // Ensembles: members are pipelines of their own.
+  const std::string lin = "{\"type\": \"LinearRegression\", \"coef\": [";
+  auto voting = pipeline(
+      2,
+      "[{\"type\": \"VotingRegressor\", \"weights\": [1, 3], \"estimators\": ["
+      "{\"name\": \"a\", \"steps\": [" +
+          lin +
+          "1, 0], \"intercept\": 0}]},"
+          "{\"name\": \"b\", \"steps\": [{\"type\": \"StandardScaler\", \"mean\": [1, 1], \"scale\": [2, 2]}, " +
+          lin + "0, 1], \"intercept\": 4}]}]}]",
+      "{\"task\": \"regression\", \"methods\": [\"predict\", \"transform\"]}");
+  // a: 3; b: (5 - 1) / 2 + 4 = 6; (1 * 3 + 3 * 6) / 4 = 5.25
+  check(sameValues(runRows(*voting, Method::Predict, {3, 5}), {5.25}), "VotingRegressor: weighted average");
+  check(sameValues(runRows(*voting, Method::Transform, {3, 5}), {3, 6}), "VotingRegressor transform: each member");
+  check(transformNames(*voting) == std::vector<std::string>{"votingregressor_a", "votingregressor_b"},
+        "VotingRegressor transform names");
+  throwsWith([&] { runRows(*voting, Method::Predict, {nan, 1}); },
+             "step 0 (VotingRegressor), estimator 'a': step 0 (LinearRegression) doesn't accept missing values",
+             "a member's step names itself in a value error");
+
+  const std::string lr = "{\"type\": \"LogisticRegression\", \"proba\": \"logistic\", \"intercept\": [0], \"coef\": ";
+  const std::string twoClasses = "{\"task\": \"classification\", \"classes\": [\"no\", \"yes\"], \"methods\": ";
+  auto hard = pipeline(1,
+                       "[{\"type\": \"VotingClassifier\", \"voting\": \"hard\", \"weights\": null, \"estimators\": ["
+                       "{\"name\": \"up\", \"steps\": [" +
+                           lr + "[[1]]}]}, {\"name\": \"down\", \"steps\": [" + lr + "[[-1]]}]}]}]",
+                       twoClasses + "[\"predict\", \"transform\"]}");
+  check(sameValues(runRows(*hard, Method::Predict, {2}), {0}), "hard voting: a tie goes to the first class");
+  check(sameValues(runRows(*hard, Method::Transform, {2}), {1, 0}), "hard voting transform: each member's class");
+
+  auto stack =
+      pipeline(1,
+               "[{\"type\": \"StackingClassifier\", \"stack_methods\": [\"predict_proba\", \"decision_function\"], "
+               "\"passthrough\": true, \"estimators\": [{\"name\": \"p\", \"steps\": [" +
+                   lr +
+                   "[[1]]}]}, "
+                   "{\"name\": \"d\", \"steps\": [" +
+                   lr + "[[2]]}]}], \"final_estimator\": {\"steps\": [" + lr + "[[1, 1, 1]]}]}}]",
+               twoClasses + "[\"predict\", \"decision_function\", \"transform\"]}");
+  // p keeps its second probability, expit(0) = 0.5; d gives 2 * 0 = 0; then x.
+  check(sameValues(runRows(*stack, Method::Transform, {0}), {0.5, 0, 0}), "stacking transform");
+  check(sameValues(runRows(*stack, Method::DecisionFunction, {0}), {0.5}), "stacking: the final estimator");
+  check(transformNames(*stack) == std::vector<std::string>{"stackingclassifier_p", "stackingclassifier_d", "x0"},
+        "stacking transform names");
+
+  // Errors name the member and the field.
+  const std::string x = "[{\"name\": \"x\", \"type\": \"number\"}]";
+  const std::string reg = "{\"task\": \"regression\", \"methods\": [\"predict\"]}";
+  auto votingDoc = [&](const std::string& members, const std::string& weights = "null") {
+    return doc(kHeader, x,
+               "[{\"type\": \"VotingRegressor\", \"weights\": " + weights + ", \"estimators\": " + members + "}]", reg);
+  };
+  const std::string member = "{\"name\": \"a\", \"steps\": [" + lin + "2], \"intercept\": 1}]}";
+  throwsWith([&] { load(votingDoc("[]")); }, "'steps[0].estimators' must not be empty", "no members");
+  throwsWith([&] { load(votingDoc("[1]")); }, "'steps[0].estimators' must be an array of objects", "member not an object");
+  throwsWith([&] { load(votingDoc("[" + member + "]", "[1, 2]")); },
+             "'steps[0].weights' has 2 values but 'estimators' has 1", "weights per member");
+  throwsWith([&] { load(votingDoc("[{\"name\": \"a\", \"steps\": [{\"type\": \"FastICA\"}]}]")); },
+             "step 0 (VotingRegressor), estimator 'a': step 0 (FastICA) is not supported", "unsupported member step");
+  throwsWith([&] { load(votingDoc("[{\"name\": \"a\", \"steps\": [" + lr + "[[1]]}]}]")); },
+             "estimator 'a': step 0 (LogisticRegression) is for classification but VotingRegressor needs regression",
+             "member for the wrong task");
+  throwsWith(
+      [&] {
+        load(votingDoc(
+            "[{\"name\": \"a\", \"steps\": [{\"type\": \"StandardScaler\", \"mean\": [0], \"scale\": [1]}]}]"));
+      },
+      "step 0 (VotingRegressor), estimator 'a' has no final estimator", "member without an estimator");
+  throwsWith([&] { load(votingDoc("[{\"name\": \"a\", \"steps\": [" + lin + "1, 2], \"intercept\": 1}]}]")); },
+             "'steps[0].estimators[0].steps[0].coef' has 2 values", "member step paths");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"StackingRegressor\", \"stack_methods\": [\"predict_proba\"], \"passthrough\": false, "
+                 "\"estimators\": [" +
+                     member + "], \"final_estimator\": {\"steps\": [" + lin + "1], \"intercept\": 0}]}}]",
+                 reg));
+      },
+      "estimator 'a' has no predict_proba", "stack method the member lacks");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"StackingRegressor\", \"stack_methods\": [], \"passthrough\": false, \"estimators\": [" +
+                     member + "], \"final_estimator\": {\"steps\": [" + lin + "1], \"intercept\": 0}]}}]",
+                 reg));
+      },
+      "'steps[0].stack_methods' must have one entry per estimator (1)", "stack methods per member");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"StackingRegressor\", \"stack_methods\": [\"predict\"], \"passthrough\": false, "
+                 "\"estimators\": [" +
+                     member + "], \"final_estimator\": {\"steps\": [" + lin + "1, 1], \"intercept\": 0}]}}]",
+                 reg));
+      },
+      "'steps[0].final_estimator.steps[0].coef' has 2 values", "final estimator reads the members' outputs");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, "[{\"name\": \"c\", \"type\": \"category\"}]",
+                 "[{\"type\": \"StackingRegressor\", \"stack_methods\": [\"predict\"], \"passthrough\": true, "
+                 "\"estimators\": [{\"name\": \"a\", \"steps\": [{\"type\": \"OrdinalEncoder\", \"categories\": "
+                 "[[\"p\"]], \"codes\": [[0]], \"unknown_error\": false, \"unknown_value\": -1}, " +
+                     lin + "1], \"intercept\": 0}]}], \"final_estimator\": {\"steps\": [" + lin +
+                     "1, 1], \"intercept\": 0}]}}]",
+                 reg));
+      },
+      "passes its input through to the final estimator, but its column 'c' holds category strings",
+      "passthrough refuses strings");
+
   const std::string binary =
       "{\"task\": \"classification\", \"classes\": [\"no\", \"yes\"], \"methods\": "
       "[\"predict\", \"predict_proba\", \"decision_function\"]}";

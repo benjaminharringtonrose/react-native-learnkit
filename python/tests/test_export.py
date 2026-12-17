@@ -474,3 +474,48 @@ def test_refuses_a_kmeans_fitted_on_float32():
     X = np.random.default_rng(3).normal(size=(30, 2)).astype(np.float32)
     with pytest.raises(ExportError, match="fitted on float32 data"):
         build_document(KMeans(n_clusters=2, n_init=1, random_state=0).fit(X))
+
+
+def test_voting_leaves_out_dropped_members_and_their_weights():
+    from sklearn.ensemble import VotingClassifier
+    from sklearn.naive_bayes import GaussianNB
+
+    X, y = iris_frame()
+    model = VotingClassifier(
+        [("lr", LogisticRegression(max_iter=1000)), ("off", "drop"), ("nb", GaussianNB())],
+        voting="soft",
+        weights=[1, 9, 2],
+    ).fit(X, y)
+    step = build_document(model)["steps"][0]
+    assert [m["name"] for m in step["estimators"]] == ["lr", "nb"]
+    assert step["weights"] == [1.0, 2.0]
+
+
+def test_voting_without_flatten_transform_has_no_transform():
+    from sklearn.ensemble import VotingClassifier
+    from sklearn.naive_bayes import GaussianNB
+
+    X, y = iris_frame()
+    model = VotingClassifier([("nb", GaussianNB())], voting="soft", flatten_transform=False).fit(X, y)
+    assert "transform" not in build_document(model)["output"]["methods"]
+
+
+def test_refuses_a_prefit_stacking_member_whose_predict_gives_labels():
+    from sklearn.ensemble import StackingClassifier
+
+    X, y = iris_frame()
+    labels = np.array([10, 20, 30])[y]
+    member = LogisticRegression(max_iter=1000).fit(X, labels)
+    model = StackingClassifier([("lr", member)], final_estimator=LogisticRegression(), cv="prefit",
+                               stack_method="predict").fit(X, labels)
+    with pytest.raises(ExportError, match="not the ensemble's encoded labels"):
+        build_document(model)
+
+
+def test_refuses_an_unsupported_member_by_name():
+    from sklearn.ensemble import VotingRegressor
+
+    X, y = iris_frame()
+    model = VotingRegressor([("ica", make_pipeline(FastICA(n_components=2, random_state=0), Ridge()))]).fit(X, y)
+    with pytest.raises(ExportError, match="VotingRegressor estimator 'ica' step 0 \\(FastICA\\) is not supported"):
+        build_document(model)

@@ -20,17 +20,6 @@ namespace {
   throw std::runtime_error(msg);
 }
 
-// The smallest magnitude that rounds to infinity as a float32 (FLT_MAX plus
-// half an ulp; the tie rounds to even, which is infinity).
-constexpr double kFloat32Overflow = 0x1.ffffffp127;
-
-// The double nearest the float32 that numpy's astype(np.float32) gives.
-double toFloat32(double v) {
-  if (std::isnan(v)) return v;
-  if (std::fabs(v) >= kFloat32Overflow) return v > 0 ? INFINITY : -INFINITY;
-  return static_cast<double>(static_cast<float>(v));
-}
-
 // Runs the transformers on one row and prepares the estimator's input.
 const double* forwardRow(const Model& m, const double* x, std::vector<double>& a, std::vector<double>& b) {
   const double* cur = x;

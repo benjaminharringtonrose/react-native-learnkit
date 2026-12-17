@@ -130,6 +130,14 @@ std::string modelFilePath(const std::string& pathOrUri);
 // Errors name the file.
 std::shared_ptr<Model> loadModelFile(const std::string& pathOrUri);
 
+// For steps that hold whole pipelines (ensembles): reads the "steps" array
+// of `json` (at `path`, e.g. "steps[0].estimators[1].") as a pipeline that
+// takes the columns `in` describes and ends in an estimator for `task`, and
+// returns it as one estimator. `label` names it in messages; `owner` says who
+// needs `task` ("VotingClassifier"). Classifiers inside take in.numClasses.
+std::unique_ptr<Estimator> readNestedPipeline(const Value& json, const std::string& path, const std::string& label,
+                                              const StepInput& in, Task task, const std::string& owner);
+
 // The step kinds this runtime can run (sklearn class names).
 const std::vector<std::string>& supportedSteps();
 

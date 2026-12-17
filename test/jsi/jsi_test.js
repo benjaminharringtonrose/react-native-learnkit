@@ -473,6 +473,14 @@ function matrixOf(rows, names) {
   check(kmDist.length === kmDoc.sample.inputs.length && kmDist[0].length === 3 && typeof kmDist[0][0] === 'number',
     'transform gives the distances to each centre');
   check(km.selfTest().passed, 'clusterer selfTest');
+  // An ensemble: members are whole pipelines; transform is the row its
+  // final estimator reads, with scikit-learn's column names.
+  var stDoc = JSON.parse(readText(fixtureDir + 'stacking_binary_passthrough.lk.json'));
+  var st = api.loadModel(stDoc);
+  check(same(st.featureNamesOut.slice(0, 3), ['stackingclassifier_nb', 'stackingclassifier_tree', stDoc.input.features[0].name]),
+    'stacking transform columns: members, then the passthrough input');
+  check(same(st.predict(stDoc.sample.inputs), stDoc.sample.outputs.predict) && st.selfTest().passed, 'stacking selfTest');
+  check(api.supportedSteps().indexOf('VotingClassifier') >= 0, 'VotingClassifier is a supported step');
   asyncTests.push(km.transformAsync(kmDoc.sample.inputs).then(function (d) {
     check(JSON.stringify(d) === JSON.stringify(kmDist), 'transformAsync gives the same distances');
   }));

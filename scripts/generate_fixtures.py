@@ -34,6 +34,10 @@ from sklearn.ensemble import (
     IsolationForest,
     RandomForestClassifier,
     RandomForestRegressor,
+    StackingClassifier,
+    StackingRegressor,
+    VotingClassifier,
+    VotingRegressor,
 )
 from sklearn.compose import ColumnTransformer, make_column_transformer
 from sklearn.cluster import KMeans, MiniBatchKMeans
@@ -639,6 +643,105 @@ def fixtures():
         make_pipeline(
             ColumnTransformer([("svd", TruncatedSVD(n_components=2, random_state=0), [0, 1, 2, 3, 4]), ("keep", "passthrough", [5, 6])]),
             Ridge(),
+        ),
+        diabetes(),
+    )
+
+    # Ensembles: members are whole pipelines.
+    def scaled_logistic():
+        return make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000))
+
+    add(
+        "voting_soft",
+        VotingClassifier(
+            [("lr", scaled_logistic()), ("rf", RandomForestClassifier(n_estimators=10, max_depth=4, random_state=0)),
+             ("nb", GaussianNB())],
+            voting="soft",
+        ),
+        iris(),
+    )
+    add(
+        "voting_hard_weights",
+        VotingClassifier(
+            [("lr", scaled_logistic()), ("tree", DecisionTreeClassifier(max_depth=3, random_state=0)),
+             ("nb", GaussianNB())],
+            voting="hard",
+            weights=[2, 1, 1],
+        ),
+        cancer(),
+    )
+    add(
+        "voting_soft_weights_drop",
+        VotingClassifier(
+            [("lr", scaled_logistic()), ("off", "drop"),
+             ("gb", GradientBoostingClassifier(n_estimators=20, max_depth=2, random_state=0))],
+            voting="soft",
+            weights=[0.3, 5.0, 0.7],
+        ),
+        iris(),
+    )
+    add(
+        "voting_strings",
+        VotingClassifier(
+            [("lr", make_pipeline(churn_columns(), LogisticRegression(max_iter=1000))),
+             ("rf", make_pipeline(churn_columns(), RandomForestClassifier(n_estimators=10, max_depth=5, random_state=0)))],
+            voting="soft",
+        ),
+        churn(),
+        extra=unseen,
+    )
+    add(
+        "voting_regressor",
+        VotingRegressor(
+            [("ridge", make_pipeline(StandardScaler(), Ridge(alpha=1.0))),
+             ("rf", RandomForestRegressor(n_estimators=10, max_depth=4, random_state=0)),
+             ("gb", GradientBoostingRegressor(n_estimators=20, max_depth=2, random_state=0))],
+            weights=[1, 2, 0.5],
+        ),
+        diabetes(),
+    )
+    add(
+        "stacking_classifier",
+        StackingClassifier(
+            [("rf", RandomForestClassifier(n_estimators=10, max_depth=4, random_state=0)),
+             ("svc", make_pipeline(StandardScaler(), LinearSVC(random_state=0)))],
+            final_estimator=LogisticRegression(max_iter=1000),
+        ),
+        iris(),
+    )
+    add(
+        "stacking_binary_passthrough",
+        StackingClassifier(
+            [("nb", GaussianNB()), ("tree", DecisionTreeClassifier(max_depth=3, random_state=0))],
+            final_estimator=scaled_logistic(),
+            passthrough=True,
+        ),
+        cancer(),
+    )
+    add(
+        "stacking_predict_method",
+        StackingClassifier(
+            [("tree", DecisionTreeClassifier(max_depth=2, random_state=0)), ("nb", GaussianNB())],
+            final_estimator=RandomForestClassifier(n_estimators=10, max_depth=3, random_state=0),
+            stack_method="predict",
+        ),
+        iris(),
+    )
+    add(
+        "stacking_regressor",
+        StackingRegressor(
+            [("ridge", make_pipeline(StandardScaler(), Ridge())),
+             ("rf", RandomForestRegressor(n_estimators=10, max_depth=4, random_state=0))],
+            final_estimator=Ridge(alpha=0.5),
+        ),
+        diabetes(),
+    )
+    add(
+        "voting_of_stacking",
+        VotingRegressor(
+            [("stack", StackingRegressor([("lr", LinearRegression()), ("tree", DecisionTreeRegressor(max_depth=3, random_state=0))],
+                                         final_estimator=LinearRegression())),
+             ("ridge", Ridge())],
         ),
         diabetes(),
     )

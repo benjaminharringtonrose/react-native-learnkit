@@ -29,6 +29,10 @@ Parameters and formulas for each step are in
 | `HistGradientBoostingClassifier`, `HistGradientBoostingRegressor`, including categorical features | `predict`, `predict_proba`, `decision_function` | M2, M3 | supported |
 | `IsolationForest` | `predict`, `score_samples`, `decision_function` | M2 | supported |
 | `KMeans`, `MiniBatchKMeans` (task `clustering`) | `predict` (the cluster number), `transform` (the distance to each centre) | v0.4 | supported |
+| `VotingClassifier` (soft and hard, with weights) | `predict`, `predict_proba` (soft), `transform` | v0.5 | supported |
+| `VotingRegressor` | `predict`, `transform` | v0.5 | supported |
+| `StackingClassifier` (any `stack_method`, `passthrough`) | `predict`, `predict_proba`, `decision_function` (as the final estimator has them), `transform` | v0.5 | supported |
+| `StackingRegressor` | `predict`, `transform` | v0.5 | supported |
 | `OneHotEncoder`, `OrdinalEncoder` (string and number categories; `drop`, infrequent categories, every `handle_unknown`) | `transform` | M3 | supported |
 | `ColumnTransformer` (`remainder` `"drop"`, `"passthrough"` or a transformer) | all | M3 | supported |
 | `GaussianNB`, `BernoulliNB`, `MultinomialNB`, `ComplementNB` | `predict`, `predict_proba` | M3 | supported |
@@ -57,6 +61,9 @@ an app doesn't supply them.
 
 Category features take strings in row objects; a `Float64Array` can't hold
 them. A string the model never saw follows the encoder's `handle_unknown`.
+
+An ensemble's members, and a stacking model's final estimator, can be
+whole pipelines of supported steps, other ensembles included.
 
 Not supported yet: `FunctionTransformer` with a function (never: it is
 arbitrary Python), multi-output models, `CategoricalNB`, and

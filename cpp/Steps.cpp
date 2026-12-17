@@ -532,6 +532,12 @@ namespace {
 constexpr double kFloat32Overflow = 0x1.ffffffp127;
 }  // namespace
 
+double toFloat32(double v) {
+  if (std::isnan(v)) return v;
+  if (std::fabs(v) >= kFloat32Overflow) return v > 0 ? INFINITY : -INFINITY;
+  return static_cast<double>(static_cast<float>(v));
+}
+
 void StepBase::check(const double* x) const {
   for (size_t j = 0; j < names_.size(); ++j) {
     const double v = x[j];
