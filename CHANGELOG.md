@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+Worklets and frame processors: score rows inside a Reanimated gesture
+callback or a VisionCamera frame processor, on the worklet's own thread.
 
 - Models in worklets: `model.worklet` is the native model, which a
   Reanimated gesture callback or a VisionCamera frame processor can
@@ -24,6 +27,10 @@
 - The Expo example checks the worklet functions on Reanimated's UI runtime
   and a worker runtime on launch, and has two demos: a swipe classifier in
   a gesture callback, and a frame processor that tells where the light is.
+
+The file format is unchanged: files written for 0.2 load in 0.3.
+learnkit-export 0.3.0 has no changes of its own: the two packages share a
+version.
 
 ## 0.2.0
 
