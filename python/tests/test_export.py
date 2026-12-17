@@ -1097,11 +1097,11 @@ def test_sample_float32_bools_and_positions(tmp_path):
     X, y = load_breast_cancer(return_X_y=True)
     # A float32 sample: scikit-learn's outputs of its values as float64, which
     # the runtime reads (a StandardScaler keeps float32 otherwise).
-    doc = build_document(make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000)).fit(X, y),
-                         sample=X[:5].astype(np.float32))
-    assert doc["sample"]["outputs"]["predict_proba"][0] == make_pipeline(
-        StandardScaler(), LogisticRegression(max_iter=2000)).fit(X, y).predict_proba(
-            X[:1].astype(np.float32).astype(np.float64))[0].tolist()
+    model = make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000)).fit(X, y)
+    doc = build_document(model, sample=X[:5].astype(np.float32))
+    # The same batch (BLAS may round one row and five differently).
+    assert doc["sample"]["outputs"]["predict_proba"] == model.predict_proba(
+        X[:5].astype(np.float32).astype(np.float64)).tolist()
     # Boolean columns (pd.get_dummies) are 0 and 1.
     df = pd.DataFrame({"a": [True, False] * 10, "b": np.arange(20.0)})
     bools = build_document(LinearRegression().fit(df, df.b * 2), sample=df.iloc[:2])
