@@ -501,9 +501,22 @@ def _simple_imputer(step):
 # ---------------------------------------------------------------------------
 
 
+def _float64_coef(step, coef):
+    """Refuses a linear model fitted on float32 data: its coef_ stays float32
+    and scikit-learn computes its outputs in float32, which the runtime
+    (float64) doesn't repeat."""
+    if np.issubdtype(coef.dtype, np.floating) and coef.dtype != np.float64:
+        name = type(step).__name__
+        raise ExportError(
+            f"{name} was fitted on {coef.dtype} data; scikit-learn then computes in {coef.dtype}, which the runtime "
+            "doesn't: fit it on float64 (a float32 encoder or vectorizer before it gives float32 data)"
+        )
+    return coef
+
+
 def _coef_matrix(step):
     coef = step.coef_.toarray() if sp.issparse(step.coef_) else np.asarray(step.coef_)
-    return np.atleast_2d(coef)
+    return np.atleast_2d(_float64_coef(step, coef))
 
 
 def _per_target(step, targets, export_one):
@@ -519,7 +532,7 @@ def _per_target(step, targets, export_one):
 @register("LinearRegression", "Ridge", "Lasso", "ElasticNet", "SGDRegressor")
 def _linear_regressor(step, target=None):
     name = type(step).__name__
-    coef = step.coef_.toarray() if sp.issparse(step.coef_) else np.asarray(step.coef_)
+    coef = _float64_coef(step, step.coef_.toarray() if sp.issparse(step.coef_) else np.asarray(step.coef_))
     intercept = np.asarray(step.intercept_, dtype=np.float64)
     if coef.ndim == 2 and coef.shape[0] == 1:
         coef = coef[0]
@@ -1446,8 +1459,17 @@ def _vocabulary(step):
     return terms
 
 
+def _vectorizer_dtype(step):
+    """Refuses a float dtype other than float64: the counts or weights would
+    be rounded to it, which the runtime (float64) doesn't do."""
+    dtype = np.dtype(step.dtype)
+    if np.issubdtype(dtype, np.floating) and dtype != np.float64:
+        raise ExportError(f"{type(step).__name__}(dtype={dtype.name}) is not supported: use float64")
+
+
 @register("CountVectorizer")
 def _count_vectorizer(step):
+    _vectorizer_dtype(step)
     return {
         "type": "CountVectorizer",
         **_word_analyzer(step),
@@ -1489,6 +1511,7 @@ def _hashing_vectorizer(step):
 
 @register("TfidfVectorizer")
 def _tfidf_vectorizer(step):
+    _vectorizer_dtype(step)
     return {
         "type": "TfidfVectorizer",
         **_word_analyzer(step),

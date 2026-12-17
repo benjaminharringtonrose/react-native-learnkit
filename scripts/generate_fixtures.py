@@ -888,6 +888,8 @@ def fixtures():
     add("target_log_forest", TransformedTargetRegressor(RandomForestRegressor(n_estimators=10, max_depth=4, random_state=0),
                                                         func=np.log, inverse_func=np.exp), diabetes())
     add("target_standard_scaler", TransformedTargetRegressor(LinearRegression(), transformer=StandardScaler()), diabetes())
+    add("target_standard_scaler_no_mean",
+        TransformedTargetRegressor(LinearRegression(), transformer=StandardScaler(with_mean=False)), diabetes())
     add("target_minmax", TransformedTargetRegressor(GradientBoostingRegressor(n_estimators=20, max_depth=2, random_state=0),
                                                     transformer=MinMaxScaler()), diabetes())
     add("target_identity", TransformedTargetRegressor(Ridge()), diabetes())

@@ -1069,3 +1069,46 @@ def test_one_vs_rest_records_old_tie_rules(monkeypatch, version, fields):
     monkeypatch.setattr(_steps, "sklearn_version", lambda: version)
     step = build_document(model)["steps"][0]
     assert {k: step[k] for k in ("ties", "zero_sum") if k in step} == fields
+
+
+def test_refuses_float32_arithmetic():
+    # A vectorizer's float32 output, and a linear model fitted on float32 data
+    # (its coef_ stays float32 and it computes in float32), don't match.
+    from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
+
+    texts = ["a cat", "a dog", "the cat sat", "dogs and cats"] * 5
+    labels = [0, 1, 0, 1] * 5
+    for vec in (TfidfVectorizer(dtype=np.float32), CountVectorizer(dtype=np.float32)):
+        with pytest.raises(ExportError, match=r"\(dtype=float32\) is not supported: use float64"):
+            build_document(vec.fit(texts))
+    X, y = load_iris(return_X_y=True)
+    with pytest.raises(ExportError, match="LogisticRegression was fitted on float32 data"):
+        build_document(LogisticRegression(max_iter=500).fit(X.astype(np.float32), y))
+    with pytest.raises(ExportError, match="Ridge was fitted on float32 data"):
+        build_document(Ridge().fit(X.astype(np.float32), y))
+
+
+def test_sample_float32_bools_and_positions(tmp_path):
+    binary = ROOT / "build" / "test" / "learnkit_test"
+    X, y = load_breast_cancer(return_X_y=True)
+    # A float32 sample: scikit-learn's outputs of its values as float64, which
+    # the runtime reads (a StandardScaler keeps float32 otherwise).
+    doc = build_document(make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000)).fit(X, y),
+                         sample=X[:5].astype(np.float32))
+    assert doc["sample"]["outputs"]["predict_proba"][0] == make_pipeline(
+        StandardScaler(), LogisticRegression(max_iter=2000)).fit(X, y).predict_proba(
+            X[:1].astype(np.float32).astype(np.float64))[0].tolist()
+    # Boolean columns (pd.get_dummies) are 0 and 1.
+    df = pd.DataFrame({"a": [True, False] * 10, "b": np.arange(20.0)})
+    bools = build_document(LinearRegression().fit(df, df.b * 2), sample=df.iloc[:2])
+    assert bools["sample"]["inputs"][0] == {"a": 1, "b": 0.0}
+    # A model fitted on an array takes a DataFrame sample's columns by position.
+    plain = build_document(StandardScaler().fit(X), sample=pd.DataFrame(X[:2], columns=[f"c{i}" for i in range(30)]))
+    assert list(plain["sample"]["inputs"][0]) == [f"x{i}" for i in range(30)]
+    with pytest.raises(ExportError, match="sample has no column 'b'"):
+        build_document(LinearRegression().fit(df, df.b), sample=df[["a"]])
+    if binary.exists():
+        for name, d in [("f32", doc), ("bools", bools), ("plain", plain)]:
+            (tmp_path / f"{name}.lk.json").write_text(json.dumps(d))
+        result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
