@@ -189,17 +189,33 @@ def _booster_output(estimator, method, X):
     return final.predict(Xt, output_margin=True)
 
 
-def kneighbors_output(estimator, X):
-    """kneighbors of a model ending in a k-neighbours step, after any
-    preprocessing (a Pipeline doesn't pass kneighbors on), as the runtime
-    writes it: per row the k distances, then the k indices."""
+def _final_and_input(estimator, X):
+    """The final step and X through the steps before it (a Pipeline doesn't
+    pass kneighbors or radius_neighbors on)."""
     final, Xt = estimator, X
     while hasattr(final, "steps"):
         if len(final.steps) > 1:
             Xt = final[:-1].transform(Xt)
         final = final.steps[-1][1]
+    return final, Xt
+
+
+def kneighbors_output(estimator, X):
+    """kneighbors of a model ending in a k-neighbours step, after any
+    preprocessing, as the runtime writes it: per row the k distances, then
+    the k indices."""
+    final, Xt = _final_and_input(estimator, X)
     distances, indices = final.kneighbors(Xt)
     return np.hstack([distances, indices.astype(np.float64)])
+
+
+def radius_neighbors_output(estimator, X):
+    """radius_neighbors (nearest first) of a model ending in a radius
+    neighbours step or NearestNeighbors, as the runtime writes it: per row
+    [count, its count distances, their indices], rows of their own length."""
+    final, Xt = _final_and_input(estimator, X)
+    distances, indices = final.radius_neighbors(Xt, sort_results=True)
+    return [[float(len(d))] + [float(v) for v in d] + [float(i) for i in ix] for d, ix in zip(distances, indices)]
 
 
 def _lightgbm_name(column):

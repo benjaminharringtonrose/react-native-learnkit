@@ -48,6 +48,14 @@ std::vector<ColumnKind> transformKinds(const Model& model);
 // need; without them only the model's own strings can be read.
 void run(const Model& model, Method m, const double* X, size_t rows, double* out, const CallStrings* strings = nullptr);
 
+class WorkerPool;
+
+// For a ragged method (isRagged(), as RadiusNeighbors): each row at its own
+// length (raggedLength()), one after another. With `pool`, the rows are
+// split as in runParallel(), and the output is the same.
+std::vector<double> runRagged(const Model& model, Method m, const double* X, size_t rows,
+                              const CallStrings* strings = nullptr, WorkerPool* pool = nullptr);
+
 // A fixed set of worker threads shared by every async call, so that however
 // many calls run at once, at most size() threads compute.
 class WorkerPool {

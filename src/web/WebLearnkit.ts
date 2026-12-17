@@ -116,6 +116,7 @@ const METHODS = [
   'inverseTransform',
   'decisionPath',
   'kneighbors',
+  'radiusNeighbors',
 ] as const;
 type MethodName = (typeof METHODS)[number];
 
@@ -235,6 +236,7 @@ const SKLEARN_NAMES = [
   'inverse_transform',
   'decision_path',
   'kneighbors',
+  'radius_neighbors',
 ];
 
 // What a model holds in the module, on the page and in the worker. A model
@@ -362,6 +364,9 @@ class WebModel {
   kneighbors(input: Rows): Float64Array {
     return this.run('kneighbors', input) as Float64Array;
   }
+  radiusNeighbors(input: Rows): Float64Array {
+    return this.run('radiusNeighbors', input) as Float64Array;
+  }
   predictAsync(input: Rows): Promise<Float64Array> {
     return this.runAsync('predict', input) as Promise<Float64Array>;
   }
@@ -391,6 +396,9 @@ class WebModel {
   }
   kneighborsAsync(input: Rows): Promise<Float64Array> {
     return this.runAsync('kneighbors', input) as Promise<Float64Array>;
+  }
+  radiusNeighborsAsync(input: Rows): Promise<Float64Array> {
+    return this.runAsync('radiusNeighbors', input) as Promise<Float64Array>;
   }
 
   selfTest(): SelfTestResult {

@@ -199,6 +199,11 @@ bool hasDecisionPath(const std::string& finalType);
 // (NearestNeighbors lists it.)
 bool hasKNeighbors(const std::string& finalType);
 
+// Whether a model whose final step has this type has radius_neighbors
+// (never listed): RadiusNeighborsClassifier, RadiusNeighborsRegressor,
+// NearestNeighbors.
+bool hasRadiusNeighbors(const std::string& finalType);
+
 // The sklearn method names a file may list in output.methods.
 const std::unordered_set<std::string>& knownMethods();
 

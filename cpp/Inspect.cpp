@@ -442,6 +442,9 @@ ModelInfo inspectModel(const char* data, size_t size) {
   if (!info.steps.empty() && hasKNeighbors(info.steps.back())) {
     info.methods.push_back(methodName(Method::KNeighbors));
   }
+  if (!info.steps.empty() && hasRadiusNeighbors(info.steps.back())) {
+    info.methods.push_back(methodName(Method::RadiusNeighbors));
+  }
   const auto& supported = supportedSteps();
   const std::unordered_set<std::string> known(supported.begin(), supported.end());
   std::set<std::string> seen;

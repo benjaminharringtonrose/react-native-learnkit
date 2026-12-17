@@ -303,11 +303,55 @@ void runRows(const Model& m, Method method, const double* X, size_t begin, size_
   }
 }
 
+// Rows [begin, end) of a ragged method, each at its own length, appended
+// to `out`.
+void runRaggedRows(const Model& m, Method method, const double* X, size_t begin, size_t end, std::vector<double>& out,
+                   const CallStrings* strings) {
+  const CallStringsScope scope(strings);
+  const size_t nf = inputWidth(m, method);
+  Scratch sc(maxWidth(m));
+  std::vector<double> row(outputWidth(m, method));
+  for (size_t r = begin; r < end; ++r) {
+    computeModel(m, method, forward(m, X + r * nf, r, sc), row.data());
+    out.insert(out.end(), row.begin(), row.begin() + static_cast<std::ptrdiff_t>(raggedLength(row.data())));
+  }
+}
+
 }  // namespace
 
 void run(const Model& m, Method method, const double* X, size_t rows, double* out, const CallStrings* strings) {
   checkSupported(m, method);
   runRows(m, method, X, 0, rows, out, strings);
+}
+
+std::vector<double> runRagged(const Model& m, Method method, const double* X, size_t rows, const CallStrings* strings,
+                              WorkerPool* pool) {
+  checkSupported(m, method);
+  if (!isRagged(method)) fail(std::string(methodName(method)) + " has rows of one width: use run()");
+  const size_t n = pool ? threadsFor(rows, std::max<size_t>(1, pool->size())) : 1;
+  std::vector<size_t> bounds(n + 1);
+  for (size_t i = 0; i <= n; ++i) bounds[i] = rows * i / n;
+  std::vector<std::vector<double>> parts(n);
+  std::vector<std::exception_ptr> errors(n);
+  const auto range = [&](size_t i) {
+    try {
+      runRaggedRows(m, method, X, bounds[i], bounds[i + 1], parts[i], strings);
+    } catch (...) {
+      errors[i] = std::current_exception();
+    }
+  };
+  if (pool && n > 1) {
+    pool->run(n, range);
+  } else {
+    for (size_t i = 0; i < n; ++i) range(i);
+  }
+  for (const auto& e : errors) {
+    if (e) std::rethrow_exception(e);
+  }
+  if (n == 1) return std::move(parts[0]);
+  std::vector<double> out;
+  for (const auto& p : parts) out.insert(out.end(), p.begin(), p.end());
+  return out;
 }
 
 struct WorkerPool::Shared {
@@ -458,6 +502,20 @@ SelfTestResult selfTest(const Model& m) {
       // tied at the cut-off) isn't compared, or counted.
       if (m.estimator && m.estimator->unsettled(z)) continue;
       if (m.estimator) m.estimator->alignOutput(o.method, z, expected, actual.data());
+      if (isRagged(o.method)) {
+        // Each row over its own length; a count that differs fails it.
+        const size_t length = raggedLength(expected);
+        result.values += length;
+        if (expected[0] != actual[0]) {
+          record(o, r, 0, expected[0], actual[0]);
+          continue;
+        }
+        const double scale = m.estimator->magnitude(z);
+        for (size_t k = 1; k < length; ++k) {
+          if (!closeEnough(expected[k], actual[k], scale)) record(o, r, k, expected[k], actual[k]);
+        }
+        continue;
+      }
       result.values += o.width;
       // Labels and clusters must match, unless the two are tied.
       if (o.method == Method::Predict && (m.estimator->isClassifier() || m.task == Task::Clustering)) {

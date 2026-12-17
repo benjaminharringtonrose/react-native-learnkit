@@ -373,7 +373,8 @@ void checkMethods(const Model& m) {
 // predict_proba, which SVC and SGDClassifier have only with some settings);
 // inverse_transform for a pipeline of transformers that all have one;
 // decision_path where the final step is a tree or a forest of them;
-// kneighbors for the k-neighbours models (NearestNeighbors lists it).
+// kneighbors for the k-neighbours models (NearestNeighbors lists it);
+// radius_neighbors for the radius models and NearestNeighbors.
 void deriveMethods(Model& m) {
   if (!m.estimator && !m.transformers.empty()) {
     bool all = true;
@@ -394,6 +395,7 @@ void deriveMethods(Model& m) {
   }
   if (hasDecisionPath(m.steps.back().type)) m.methods.push_back(methodName(Method::DecisionPath));
   if (hasKNeighbors(m.steps.back().type)) m.methods.push_back(methodName(Method::KNeighbors));
+  if (hasRadiusNeighbors(m.steps.back().type)) m.methods.push_back(methodName(Method::RadiusNeighbors));
 }
 
 void readOutput(const Value& root, Model& m) {
@@ -757,6 +759,12 @@ bool hasKNeighbors(const std::string& finalType) {
   const StepKind* kind = findStepKind(finalType);
   return kind && (kind->estimator == makeKNeighborsClassifier || kind->estimator == makeKNeighborsRegressor ||
                   kind->estimator == makeLocalOutlierFactor);
+}
+
+bool hasRadiusNeighbors(const std::string& finalType) {
+  const StepKind* kind = findStepKind(finalType);
+  return kind && (kind->estimator == makeRadiusNeighborsClassifier || kind->estimator == makeRadiusNeighborsRegressor ||
+                  kind->estimator == makeNearestNeighbors);
 }
 
 Model::LogProba logProbaFor(const std::string& finalType) {

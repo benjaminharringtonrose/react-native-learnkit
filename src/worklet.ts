@@ -205,6 +205,31 @@ export function pathsOf(out: Float64Array, rows: number): number[][][] {
 }
 
 /**
+ * @internal radius_neighbors' native output (per row, at its own length:
+ * the count, the count distances, then the count indices) as scikit-learn's
+ * pair of arrays.
+ */
+export function radiusNeighborsOf(out: Float64Array): KNeighbors {
+  'worklet';
+  const distances: number[][] = [];
+  const indices: number[][] = [];
+  let at = 0;
+  while (at < out.length) {
+    const n = out[at] as number;
+    const d: number[] = new Array(n);
+    const i: number[] = new Array(n);
+    for (let j = 0; j < n; j++) {
+      d[j] = out[at + 1 + j] as number;
+      i[j] = out[at + 1 + n + j] as number;
+    }
+    distances.push(d);
+    indices.push(i);
+    at += 1 + 2 * n;
+  }
+  return { distances, indices };
+}
+
+/**
  * @internal kneighbors' native output (per row, the k distances, then the
  * k indices) as scikit-learn's pair of arrays.
  */
@@ -300,6 +325,12 @@ export function workletDecisionPath(model: WorkletModel, input: Rows): number[][
   'worklet';
   const rows = input instanceof Float64Array ? input.length / model.featureNames.length : input.length;
   return pathsOf(model.decisionPath(input), rows);
+}
+
+/** `radiusNeighbors` inside a worklet, shaped as `LearnkitModel.radiusNeighbors`. */
+export function workletRadiusNeighbors(model: WorkletModel, input: Rows): KNeighbors {
+  'worklet';
+  return radiusNeighborsOf(model.radiusNeighbors(input));
 }
 
 /** `kneighbors` inside a worklet, shaped as `LearnkitModel.kneighbors`. */

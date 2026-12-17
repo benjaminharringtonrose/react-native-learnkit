@@ -32,6 +32,11 @@ class Value;
 // KNeighbors is in a file's output.methods only for NearestNeighbors; the
 // runtime adds it for the other k-neighbours models. It writes the k
 // distances, nearest first, then their k indices into the stored points.
+// RadiusNeighbors (never in a file's output.methods) gives each row a
+// different number of values: its width() is the most a row can take,
+// 1 + 2 * the stored points, and a row is [count, its count distances
+// nearest first, their count indices], the rest of the width zeros.
+// isRagged() says which methods do this; runRagged() packs their rows.
 enum class Method {
   Predict,
   PredictProba,
@@ -42,8 +47,18 @@ enum class Method {
   PredictLogProba,
   InverseTransform,
   DecisionPath,
-  KNeighbors
+  KNeighbors,
+  RadiusNeighbors
 };
+
+// Whether `m`'s rows have a length of their own (RadiusNeighbors): a row
+// starting with count c holds 1 + 2 c values.
+inline bool isRagged(Method m) {
+  return m == Method::RadiusNeighbors;
+}
+inline size_t raggedLength(const double* row) {
+  return 1 + 2 * static_cast<size_t>(row[0]);
+}
 
 // scikit-learn's name for `m`, e.g. "predict_proba".
 const char* methodName(Method m);

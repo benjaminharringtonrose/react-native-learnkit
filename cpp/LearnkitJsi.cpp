@@ -248,6 +248,7 @@ constexpr MethodBinding kMethods[] = {
     {"inverseTransform", "inverseTransformAsync", Method::InverseTransform},
     {"decisionPath", "decisionPathAsync", Method::DecisionPath},
     {"kneighbors", "kneighborsAsync", Method::KNeighbors},
+    {"radiusNeighbors", "radiusNeighborsAsync", Method::RadiusNeighbors},
 };
 
 // The result of a method: its Float64Array, except for a transform or
@@ -577,6 +578,19 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
     checkMethod(rt, *m, method);
     if (count < 1) throwJs(rt, std::string(methodName(method)) + " requires an input");
     Input in = readInput(rt, *m, method, args[0], false);
+    if (isRagged(method)) {
+      // Rows of their own lengths, one after another (runRagged()).
+      std::vector<double> packed;
+      try {
+        if (in.rows > 0) packed = runRagged(*m, method, in.data, in.rows, in.strings.get());
+      } catch (const std::exception& e) {
+        throwJs(rt, e.what());
+      }
+      double* p = nullptr;
+      jsi::Object arr = makeFloat64Array(rt, packed.size(), p);
+      if (!packed.empty()) std::memcpy(p, packed.data(), packed.size() * sizeof(double));
+      return arr;
+    }
     double* out = nullptr;
     jsi::Object result = makeFloat64Array(rt, in.rows * outputWidth(*m, method), out);
     if (in.data != in.owned.data()) in = readInput(rt, *m, method, args[0], false);  // the allocation may move buffers
@@ -605,6 +619,10 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
       runInBackground<std::vector<double>>(
           dispatcher, std::move(d),
           [m, method, in]() {
+            if (isRagged(method)) {
+              return in->rows > 0 ? runRagged(*m, method, in->data, in->rows, in->strings.get(), &workerPool())
+                                  : std::vector<double>();
+            }
             std::vector<double> out(in->rows * outputWidth(*m, method));
             if (in->rows > 0) runParallel(*m, method, in->data, in->rows, out.data(), workerPool(), in->strings.get());
             return out;

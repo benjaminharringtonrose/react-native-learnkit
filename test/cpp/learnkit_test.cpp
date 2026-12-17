@@ -1486,6 +1486,17 @@ std::set<std::string> addExpectedOutputs(const std::string& path, Model& m) {
     if (rows.size() != m.sample.rows) throw std::runtime_error(expectedPath + ": " + name + " rows");
     for (size_t r = 0; r < rows.size(); ++r) {
       const Value& row = rows.at(r);
+      if (isRagged(o.method)) {
+        // [count, distances, indices], padded with zeros as the runtime's
+        // rows are.
+        const double count = row.size() > 0 ? row.numberAt(0) : -1;
+        if (!(count >= 0) || row.size() != 1 + 2 * static_cast<size_t>(count) || row.size() > o.width) {
+          throw std::runtime_error(expectedPath + ": " + name + " row length");
+        }
+        for (size_t k = 0; k < row.size(); ++k) o.values.push_back(row.numberAt(k));
+        o.values.resize((r + 1) * o.width, 0.0);
+        continue;
+      }
       if (row.size() != o.width) throw std::runtime_error(expectedPath + ": " + name + " width");
       for (size_t k = 0; k < row.size(); ++k) {
         const Value* cell = row.type() == Value::Type::Array ? &row.at(k) : nullptr;
@@ -1533,7 +1544,8 @@ void checkFixture(const std::string& path, bool generated) {
        {std::pair<Method, bool>{Method::PredictLogProba, m->logProba != Model::LogProba::None},
         {Method::InverseTransform, m->inverse},
         {Method::DecisionPath, hasDecisionPath(m->steps.back().type)},
-        {Method::KNeighbors, hasKNeighbors(m->steps.back().type)}}) {
+        {Method::KNeighbors, hasKNeighbors(m->steps.back().type)},
+        {Method::RadiusNeighbors, hasRadiusNeighbors(m->steps.back().type)}}) {
     const bool has = expected.count(methodName(method)) > 0;
     if (offered && !has) ++uncovered;
     if (!generated) continue;
@@ -1570,7 +1582,13 @@ void checkFixture(const std::string& path, bool generated) {
   // Rows that sklearn's rounding can't settle (neighbours tied at the cut-off)
   // aren't compared; most must be.
   size_t sampleValues = 0;
-  for (const SampleOutput& o : m->sample.outputs) sampleValues += o.width * m->sample.rows;
+  for (const SampleOutput& o : m->sample.outputs) {
+    if (!isRagged(o.method)) {
+      sampleValues += o.width * m->sample.rows;
+      continue;
+    }
+    for (size_t r = 0; r < m->sample.rows; ++r) sampleValues += raggedLength(&o.values[r * o.width]);
+  }
   check(st.values * 4 >= sampleValues, name + ": selfTest compares at least a quarter of the sample");
 
   const Sample& s = m->sample;
@@ -1611,6 +1629,17 @@ void checkFixture(const std::string& path, bool generated) {
     run(*m, o.method, X.data(), rows, one.data());
     runParallel(*m, o.method, X.data(), rows, four.data(), fixturePool());
     check(sameBits(one, four), name + ": " + methodName(o.method) + " over 4 threads is bit-identical");
+    if (isRagged(o.method)) {
+      // Packed rows: run()'s rows at their own lengths, on any thread count.
+      std::vector<double> packed;
+      for (size_t r = 0; r < rows; ++r) {
+        const double* row = &one[r * width];
+        packed.insert(packed.end(), row, row + raggedLength(row));
+      }
+      check(sameBits(runRagged(*m, o.method, X.data(), rows), packed) &&
+                sameBits(runRagged(*m, o.method, X.data(), rows, nullptr, &fixturePool()), packed),
+            name + ": " + methodName(o.method) + " packed rows are run()'s, on one thread or four");
+    }
   }
 }
 
@@ -1978,11 +2007,44 @@ void testNeighbors() {
   const std::string nnOut = "{\"task\": \"neighbors\", \"methods\": [\"kneighbors\"]}";
   auto nn = pipeline(2,
                      "[{\"type\": \"NearestNeighbors\", \"points\": [[0, 0], [3, 4], [1, 1], [-1, -1]], "
-                     "\"metric\": \"euclidean\", \"n_neighbors\": 3, \"radius\": 1}]",
+                     "\"metric\": \"euclidean\", \"n_neighbors\": 3, \"radius\": 1.5}]",
                      nnOut);
-  check(nn->task == Task::Neighbors && same(nn->methods, {"kneighbors"}) && !supports(*nn, Method::Predict) &&
-            outputWidth(*nn, Method::KNeighbors) == 6,
-        "NearestNeighbors: task neighbors, kneighbors only");
+  check(nn->task == Task::Neighbors && same(nn->methods, {"kneighbors", "radius_neighbors"}) &&
+            !supports(*nn, Method::Predict) && outputWidth(*nn, Method::KNeighbors) == 6 &&
+            outputWidth(*nn, Method::RadiusNeighbors) == 9,
+        "NearestNeighbors: task neighbors, kneighbors and radius_neighbors");
+  // radius_neighbors: [count, distances nearest first (ties by index),
+  // indices], zeros to the width; packed, each row at its own length.
+  const double r2 = std::sqrt(2.0);
+  check(sameValues(runRows(*nn, Method::RadiusNeighbors, {0, 0, 10, 10}),
+                   {3, 0, r2, r2, 0, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}),
+        "radius_neighbors: count, distances, indices; none in range is a count of 0");
+  const std::vector<double> rows2 = {0, 0, 10, 10};
+  check(sameValues(runRagged(*nn, Method::RadiusNeighbors, rows2.data(), 2), {3, 0, r2, r2, 0, 2, 3, 0}),
+        "runRagged: each row at its own length");
+  throwsWith([&] { runRagged(*nn, Method::KNeighbors, rows2.data(), 2); }, "kneighbors has rows of one width",
+             "runRagged: only ragged methods");
+  {
+    std::vector<double> actual = runRows(*nn, Method::RadiusNeighbors, {0, 0});
+    const std::vector<double> swapped = {3, 0, r2, r2, 0, 3, 2, 0, 0};
+    nn->estimator->alignOutput(Method::RadiusNeighbors, rows2.data(), swapped.data(), actual.data());
+    check(sameValues(actual, swapped), "radius_neighbors: tied points in another order agree");
+  }
+  {
+    // From (1.5, 0), the point (0, 0) is on the radius: scikit-learn may
+    // leave it out. A point inside it it may not.
+    const std::vector<double> x = {1.5, 0};
+    const auto radiusAligned = [&](const std::vector<double>& expected) {
+      std::vector<double> actual = runRows(*nn, Method::RadiusNeighbors, x);
+      std::vector<double> padded = expected;
+      padded.resize(actual.size(), 0.0);
+      nn->estimator->alignOutput(Method::RadiusNeighbors, x.data(), padded.data(), actual.data());
+      return sameValues(actual, padded);
+    };
+    const double d2 = std::sqrt(1.25);
+    check(radiusAligned({2, d2, 1.5, 2, 0}) && radiusAligned({1, d2, 2}) && !radiusAligned({1, 1.5, 0}),
+          "radius_neighbors: counts may differ by points on the radius, and only by those");
+  }
   check(sameValues(runRows(*nn, Method::KNeighbors, {0, 0}), {0, std::sqrt(2.0), std::sqrt(2.0), 0, 2, 3}),
         "NearestNeighbors: kneighbors");
   // alignOutput: scikit-learn's indices of points as near as ours, and its
@@ -2001,7 +2063,7 @@ void testNeighbors() {
   check(!aligned({0, std::sqrt(2.0), std::sqrt(2.0), 0, 2, 1}), "kneighbors: a farther point doesn't agree");
   const std::string nnDoc = doc(kHeader, "[{\"name\": \"a\", \"type\": \"number\"}]",
                                 "[{\"type\": \"NearestNeighbors\", \"points\": [[0], [1]], \"metric\": "
-                                "\"manhattan\", \"n_neighbors\": 2}]",
+                                "\"manhattan\", \"n_neighbors\": 2, \"radius\": 1}]",
                                 nnOut);
   check(inspectModel(nnDoc.data(), nnDoc.size()).methods == load(nnDoc)->methods &&
             inspectModel(nnDoc.data(), nnDoc.size()).task == "neighbors",
@@ -2010,6 +2072,13 @@ void testNeighbors() {
              "step 0 (NearestNeighbors) is for neighbors", "NearestNeighbors needs task neighbors");
   throwsWith([&] { pipeline(1, "[{\"type\": \"NearestNeighbors\", " + targets + ", \"n_neighbors\": 5}]", nnOut); },
              "steps[0].n_neighbors", "NearestNeighbors: n_neighbors past the points");
+  throwsWith([&] { pipeline(1, "[{\"type\": \"NearestNeighbors\", " + targets + ", \"n_neighbors\": 1}]", nnOut); },
+             "missing 'steps[0].radius'", "NearestNeighbors: a radius");
+  throwsWith(
+      [&] {
+        pipeline(1, "[{\"type\": \"NearestNeighbors\", " + targets + ", \"n_neighbors\": 1, \"radius\": -1}]", nnOut);
+      },
+      "'steps[0].radius' must be a finite number of at least 0", "NearestNeighbors: a radius of at least 0");
   throwsWith(
       [&] {
         pipeline(1,

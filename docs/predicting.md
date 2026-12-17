@@ -53,6 +53,7 @@ A row takes a few microseconds, so these are fine to call on every keystroke or 
 | `apply` | an array per row: the leaf index in each tree | `rows × trees` values |
 | `decisionPath` | an array per row with one array per tree: the node ids from the root to the leaf | the same arrays |
 | `kneighbors` | `{ distances, indices }`: an array of `n_neighbors` per row each | the same |
+| `radiusNeighbors` | `{ distances, indices }`: an array per row each, of the points within the radius | the same |
 
 A multi-output regressor (`targets` above 1) predicts several values per row. TypeScript can't know that from the file, so name the type: `model.predict<number[]>(rows)` gives `number[][]`, and `predictOne<number[]>(row)` gives `number[]`.
 
@@ -86,9 +87,21 @@ const { distances, indices } = similar.kneighborsOne(row);
 indices.map((i) => productIds[i]);        // the five most similar products, from your own list
 ```
 
-A `NearestNeighbors` model (task `'neighbors'`) has `kneighbors` only; keep the training rows' ids in the app (or in the file's [`metadata`](loading-models.md)) to turn indices into items. The others get it from the runtime, so files from any exporter have it.
+A `NearestNeighbors` model (task `'neighbors'`) has `kneighbors` and `radiusNeighbors` only; keep the training rows' ids in the app (or in the file's [`metadata`](loading-models.md)) to turn indices into items. The others get it from the runtime, so files from any exporter have it.
 
-Distances are scikit-learn's, except where scikit-learn's own arithmetic is approximate: with `algorithm="brute"` (or when scikit-learn picks it), its Euclidean and cosine distances go through BLAS and can be off in their last digits, by up to about `1e-4` near 0 on unscaled data. The runtime computes them exactly. Its `n_neighbors` is the model's: `kneighbors(X, n_neighbors=...)` and `kneighbors()` without rows (each training point's neighbours but itself) aren't offered. Nor is `radius_neighbors` yet.
+Distances are scikit-learn's, except where scikit-learn's own arithmetic is approximate: with `algorithm="brute"` (or when scikit-learn picks it), its Euclidean and cosine distances go through BLAS and can be off in their last digits, by up to about `1e-4` near 0 on unscaled data. The runtime computes them exactly. Its `n_neighbors` is the model's: `kneighbors(X, n_neighbors=...)` and `kneighbors()` without rows (each training point's neighbours but itself) aren't offered.
+
+## `radiusNeighbors`
+
+`radiusNeighbors` is scikit-learn's `radius_neighbors`, for `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` and `NearestNeighbors`, after any preprocessing. For each row it gives every training point within the model's `radius`, nearest first, as `radius_neighbors(X, sort_results=True)` does: their distances and their indices. A row with no point in range gets two empty arrays.
+
+```ts
+const nearby = loadModel(storesFile);  // NearestNeighbors(radius=2.0) on scaled coordinates
+const { indices } = nearby.radiusNeighborsOne(here);
+indices.map((i) => storeIds[i]);        // every store within the radius, nearest first
+```
+
+The radius is the model's (`radius_neighbors(X, radius=...)` isn't offered), and so is the order: scikit-learn's default, `sort_results=False`, lists points in an order that depends on its search algorithm. Distances are as for `kneighbors`; a point right on the radius may fall on the other side of it in scikit-learn's arithmetic. The rows have different lengths, so a large batch costs as much memory as its neighbours.
 
 ## `transform`
 
