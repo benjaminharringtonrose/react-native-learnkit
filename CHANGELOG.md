@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
+
+Updating models in the field: an app can download a retrained model, check
+that it is the published file and that this version can run it, and swap
+it in without ever replacing a good model with a bad one.
 
 - Checking downloaded models: the loaders take `{ sha256 }`, the file's
   expected SHA-256, and refuse a file with any other content before
@@ -25,6 +29,11 @@
   `inspectModelFileAsync` and its SHA-256, and swaps it in with
   `useModelFromFile`, refusing a tampered file and one that needs a newer
   app.
+
+The file format is unchanged (`schema_version` 1): files written for 0.5
+load in 0.6, and files with the new `metadata` field load in 0.5, which
+ignores it. The one change in behaviour is `useModel` keeping its current
+model while a new source loads (see above).
 
 ## 0.5.0
 
