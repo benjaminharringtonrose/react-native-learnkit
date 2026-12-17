@@ -24,7 +24,7 @@
     "test:web": "scripts/build-wasm.sh && npm run build && node test/web/node_test.cjs && node test/web/browser_test.mjs",
     "typecheck": "tsc --noEmit",
     "test": "npm run test:cpp && npm run test:jsi && npm run test:python",
-    "test:cpp": "cmake -S test/cpp -B build/test -DCMAKE_BUILD_TYPE=Release && cmake --build build/test -j && ./build/test/learnkit_test test/format test/fixtures test/library",
+    "test:cpp": "cmake -S test/cpp -B build/test -DCMAKE_BUILD_TYPE=Release && cmake --build build/test -j && ./build/test/learnkit_test test/format test/fixtures test/library test/compat",
     "test:jsi": "scripts/test-jsi.sh",
     "test:python": "cd python && python -m pytest -q",
     "prepare": "npm run build",

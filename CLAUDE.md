@@ -55,6 +55,7 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `test/fuzz/` | Loader fuzzing: `fuzz_load.cpp` (load, then run every claimed method), `standalone_main.cpp` (replay and JSON-aware mutations where libFuzzer is missing); CI runs both |
 | `test/format/` | Hand-written format test files (not generated) |
 | `test/library/` | react-native-forest's test models, saved by XGBoost and LightGBM themselves, with the libraries' outputs (`*.expected.json`); `scripts/generate_library_fixtures.py` writes them, and `learnkit_test` checks every one (`--library DIR` alone) |
+| `test/compat/` | Files written by every released learnkit-export (`<version>/*.lk.json`, with samples), from `scripts/generate_compat_files.py` (each version in a `uv` environment; `.venv/bin/python`); `learnkit_test`'s fourth argument checks each as a fixture, so no runtime change breaks a file apps ship. Committed once per release, never regenerated; a Python test wants a folder for every released version |
 | `test/fixtures/` | Parity fixtures from `scripts/generate_fixtures.py` (sklearn 1.10); never hand-edit, regenerate |
 | `docs/` | The documentation site's pages (front matter `title`, `group`), including `model-format.md` (the file spec) and `supported-models.md`; `docs/site/` holds its CSS and JS. `npm run docs:build` (`scripts/build-docs.mjs`) builds `build/docs/index.html` and fails on broken links; `.github/workflows/docs.yml` publishes it to GitHub Pages from `main` |
 
@@ -74,12 +75,12 @@ npm run build        # lib/module, lib/commonjs, lib/typescript
 npm run docs:build   # build/docs/index.html
 
 # Sanitizers (CI runs this)
-cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON && cmake --build build/asan -j && ./build/asan/learnkit_test test/format test/fixtures test/library
-cmake -S test/cpp -B build/tsan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_TSAN=ON && cmake --build build/tsan -j && ./build/tsan/learnkit_test test/format test/fixtures test/library
+cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON && cmake --build build/asan -j && ./build/asan/learnkit_test test/format test/fixtures test/library test/compat
+cmake -S test/cpp -B build/tsan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_TSAN=ON && cmake --build build/tsan -j && ./build/tsan/learnkit_test test/format test/fixtures test/library test/compat
 LEARNKIT_TSAN=ON scripts/test-jsi.sh  # JSI tests under TSan (one model from two runtimes on two threads)
 
 # Loader fuzzing (ASan + UBSan; a failing input is left in fuzz-crash.lk.json)
-cmake -S test/fuzz -B build/fuzz && cmake --build build/fuzz -j && ASAN_OPTIONS=max_allocation_size_mb=64:allocator_may_return_null=0 ./build/fuzz/learnkit_fuzz_standalone --mutate 100000 test/format/*.lk.json test/fixtures/*.lk.json test/fixtures/*.model.* test/library/*.json test/library/*.ubj test/library/*.txt
+cmake -S test/fuzz -B build/fuzz && cmake --build build/fuzz -j && ASAN_OPTIONS=max_allocation_size_mb=64:allocator_may_return_null=0 ./build/fuzz/learnkit_fuzz_standalone --mutate 100000 test/format/*.lk.json test/fixtures/*.lk.json test/fixtures/*.model.* test/library/*.json test/library/*.ubj test/library/*.txt test/compat/*/*.lk.json
 ```
 
 ## Rules that are easy to break
