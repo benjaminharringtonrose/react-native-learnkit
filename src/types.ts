@@ -34,11 +34,12 @@ export interface LearnkitModelFile {
 
 /**
  * A model to load: the imported JSON object, the file's text, or its bytes
- * (for example read from an asset or the file system). A `.lk.json` file, or
+ * as an `ArrayBuffer` or `Uint8Array` (for example read from an asset or the
+ * file system). A `.lk.json` file, or
  * an XGBoost (JSON or UBJSON) or LightGBM (text) model as `save_model`
  * writes it.
  */
-export type ModelSource = LearnkitModelFile | string | ArrayBuffer;
+export type ModelSource = LearnkitModelFile | string | ArrayBuffer | Uint8Array;
 
 /** Options for the `loadModel*` functions. */
 export interface LoadOptions {

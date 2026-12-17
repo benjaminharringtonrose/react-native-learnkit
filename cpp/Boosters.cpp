@@ -259,7 +259,7 @@ float probToMargin(const std::string& objective, float p, const std::string& pat
     return -std::log(1.0f / p - 1.0f);
   }
   if (objective == "count:poisson" || objective == "reg:gamma" || objective == "reg:tweedie" ||
-      objective == "survival:cox") {
+      objective == "survival:cox" || objective == "survival:aft") {
     if (!(p > 0)) fail("'" + path + "' must be positive for " + objective);
     return std::log(p);
   }
@@ -270,13 +270,13 @@ Transform xgboostTransform(const std::string& objective) {
   if (objective == "binary:logistic" || objective == "reg:logistic") return Transform::Sigmoid;
   if (objective == "multi:softprob") return Transform::Softmax;
   if (objective == "count:poisson" || objective == "reg:gamma" || objective == "reg:tweedie" ||
-      objective == "survival:cox") {
+      objective == "survival:cox" || objective == "survival:aft") {
     return Transform::Exp;
   }
-  if (objective == "reg:squarederror" || objective == "reg:squaredlogerror" || objective == "reg:pseudohubererror" ||
-      objective == "reg:absoluteerror" || objective == "reg:quantileerror" || objective == "binary:logitraw" ||
-      objective == "binary:hinge" || objective == "multi:softmax" || objective == "rank:pairwise" ||
-      objective == "rank:ndcg" || objective == "rank:map") {
+  if (objective == "reg:squarederror" || objective == "reg:linear" || objective == "reg:squaredlogerror" ||
+      objective == "reg:pseudohubererror" || objective == "reg:absoluteerror" || objective == "reg:quantileerror" ||
+      objective == "binary:logitraw" || objective == "binary:hinge" || objective == "multi:softmax" ||
+      objective == "rank:pairwise" || objective == "rank:ndcg" || objective == "rank:map") {
     return Transform::Identity;  // ranking scores, margins, and the classes-only classifiers' margins
   }
   fail("XGBoost objective '" + objective + "' isn't supported");

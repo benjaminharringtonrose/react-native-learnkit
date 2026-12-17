@@ -79,7 +79,8 @@ def write_case(name, model_file, fmt, x, pred, raw, leaf, extra=None):
     print("wrote", name)
 
 
-def xgb_case(name, kind, params, rounds=12, missing=0.0, cat_cols=(), ext="json", groups=False, limit=None):
+def xgb_case(name, kind, params, rounds=12, missing=0.0, cat_cols=(), ext="json", groups=False, limit=None,
+             censored=False):
     xtr, xte = make_x(N_TRAIN, missing, cat_cols), make_x(N_TEST, missing, cat_cols)
     y = labels(kind, xtr)
     ft = ["c" if i in cat_cols else "q" for i in range(N_FEAT)] if cat_cols else None
@@ -87,6 +88,11 @@ def xgb_case(name, kind, params, rounds=12, missing=0.0, cat_cols=(), ext="json"
                       feature_names=[f"f{i}" for i in range(N_FEAT)])
     if groups:
         dtr.set_group([20] * (N_TRAIN // 20))
+    if censored:  # survival:aft: interval labels, every fourth right-censored
+        upper = np.array(y, dtype=np.float64)
+        upper[::4] = np.inf
+        dtr.set_float_info("label_lower_bound", y)
+        dtr.set_float_info("label_upper_bound", upper)
     p = {"max_depth": 4, "eta": 0.3, "seed": 1, "nthread": 1}
     p.update(params)
     if cat_cols:
@@ -219,6 +225,7 @@ def main(out=None):
         lgb_case(f"lgb_{objective}", "pos", {"objective": objective})
     lgb_case("lgb_xendcg", "rank", {"objective": "rank_xendcg"}, groups=True)
     lgb_case("lgb_goss", "bin", {"objective": "binary", "data_sample_strategy": "goss"})
+    xgb_case("xgb_aft", "pos", {"objective": "survival:aft", "aft_loss_distribution": "normal"}, censored=True)
 
 
 if __name__ == "__main__":

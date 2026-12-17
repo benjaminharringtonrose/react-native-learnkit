@@ -98,7 +98,7 @@ To use fewer boosting rounds than `predict` does, load with the
 
 The libraries' own model files ([Loading models](loading-models.md#xgboost-and-lightgbm-files))
 also take ranking objectives (`rank:pairwise`, `rank:ndcg`, `rank:map`,
-`lambdarank`, `rank_xendcg`), `survival:cox`, `binary:logitraw`,
+`lambdarank`, `rank_xendcg`), `survival:cox`, `survival:aft`, `binary:logitraw`,
 `binary:hinge`, `multi:softmax` and several targets (`reg:quantileerror`
 with several quantiles): every objective react-native-forest ran.
 

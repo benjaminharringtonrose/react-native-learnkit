@@ -369,6 +369,14 @@ function matrixOf(rows, names) {
                  flat(globalThis.__learnkit.loadModelFromFile(rangePath, undefined, [0, 5]).decisionFunction(rangeX))),
         'loadModelFromFile passes iterationRange');
 
+  // A Uint8Array is read as its own bytes, even inside a larger buffer.
+  var ubjBytes = new Uint8Array(readBytes(FIXTURES + '/../fixtures/xgb_classifier_multiclass.model.ubj'));
+  var padded = new Uint8Array(ubjBytes.length + 16);
+  padded.set(ubjBytes, 8);
+  check(sameBits(api.loadModel(padded.subarray(8, 8 + ubjBytes.length)).predictProba(rangeX.subarray(0, 4)),
+                 globalThis.__learnkit.loadModel(ubjBytes.buffer).predictProba(rangeX.subarray(0, 4))),
+        'loadModel takes a Uint8Array view');
+
   check(api.nativeVersion() === globalThis.__learnkit.version, 'nativeVersion');
   check(Array.isArray(api.supportedSteps()), 'supportedSteps');
 

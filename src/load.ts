@@ -28,6 +28,10 @@ export function learnkit(): NativeLearnkit {
 // native loader reads text, so it is serialized once here.
 function toNativeSource(source: ModelSource, options?: LoadOptions): string | ArrayBuffer {
   if (typeof source === 'string' || source instanceof ArrayBuffer) return source;
+  // The view's own bytes, not the whole buffer it may share.
+  if (source instanceof Uint8Array) {
+    return source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength) as ArrayBuffer;
+  }
   if (source !== null && typeof source === 'object') {
     if (options?.sha256 !== undefined) {
       throw new Error(
@@ -36,7 +40,7 @@ function toNativeSource(source: ModelSource, options?: LoadOptions): string | Ar
     }
     return JSON.stringify(source);
   }
-  throw new Error('[react-native-learnkit] model source must be an imported .lk.json file, a string or an ArrayBuffer');
+  throw new Error('[react-native-learnkit] model source must be an imported .lk.json file, a string, an ArrayBuffer or a Uint8Array');
 }
 
 /**

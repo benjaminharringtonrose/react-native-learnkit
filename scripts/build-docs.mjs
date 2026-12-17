@@ -43,6 +43,7 @@ const ORDER = [
   'async-and-threads',
   'worklets',
   'checking-parity',
+  'migrating-from-forest',
   'api-reference',
   'supported-models',
   'model-format',

@@ -2025,7 +2025,7 @@ void testBoosters() {
   bad("XGBRegressor", "{}", reg, "the XGBoost model has no 'steps[0].booster.learner'", "no learner");
   bad("XGBRegressor", xgbBooster("reg:squarederror", "5E-1", "", "\"2\""), reg,
       "the XGBoost model takes 2 columns, but the step receives 1", "a column count that disagrees");
-  bad("XGBRegressor", xgbBooster("survival:aft", "5E-1"), reg, "XGBoost objective 'survival:aft' isn't supported",
+  bad("XGBRegressor", xgbBooster("reg:made_up", "5E-1"), reg, "XGBoost objective 'reg:made_up' isn't supported",
       "an unsupported objective");
   bad("XGBClassifier", xgbBooster("reg:squarederror", "5E-1"), two, "objective 'reg:squarederror' doesn't give classes",
       "a classifier with a regression objective");
@@ -2116,6 +2116,11 @@ void testNativeModels() {
   throwsWith([] { load("{\"learner\": {}}"); }, "XGBoost model: the XGBoost model has no",
              "an XGBoost JSON without a model");
   throwsWith([] { load("{\"steps\": []}"); }, "not a learnkit model file", "other JSON is still refused");
+
+  // reg:linear, XGBoost 1.x's name for reg:squarederror.
+  check(sameValues(runRows(*load(xgbBooster("reg:linear", "5E-1")), Method::Predict, {0.25}),
+                   runRows(*load(xgbBooster("reg:squarederror", "5E-1")), Method::Predict, {0.25})),
+        "reg:linear predicts as reg:squarederror");
 
   // iterationRange: rounds [begin, end) of a booster; tree 1 alone adds 0.3.
   auto two = load(xgbBooster("reg:squarederror", "5E-1"));
