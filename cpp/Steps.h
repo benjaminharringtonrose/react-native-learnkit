@@ -372,6 +372,8 @@ std::unique_ptr<Estimator> makeKNeighborsClassifier(const StepInput& in);
 std::unique_ptr<Estimator> makeKNeighborsRegressor(const StepInput& in);
 std::unique_ptr<Estimator> makeRadiusNeighborsClassifier(const StepInput& in);
 std::unique_ptr<Estimator> makeRadiusNeighborsRegressor(const StepInput& in);
+// LocalOutlierFactor with novelty=True: anomaly detection.
+std::unique_ptr<Estimator> makeLocalOutlierFactor(const StepInput& in);
 
 // Naive Bayes (NaiveBayes.cpp).
 std::unique_ptr<Estimator> makeGaussianNB(const StepInput& in);

@@ -345,6 +345,8 @@ trees find the same neighbours.
 | `KNeighborsClassifier`, `RadiusNeighborsClassifier` | `points` (`_fit_X`, one row per training point), `labels` (each point's class index), `metric`, `p` (`minkowski` only), `weights` (`"uniform"` or `"distance"`), `n_neighbors` or `radius`; `RadiusNeighborsClassifier` also `outlier_class` (the class index of `outlier_label_`, or `null`) | `predict_proba`: each neighbour adds its weight to its class, nearest first, then the row is divided by its sum (numpy's). `predict`: the class with the largest total, the first on a tie. A radius row with no neighbours is `outlier_class` (probability 1), or a `ValueError` when it is `null`, as in scikit-learn |
 | `KNeighborsRegressor`, `RadiusNeighborsRegressor` | `points`, `targets` (each point's target), `metric`, `p`, `weights`, `n_neighbors` or `radius` | `predict`: the neighbours' targets averaged (numpy's mean), or weighted by their weights (`sum(y * w) / sum(w)`). A radius row with no neighbours is NaN (`null`), as in scikit-learn with float targets (with integer targets scikit-learn casts its NaN to an integer, whose value depends on the platform) |
 
+| `LocalOutlierFactor` (`novelty=True`) | `points`, `metric`, `p`, `n_neighbors` (`n_neighbors_`), `k_distance` (each point's distance to its `n_neighbors`-th neighbour, `_distances_fit_X_[:, -1]`), `lrd` (each point's local reachability density, `_lrd`), `offset` (`offset_`) | `score_samples`: over the row's neighbours `i`, nearest first, `reach_i = max(d_i, k_distance[i])`; the row's density is `1 / (mean(reach) + 1e-10)` and its score `-mean(lrd[i] / density)` (numpy's means). `decision_function`: `score - offset`. `predict`: -1 below 0, else 1 |
+
 The neighbours of a row are the `n_neighbors` nearest points, the lower
 index first on a tie, or every point at a distance up to and including
 `radius`. `metric` is one of:
@@ -371,7 +373,11 @@ than `1e-5` (squared, relative to `sum(x * x) + sum(y * y)`), whose weight
 scikit-learn's rounding decides. Distances are compared with `scale` set to
 the size of their terms (`sum x^2 + sum y^2`, `sum |x| + sum |y|`, ...).
 Other rows match within the tolerance: `scale` is 1 for probabilities and
-the largest neighbour target for a regressor.
+the largest neighbour target for a regressor. A `LocalOutlierFactor` score
+moves with its distances in proportion, so its `scale` is `|score|` times
+the largest `(sum x^2 + sum y^2) / d^2` (Euclidean) or `1 / d` (cosine)
+over the neighbours whose own distance counts (`d >= k_distance`), plus
+`|offset|`.
 
 ### Ensembles
 

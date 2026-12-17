@@ -28,6 +28,7 @@ Parameters and formulas for each step are in
 | `GradientBoostingClassifier`, `GradientBoostingRegressor` (default or `"zero"` init) | `predict`, `predict_proba`, `decision_function`, `apply` | M2 | supported |
 | `HistGradientBoostingClassifier`, `HistGradientBoostingRegressor`, including categorical features | `predict`, `predict_proba`, `decision_function` | M2, M3 | supported |
 | `IsolationForest` | `predict`, `score_samples`, `decision_function` | M2 | supported |
+| `LocalOutlierFactor` with `novelty=True` (the neighbours' metrics; fitted on dense float64 data) | `predict`, `score_samples`, `decision_function` | v0.8 | supported |
 | `KMeans`, `MiniBatchKMeans` (task `clustering`) | `predict` (the cluster number), `transform` (the distance to each centre) | v0.4 | supported |
 | `VotingClassifier` (soft and hard, with weights) | `predict`, `predict_proba` (soft), `transform` | v0.5 | supported |
 | `VotingRegressor` | `predict`, `transform` | v0.5 | supported |

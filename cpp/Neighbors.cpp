@@ -1,5 +1,6 @@
 // Nearest neighbours: KNeighborsClassifier, KNeighborsRegressor,
-// RadiusNeighborsClassifier, RadiusNeighborsRegressor.
+// RadiusNeighborsClassifier, RadiusNeighborsRegressor, and
+// LocalOutlierFactor(novelty=True).
 //
 // Brute force over the stored training points, whatever algorithm sklearn
 // used to find them (its trees give the same neighbours). Distances are
@@ -52,7 +53,7 @@ bool before(const Hit& a, const Hit& b) {
 
 class Neighbors : public Estimator {
  public:
-  Neighbors(const StepInput& in, bool radius) : Estimator(in), radius_(radius) {
+  Neighbors(const StepInput& in, bool radius, bool weighted = true) : Estimator(in), radius_(radius) {
     const size_t w = in.width();
     const Value& points = member(in.json, "points", in.path);
     if (!points.isArray() || points.size() == 0) fail("'" + in.path + "points' must be a non-empty array of rows");
@@ -80,11 +81,13 @@ class Neighbors : public Estimator {
            metric + "')");
     }
 
-    const std::string& weights = string(in.json, "weights", in.path);
-    if (weights == "distance") {
-      distanceWeights_ = true;
-    } else if (weights != "uniform") {
-      fail("'" + in.path + "weights' must be 'uniform' or 'distance' (got '" + weights + "')");
+    if (weighted) {
+      const std::string& weights = string(in.json, "weights", in.path);
+      if (weights == "distance") {
+        distanceWeights_ = true;
+      } else if (weights != "uniform") {
+        fail("'" + in.path + "weights' must be 'uniform' or 'distance' (got '" + weights + "')");
+      }
     }
 
     if (radius_) {
@@ -195,7 +198,7 @@ class Neighbors : public Estimator {
   bool distanceWeights_ = false;
   double radiusValue_ = 0;
 
- private:
+ protected:  // and to LocalOutlierFactor
   double euclideanNorm(const double* y) const {
     double s = 0;
     for (size_t j = 0; j < inputWidth(); ++j) s += y[j] * y[j];
@@ -411,7 +414,83 @@ class NeighborsRegressor : public Neighbors {
   std::vector<double> targets_;
 };
 
+// LocalOutlierFactor with novelty=True, as sklearn's score_samples: over the
+// k nearest points, reach_i = max(d_i, k_distance[i]); the row's lrd is
+// 1 / (mean(reach) + 1e-10), and its score is -mean(lrd[i] / lrd_row).
+// decision_function is score - offset; predict is -1 below 0, else 1.
+class LocalOutlierFactor : public Neighbors {
+ public:
+  explicit LocalOutlierFactor(const StepInput& in) : Neighbors(in, false, false) {
+    kDistance_ = numbers(in.json, "k_distance", in.path, n_);
+    lrd_ = numbers(in.json, "lrd", in.path, n_);
+    for (size_t i = 0; i < n_; ++i) {
+      if (!std::isfinite(kDistance_[i]) || kDistance_[i] < 0) {
+        fail("'" + in.path + "k_distance' must hold finite numbers of at least 0");
+      }
+      if (!std::isfinite(lrd_[i]) || lrd_[i] < 0) fail("'" + in.path + "lrd' must hold finite numbers of at least 0");
+    }
+    offset_ = number(in.json, "offset", in.path);
+    if (!std::isfinite(offset_)) fail("'" + in.path + "offset' must be a finite number");
+  }
+
+  bool isClassifier() const override { return false; }
+  bool supports(Method m) const override {
+    return m == Method::Predict || m == Method::DecisionFunction || m == Method::ScoreSamples;
+  }
+
+  void compute(Method m, const double* x, double* out) const override {
+    const double score = scoreOf(x, nullptr);
+    const double decision = score - offset_;
+    if (m == Method::ScoreSamples) {
+      out[0] = score;
+    } else if (m == Method::DecisionFunction) {
+      out[0] = decision;
+    } else {
+      out[0] = decision < 0 ? -1 : 1;
+    }
+  }
+
+  // sklearn's distances differ from the exact ones by about DBL_EPSILON
+  // times the size of their terms (Euclidean: squared, so relative to d^2;
+  // cosine: relative to d), and the score moves with them in proportion.
+  double magnitude(const double* x) const override {
+    double spread = 1;
+    const double score = scoreOf(x, &spread);
+    return std::fabs(score) * spread + std::fabs(offset_);
+  }
+
+  bool sameAnswer(size_t i, size_t j) const override { return lrd_[i] == lrd_[j] && kDistance_[i] == kDistance_[j]; }
+
+ private:
+  double scoreOf(const double* x, double* spread) const {
+    const std::vector<Hit>& hits = neighbours(x);
+    const double xs = spread ? size(x) : 0;
+    std::vector<double> reach(hits.size());
+    for (size_t i = 0; i < hits.size(); ++i) {
+      const size_t j = hits[i].index;
+      const double d = distanceOf(hits[i].reduced);
+      reach[i] = std::max(d, kDistance_[j]);
+      if (spread && d >= kDistance_[j] && d > 0) {
+        if (metric_ == Metric::Euclidean) *spread = std::max(*spread, (xs + sizes_[j]) / (d * d));
+        if (metric_ == Metric::Cosine) *spread = std::max(*spread, 1 / d);
+      }
+    }
+    const double k = static_cast<double>(hits.size());
+    const double lrd = 1.0 / (numpySum(reach.data(), reach.size()) / k + 1e-10);
+    std::vector<double> ratios(hits.size());
+    for (size_t i = 0; i < hits.size(); ++i) ratios[i] = lrd_[hits[i].index] / lrd;
+    return -(numpySum(ratios.data(), ratios.size()) / k);
+  }
+
+  std::vector<double> kDistance_, lrd_;
+  double offset_ = 0;
+};
+
 }  // namespace
+
+std::unique_ptr<Estimator> makeLocalOutlierFactor(const StepInput& in) {
+  return std::make_unique<LocalOutlierFactor>(in);
+}
 
 std::unique_ptr<Estimator> makeKNeighborsClassifier(const StepInput& in) {
   return std::make_unique<NeighborsClassifier>(in, false);

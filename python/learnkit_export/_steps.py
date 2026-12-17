@@ -1544,7 +1544,7 @@ _METRICS = {
 
 def _neighbors_base(step):
     name = type(step).__name__
-    weights = "uniform" if step.weights is None else step.weights
+    weights = getattr(step, "weights", "uniform") or "uniform"
     if callable(weights) or weights not in ("uniform", "distance"):
         raise ExportError(f"{name}(weights={step.weights!r}) is not supported: use 'uniform' or 'distance'")
     metric = step.effective_metric_
@@ -1580,12 +1580,15 @@ def _neighbors_base(step):
         "type": name,
         "points": [_floats(r, f"{name} training points") for r in step._fit_X],
         "metric": metric,
-        "weights": weights,
     }
+    if name != "LocalOutlierFactor":
+        doc["weights"] = weights
     if metric == "minkowski":
         doc["p"] = _float(p, f"{name}.p")
     if hasattr(step, "radius") and name.startswith("Radius"):
         doc["radius"] = _float(step.radius, f"{name}.radius")
+    elif name == "LocalOutlierFactor":
+        doc["n_neighbors"] = int(step.n_neighbors_)  # n_neighbors, at most n_samples - 1
     else:
         n = len(step._fit_X)
         if step.n_neighbors > n:
@@ -1624,4 +1627,21 @@ def _neighbors_regressor(step):
         raise ExportError(f"{name} fitted on several targets (or a 2-D y) is not supported: fit it on a 1-D y")
     doc = _neighbors_base(step)
     doc["targets"] = _floats(y, f"{name} training targets")
+    return doc
+
+
+@register("LocalOutlierFactor")
+def _local_outlier_factor(step):
+    if not step.novelty:
+        raise ExportError(
+            "LocalOutlierFactor(novelty=False) has no predict for new rows: fit it with novelty=True "
+            "(scikit-learn's fit_predict labels only the training data)"
+        )
+    doc = _neighbors_base(step)
+    k = step.n_neighbors_
+    # Each training point's distance to its k-th neighbour and its local
+    # reachability density, as fit() computed them.
+    doc["k_distance"] = _floats(np.asarray(step._distances_fit_X_)[:, k - 1], "LocalOutlierFactor k-distances")
+    doc["lrd"] = _floats(step._lrd, "LocalOutlierFactor local reachability densities")
+    doc["offset"] = _float(step.offset_, "LocalOutlierFactor.offset_")
     return doc

@@ -1738,6 +1738,38 @@ void testNeighbors() {
       "'steps[0].targets' must hold finite numbers", "a missing target");
 }
 
+void testLocalOutlierFactor() {
+  std::printf("local outlier factor\n");
+  const std::string out =
+      "{\"task\": \"anomaly_detection\", \"methods\": [\"predict\", \"decision_function\", "
+      "\"score_samples\"]}";
+  const auto lof = [&](const std::string& extra) {
+    return pipeline(1,
+                    "[{\"type\": \"LocalOutlierFactor\", \"points\": [[0], [1], [2], [4]], \"metric\": "
+                    "\"euclidean\", \"n_neighbors\": 2, " +
+                        extra + "}]",
+                    out);
+  };
+  const std::string fitted =
+      "\"k_distance\": [2, 1, 2, 3], \"lrd\": [0.6666666666222222, 0.499999999975, 0.6666666666222222, "
+      "0.399999999984], \"offset\": -1.5";
+  auto m = lof(fitted);
+  // scikit-learn 1.10 on these points: score_samples([[1.5], [20]]), predict.
+  const auto scores = runRows(*m, Method::ScoreSamples, {1.5, 20});
+  check(closeEnough(-0.87500000000625, scores[0], 1) && closeEnough(-9.06666666620622, scores[1], 1),
+        "LocalOutlierFactor score_samples");
+  check(sameValues(runRows(*m, Method::DecisionFunction, {1.5}), {scores[0] + 1.5}), "decision_function");
+  check(sameValues(runRows(*m, Method::Predict, {1.5, 20}), {1, -1}), "LocalOutlierFactor predict");
+  throwsWith([&] { lof("\"k_distance\": [2, 1, 2], \"lrd\": [1, 1, 1, 1], \"offset\": -1.5"); }, "steps[0].k_distance",
+             "too few k-distances");
+  throwsWith([&] { lof("\"k_distance\": [2, 1, 2, -3], \"lrd\": [1, 1, 1, 1], \"offset\": -1.5"); },
+             "'steps[0].k_distance' must hold finite numbers of at least 0", "a negative k-distance");
+  throwsWith([&] { lof("\"k_distance\": [2, 1, 2, 3], \"lrd\": [1, null, 1, 1], \"offset\": -1.5"); },
+             "'steps[0].lrd' must hold finite numbers of at least 0", "a missing lrd");
+  throwsWith([&] { lof("\"k_distance\": [2, 1, 2, 3], \"lrd\": [1, 1, 1, 1], \"offset\": null"); },
+             "'steps[0].offset' must be a finite number", "a missing offset");
+}
+
 void testPacked() {
   std::printf("packed\n");
   const auto bytes = [](const std::string& b64) {
@@ -1931,6 +1963,7 @@ int main(int argc, char** argv) {
       testHashing();
       testPacked();
       testNeighbors();
+      testLocalOutlierFactor();
       if (argc >= 3) testFixtures(argv[2]);
     }
   } catch (const std::exception& e) {

@@ -12,6 +12,10 @@
   `packed=True` to keep the file small. scikit-learn's own rounding decides
   some answers (two points tied at the k-th place, a point on the radius);
   `selfTest()` skips those rows ([Nearest neighbours](docs/model-format.md#nearest-neighbours)).
+- `LocalOutlierFactor` fitted with `novelty=True`: `predict`,
+  `score_samples` and `decision_function` for new rows, with the same
+  metrics. The exporter refuses `novelty=False`, which scikit-learn can't
+  apply to new rows either.
 - Packed arrays: `export(..., packed=True)` writes long lists of numbers as
   base64 of their binary values (float64 or int32), inside the JSON. Float
   arrays come out about 45% smaller and load faster: a 4.9 MB TF-IDF
