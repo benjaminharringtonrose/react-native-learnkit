@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
+
+Gradient boosting libraries: XGBoost and LightGBM models run on the phone
+and match the libraries, exported from a scikit-learn pipeline or loaded
+from the files the libraries save. This takes over from
+react-native-forest, which won't get new versions; see the
+[migration guide](docs/migrating-from-forest.md).
 
 - XGBoost and LightGBM: `XGBClassifier`, `XGBRegressor`, `XGBRFClassifier`,
   `XGBRFRegressor`, `LGBMClassifier` and `LGBMRegressor` run on the phone,
@@ -41,6 +47,11 @@
   `useModelFromFile` option): an XGBoost or LightGBM model keeps only those
   boosting rounds, as XGBoost's `iteration_range`. The parity sample is
   dropped, since it was computed with every round.
+
+Files written for 0.8 load in 0.9 (the format is unchanged:
+`schema_version` 1, or 2 with `packed=True`). learnkit-export 0.9.0 adds
+the XGBoost and LightGBM steps; its samples for them include the raw
+scores and leaves.
 
 ## 0.8.0
 
