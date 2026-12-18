@@ -20,6 +20,9 @@ The rest of preprocessing.
 - `KNNImputer` (`weights` `"uniform"` or `"distance"`, `add_indicator`,
   `keep_empty_features`).
 - `FeatureUnion`, with `transformer_weights`.
+- `apply` on a model whose last step is a `RandomTreesEmbedding` (carried
+  over from 0.14): each tree's leaf. The runtime adds the method, so files
+  already exported have it too.
 - Fix: a `ColumnTransformer` with `transformer_weights` was exported without
   its weights, so the app's outputs were unweighted. Its branches now carry
   a `weight`, in a file of `schema_version` 4, which needs

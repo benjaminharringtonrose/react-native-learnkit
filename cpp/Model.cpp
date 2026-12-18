@@ -386,9 +386,9 @@ void readSteps(const Value& root, Model& m) {
   if (!outputClasses.empty()) {
     // Only these final steps read classes per output (OneVsRestClassifier,
     // MLPClassifier and RidgeClassifier fitted on a label indicator).
-    static const std::unordered_set<std::string> multiOutput = {
-        "MultiOutputClassifier", "ClassifierChain", "OneVsRestClassifier", "MLPClassifier",
-        "RidgeClassifier",       "RidgeClassifierCV"};
+    static const std::unordered_set<std::string> multiOutput = {"MultiOutputClassifier", "ClassifierChain",
+                                                                "OneVsRestClassifier",   "MLPClassifier",
+                                                                "RidgeClassifier",       "RidgeClassifierCV"};
     const Value& steps = requireArray(root, "steps", "");
     const Value* type = steps.size() > 0 && elementIsObject(steps, steps.size() - 1)
                             ? steps.at(steps.size() - 1).find("type")
@@ -458,6 +458,8 @@ void deriveMethods(Model& m) {
       m.inverse = true;
       m.methods.push_back(methodName(Method::InverseTransform));
     }
+    // apply, from a last step that has it (RandomTreesEmbedding; from 0.16).
+    if (m.transformers.back()->applyWidth() > 0) m.methods.push_back(methodName(Method::Apply));
     return;
   }
   if (!m.estimator || m.steps.empty()) return;

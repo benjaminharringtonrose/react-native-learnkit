@@ -287,6 +287,14 @@ class Transformer : public StepBase {
   }
   // Whether unsettled() can ever say true (so selfTest() asks it).
   virtual bool mayBeUnsettled() const { return false; }
+  // apply, for a step that has it (RandomTreesEmbedding: each tree's leaf),
+  // as the last step of a model with no estimator: applyWidth() values a
+  // row, 0 for a step without it. Called after check().
+  virtual size_t applyWidth() const { return 0; }
+  virtual void apply(const double* in, double* out) const {
+    (void)in;
+    (void)out;
+  }
   // For an inexact transform: the size of the terms summed for the outputs
   // of row `in` (as Estimator::magnitude), which scales the parity tolerance.
   // 1 for the rest.

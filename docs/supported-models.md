@@ -47,7 +47,7 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `GradientBoostingClassifier`, `GradientBoostingRegressor` (default or `"zero"` init) | `predict`, `predict_proba`, `decision_function`, `apply`, `staged_predict`, `staged_predict_proba`, `staged_decision_function` |
 | `HistGradientBoostingClassifier`, `HistGradientBoostingRegressor`, including categorical features | `predict`, `predict_proba`, `decision_function`, `staged_predict`, `staged_predict_proba`, `staged_decision_function` |
 | `IsolationForest` | `predict`, `score_samples`, `decision_function` |
-| `RandomTreesEmbedding` (`sparse_output` either way) | `transform` (alone, or into a model; not `apply`) |
+| `RandomTreesEmbedding` (`sparse_output` either way) | `transform` (alone, or into a model); `apply` when it is the last step (from 0.16) |
 | `LocalOutlierFactor` with `novelty=True` (the neighbours' metrics; fitted on dense float64 data) | `predict`, `score_samples`, `decision_function`, `kneighbors` |
 | `KMeans`, `MiniBatchKMeans` (task `clustering`) | `predict` (the cluster number), `transform` (the distance to each centre) |
 | `VotingClassifier` (soft and hard, with weights) | `predict`, `predict_proba` (soft), `transform` |
@@ -127,9 +127,8 @@ An ensemble's members, and a stacking model's final estimator, can be
 whole pipelines of supported steps, other ensembles included.
 
 Not supported yet: `FunctionTransformer` with any other function, or with
-`kw_args` (never: it is arbitrary Python), `MissingIndicator` on string
-columns (`SimpleImputer(add_indicator=True)` flags them), and
-`RandomTreesEmbedding.apply`. From XGBoost and
+`kw_args` (never: it is arbitrary Python), and `MissingIndicator` on string
+columns (`SimpleImputer(add_indicator=True)` flags them). From XGBoost and
 LightGBM: categorical features read from pandas categories (encode them
 first, for example with `OrdinalEncoder`), several targets in an exported
 wrapper, multi-output trees, LightGBM linear trees, and custom objectives.

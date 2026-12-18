@@ -634,7 +634,8 @@ export class LearnkitModel {
   // --- apply -----------------------------------------------------------------
 
   /**
-   * scikit-learn's `apply` (decision trees, forests, gradient boosting): the
+   * scikit-learn's `apply` (decision trees, forests, gradient boosting, and a
+   * model whose last step is a `RandomTreesEmbedding`): the
    * leaf each row reaches in each tree, in scikit-learn's node numbering. Row
    * objects give one array per row; gradient boosting's stages × trees per
    * row are flattened row-major. A `Float64Array` gives a flat

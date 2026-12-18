@@ -729,6 +729,15 @@ class RandomTreesEmbedding : public Transformer {
   bool float32Input() const override { return true; }
   bool sparseOutput() const override { return true; }
 
+  // apply: each tree's leaf node id.
+  size_t applyWidth() const override { return trees_.size(); }
+  void apply(const double* in, double* out) const override {
+    const size_t w = inputWidth();
+    std::vector<double> x(w);
+    for (size_t j = 0; j < w; ++j) x[j] = toFloat32(in[j]);
+    for (size_t t = 0; t < trees_.size(); ++t) out[t] = static_cast<double>(trees_.leaf(t, x.data()));
+  }
+
   void transform(const double* in, double* out) const override {
     SparseRow row;
     transformToSparse(in, row);

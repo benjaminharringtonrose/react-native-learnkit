@@ -1269,6 +1269,8 @@ def fixtures():
     # RandomTreesEmbedding: leaves one-hot encoded, alone (transform), dense
     # into a linear model, sparse into naive Bayes.
     add("random_trees_embedding", RandomTreesEmbedding(n_estimators=10, max_depth=3, random_state=0), iris())
+    add("random_trees_embedding_scaled",
+        make_pipeline(StandardScaler(), RandomTreesEmbedding(n_estimators=6, max_depth=5, random_state=2)), diabetes())
     add("random_trees_embedding_logistic",
         make_pipeline(RandomTreesEmbedding(n_estimators=20, sparse_output=False, random_state=0),
                       LogisticRegression(max_iter=2000)), cancer())
@@ -1823,6 +1825,11 @@ def expected_outputs(model, rows, doc):
         for method in STAGED_METHODS:
             if hasattr(final, method):
                 out[method] = staged_output(model, rows, method)
+    if doc["steps"][-1]["type"] == "RandomTreesEmbedding":
+        # apply, which only the step has (not a pipeline): the runtime runs
+        # the steps before it.
+        final, Xt = _final_and_input(model, rows)
+        out["apply"] = np.asarray(final.apply(Xt), dtype=float).tolist()
     if doc["steps"][-1]["type"] in NAIVE_BAYES:
         # Pipelines don't pass predict_joint_log_proba on; the runtime does.
         final, Xt = _final_and_input(model, rows)

@@ -436,6 +436,10 @@ ModelInfo inspectModel(const char* data, size_t size) {
       logProbaFor(info.steps.back()) != Model::LogProba::None) {
     info.methods.push_back(methodName(Method::PredictLogProba));
   }
+  // apply, from a last RandomTreesEmbedding with no estimator after it.
+  if (!info.steps.empty() && info.task == "transform" && info.steps.back() == "RandomTreesEmbedding") {
+    info.methods.push_back(methodName(Method::Apply));
+  }
   if (!info.steps.empty() && hasDecisionPath(info.steps.back())) {
     info.methods.push_back(methodName(Method::DecisionPath));
   }

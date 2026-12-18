@@ -79,12 +79,16 @@ struct RowRef {
 // sparse row stays sparse through the steps that read one and is written out
 // densely before any other, after the step's checks (and float32 rounding)
 // on its stored values: its other values are zeros.
-RowRef forwardRow(const Model& m, const double* x, Scratch& sc) {
+// With `beforeLast`, the last transformer isn't run (apply on a model with
+// no estimator, which the last step computes).
+RowRef forwardRow(const Model& m, const double* x, Scratch& sc, bool beforeLast = false) {
   RowRef cur{x, nullptr};
   auto nextBuffer = [&]() -> DenseBuffer& { return (!sc.a.v.empty() && cur.dense == sc.a.v.data()) ? sc.b : sc.a; };
   auto nextSparse = [&] { return (cur.sparse == &sc.s1) ? &sc.s2 : &sc.s1; };
   auto densify = [&] { cur = {nextBuffer().write(*cur.sparse), nullptr}; };
-  for (const auto& t : m.transformers) {
+  const size_t steps = m.transformers.size() - (beforeLast ? 1 : 0);
+  for (size_t k = 0; k < steps; ++k) {
+    const auto& t = m.transformers[k];
     if (cur.sparse) {
       t->checkSparse(*cur.sparse);
       if (t->sparseInput()) {
@@ -138,6 +142,23 @@ RowRef forwardRow(const Model& m, const double* x, Scratch& sc) {
 RowRef forward(const Model& m, const double* x, size_t row, Scratch& sc) {
   try {
     return forwardRow(m, x, sc);
+  } catch (const ValueError& e) {
+    fail("row " + std::to_string(row) + ": " + e.what());
+  }
+}
+
+// Whether `method` is the last transformer's apply (a model with no estimator).
+bool transformerApply(const Model& m, Method method) {
+  return method == Method::Apply && !m.estimator && !m.transformers.empty() && m.transformers.back()->applyWidth() > 0;
+}
+
+// The last transformer's apply on input row `x`, into `out`.
+void applyRow(const Model& m, const double* x, size_t row, Scratch& sc, double* out) {
+  try {
+    const RowRef z = forwardRow(m, x, sc, true);
+    const Transformer& last = *m.transformers.back();
+    last.check(z.dense);
+    last.apply(z.dense, out);
   } catch (const ValueError& e) {
     fail("row " + std::to_string(row) + ": " + e.what());
   }
@@ -259,6 +280,7 @@ bool tiedClasses(const Estimator& e, const double* z, size_t expected, size_t ac
 bool supports(const Model& m, Method method) {
   if (method == Method::InverseTransform) return m.inverse;
   if (method == Method::Transform && !m.estimator) return !m.transformers.empty();
+  if (transformerApply(m, method)) return true;
   if (method == Method::PredictLogProba) return m.logProba != Model::LogProba::None;
   return m.estimator && m.estimator->supports(method);
 }
@@ -272,6 +294,7 @@ size_t outputWidth(const Model& m, Method method) {
   if (!supports(m, method)) return 0;
   if (method == Method::InverseTransform) return m.numFeatures();
   if (method == Method::Transform && !m.estimator) return m.transformers.back()->outputWidth();
+  if (transformerApply(m, method)) return m.transformers.back()->applyWidth();
   if (method == Method::PredictLogProba && m.logProba == Model::LogProba::LogOfProba) {
     return m.estimator->width(Method::PredictProba);
   }
@@ -312,6 +335,10 @@ void runRows(const Model& m, Method method, const double* X, size_t begin, size_
   Scratch sc(maxWidth(m));
   if (method == Method::InverseTransform) {
     for (size_t r = begin; r < end; ++r) inverseRow(m, X + r * nf, r, sc, out + r * width);
+    return;
+  }
+  if (transformerApply(m, method)) {
+    for (size_t r = begin; r < end; ++r) applyRow(m, X + r * nf, r, sc, out + r * width);
     return;
   }
   for (size_t r = begin; r < end; ++r) {
@@ -510,6 +537,18 @@ SelfTestResult selfTest(const Model& m) {
         const double scale = inverseMagnitude(m, x, sc);
         for (size_t k = 0; k < o.width; ++k) {
           if (!closeEnough(expected[k], actual[k], scale)) record(o, r, k, expected[k], actual[k]);
+        }
+      }
+      continue;
+    }
+    if (transformerApply(m, o.method)) {
+      // Leaf ids: equal or not.
+      for (size_t r = 0; r < s.rows; ++r) {
+        applyRow(m, &s.inputs[r * nf], r, sc, actual.data());
+        const double* expected = &o.values[r * o.width];
+        result.values += o.width;
+        for (size_t k = 0; k < o.width; ++k) {
+          if (expected[k] != actual[k]) record(o, r, k, expected[k], actual[k]);
         }
       }
       continue;
