@@ -160,6 +160,50 @@ packed: float arrays such as coefficients, stored points and weights
 tree node indices, which are shorter as JSON. A file with nothing packed
 keeps `schema_version` 1. `learnkit-export` doesn't write `f32` yet.
 
+## Binary files
+
+A binary model file (`.lkb`, react-native-learnkit 0.19 and later) is the
+same document with its long lists of numbers moved out of the JSON, stored
+as raw little-endian values the loader copies rather than parses. For a
+large tree ensemble that is most of the load time: a 400-tree forest of 2.2
+million nodes (98 MB of JSON) loads in 69 ms instead of 283 ms on a Mac, and
+the file is 13% smaller.
+
+| Bytes | Content |
+| --- | --- |
+| 0–3 | `LKB1`: the magic and the container version (`1`) |
+| 4–7 | The header's length in bytes, a little-endian uint32 |
+| 8– | The header: a learnkit document in UTF-8 JSON, as described on this page |
+| | Zero bytes up to the next multiple of 8, counted from the file's start |
+| | The buffer, to the end of the file |
+
+In the header, any array of numbers under `steps` may be a raw array: an
+object that points into the buffer.
+
+```json
+{ "raw": "i16", "shape": [2, 3], "offset": 64 }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `raw` | The element type: `"f64"`, `"f32"`, `"i32"`, `"i16"` or `"i8"` (float64, float32, and signed integers of 32, 16 and 8 bits), each read as float64 |
+| `shape` | `[n]` or `[rows, columns]`, row-major, as for [packed arrays](#packed-arrays) |
+| `offset` | Where the values start, in bytes from the buffer's start: a multiple of the element's size |
+
+A raw array has only these three fields, and is read as exactly the plain
+list it stands for, so steps see the same values as from JSON. The loader
+checks that every array lies inside the buffer; a raw array in a JSON file
+is refused. The header's `schema_version` follows the rules below; the
+exporter writes at least 2. A runtime before 0.19 refuses a binary file
+with "JSON parse error".
+
+`learnkit-export` writes one for a path ending in `.lkb`, or with
+`binary=True` (`to_binary(document)` gives the bytes). It stores every list
+of 16 or more numbers, and every rectangular list of lists, in the
+narrowest type that holds its values exactly: tree node indices and
+features as int8 or int16, thresholds as float32 where float32 holds them
+exactly, and float64 otherwise.
+
 ## Categories
 
 A `"category"` feature takes strings. Every string a step was fitted with

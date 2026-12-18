@@ -24,7 +24,7 @@ from ._format import (
     PLAIN_SCHEMA_VERSION,
     SKLEARN_TESTED,
 )
-from ._packed import pack_arrays
+from ._packed import pack_arrays, to_binary
 from ._targets import decode
 from ._steps import (
     SELECTORS,
@@ -684,8 +684,19 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
     return doc
 
 
-def export(estimator, path=None, *, sample=None, metadata=None, text_feature="text", packed=False, target_encoder=None):
-    """Writes a fitted estimator or Pipeline to `path` as .lk.json.
+def export(
+    estimator,
+    path=None,
+    *,
+    sample=None,
+    metadata=None,
+    text_feature="text",
+    packed=False,
+    target_encoder=None,
+    binary=None,
+):
+    """Writes a fitted estimator or Pipeline to `path` as .lk.json, or as a
+    binary file (.lkb).
 
     `sample` is optional input rows (a DataFrame or 2-D array). Their inputs
     and scikit-learn's outputs are embedded so the app can check, on the
@@ -705,6 +716,12 @@ def export(estimator, path=None, *, sample=None, metadata=None, text_feature="te
     MultiLabelBinarizer that encoded y, so the app gets the original labels
     (see build_document).
 
+    `binary=True`, or a `path` ending in .lkb, writes a binary file: the
+    document as a JSON header, its lists of numbers raw after it (see
+    to_binary). It loads several times faster than JSON for a large model,
+    such as a big forest, in react-native-learnkit 0.19 or later; the app
+    loads it from a file or bytes, not as an imported object.
+
     Returns the document as a dict; with `path=None` nothing is written. To
     check the file in the app, publish `file_sha256(path)` with it and pass
     that to `loadModelFromFile(path, { sha256 })`.
@@ -717,7 +734,12 @@ def export(estimator, path=None, *, sample=None, metadata=None, text_feature="te
         packed=packed,
         target_encoder=target_encoder,
     )
-    if path is not None:
+    if binary is None:
+        binary = path is not None and str(path).endswith(".lkb")
+    if binary and path is not None:
+        with open(path, "wb") as f:
+            f.write(to_binary(doc))
+    elif path is not None:
         with open(path, "w", encoding="utf-8") as f:
             # Python's float repr is the shortest string that reads back to
             # the same double, so the runtime sees exactly the fitted values.

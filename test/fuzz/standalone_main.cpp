@@ -9,6 +9,7 @@
 // (huge, negative, fractional, null), an array emptied, shortened or repeated, a string
 // swapped for another from the same file, or a byte changed. It prints the
 // seed, and on a crash the input is in fuzz-crash.lk.json.
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -71,7 +72,46 @@ const char* const kEdgeValues[] = {"0",       "-1",         "1",          "2",  
                                    "1e15",    "1e300",      "-1e300",     "1e-300",     "9007199254740993",
                                    "null",    "true",       "\"\"",       "[]",         "{}"};
 
+std::string mutateJson(std::string s, std::mt19937_64& rng);
+
+// A binary file (.lkb): its JSON header mutated as JSON (the length and
+// padding rewritten to match, so the input gets past the start), a byte of
+// the buffer changed, or the buffer cut short.
+std::string mutateBinary(const std::string& s, std::mt19937_64& rng) {
+  auto pick = [&rng](size_t n) { return std::uniform_int_distribution<size_t>(0, n - 1)(rng); };
+  const auto* b = reinterpret_cast<const unsigned char*>(s.data());
+  const size_t length = b[4] | (b[5] << 8) | (b[6] << 16) | (static_cast<size_t>(b[7]) << 24);
+  if (length > s.size() - 8) return mutateJson(s, rng);
+  std::string header = s.substr(8, length);
+  const size_t start = std::min(s.size(), (8 + length + 7) / 8 * 8);
+  std::string buffer = s.substr(start);
+  switch (pick(4)) {
+    case 0:
+    case 1:
+      header = mutateJson(header, rng);
+      break;
+    case 2:
+      if (!buffer.empty()) buffer[pick(buffer.size())] = static_cast<char>(pick(256));
+      break;
+    default:
+      buffer.resize(buffer.empty() ? 0 : pick(buffer.size()));
+      break;
+  }
+  std::string out = "LKB1";
+  for (int k = 0; k < 4; ++k) out.push_back(static_cast<char>((header.size() >> (8 * k)) & 0xff));
+  out += header;
+  while (out.size() % 8) out.push_back('\0');
+  return out + buffer;
+}
+
 std::string mutate(std::string s, std::mt19937_64& rng) {
+  if (s.size() >= 8 && s.compare(0, 4, "LKB1") == 0 && std::uniform_int_distribution<int>(0, 9)(rng) != 0) {
+    return mutateBinary(s, rng);
+  }
+  return mutateJson(std::move(s), rng);
+}
+
+std::string mutateJson(std::string s, std::mt19937_64& rng) {
   std::vector<Span> numbers, strings, arrays;
   scan(s, &numbers, &strings, &arrays);
   auto pick = [&rng](size_t n) { return std::uniform_int_distribution<size_t>(0, n - 1)(rng); };

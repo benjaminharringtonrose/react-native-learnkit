@@ -11,6 +11,7 @@
 
 #include "JsonValue.h"
 #include "Model.h"
+#include "Packed.h"
 
 namespace learnkit {
 
@@ -349,6 +350,17 @@ ModelInfo inspectModel(const char* data, size_t size) {
   if (libraryFormat(data, size) != LibraryFormat::None) return inspectLibraryModel(data, size);
   ModelInfo info;
   info.bytes = size;
+  // A binary file (.lkb): its JSON header, which holds everything inspected.
+  BinaryFile binary;
+  try {
+    if (readBinaryFile(data, size, &binary)) {
+      data = binary.header;
+      size = binary.headerSize;
+    }
+  } catch (const std::exception& e) {
+    info.problems.push_back(e.what());
+    return info;
+  }
   // A UTF-8 byte order mark, which the loader skips too.
   const auto* bytes = reinterpret_cast<const unsigned char*>(data);
   const size_t bom = size >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;

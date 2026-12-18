@@ -20,11 +20,32 @@
 
 namespace learnkit {
 
-// Replaces every packed array under `v` (objects and arrays, recursively).
-// `path` names `v` in messages ("steps"). Throws std::runtime_error naming
-// the field when a packed array is malformed or its data doesn't match its
-// shape.
-void unpackArrays(Value& v, const std::string& path);
+// A binary model file (.lkb, 0.19): "LKB1", the JSON header's length in
+// bytes (uint32, little-endian), the header (a learnkit document), zeros to
+// a multiple of 8 bytes from the start of the file, then the buffer, to the
+// end of the file. In the header's steps, a raw array
+//
+//   {"raw": "i16", "shape": [rows, columns], "offset": 4096}
+//
+// stands for the little-endian values in the buffer from `offset` (bytes, a
+// multiple of the element size): "raw" is f64, f32, i32, i16 or i8.
+struct BinaryFile {
+  const char* header = nullptr;
+  size_t headerSize = 0;
+  const unsigned char* buffer = nullptr;
+  size_t bufferSize = 0;
+};
+
+// Whether `data` is a binary model file (starts "LKB"); if so, its parts in
+// `out`, pointing into `data`. Throws when it starts so but is malformed.
+bool readBinaryFile(const char* data, size_t size, BinaryFile* out);
+
+// Replaces every packed array under `v` (objects and arrays, recursively),
+// and every raw array with its values from `binary`'s buffer (a raw array
+// without one is an error). `path` names `v` in messages ("steps"). Throws
+// std::runtime_error naming the field when an array is malformed or its data
+// doesn't match its shape.
+void unpackArrays(Value& v, const std::string& path, const BinaryFile* binary = nullptr);
 
 // Standard base64 (RFC 4648, with padding). Throws std::invalid_argument on
 // anything else.

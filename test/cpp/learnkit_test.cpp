@@ -3853,6 +3853,94 @@ void testNativeModels() {
              "bytes after a UBJSON document");
 }
 
+// Binary model files (.lkb, 0.19): "LKB1", the header's length, the JSON
+// header, zeros to a multiple of 8, the buffer its raw arrays point into.
+std::string binaryFile(const std::string& header, const std::string& buffer, const char* magic = "LKB1") {
+  std::string out(magic, 4);
+  const uint32_t n = static_cast<uint32_t>(header.size());
+  for (int k = 0; k < 4; ++k) out.push_back(static_cast<char>((n >> (8 * k)) & 0xff));
+  out += header;
+  while (out.size() % 8) out.push_back('\0');
+  return out + buffer;
+}
+
+template <typename T>
+std::string bytesOf(std::initializer_list<T> values) {
+  std::string out;
+  for (T v : values) {
+    unsigned char b[sizeof(T)];
+    std::memcpy(b, &v, sizeof(T));  // the tests run on little-endian hosts
+    out.append(reinterpret_cast<char*>(b), sizeof(T));
+  }
+  return out;
+}
+
+void testBinaryFiles() {
+  std::printf("binary model files\n");
+  const std::string features = "[{\"name\": \"a\", \"type\": \"number\"}, {\"name\": \"b\", \"type\": \"number\"}]";
+  auto linear = [&](const std::string& coef, const std::string& buffer) {
+    return binaryFile(
+        doc(kHeader, features, "[{\"type\": \"LinearRegression\", \"coef\": " + coef + ", \"intercept\": 1}]"), buffer);
+  };
+  auto loadBytes = [](const std::string& b) { return loadModel(b.data(), b.size()); };
+  const std::string f64 = bytesOf<double>({2, 3});
+  // Each element type gives the same numbers; schema_version 1 doesn't stop
+  // a binary file's arrays from unpacking.
+  for (const auto& [kind, buffer] : std::vector<std::pair<std::string, std::string>>{{"f64", f64},
+                                                                                     {"f32", bytesOf<float>({2, 3})},
+                                                                                     {"i32", bytesOf<int32_t>({2, 3})},
+                                                                                     {"i16", bytesOf<int16_t>({2, 3})},
+                                                                                     {"i8", bytesOf<int8_t>({2, 3})}}) {
+    auto m = loadBytes(linear("{\"raw\": \"" + kind + "\", \"shape\": [2], \"offset\": 0}", buffer));
+    check(sameValues(runRows(*m, Method::Predict, {1, 1}), {6}), "a binary file's " + kind + " array");
+  }
+  // Two arrays, the second at an offset; negative int8s. (Matrices: the
+  // binary fixtures.)
+  auto two = loadBytes(
+      binaryFile(doc(kHeader, features,
+                     "[{\"type\": \"StandardScaler\", \"mean\": {\"raw\": \"i8\", \"shape\": [2], \"offset\": 0}, "
+                     "\"scale\": {\"raw\": \"f64\", \"shape\": [2], \"offset\": 8}}]",
+                     "{\"task\": \"transform\", \"methods\": [\"transform\"]}"),
+                 bytesOf<int8_t>({-1, 2}) + std::string(6, '\0') + bytesOf<double>({2, 4})));
+  check(sameValues(runRows(*two, Method::Transform, {1, 1}), {1, -0.25}), "a binary file's arrays at their offsets");
+  const std::string text =
+      doc(kHeader, features, "[{\"type\": \"LinearRegression\", \"coef\": [2, 3], \"intercept\": 1}]");
+  const std::string withHeader = binaryFile(text, "");
+  check(sameValues(runRows(*loadBytes(withHeader), Method::Predict, {1, 1}), {6}), "a binary file with no buffer");
+  const ModelInfo info = inspectModel(withHeader.data(), withHeader.size());
+  check(info.supported() && info.task == "regression" && info.bytes == withHeader.size(),
+        "inspectModel reads a binary file's header");
+
+  throwsWith([&] { loadBytes(binaryFile(text, "", "LKB2")); },
+             "binary model file version '2' isn't one this runtime reads", "a later binary version");
+  throwsWith([&] { loadBytes(std::string("LKB1\x01\x00", 6)); }, "shorter than its 8-byte start", "a cut-off start");
+  throwsWith([&] { loadBytes(std::string("LKB1\xff\x00\x00\x00{}", 10)); }, "header is 255 bytes, but only 2 follow",
+             "a header longer than the file");
+  throwsWith([&] { loadBytes(std::string("LKB1\x02\x00\x00\x00{}", 10)); }, "ends inside the padding",
+             "a file cut inside the padding");
+  throwsWith([&] { loadBytes(binaryFile("[1]", "")); }, "header must be a JSON object",
+             "a header that isn't an object");
+  throwsWith([&] { loadBytes(linear("{\"raw\": \"f64\", \"shape\": [3], \"offset\": 0}", f64)); },
+             "asks for more values than the buffer holds from offset 0 (2 f64)", "a shape past the buffer");
+  throwsWith([&] { loadBytes(linear("{\"raw\": \"f64\", \"shape\": [1], \"offset\": 16}", f64)); },
+             "asks for more values than the buffer holds from offset 16", "an array at the buffer's end");
+  throwsWith([&] { loadBytes(linear("{\"raw\": \"f64\", \"shape\": [1], \"offset\": 24}", f64)); },
+             "offset' must be a whole number from 0 to 16", "an offset past the buffer");
+  throwsWith([&] { loadBytes(linear("{\"raw\": \"f64\", \"shape\": [1], \"offset\": 4}", f64)); },
+             "must be a multiple of 8 (the size of f64)", "a misaligned offset");
+  throwsWith([&] { loadBytes(linear("{\"raw\": \"u64\", \"shape\": [2], \"offset\": 0}", f64)); },
+             "raw' must be 'f64', 'f32', 'i32', 'i16' or 'i8' (got 'u64')", "an unknown element type");
+  throwsWith([&] { loadBytes(linear("{\"raw\": \"f64\", \"shape\": [2], \"offset\": 0, \"base64\": \"\"}", f64)); },
+             "has only 'raw', 'shape' and 'offset' (found 'base64')", "an extra field");
+  throwsWith([&] { loadBytes(linear("{\"raw\": \"f64\", \"shape\": [2, 2, 2], \"offset\": 0}", f64)); },
+             "must be [length] or [rows, columns]", "a 3-D shape");
+  const std::string inJson = doc("\"format\": \"learnkit\", \"schema_version\": 2", features,
+                                 "[{\"type\": \"LinearRegression\", \"coef\": {\"raw\": \"f64\", \"shape\": [2], "
+                                 "\"offset\": 0}, \"intercept\": 1}]");
+  throwsWith([&] { loadBytes(inJson); }, "is a binary array ('raw'), which only a binary model file (.lkb) can hold",
+             "a raw array in a JSON file");
+}
+
 void testPacked() {
   std::printf("packed\n");
   const auto bytes = [](const std::string& b64) {
@@ -3981,6 +4069,45 @@ void checkNativeFixture(const std::string& fixture, const std::string& native) {
   }
 }
 
+// A fixture written as a binary file (`<name>.lkb`, 0.19) beside its JSON:
+// the same model, the same bits from every method on the sample, and
+// inspectModel reads its header.
+void checkBinaryFixture(const std::string& fixture, const std::string& binary) {
+  const std::string name = binary.substr(binary.find_last_of('/') + 1);
+  const auto ref = load(readFile(fixture));
+  std::shared_ptr<Model> m;
+  try {
+    m = loadModelFile(binary);
+  } catch (const std::exception& e) {
+    check(false, name + ": " + e.what());
+    return;
+  }
+  check(m->task == ref->task && m->methods == ref->methods && m->classes.size() == ref->classes.size() &&
+            m->numFeatures() == ref->numFeatures() && m->hasSample == ref->hasSample,
+        name + ": task, methods, classes, features and sample as the JSON file's");
+  if (m->hasSample) {
+    const SelfTestResult r = selfTest(*m);
+    check(r.failures.empty() && r.values > 0, name + ": selfTest");
+  }
+  const std::string bytes = readFile(binary);
+  const ModelInfo info = inspectModel(bytes.data(), bytes.size());
+  std::vector<std::string> methods = m->methods;
+  methods.erase(std::remove(methods.begin(), methods.end(), "inverse_transform"), methods.end());
+  check(info.supported() && info.task == taskName(m->task) && info.methods == methods &&
+            info.numFeatures == m->numFeatures() && info.hasSample == m->hasSample && info.bytes == bytes.size(),
+        name + ": inspectModel reads its header" + (info.problems.empty() ? std::string() : ": " + info.problems[0]));
+  const std::vector<double>& X = ref->sample.inputs;
+  const size_t rows = ref->sample.rows;
+  for (const std::string& methodText : m->methods) {
+    Method method;
+    if (!methodFromName(methodText, &method) || method == Method::InverseTransform || rows == 0) continue;
+    const bool sameOut = isPacked(method)
+                             ? sameBits(runPacked(*m, method, X.data(), rows), runPacked(*ref, method, X.data(), rows))
+                             : sameBits(runRows(*m, method, X), runRows(*ref, method, X));
+    check(sameOut, name + ": " + methodText + " gives the JSON file's bits");
+  }
+}
+
 void testFixtures(const std::string& dir, bool generated) {
   const auto files = fixtureFiles(dir);
   std::printf("fixtures (%zu in %s)\n", files.size(), dir.c_str());
@@ -3997,6 +4124,15 @@ void testFixtures(const std::string& dir, bool generated) {
     }
   }
   if (natives) std::printf("  %zu in the libraries' own formats\n", natives);
+  size_t binaries = 0;
+  for (const auto& f : files) {
+    const std::string stem = f.substr(0, f.size() - std::string(".lk.json").size());
+    if (std::ifstream(stem + ".lkb").good()) {
+      checkBinaryFixture(f, stem + ".lkb");
+      ++binaries;
+    }
+  }
+  if (binaries) std::printf("  %zu as binary files\n", binaries);
   // inspectModel agrees with a full load on every fixture.
   for (const auto& f : files) {
     const std::string text = readFile(f);
@@ -4233,6 +4369,7 @@ int main(int argc, char** argv) {
       testTfidf();
       testHashing();
       testPacked();
+      testBinaryFiles();
       testNeighbors();
       testLocalOutlierFactor();
       testSvm();
