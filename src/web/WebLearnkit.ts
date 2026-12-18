@@ -163,6 +163,33 @@ function kindOf(v: unknown): string {
   return 'an object';
 }
 
+// A hashed feature's value as JSON, as writeHashed() in cpp/LearnkitJsi.cpp
+// writes it (hashedJson() in cpp/Model.h): NaN is null, infinities 1e999 and
+// -1e999, every other number one that reads back exactly.
+const MAX_HASHED_DEPTH = 8;
+
+function hashedJson(v: unknown, depth: number, r: number, name: string): string {
+  if (depth > MAX_HASHED_DEPTH) fail(`row ${r}: '${name}' is nested too deeply`);
+  if (v === null) return 'null';
+  if (typeof v === 'boolean') return v ? 'true' : 'false';
+  if (typeof v === 'number') {
+    if (Number.isNaN(v)) return 'null';
+    if (!Number.isFinite(v)) return v > 0 ? '1e999' : '-1e999';
+    return String(v);
+  }
+  if (typeof v === 'string') return JSON.stringify(v);
+  if (typeof v === 'function') fail(`row ${r}: '${name}' holds a function`);
+  if (Array.isArray(v)) return `[${v.map((x) => hashedJson(x, depth + 1, r, name)).join(',')}]`;
+  if (typeof v === 'object') {
+    const parts: string[] = [];
+    for (const key in v as Record<string, unknown>) {
+      parts.push(`${JSON.stringify(key)}:${hashedJson((v as Record<string, unknown>)[key], depth + 1, r, name)}`);
+    }
+    return `{${parts.join(',')}}`;
+  }
+  return fail(`row ${r}: '${name}' holds undefined, which isn't a feature's value`);
+}
+
 function readInput(info: Info, input: unknown, method: MethodName): Input {
   if (method === 'inverseTransform') {
     // Transform's output columns, as numbers.
@@ -181,6 +208,15 @@ function readInput(info: Info, input: unknown, method: MethodName): Input {
     const strings: string[] = [];
     const index = new Map<string, number>();
     const optional = new Set(info.optionalFeatures);
+    const intern = (text: string): number => {
+      let i = index.get(text);
+      if (i === undefined) {
+        i = strings.length;
+        strings.push(text);
+        index.set(text, i);
+      }
+      return i;
+    };
     for (let r = 0; r < rows; r++) {
       const row: unknown = input[r];
       if (row === null || typeof row !== 'object' || Array.isArray(row)) {
@@ -188,27 +224,25 @@ function readInput(info: Info, input: unknown, method: MethodName): Input {
       }
       for (let j = 0; j < nf; j++) {
         const name = info.featureNames[j] as string;
-        const number = info.featureTypes[j] === 'number';
+        const type = info.featureTypes[j];
+        const number = type === 'number';
         const v = (row as Record<string, unknown>)[name];
         let cell = NaN;
         if (v === null) {
           // missing
         } else if (number && typeof v === 'number') {
           cell = v;
-        } else if (!number && typeof v === 'string') {
-          let i = index.get(v);
-          if (i === undefined) {
-            i = strings.length;
-            strings.push(v);
-            index.set(v, i);
-          }
-          cell = i;
+        } else if (type === 'hashed' && (typeof v === 'object' || typeof v === 'function')) {
+          cell = intern(hashedJson(v, 0, r, name));
+        } else if (!number && type !== 'hashed' && typeof v === 'string') {
+          cell = intern(v);
         } else if (v === undefined && optional.has(name)) {
           cell = number ? 0 : -1; // left out: 0, or a string the model doesn't know (absentValue in Model.h)
         } else if (v === undefined) {
           fail(`row ${r} has no '${name}' (use null for a missing value)`);
         } else {
-          fail(`row ${r}: '${name}' must be ${number ? 'a number' : 'a string'} or null (got ${kindOf(v)})`);
+          const want = number ? 'a number' : type === 'hashed' ? 'an object or an array' : 'a string';
+          fail(`row ${r}: '${name}' must be ${want} or null (got ${kindOf(v)})`);
         }
         X[r * nf + j] = cell;
       }
@@ -220,7 +254,7 @@ function readInput(info: Info, input: unknown, method: MethodName): Input {
       const type = info.featureTypes[j];
       if (type !== 'number') {
         fail(
-          `this model has ${type === 'text' ? 'text' : 'category'} features ('${info.featureNames[j]}'), ` +
+          `this model has ${type} features ('${info.featureNames[j]}'), ` +
             "which a Float64Array can't hold; pass an array of row objects",
         );
       }

@@ -1121,7 +1121,7 @@ void testCategories() {
              "row 0: 'a' is infinite; step 0 (ColumnTransformer), 'num' step 0 (StandardScaler) needs finite values",
              "an inner step's error names its place");
   throwsWith([&] { withFeatures({{"a", "unused"}}, ct, reg); },
-             "'input.features[0].type' must be 'number', 'category' or 'text'", "no fourth feature type");
+             "'input.features[0].type' must be 'number', 'category', 'text' or 'hashed'", "no other feature type");
 
   // A model that encodes its own categories carries the encoder as
   // "preprocessor", run as part of its step.
@@ -3197,6 +3197,72 @@ void testInspect() {
 
 // Python's lower() and re word splitting, against test/text/cases.json
 // (written by Python: scripts/generate_text_cases.py).
+// FeatureHasher (0.20): a hashed column's JSON, hashed as scikit-learn's
+// _hashing_fast.transform does; the load-time checks.
+void testFeatureHasher() {
+  std::printf("FeatureHasher\n");
+  check(
+      hashedNumber(INFINITY) == "1e999" && hashedNumber(-INFINITY) == "-1e999" && hashedNumber(std::nan("")) == "null",
+      "hashed numbers: infinities as 1e999, NaN as null");
+  const std::string bigText = "[1e999, -1e999, 0.1]";
+  const Value big = parseJson(bigText.data(), bigText.size());
+  check(std::isinf(big.numberAt(0)) && big.numberAt(0) > 0 && std::isinf(big.numberAt(1)) && big.numberAt(1) < 0 &&
+            big.numberAt(2) == 0.1,
+        "1e999 reads back as an infinity");
+  const std::string sampleText = R"({"a": 1.5, "b\"": "x\n", "c": [true, null]})";
+  const Value sample = parseJson(sampleText.data(), sampleText.size());
+  check(hashedJson(sample, "s") == R"({"a":1.5,"b\"":"x\u000a","c":[true,null]})", "a sample's value as JSON");
+
+  const auto hasher = [](const std::string& fields) {
+    return "[{\"type\": \"FeatureHasher\", \"n_features\": 8, \"alternate_sign\": true, " + fields + "}]";
+  };
+  auto dict = withFeatures({{"f", "hashed"}}, hasher("\"input_type\": \"dict\""), kTransform);
+  const auto column = [](const std::string& name) {
+    const int32_t h = murmurhash3_32(name, 0);
+    return std::pair<size_t, double>(static_cast<size_t>(std::abs(int64_t{h}) % 8), h < 0 ? -1.0 : 1.0);
+  };
+  std::vector<double> want(8, 0.0);
+  const auto [a, sa] = column("a");
+  const auto [cx, sx] = column("c=x");
+  want[a] += 2.5 * sa;
+  want[cx] += 1 * sx;
+  const double id = dict->strings.intern(R"({"a": 2.5, "b": 0, "c": "x"})");
+  check(sameValues(runRows(*dict, Method::Transform, {id}), want),
+        "FeatureHasher dict: a value per name, 'name=value' for a string, 0 skipped");
+  throwsWith([&] { runRows(*dict, Method::Transform, {dict->strings.intern("[\"a\"]")}); }, "'f' must hold a dict",
+             "a list where a dict is wanted");
+  throwsWith([&] { runRows(*dict, Method::Transform, {dict->strings.intern("{\"a\": [1]}")}); },
+             "whose value isn't a number or a string", "a list as a feature's value");
+  throwsWith([&] { runRows(*dict, Method::Transform, {dict->strings.intern("{\"a\": ")}); }, "doesn't hold features",
+             "JSON that doesn't parse");
+  auto names = withFeatures({{"f", "hashed"}}, hasher("\"input_type\": \"string\""), kTransform);
+  std::vector<double> twice(8, 0.0);
+  twice[a] += 2 * sa;
+  check(sameValues(runRows(*names, Method::Transform, {names->strings.intern("[\"a\", \"a\"]")}), twice),
+        "FeatureHasher string: each name counts 1, duplicates summed");
+  auto pairs = withFeatures({{"f", "hashed"}}, hasher("\"input_type\": \"pair\""), kTransform);
+  throwsWith([&] { runRows(*pairs, Method::Transform, {pairs->strings.intern("[[\"a\"]]")}); },
+             "must hold a list of [name, value] pairs", "a pair without its value");
+
+  throwsWith([&] { withFeatures({{"f", "number"}}, hasher("\"input_type\": \"dict\""), kTransform); },
+             "reads one hashed column, but it receives 'f', which isn't hashed features", "a number column");
+  throwsWith([&] { withFeatures({{"f", "hashed"}}, hasher("\"input_type\": \"rows\""), kTransform); },
+             "'steps[0].input_type' must be 'dict', 'pair' or 'string'", "an unknown input_type");
+  throwsWith(
+      [&] {
+        withFeatures({{"f", "hashed"}},
+                     "[{\"type\": \"FeatureHasher\", \"n_features\": 2000000, \"alternate_sign\": true, "
+                     "\"input_type\": \"dict\"}]",
+                     kTransform);
+      },
+      "n_features", "more columns than the runtime gives");
+  throwsWith(
+      [&] {
+        withFeatures({{"f", "hashed"}}, "[{\"type\": \"StandardScaler\", \"mean\": [0], \"scale\": [1]}]", kTransform);
+      },
+      "can't read hashed features, but its column 'f' holds them", "hashed features where numbers are wanted");
+}
+
 void testText(const std::string& formatDir) {
   std::printf("text\n");
   const std::string path = formatDir + "/../text/cases.json";
@@ -4712,6 +4778,7 @@ int main(int argc, char** argv) {
       testInspect();
       testFiles(first);
       testText(first);
+      testFeatureHasher();
       testVectorizer();
       testTfidf();
       testHashing();

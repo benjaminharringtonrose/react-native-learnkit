@@ -1929,3 +1929,29 @@ def test_scalers_after_a_sparse_step_match_scikit_learn(tmp_path):
         export(make_pipeline(CountVectorizer(), scaler).fit(texts), tmp_path / f"count_{name}.lk.json", sample=texts)
         export(make_pipeline(DictVectorizer(), scaler).fit(rows), tmp_path / f"dict_{name}.lk.json", sample=rows)
     _runtime_checks(tmp_path)
+
+
+def test_feature_hasher_rows():
+    """0.20: FeatureHasher's samples go in the file as given, under
+    hashed_feature when it comes first; inside a ColumnTransformer, its
+    column is hashed."""
+    from sklearn.compose import ColumnTransformer
+    from sklearn.feature_extraction import FeatureHasher
+
+    rows = [{"city": "paris", "visits": 3}, {"dog": 1.5}, {}] * 10
+    y = np.arange(30) % 2
+    doc = build_document(
+        make_pipeline(FeatureHasher(n_features=16), LogisticRegression()).fit(rows, y),
+        sample=rows[:3],
+        hashed_feature="tags",
+    )
+    assert doc["input"] == {"features": [{"name": "tags", "type": "hashed"}]}
+    assert doc["steps"][0] == {"type": "FeatureHasher", "n_features": 16, "input_type": "dict", "alternate_sign": True}
+    assert doc["sample"]["inputs"][:2] == [{"tags": {"city": "paris", "visits": 3}}, {"tags": {"dog": 1.5}}]
+    frame = pd.DataFrame({"n": np.arange(30.0), "words": [["a", "b"], ["c"], []] * 10})
+    ct = ColumnTransformer([("h", FeatureHasher(n_features=8, input_type="string"), "words")], remainder="passthrough")
+    doc = build_document(make_pipeline(ct, LinearRegression()).fit(frame, np.arange(30.0)), sample=frame.iloc[:2])
+    assert doc["input"]["features"] == [{"name": "n", "type": "number"}, {"name": "words", "type": "hashed"}]
+    assert doc["sample"]["inputs"][0] == {"n": 0.0, "words": ["a", "b"]}
+    with pytest.raises(ExportError, match="FeatureHasher\\(dtype=float32\\) is not supported"):
+        build_document(make_pipeline(FeatureHasher(dtype=np.float32), LogisticRegression()).fit(rows, y))

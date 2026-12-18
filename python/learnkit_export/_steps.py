@@ -181,6 +181,8 @@ def input_kinds(step, after=()):
     name = type(step).__name__
     if name in VECTORIZERS:
         return ["text"]
+    if name == "FeatureHasher":
+        return ["hashed"]
     if name == "DictVectorizer":
         return dict_keys(step)[1]
     if name in ("OneHotEncoder", "OrdinalEncoder", "TargetEncoder"):
@@ -2481,9 +2483,7 @@ WONT_SUPPORT = {
     "PatchExtractor": "it works on images, not rows",
 }
 # Planned for after 0.20.
-LATER = {
-    "FeatureHasher": "its rows hold keys the model never saw, which needs rows with open keys",
-}
+LATER = {}
 
 
 def unwrapped(step):
@@ -2733,6 +2733,27 @@ def _hashing_vectorizer(step):
         "alternate_sign": bool(step.alternate_sign),
         "binary": bool(step.binary),
         "norm": step.norm,
+    }
+
+
+@register("FeatureHasher")
+def _feature_hasher(step):
+    # 0.20. Its input column is a "hashed" feature: what FeatureHasher takes
+    # per row, which the runtime hashes as _hashing_fast does.
+    if np.dtype(step.dtype) != np.float64:
+        raise ExportError(f"FeatureHasher(dtype={np.dtype(step.dtype).name}) is not supported: use float64")
+    if step.n_features > MAX_HASH_FEATURES:
+        raise ExportError(
+            f"FeatureHasher(n_features={step.n_features}) is not supported: the runtime takes at most "
+            f"{MAX_HASH_FEATURES} (2**20)"
+        )
+    if step.input_type not in ("dict", "pair", "string"):
+        raise ExportError(f"FeatureHasher(input_type={step.input_type!r}) is not supported")
+    return {
+        "type": "FeatureHasher",
+        "n_features": int(step.n_features),
+        "input_type": step.input_type,
+        "alternate_sign": bool(step.alternate_sign),
     }
 
 

@@ -338,6 +338,37 @@ async function runChecks(api, files, cold) {
   check(churn.predictOne(rows[0]) === churn.predict([rows[0]])[0], 'predictOne');
   var asyncP = await churn.predictProbaAsync(rows);
   check(JSON.stringify(asyncP) === JSON.stringify(p), 'predictProbaAsync gives the sync bits');
+  // FeatureHasher (0.20): hashed features read by the web's reader (and the
+  // worker's) give scikit-learn's bits; what isn't an object or array is
+  // refused, as the bindings refuse it.
+  var fhDoc = JSON.parse(files.text('fixtures/feature_hasher_dict.lk.json'));
+  var fh = api.loadModel(fhDoc);
+  check(fh.featureTypes[0] === 'hashed', 'a FeatureHasher model takes a hashed feature');
+  check(
+    JSON.stringify(fh.decisionFunction(fhDoc.sample.inputs)) === JSON.stringify(fhDoc.sample.outputs.decision_function),
+    'FeatureHasher dict rows: decision_function as scikit-learn',
+  );
+  check(
+    JSON.stringify(await fh.decisionFunctionAsync(fhDoc.sample.inputs)) ===
+      JSON.stringify(fhDoc.sample.outputs.decision_function),
+    'FeatureHasher dict rows, async: decision_function as scikit-learn',
+  );
+  var fhtDoc = JSON.parse(files.text('fixtures/feature_hasher_transform.lk.json'));
+  var fht = api.loadModel(fhtDoc);
+  check(
+    JSON.stringify(fht.transform([{ features: { age: NaN, member: true } }])) ===
+      JSON.stringify(fhtDoc.sample.outputs.transform.slice(-1)),
+    'FeatureHasher: NaN and booleans as scikit-learn',
+  );
+  throws(function () { fh.predict([{ features: 'paris' }]); },
+    /row 0: 'features' must be an object or an array or null \(got a string\)/, 'a hashed feature refuses a string');
+  throws(function () { fh.predict([{ features: { f: function () {} } }]); }, /'features' holds a function/,
+    'a hashed feature refuses a function');
+  throws(function () { fh.predict([{ features: { city: ['a'] } }]); }, /whose value isn't a number or a string/,
+    'a hashed feature refuses a list as a value');
+  throws(function () { fh.predict(new Float64Array(1)); }, /this model has hashed features \('features'\)/,
+    "a Float64Array can't hold hashed features");
+
   // A DictVectorizer's keys are optional features: a row may leave them out.
   var dvDoc = JSON.parse(files.text('fixtures/dict_vectorizer.lk.json'));
   var dv = api.loadModel(dvDoc);

@@ -98,7 +98,7 @@ from sklearn.discriminant_analysis import LinearDiscriminantAnalysis, QuadraticD
 from sklearn.kernel_ridge import KernelRidge
 from sklearn.mixture import BayesianGaussianMixture, GaussianMixture
 from sklearn.random_projection import GaussianRandomProjection, SparseRandomProjection
-from sklearn.feature_extraction import DictVectorizer
+from sklearn.feature_extraction import DictVectorizer, FeatureHasher
 from sklearn.feature_extraction.text import CountVectorizer, HashingVectorizer, TfidfTransformer, TfidfVectorizer
 from sklearn.experimental import enable_iterative_imputer  # noqa: F401
 from sklearn.impute import IterativeImputer, KNNImputer, MissingIndicator, SimpleImputer
@@ -526,6 +526,49 @@ def unseen_dicts(X):
     spend."""
     return np.array([{"city": "lisbon", "age": 30.0}, {"colour": "red", "age": 50.0}, {}, {"city": "paris",
                      "spend": -1e4}], dtype=object)
+
+
+def objects(values):
+    """A 1-D object array of `values` (lists stay lists, not a 2-D array)."""
+    out = np.empty(len(values), dtype=object)
+    out[:] = values
+    return out
+
+
+def token_lists(seed=11):
+    """messages() as lists of words, as FeatureHasher(input_type="string")
+    takes them."""
+    X, y = messages(seed=seed)
+    return objects([text.lower().replace("!", "").replace("?", "").replace(".", "").replace(",", "").split()
+                    for text in X]), y
+
+
+def unseen_tokens(X):
+    """Lists of words: empty, unknown words, repeats."""
+    return objects([[], ["zebra", "quokka"], ["refund", "refund", "refund"], ["ünïcode", "a=b", "x y"]])
+
+
+def pair_rows():
+    """dicts() as lists of (name, value) pairs, a string value as itself."""
+    X, y = dicts()
+    return objects([list(row.items()) for row in X]), y
+
+
+def unseen_pairs(X):
+    return objects([[], [("colour", "red"), ("age", 50.0)], [("age", 30.0), ("age", 12.0)]])
+
+
+def tags_frame():
+    """A DataFrame with a column of word lists beside a number."""
+    X, y = token_lists(seed=12)
+    rng = np.random.default_rng(12)
+    return pd.DataFrame({"tags": X, "spend": rng.gamma(2.0, 20.0, len(X)).round(2)}), y
+
+
+def unseen_dicts_with_nan(X):
+    """unseen_dicts(), and a NaN and a boolean value: FeatureHasher passes
+    them through."""
+    return objects(list(unseen_dicts(X)) + [{"age": float("nan"), "member": True}])
 
 
 def messages(n=300, seed=11):
@@ -1995,6 +2038,22 @@ def fixtures():
     add("hashing_default_tree", make_pipeline(HashingVectorizer(), DecisionTreeClassifier(max_depth=6, random_state=0)),
         messages(), extra=unseen_text)
     add("hashing_transform", HashingVectorizer(n_features=2**8, norm=None), messages(), extra=unseen_text)
+    # FeatureHasher (0.20): dicts, lists of names, lists of pairs, a column of
+    # lists in a ColumnTransformer; names the model never saw.
+    add("feature_hasher_dict", make_pipeline(FeatureHasher(n_features=2**10), LogisticRegression(max_iter=1000)),
+        dicts(), extra=unseen_dicts)
+    add("feature_hasher_string",
+        make_pipeline(FeatureHasher(n_features=2**8, input_type="string", alternate_sign=False), MultinomialNB()),
+        token_lists(), extra=unseen_tokens)
+    add("feature_hasher_pair", make_pipeline(FeatureHasher(n_features=2**6, input_type="pair"), LinearSVC(random_state=0)),
+        pair_rows(), extra=unseen_pairs)
+    add("feature_hasher_column",
+        make_pipeline(
+            ColumnTransformer([("tags", FeatureHasher(n_features=2**8, input_type="string"), "tags")],
+                              remainder=StandardScaler()),
+            LogisticRegression(max_iter=1000)),
+        tags_frame(), extra=lambda X: X.iloc[:3].assign(tags=unseen_tokens(None)[:3]))
+    add("feature_hasher_transform", FeatureHasher(n_features=2**6), dicts(), extra=unseen_dicts_with_nan)
     add("hashing_column_transformer",
         make_pipeline(
             ColumnTransformer([

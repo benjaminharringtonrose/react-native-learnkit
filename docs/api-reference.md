@@ -171,7 +171,7 @@ All read-only.
 | `targets` | `number` | values `predict` gives per row: 1, a multi-output regressor's number of targets, or a multi-output classifier's number of outputs |
 | `featureNames` | `string[]` | input columns, in order |
 | `numFeatures` | `number` | how many input columns (`featureNames.length`) |
-| `featureTypes` | `FeatureType[]` | `'number'`, `'category'` or `'text'` per input column |
+| `featureTypes` | `FeatureType[]` | `'number'`, `'category'`, `'text'` or `'hashed'` per input column |
 | `featureCategories` | `Record<string, string[]>` | the fitted strings of each category feature |
 | `optionalFeatures` | `string[]` | features a row may leave out (a `DictVectorizer`'s keys): a left-out number is 0, a left-out category an unknown string. Empty for most models |
 | `featureNamesOut` | `string[] \| undefined` | `transform` output columns |
@@ -196,7 +196,11 @@ const label = workletPredict(model.worklet, [row])[0];
 ## Types
 
 ```ts
-type FeatureValue = number | string | null;        // null = missing
+type FeatureValue = number | string | null | HashedValue; // null = missing
+type HashedValue =                                  // a FeatureHasher's sample (from 0.20)
+  | Readonly<Record<string, number | string | boolean | null>> // input_type "dict"
+  | ReadonlyArray<string>                                       // "string"
+  | ReadonlyArray<readonly [string, number | string | boolean | null]>; // "pair"
 type Row = Readonly<Record<string, FeatureValue>>; // keyed by feature name
 type Rows = ReadonlyArray<Row> | Float64Array;     // NaN = missing in a Float64Array
 type ModelSource = LearnkitModelFile | string | ArrayBuffer; // a .lk.json, or an XGBoost or LightGBM model file
@@ -217,7 +221,7 @@ interface PredictionWithStd<P = number> { mean: P[]; std: P[] }      // std shap
 interface PredictionWithCov<P = number, C = number[][]> { mean: P[]; cov: C } // cov[i][j] (cov[i][j][t] per target)
 
 type Task = 'classification' | 'regression' | 'anomaly_detection' | 'transform' | 'clustering' | 'neighbors' | 'density' | 'covariance';
-type FeatureType = 'number' | 'category' | 'text'; // text: a document, as a string
+type FeatureType = 'number' | 'category' | 'text' | 'hashed'; // text: a document, as a string; hashed: a HashedValue
 type SklearnMethod =
   | 'predict' | 'predict_proba' | 'decision_function' | 'transform' | 'score_samples' | 'apply'
   | 'predict_log_proba' | 'inverse_transform' | 'decision_path' | 'radius_neighbors' // added by the runtime
@@ -252,8 +256,8 @@ interface SelfTestFailure {
 
 | | |
 |---|---|
-| `export(estimator, path=None, *, sample=None, metadata=None, text_feature="text", packed=False)` | writes the file and returns the document as a dict; nothing is written with `path=None` |
-| `build_document(estimator, *, sample=None, metadata=None, text_feature="text", packed=False)` | the document as a dict |
+| `export(estimator, path=None, *, sample=None, metadata=None, text_feature="text", packed=False, target_encoder=None, binary=None, hashed_feature="features")` | writes the file and returns the document as a dict; nothing is written with `path=None` |
+| `build_document(estimator, *, sample=None, metadata=None, text_feature="text", packed=False, target_encoder=None, hashed_feature="features")` | the document as a dict |
 | `file_sha256(path)` | a written file's SHA-256, for `loadModelFromFile(path, { sha256 })` |
 | `supported_steps()` | the scikit-learn classes the exporter can write |
 | `ExportError` | the model can't be exported; a `ValueError` |

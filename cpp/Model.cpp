@@ -83,6 +83,7 @@ const std::vector<StepKind>& stepKinds() {
       {"TfidfVectorizer", Role::Transformer, makeTfidfVectorizer, nullptr},
       {"TfidfTransformer", Role::Transformer, makeTfidfTransformer, nullptr},
       {"HashingVectorizer", Role::Transformer, makeHashingVectorizer, nullptr},
+      {"FeatureHasher", Role::Transformer, makeFeatureHasher, nullptr},
       {"OrdinalEncoder", Role::Transformer, makeOrdinalEncoder, nullptr},
       {"TargetEncoder", Role::Transformer, makeTargetEncoder, nullptr},
       {"ColumnTransformer", Role::Transformer, makeColumnTransformer, nullptr},
@@ -333,8 +334,10 @@ void readInput(const Value& root, Model& m) {
       feature.type = FeatureType::Category;
     } else if (type == "text") {
       feature.type = FeatureType::Text;
+    } else if (type == "hashed") {
+      feature.type = FeatureType::Hashed;
     } else {
-      fail("'" + path + "type' must be 'number', 'category' or 'text' (got '" + type + "')");
+      fail("'" + path + "type' must be 'number', 'category', 'text' or 'hashed' (got '" + type + "')");
     }
     const Value* cats = f.find("categories");
     if (cats && !cats->isNull()) {
@@ -350,7 +353,7 @@ void readInput(const Value& root, Model& m) {
     if (const Value* opt = f.find("optional"); opt && !opt->isNull()) {
       if (opt->type() != Value::Type::Bool) fail("'" + path + "optional' must be true or false");
       feature.optional = opt->number() != 0;
-      if (feature.optional && feature.type == FeatureType::Text) {
+      if (feature.optional && (feature.type == FeatureType::Text || feature.type == FeatureType::Hashed)) {
         fail("'" + path + "optional' is only for a number or category feature");
       }
     }
@@ -364,6 +367,10 @@ void checkKinds(const StepBase& step) {
     if (step.inputKinds()[j] == ColumnKind::Text && !step.acceptsText()) {
       fail(step.label() + " can't read text, but its column '" + step.inputNames()[j] +
            "' holds text; turn it into numbers first (CountVectorizer)");
+    }
+    if (step.inputKinds()[j] == ColumnKind::Hashed && !step.acceptsText()) {
+      fail(step.label() + " can't read hashed features, but its column '" + step.inputNames()[j] +
+           "' holds them; turn them into numbers first (FeatureHasher)");
     }
   }
   if (step.acceptsStrings()) return;
@@ -719,6 +726,11 @@ void readSample(const Value& root, Model& m) {
       } else if (f.type == FeatureType::Text && v->isString()) {
         // The sample's text joins the table, so selfTest can read it back.
         s.inputs.push_back(m.strings.intern(v->string()));
+      } else if (f.type == FeatureType::Hashed && (v->isObject() || v->isArray())) {
+        // As JSON, as the app's values reach the step.
+        s.inputs.push_back(m.strings.intern(hashedJson(*v, path + "." + f.name)));
+      } else if (f.type == FeatureType::Hashed) {
+        fail("'" + path + "." + f.name + "' must be an object or an array (the features FeatureHasher hashes)");
       } else {
         fail("'" + path + "." + f.name + "' must be " + (f.type == FeatureType::Number ? "a number" : "a string") +
              " or null");
@@ -831,8 +843,86 @@ const char* featureTypeName(FeatureType t) {
       return "category";
     case FeatureType::Text:
       return "text";
+    case FeatureType::Hashed:
+      return "hashed";
   }
   return "number";
+}
+
+std::string hashedNumber(double v) {
+  if (std::isnan(v)) return "null";
+  if (std::isinf(v)) return v > 0 ? "1e999" : "-1e999";
+  char buf[32];
+  std::snprintf(buf, sizeof buf, "%.17g", v);
+  return buf;
+}
+
+std::string hashedString(const std::string& s) {
+  std::string out = "\"";
+  for (unsigned char c : s) {
+    if (c == '"' || c == '\\') {
+      out += '\\';
+      out += static_cast<char>(c);
+    } else if (c < 0x20) {
+      char buf[8];
+      std::snprintf(buf, sizeof buf, "\\u%04x", c);
+      out += buf;
+    } else {
+      out += static_cast<char>(c);  // UTF-8 as it is
+    }
+  }
+  return out + "\"";
+}
+
+namespace {
+
+void writeHashed(const Value& v, std::string& out, int depth, const std::string& path) {
+  if (depth > kMaxHashedDepth) fail("'" + path + "' is nested too deeply");
+  switch (v.type()) {
+    case Value::Type::Null:
+      out += "null";
+      return;
+    case Value::Type::Bool:
+      out += v.number() != 0 ? "true" : "false";
+      return;
+    case Value::Type::Number:
+      out += hashedNumber(v.number());
+      return;
+    case Value::Type::String:
+      out += hashedString(v.string());
+      return;
+    case Value::Type::NumberArray:
+    case Value::Type::Array:
+      out += '[';
+      for (size_t i = 0; i < v.size(); ++i) {
+        if (i) out += ',';
+        if (v.type() == Value::Type::NumberArray) {
+          out += hashedNumber(v.numberAt(i));
+        } else {
+          writeHashed(v.at(i), out, depth + 1, path);
+        }
+      }
+      out += ']';
+      return;
+    case Value::Type::Object:
+      out += '{';
+      for (size_t i = 0; i < v.members().size(); ++i) {
+        if (i) out += ',';
+        out += hashedString(v.members()[i].first);
+        out += ':';
+        writeHashed(v.members()[i].second, out, depth + 1, path);
+      }
+      out += '}';
+      return;
+  }
+}
+
+}  // namespace
+
+std::string hashedJson(const Value& v, const std::string& path) {
+  std::string out;
+  writeHashed(v, out, 0, path);
+  return out;
 }
 
 double RowStrings::id(const std::string& s) {
@@ -860,6 +950,8 @@ ColumnKind columnKind(FeatureType t) {
       return ColumnKind::String;
     case FeatureType::Text:
       return ColumnKind::Text;
+    case FeatureType::Hashed:
+      return ColumnKind::Hashed;
     case FeatureType::Number:
       break;
   }

@@ -144,7 +144,10 @@ std::string info(const Model& m) {
   if (supports(m, Method::Transform)) {
     std::vector<std::string> kinds;
     for (ColumnKind k : transformKinds(m)) {
-      kinds.push_back(k == ColumnKind::String ? "category" : k == ColumnKind::Text ? "text" : "number");
+      kinds.push_back(k == ColumnKind::String   ? "category"
+                      : k == ColumnKind::Text   ? "text"
+                      : k == ColumnKind::Hashed ? "hashed"
+                                                : "number");
     }
     o += ",\"featureNamesOut\":" + strings(transformNames(m));
     o += ",\"featureTypesOut\":" + strings(kinds);

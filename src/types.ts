@@ -11,10 +11,11 @@ export type Task =
 
 /**
  * How an input column is read: `'number'` (a number or `null`),
- * `'category'` (a category string or `null`) or `'text'` (a document a text
- * vectorizer reads, a string).
+ * `'category'` (a category string or `null`), `'text'` (a document a text
+ * vectorizer reads, a string) or `'hashed'` (what a `FeatureHasher` reads: a
+ * {@link HashedValue}).
  */
-export type FeatureType = 'number' | 'category' | 'text';
+export type FeatureType = 'number' | 'category' | 'text' | 'hashed';
 
 /** A class label as scikit-learn stores it in `classes_`. */
 export type ClassLabel = string | number;
@@ -121,11 +122,24 @@ export interface ModelInfo {
 export type ModelMetadata = { readonly [key: string]: unknown };
 
 /**
- * One input value: a number for a `'number'` feature, a string for a
- * `'category'` or `'text'` feature, or `null` for a missing value (which a
- * text feature doesn't take).
+ * A `'hashed'` feature's value: what scikit-learn's `FeatureHasher` takes for
+ * one row, by its `input_type`: an object of feature names to numbers or
+ * strings (`'dict'`), a list of names (`'string'`), or a list of
+ * `[name, value]` pairs (`'pair'`). Names the model never saw are hashed
+ * like any other.
  */
-export type FeatureValue = number | string | null;
+export type HashedValue =
+  | Readonly<Record<string, number | string | boolean | null>>
+  | ReadonlyArray<string>
+  | ReadonlyArray<readonly [string, number | string | boolean | null]>;
+
+/**
+ * One input value: a number for a `'number'` feature, a string for a
+ * `'category'` or `'text'` feature, a {@link HashedValue} for a `'hashed'`
+ * feature, or `null` for a missing value (which text and hashed features
+ * don't take).
+ */
+export type FeatureValue = number | string | null | HashedValue;
 
 /**
  * One input row: every feature, by the names in `model.featureNames`. A row

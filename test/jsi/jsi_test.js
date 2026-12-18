@@ -776,6 +776,39 @@ function matrixOf(rows, names) {
       'LightGBM on pandas categories reads an unseen category as missing');
   })();
 
+  // FeatureHasher (0.20): a hashed feature's value read through the
+  // bindings gives scikit-learn's bits; names the model never saw are
+  // hashed; what isn't an object or array is refused.
+  (function () {
+    var ddoc = JSON.parse(readText(FIXTURES + '/../fixtures/feature_hasher_dict.lk.json'));
+    var dm = api.loadModel(ddoc);
+    check(dm.featureTypes[0] === 'hashed', 'a FeatureHasher model takes a hashed feature');
+    check(sameBits(dm.decisionFunction(ddoc.sample.inputs), ddoc.sample.outputs.decision_function),
+      'FeatureHasher dict rows: decision_function as scikit-learn');
+    var sdoc = JSON.parse(readText(FIXTURES + '/../fixtures/feature_hasher_string.lk.json'));
+    var sm = api.loadModel(sdoc);
+    var gotP = flatten(sm.predictProba(sdoc.sample.inputs));
+    var wantP = flatten(sdoc.sample.outputs.predict_proba);
+    check(sameBits(sm.predict(sdoc.sample.inputs), sdoc.sample.outputs.predict) && gotP.length === wantP.length &&
+      wantP.every(function (v, i) { return Math.abs(v - gotP[i]) <= 1e-12; }),
+      'FeatureHasher lists of names (unicode, "=", spaces): predict and predict_proba as scikit-learn');
+    var tdoc = JSON.parse(readText(FIXTURES + '/../fixtures/feature_hasher_transform.lk.json'));
+    var tm = api.loadModel(tdoc);
+    var out = flatten(tm.transform([{ features: { age: NaN, member: true } }, { features: { age: Infinity } }]));
+    var want = flatten(tdoc.sample.outputs.transform.slice(-1)).map(function (v) { return v === null ? NaN : v; });
+    check(sameBits(out.slice(0, want.length), want), 'FeatureHasher: NaN and booleans as scikit-learn');
+    check(out.slice(want.length).some(function (v) { return v === Infinity || v === -Infinity; }),
+      'FeatureHasher: an infinite value stays infinite');
+    throws(function () { dm.predict([{ features: 'paris' }]); },
+      /row 0: 'features' must be an object or an array or null \(got a string\)/, 'a hashed feature refuses a string');
+    throws(function () { dm.predict([{ features: { f: function () {} } }]); }, /'features' holds a function/,
+      'a hashed feature refuses a function');
+    throws(function () { dm.predict([{ features: { city: ['a'] } }]); }, /whose value isn't a number or a string/,
+      'a hashed feature refuses a list as a value');
+    throws(function () { dm.predict(new Float64Array(1)); }, /this model has hashed features \('features'\)/,
+      "a Float64Array can't hold hashed features");
+  })();
+
   // score (0.20): scikit-learn's, from the .expected.json (y as labels or
   // values, the weights), for each kind; sync, async and in a worklet's
   // runtime alike.

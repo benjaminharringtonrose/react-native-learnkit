@@ -92,6 +92,7 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `TfidfTransformer` (`norm`, `use_idf`, `smooth_idf`, `sublinear_tf`; after a `CountVectorizer` or on numeric columns) | `transform` |
 | `DictVectorizer` (rows as dicts, keys a row may leave out; string and number values; float64) | `transform` |
 | `HashingVectorizer` (`CountVectorizer`'s analyzer settings, `n_features` up to 2²⁰, `alternate_sign`, `binary`, `norm`; float64) | `transform` (up to 65,536 columns; wider ones only into a model) |
+| `FeatureHasher` (from v0.20; `input_type` `"dict"`, `"pair"` or `"string"`, `n_features` up to 2²⁰, `alternate_sign`; float64): rows hold each sample, with names the model never saw ([Hashed features](model-format.md#hashed-features)) | `transform` (up to 65,536 columns; wider ones only into a model) |
 | `SVC`, `NuSVC` (`kernel` `linear`, `poly`, `rbf` or `sigmoid`; `decision_function_shape` `"ovr"` or `"ovo"`; `break_ties`; `probability=True`; fitted on dense data) | `predict`, `decision_function`, `predict_proba` (with `probability=True`) |
 | `SVR`, `NuSVR` (the same kernels) | `predict` |
 | `OneClassSVM` (the same kernels) | `predict`, `decision_function`, `score_samples` |
@@ -191,9 +192,3 @@ Won't be supported:
 | `AgglomerativeClustering`, `ClassicalMDS`, `DBSCAN`, `HDBSCAN`, `MDS`, `OPTICS`, `SpectralBiclustering`, `SpectralClustering`, `SpectralCoclustering`, `SpectralEmbedding`, `TSNE` | it has no predict or transform for new rows: it labels or embeds only the data it was fitted on (its training labels can go in metadata) |
 | `KernelCenterer` | it centres a precomputed kernel, which needs the training data's kernel matrix |
 | `PatchExtractor` | it works on images, not rows |
-
-Planned for a later version:
-
-| Estimator | Why |
-| --- | --- |
-| `FeatureHasher` | its rows hold keys the model never saw, which needs rows with open keys |
