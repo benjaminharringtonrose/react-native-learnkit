@@ -156,9 +156,8 @@ them. A string the model never saw follows the encoder's `handle_unknown`.
 An ensemble's members, and a stacking model's final estimator, can be
 whole pipelines of supported steps, other ensembles included.
 
-Not supported yet: `FeatureHasher`, whose rows may hold keys the model
-never saw (each is hashed to a column), and a `DictVectorizer` value that
-is a list of strings. `FunctionTransformer` with any other function, or with
+Not supported yet: a `DictVectorizer` value that is a list of strings.
+`FunctionTransformer` with any other function, or with
 `kw_args` (never: it is arbitrary Python), and `MissingIndicator` on string
 columns (`SimpleImputer(add_indicator=True)` flags them). From XGBoost and
 LightGBM: custom objectives, and a booster on pandas categorical columns
@@ -175,3 +174,26 @@ with several quantiles): every objective react-native-forest ran.
 
 At run time, `supportedSteps()` returns what the installed runtime can run,
 and `learnkit_export.supported_steps()` what the exporter can write.
+
+## Every scikit-learn estimator
+
+Every estimator scikit-learn lists (`sklearn.utils.all_estimators()`, 209
+in scikit-learn 1.10, the experimental ones included) is in the table
+above, or below with the reason it isn't. A test walks the list on every
+scikit-learn version the exporter supports and fails on any estimator that
+is neither, so a new one shows up there. Exporting one of these raises
+`UnsupportedStepError` with its reason.
+
+Won't be supported:
+
+| Estimator | Why |
+| --- | --- |
+| `AgglomerativeClustering`, `ClassicalMDS`, `DBSCAN`, `HDBSCAN`, `MDS`, `OPTICS`, `SpectralBiclustering`, `SpectralClustering`, `SpectralCoclustering`, `SpectralEmbedding`, `TSNE` | it has no predict or transform for new rows: it labels or embeds only the data it was fitted on (its training labels can go in metadata) |
+| `KernelCenterer` | it centres a precomputed kernel, which needs the training data's kernel matrix |
+| `PatchExtractor` | it works on images, not rows |
+
+Planned for a later version:
+
+| Estimator | Why |
+| --- | --- |
+| `FeatureHasher` | its rows hold keys the model never saw, which needs rows with open keys |

@@ -2443,6 +2443,48 @@ def is_identity(step):
 
 SEARCHES = ("GridSearchCV", "RandomizedSearchCV", "HalvingGridSearchCV", "HalvingRandomSearchCV")
 
+# Every scikit-learn estimator is one of: a registered step (supported_steps),
+# handled by the exporter without a step of its own (STRUCTURAL), a target
+# encoder (TARGET_ENCODERS), or on one of the two lists below with its
+# reason. tests/test_coverage.py walks sklearn.utils.all_estimators() and
+# fails on anything else, and docs/supported-models.md lists them all.
+
+# Wrappers whose methods are their fitted estimator's (unwrapped()).
+UNWRAPPED = SEARCHES + ("FrozenEstimator", "RANSACRegressor", "SelfTrainingClassifier")
+STRUCTURAL = ("Pipeline",) + UNWRAPPED
+# Taken by export(..., target_encoder=), not as pipeline steps (_targets.py).
+TARGET_ENCODERS = ("LabelEncoder", "LabelBinarizer", "MultiLabelBinarizer")
+
+_NO_NEW_ROWS = (
+    "it has no predict or transform for new rows: it labels or embeds only the data it was fitted on "
+    "(its training labels can go in metadata)"
+)
+# Estimators that can't run on new data, or aren't models of rows.
+WONT_SUPPORT = {
+    **{
+        name: _NO_NEW_ROWS
+        for name in (
+            "AgglomerativeClustering",
+            "ClassicalMDS",
+            "DBSCAN",
+            "HDBSCAN",
+            "MDS",
+            "OPTICS",
+            "SpectralBiclustering",
+            "SpectralClustering",
+            "SpectralCoclustering",
+            "SpectralEmbedding",
+            "TSNE",
+        )
+    },
+    "KernelCenterer": "it centres a precomputed kernel, which needs the training data's kernel matrix",
+    "PatchExtractor": "it works on images, not rows",
+}
+# Planned for after 0.20.
+LATER = {
+    "FeatureHasher": "its rows hold keys the model never saw, which needs rows with open keys",
+}
+
 
 def unwrapped(step):
     """What runs in place of a wrapper whose methods are its fitted
