@@ -94,6 +94,10 @@ struct Model {
   // output's classes. `classes` is then empty; predict gives a class index
   // per output, predict_proba each output's probabilities one after another.
   std::vector<std::vector<Label>> outputClasses;
+  // "output.names": each output's name, for a model with several outputs
+  // (a multilabel model's labels, from the exporter's target_encoder); empty
+  // when the file has none.
+  std::vector<Label> outputNames;
   size_t targets = 1;                // values predict gives per row: targets, or outputClasses.size()
   std::vector<std::string> methods;  // sklearn method names, e.g. "predict_proba"
   bool hasSample = false;            // a parity sample is embedded

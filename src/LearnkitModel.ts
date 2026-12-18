@@ -147,6 +147,16 @@ export class LearnkitModel {
   }
 
   /**
+   * Each output's name, for a model with several outputs exported with a
+   * `target_encoder` that names them: a multilabel model fitted on a
+   * `MultiLabelBinarizer`'s columns has one output per label, named here,
+   * in the order of `predict`'s values.
+   */
+  get outputNames(): ClassLabel[] | undefined {
+    return this.live().outputNames;
+  }
+
+  /**
    * The values `predict` gives per row: 1, or the number of targets of a
    * multi-output regressor or outputs of a multi-output classifier, whose
    * `predict` gives one array per row (`model.predict<number[]>(rows)`,

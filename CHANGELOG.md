@@ -16,6 +16,10 @@
   each label's probability.
 - `OutputCodeClassifier`: `predict`, the class whose code is nearest the
   members' scores.
+- learnkit-export: `export(..., target_encoder=...)` takes the
+  `LabelEncoder`, `LabelBinarizer` or `MultiLabelBinarizer` that encoded
+  `y`, so the app gets the original labels. A label indicator's names go
+  in the new `output.names`, read as `outputNames` (native, web, worklets).
 - Format: `schema_version` 3, for these files only (`output.classes` a list
   per output). Other files are written as before and load in earlier
   runtimes; a 0.14 runtime refuses a version 3 file and says to upgrade.

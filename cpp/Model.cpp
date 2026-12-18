@@ -380,7 +380,7 @@ void readSteps(const Value& root, Model& m) {
     // Only these final steps read classes per output (OneVsRestClassifier
     // and MLPClassifier fitted on a label indicator).
     static const std::unordered_set<std::string> multiOutput = {"MultiOutputClassifier", "ClassifierChain",
-                                                                 "OneVsRestClassifier", "MLPClassifier"};
+                                                                "OneVsRestClassifier", "MLPClassifier"};
     const Value& steps = requireArray(root, "steps", "");
     const Value* type = steps.size() > 0 && elementIsObject(steps, steps.size() - 1)
                             ? steps.at(steps.size() - 1).find("type")
@@ -529,6 +529,13 @@ void readOutput(const Value& root, Model& m) {
     if (t != 1 && m.task != Task::Regression) {
       fail("'output.targets' can be more than 1 only when output.task is regression");
     }
+  }
+  if (const Value* names = output.find("names")) {
+    if (m.targets < 2) fail("'output.names' is only allowed for a model with several outputs");
+    if (!names->isArray() || names->size() != m.targets) {
+      fail("'output.names' must name each of the " + std::to_string(m.targets) + " outputs");
+    }
+    m.outputNames = readLabels(*names, "output.names");
   }
   const Value& methods = requireArray(output, "methods", "output.");
   if (methods.size() == 0) fail("'output.methods' must not be empty");

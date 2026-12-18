@@ -23,6 +23,7 @@ from ._format import (
     SKLEARN_TESTED,
 )
 from ._packed import pack_arrays
+from ._targets import decode
 from ._steps import SELECTORS, _unfrozen, exporter_for, input_categories, input_kinds, is_identity, unwrapped
 from .errors import ExportError, UnsupportedStepError
 
@@ -384,7 +385,7 @@ def _metadata(metadata):
     return copy
 
 
-def build_document(estimator, *, sample=None, metadata=None, text_feature="text", packed=False):
+def build_document(estimator, *, sample=None, metadata=None, text_feature="text", packed=False, target_encoder=None):
     """Returns the .lk.json document for a fitted estimator or Pipeline, as a dict.
 
     `metadata` is an optional dict of your own fields (a model version, the
@@ -401,6 +402,16 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
     the file is about half the size and loads faster, but needs
     react-native-learnkit 0.8 or later (schema_version 2). A file with
     nothing to pack stays at schema_version 1.
+
+    `target_encoder` is the fitted LabelEncoder, LabelBinarizer or
+    MultiLabelBinarizer that encoded the labels the classifier was fitted
+    on, so the file names the original labels: `classes` (and `predict`) in
+    the app are the labels the encoder was fitted on. A LabelEncoder (or a
+    binary LabelBinarizer) relabels the classes; for a classifier with
+    several outputs, pass a list with one per output (None leaves one as it
+    is). A MultiLabelBinarizer, or a LabelBinarizer of more than two classes,
+    writes a 0/1 column per label: the model is then multilabel, and the
+    file names each output (`outputNames` in the app).
 
     Raises UnsupportedStepError naming the first step the runtime can't run,
     and ExportError for anything else that would stop the app from
@@ -506,10 +517,12 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
     if sample is not None:
         names = [f["name"] for f in doc["input"]["features"]]
         doc["sample"] = _sample(estimator, sample, methods, names, doc["input"]["features"])
+    if target_encoder is not None:
+        decode(doc["output"], doc.get("sample"), target_encoder)
     return doc
 
 
-def export(estimator, path=None, *, sample=None, metadata=None, text_feature="text", packed=False):
+def export(estimator, path=None, *, sample=None, metadata=None, text_feature="text", packed=False, target_encoder=None):
     """Writes a fitted estimator or Pipeline to `path` as .lk.json.
 
     `sample` is optional input rows (a DataFrame or 2-D array). Their inputs
@@ -526,11 +539,22 @@ def export(estimator, path=None, *, sample=None, metadata=None, text_feature="te
     that loads faster in react-native-learnkit 0.8 or later (see
     build_document).
 
+    `target_encoder` is the LabelEncoder, LabelBinarizer or
+    MultiLabelBinarizer that encoded y, so the app gets the original labels
+    (see build_document).
+
     Returns the document as a dict; with `path=None` nothing is written. To
     check the file in the app, publish `file_sha256(path)` with it and pass
     that to `loadModelFromFile(path, { sha256 })`.
     """
-    doc = build_document(estimator, sample=sample, metadata=metadata, text_feature=text_feature, packed=packed)
+    doc = build_document(
+        estimator,
+        sample=sample,
+        metadata=metadata,
+        text_feature=text_feature,
+        packed=packed,
+        target_encoder=target_encoder,
+    )
     if path is not None:
         with open(path, "w", encoding="utf-8") as f:
             # Python's float repr is the shortest string that reads back to

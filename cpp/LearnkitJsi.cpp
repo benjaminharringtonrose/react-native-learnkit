@@ -516,6 +516,10 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
       if (m->task != Task::Classification || !m->outputClasses.empty()) return jsi::Value::undefined();
       return labelArray(rt, m->classes);
     }
+    if (name == "outputNames") {
+      if (m->outputNames.empty()) return jsi::Value::undefined();
+      return labelArray(rt, m->outputNames);
+    }
     if (name == "outputClasses") {
       // A classifier with several outputs: an array of classes per output.
       if (m->outputClasses.empty()) return jsi::Value::undefined();
@@ -534,7 +538,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
 
   std::vector<jsi::PropNameID> getPropertyNames(jsi::Runtime& rt) override {
     std::vector<jsi::PropNameID> names;
-    for (const char* n : {"schemaVersion", "exporterVersion", "sklearnVersion", "task", "classes", "outputClasses", "targets",
+    for (const char* n : {"schemaVersion", "exporterVersion", "sklearnVersion", "task", "classes", "outputClasses", "outputNames", "targets",
                           "metadata", "featureNames", "featureTypes", "featureCategories", "featureNamesOut",
                           "featureTypesOut", "steps", "methods", "hasSample", "isDisposed", "dispose", "selfTest"}) {
       names.push_back(jsi::PropNameID::forAscii(rt, n));

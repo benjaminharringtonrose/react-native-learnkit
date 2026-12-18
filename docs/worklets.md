@@ -88,7 +88,7 @@ The [Expo example](example-apps.md) has this in full: the mean brightness of a 3
 ## What works in a worklet
 
 - **Sync methods only.** The `*Async` methods resolve their promises on the JS thread, so in a worklet they throw `predictAsync is not available in a worklet; call predict instead`. A worklet is already off the JS thread, so call the sync form.
-- **Properties** of the native model: `task`, `classes`, `featureNames`, `featureTypes`, `featureCategories`, `featureNamesOut`, `featureTypesOut`, `steps`, `methods` and `isDisposed`.
+- **Properties** of the native model: `task`, `classes`, `outputClasses`, `outputNames`, `targets`, `featureNames`, `featureTypes`, `featureCategories`, `featureNamesOut`, `featureTypesOut`, `steps`, `methods` and `isDisposed`.
 - **Raw outputs**, if you call the native model's own methods: `native.predict(rows)` gives class indices into `native.classes` and the others give flat row-major `Float64Array`s. The `worklet*` functions turn these into what `LearnkitModel` gives.
 - **Many threads at once.** The JS thread and any number of worklets can call one model at the same time; each call is independent.
 - **Disposing.** `model.dispose()` on the JS thread frees the model for every runtime. A worklet's call that started first completes, and later calls throw `model has been disposed`. Capture the model only while it's alive, as `model?.worklet ?? null` in a hook does. `model.worklet` itself throws once the model is disposed.

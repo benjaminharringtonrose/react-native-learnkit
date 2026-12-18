@@ -99,8 +99,8 @@ function matrixOf(rows, names) {
   check(lk.supportedSteps.indexOf('LogisticRegression') >= 0, 'supportedSteps lists the linear models');
   check(m.hasSample === true && m.sklearnVersion === '1.10.0', 'sample, sklearnVersion');
   var keys = Object.keys(m);
-  ['featureNames', 'dispose', 'predict', 'predictProba', 'decisionFunction', 'predictAsync', 'selfTest',
-    'selfTestAsync'].forEach(function (k) { check(keys.indexOf(k) >= 0, 'getPropertyNames lists ' + k); });
+  ['featureNames', 'outputClasses', 'outputNames', 'dispose', 'predict', 'predictProba', 'decisionFunction',
+    'predictAsync', 'selfTest', 'selfTestAsync'].forEach(function (k) { check(keys.indexOf(k) >= 0, 'getPropertyNames lists ' + k); });
 
   // Methods on row objects and on a Float64Array.
   var matrix = matrixOf(sampleRows, m.featureNames);
@@ -1156,6 +1156,17 @@ function matrixOf(rows, names) {
   asyncTests.push(mc.predictAsync(mcDoc.sample.inputs).then(function (p) {
     check(JSON.stringify(p) === JSON.stringify(mcPred), 'multi-output classifier predictAsync');
   }));
+  // Target encoders: the original labels, and a multilabel model's outputs named.
+  var leDoc = JSON.parse(readText(fixtureDir + 'label_encoder_logistic.lk.json'));
+  var le = api.loadModel(leDoc);
+  check(same(le.classes, ['setosa', 'versicolor', 'virginica']) && le.outputNames === undefined &&
+        JSON.stringify(le.predict(leDoc.sample.inputs)) === JSON.stringify(leDoc.sample.outputs.predict),
+    'label encoder: the original labels');
+  var mlbDoc = JSON.parse(readText(fixtureDir + 'multilabel_binarizer_ovr.lk.json'));
+  var mlb = api.loadModel(mlbDoc);
+  check(same(mlb.outputNames, ['food', 'sport', 'tech', 'travel']) && same(mlb.native.outputNames, mlb.outputNames) &&
+        same(mlb.outputClasses, [[0, 1], [0, 1], [0, 1], [0, 1]]) && mlb.selfTest().passed,
+    'multilabel binarizer: outputNames');
   ['ovr_logistic', 'ovo_logistic', 'calibrated_sigmoid_logistic', 'calibrated_isotonic_forest'].forEach(function (name) {
     var d = JSON.parse(readText(fixtureDir + name + '.lk.json'));
     var model = api.loadModel(d);

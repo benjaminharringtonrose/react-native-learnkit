@@ -114,6 +114,9 @@ from sklearn.neighbors import (
 )
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import (
+    LabelBinarizer,
+    LabelEncoder,
+    MultiLabelBinarizer,
     Binarizer,
     KBinsDiscretizer,
     Normalizer,
@@ -202,6 +205,14 @@ def multilabel(n=300, labels=4, seed=3):
 
     X, Y = make_multilabel_classification(n_samples=n, n_features=8, n_classes=labels, n_labels=2, random_state=seed)
     return pd.DataFrame(X, columns=[f"f{i}" for i in range(8)]), Y
+
+
+def tagged():
+    """multilabel() with each row's labels as a set of tag names, as a
+    MultiLabelBinarizer takes them."""
+    X, Y = multilabel()
+    tags = np.array(["sport", "tech", "food", "travel"])
+    return X, [tuple(tags[row == 1]) for row in Y]
 
 
 def churn_two_labels():
@@ -477,8 +488,11 @@ def fixtures():
 
     # native: also save the fitted booster in its library's own format
     # ("json" or "ubj" for XGBoost, "txt" for LightGBM) as <name>.model.<ext>.
-    def add(name, model, data, extra=None, packed=False, native=None):
-        out.append((name, model, data, extra, packed, native))
+    def add(name, model, data, extra=None, packed=False, native=None, target=None):
+        # target: an encoder for y (LabelEncoder, LabelBinarizer,
+        # MultiLabelBinarizer); the model is fitted on what it writes, and the
+        # file names the original labels.
+        out.append((name, model, data, extra, packed, native, target))
 
     # Scalers alone (transform) and in front of an estimator.
     add("standard_scaler", StandardScaler(), diabetes())
@@ -1265,6 +1279,19 @@ def fixtures():
     add("output_code_strings",
         make_pipeline(churn_columns(), OutputCodeClassifier(LinearSVC(), code_size=4, random_state=9)), churn_three(),
         extra=unseen)
+    # Target encoders: the model is fitted on encoded labels, and the file
+    # names the original ones.
+    add("label_encoder_logistic", make_pipeline(StandardScaler(), LogisticRegression()), iris_named(),
+        target=LabelEncoder())
+    add("label_binarizer_binary", make_pipeline(StandardScaler(), LogisticRegression()), cancer_named(),
+        target=LabelBinarizer())
+    add("label_binarizer_mlp", make_pipeline(StandardScaler(), MLPClassifier(hidden_layer_sizes=(8,), max_iter=500,
+                                                                             random_state=0)), iris_named(),
+        target=LabelBinarizer())
+    add("multilabel_binarizer_ovr", OneVsRestClassifier(LogisticRegression(max_iter=1000)), tagged(),
+        target=MultiLabelBinarizer())
+    add("label_encoders_per_output", MultiOutputClassifier(DecisionTreeClassifier(max_depth=3, random_state=0)),
+        two_labels(), target=[LabelEncoder(), LabelEncoder()])
     add("regressor_chain_ridge", RegressorChain(Ridge(), order=[1, 0]), two_targets())
     add("regressor_chain_forest", RegressorChain(RandomForestRegressor(n_estimators=8, max_depth=4, random_state=0)),
         two_targets())
@@ -1736,11 +1763,15 @@ def generate(out_dir):
         # Convergence warnings from the small max_iter defaults, and the
         # imputer's warning about the empty column, are expected here.
         warnings.simplefilter("ignore")
-        for name, model, (X, y), extra, packed, native in fixtures():
+        for name, model, (X, y), extra, packed, native, target in fixtures():
             final = model.steps[-1][1] if hasattr(model, "steps") else model
+            if isinstance(target, list):  # an encoder (or None) per output
+                y = np.column_stack([y[:, k] if t is None else t.fit_transform(y[:, k]) for k, t in enumerate(target)])
+            elif target is not None:
+                y = target.fit_transform(y)
             model.fit(X, None if isinstance(final, (IsolationForest, LocalOutlierFactor, OneClassSVM)) else y)
             rows = sample_rows(model, X, extra(X) if extra else None)
-            doc = export(model, out_dir / f"{name}.lk.json", sample=rows, packed=packed)
+            doc = export(model, out_dir / f"{name}.lk.json", sample=rows, packed=packed, target_encoder=target)
             expected = expected_outputs(model, rows, doc)
             if expected:
                 (out_dir / f"{name}.expected.json").write_text(json.dumps(expected, separators=(",", ":")) + "\n")

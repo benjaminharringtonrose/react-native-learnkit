@@ -1408,6 +1408,26 @@ void testMultilabel() {
   const std::string mlp =
       "[{\"type\": \"MLPClassifier\", \"activation\": \"relu\", \"out_activation\": \"logistic\", \"layers\": "
       "[{\"coef\": [[1, -1, 2]], \"intercept\": [0, 0, 0]}]}]";
+  {
+    auto m = load(doc(v3, features, ovr,
+                      "{\"task\": \"classification\", \"classes\": [[0, 1], [0, 1]], \"names\": [\"red\", 7], "
+                      "\"methods\": [\"predict\"]}"));
+    check(m->outputNames.size() == 2 && m->outputNames[0].text == "red" && m->outputNames[1].number == 7,
+          "output.names: a name per output");
+  }
+  throwsWith(
+      [&] {
+        load(doc(v3, features, ovr,
+                 "{\"task\": \"classification\", \"classes\": [[0, 1], [0, 1]], \"names\": [\"red\"], "
+                 "\"methods\": [\"predict\"]}"));
+      },
+      "'output.names' must name each of the 2 outputs", "a name per output");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, features, "[{\"type\": \"LinearRegression\", \"coef\": [2], \"intercept\": 1}]",
+                 "{\"task\": \"regression\", \"names\": [\"y\"], \"methods\": [\"predict\"]}"));
+      },
+      "'output.names' is only allowed for a model with several outputs", "names for one output");
   throwsWith([&] { load(doc(v3, features, mlp, two)); }, "a multilabel model needs a logistic unit per label (2)",
              "multilabel MLP units");
   {

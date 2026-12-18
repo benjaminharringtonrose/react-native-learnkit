@@ -335,6 +335,39 @@ def test_output_code_writes_its_code_book():
         build_document(constant)
 
 
+def test_target_encoders_name_the_original_labels():
+    from sklearn.multiclass import OneVsRestClassifier
+    from sklearn.preprocessing import LabelBinarizer, LabelEncoder, MultiLabelBinarizer
+
+    X, y = iris_frame()
+    names = np.array(["setosa", "versicolor", "virginica"])[y]
+    le = LabelEncoder().fit(names)
+    model = LogisticRegression(max_iter=1000).fit(X, le.transform(names))
+    doc = build_document(model, sample=X[:3], target_encoder=le)
+    assert doc["output"]["classes"] == ["setosa", "versicolor", "virginica"]
+    assert doc["sample"]["outputs"]["predict"] == le.inverse_transform(model.predict(X[:3])).tolist()
+    # A model fitted on some of the encoder's classes only.
+    few = LogisticRegression(max_iter=1000).fit(X[y > 0], le.transform(names[y > 0]))
+    assert build_document(few, target_encoder=le)["output"]["classes"] == ["versicolor", "virginica"]
+    with pytest.raises(ExportError, match="the model has class 3, which the encoder doesn't produce"):
+        build_document(LogisticRegression().fit(X, y + 1), target_encoder=le)
+    with pytest.raises(ExportError, match="target_encoder is for classifiers"):
+        build_document(LinearRegression().fit(X, y), target_encoder=le)
+
+    tags = [("a",) if v == 0 else ("b", "c") if v == 1 else ("c",) for v in y]
+    mlb = MultiLabelBinarizer().fit(tags)
+    ovr = build_document(OneVsRestClassifier(LogisticRegression(max_iter=1000)).fit(X, mlb.transform(tags)),
+                         target_encoder=mlb)
+    assert ovr["output"]["names"] == ["a", "b", "c"] and ovr["output"]["classes"] == [[0, 1]] * 3
+    with pytest.raises(ExportError, match="writes a 0/1 column for each of its 3 classes"):
+        build_document(model, target_encoder=mlb)
+    with pytest.raises(ExportError, match="the classifier has one output: pass the encoder itself"):
+        build_document(model, target_encoder=[le])
+    lb = LabelBinarizer().fit(names)
+    with pytest.raises(ExportError, match="writes a 0/1 column for each of its 3 classes"):
+        build_document(model, target_encoder=lb)
+
+
 def test_hist_gradient_boosting_links():
     from sklearn.ensemble import HistGradientBoostingRegressor
 

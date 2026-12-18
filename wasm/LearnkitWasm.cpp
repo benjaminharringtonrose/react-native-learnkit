@@ -161,6 +161,11 @@ std::string info(const Model& m) {
       o += "]";
     }
   }
+  if (!m.outputNames.empty()) {
+    std::string names = "[";
+    for (size_t k = 0; k < m.outputNames.size(); ++k) names += (k ? "," : "") + label(m.outputNames[k]);
+    o += ",\"outputNames\":" + names + "]";
+  }
   return o + "}";
 }
 

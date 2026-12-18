@@ -162,6 +162,7 @@ All read-only.
 | `task` | `Task` | `'classification'`, `'regression'`, `'anomaly_detection'`, `'transform'`, `'clustering'` or `'neighbors'` |
 | `classes` | `ClassLabel[] \| undefined` | classifiers with one output only |
 | `outputClasses` | `ClassLabel[][] \| undefined` | a classifier with several outputs: each output's classes |
+| `outputNames` | `ClassLabel[] \| undefined` | each output's name, when the file has them (a multilabel model exported with a `MultiLabelBinarizer` as `target_encoder`) |
 | `targets` | `number` | values `predict` gives per row: 1, a multi-output regressor's number of targets, or a multi-output classifier's number of outputs |
 | `featureNames` | `string[]` | input columns, in order |
 | `featureTypes` | `FeatureType[]` | `'number'`, `'category'` or `'text'` per input column |

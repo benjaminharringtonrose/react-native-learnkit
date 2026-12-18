@@ -260,6 +260,12 @@ async function runChecks(api, files, cold) {
   check(JSON.stringify(await mc.predictAsync(mcDoc.sample.inputs)) === JSON.stringify(mcDoc.sample.outputs.predict),
     'multi-output classifier predictAsync');
   mc.dispose();
+  var mlb = api.loadModel(files.text('fixtures/multilabel_binarizer_ovr.lk.json'));
+  check(JSON.stringify(mlb.outputNames) === JSON.stringify(['food', 'sport', 'tech', 'travel']),
+    'multilabel binarizer: outputNames');
+  check(api.loadModel(files.text('fixtures/label_encoder_logistic.lk.json')).outputNames === undefined,
+    'outputNames: undefined without names');
+  mlb.dispose();
 
   // The wrapper on the web: row objects, category strings, transform strings.
   var churn = api.loadModel(files.text('fixtures/column_transformer_logistic.lk.json'));
