@@ -2,23 +2,17 @@
 
 ## Unreleased
 
-Every model.
+## 0.20.0
 
-- `model.numFeatures`: the number of input columns, without building
-  `featureNames`. The worklet functions and `kneighbors`, `decisionPath` and
-  the staged methods count a `Float64Array`'s rows with it, where they built
-  every feature name on each call.
-- Async calls run on a fixed set of threads (as many as the worker pool's,
-  at most 4) and queue for them in order. Each call used to start a thread
-  of its own, so many `loadModelAsync` calls at once parsed at once.
-- The JavaScript engine is told each model's size, so a model dropped
-  without `dispose()` is collected as native memory adds up.
-- A `Float64Array` whose `length` or `byteOffset` has been redefined can no
-  longer pass the bounds check by overflowing it.
-- The other clusterers with a `predict`: `AffinityPropagation` and
-  `MeanShift` (the nearest centre), `Birch` (the nearest subcluster's
-  cluster; `transform`, the distance to each subcluster) and
-  `BisectingKMeans` (down its bisection tree; `transform`).
+Every model: every scikit-learn estimator that can work on new data now
+runs on the device, and a test keeps it that way.
+
+The file format is unchanged: files written for 0.19 load in 0.20.0. Files
+with the new steps, a `"hashed"` feature, XGBoost several targets or
+multilabel, or LightGBM linear trees need 0.20.0; older runtimes refuse
+them by name. learnkit-export 0.20.0 exports the new models and writes the
+fields `score` needs (below).
+
 - `score(rows, y, { sampleWeight })` and `scoreAsync`, scikit-learn's
   `score` wherever it has one: accuracy for classifiers, R² for regressors,
   D² for `PoissonRegressor`, `GammaRegressor` and `TweedieRegressor`, minus
@@ -34,31 +28,44 @@ Every model.
   `"native": true` for a tree, forest or neighbours classifier fitted on
   several class columns (scikit-learn scores it as `accuracy_score`, which
   takes only 0/1 columns there).
+- The other clusterers with a `predict`: `AffinityPropagation` and
+  `MeanShift` (the nearest centre), `Birch` (the nearest subcluster's
+  cluster; `transform`, the distance to each subcluster) and
+  `BisectingKMeans` (down its bisection tree; `transform`).
+- `FeatureHasher` (`input_type` `"dict"`, `"pair"` and `"string"`): a new
+  feature type, `"hashed"`, takes its samples, names the model never saw
+  included (`{ features: { city: "paris" } }`, or a list of names or
+  pairs). learnkit-export's `hashed_feature` names the input of a pipeline
+  that starts with one; inside a `ColumnTransformer` it reads a named
+  column.
 - XGBoost and LightGBM: pandas categorical columns (XGBoost's
   `enable_categorical`, LightGBM's `pandas_categorical`): the exporter puts
   an `OrdinalEncoder` per category column in front, so rows hold the
   category names; an unseen one is an error for XGBoost and missing for
   LightGBM, as each library does. XGBoost with several targets (a tree per
   target, and `multi_strategy="multi_output_tree"`) and multilabel
-  `XGBClassifier`s. LightGBM linear trees (`linear_tree=True`). Files
-  with several targets, multilabel or linear trees need this runtime
-  (older ones refuse them).
-- `selfTest` allows XGBoost the float32 steps by which XGBoost's own
-  builds differ (the platform's `logf` and `expf`, and the Linux build's
-  sums for multi-output trees): two at the row's scale for margins, that
-  error carried through the transform for probabilities.
+  `XGBClassifier`s. LightGBM linear trees (`linear_tree=True`).
+- `model.numFeatures`: the number of input columns, without building
+  `featureNames`. The worklet functions and `kneighbors`, `decisionPath` and
+  the staged methods count a `Float64Array`'s rows with it, where they built
+  every feature name on each call.
 - Every scikit-learn estimator is accounted for: a test walks
   `all_estimators()` on scikit-learn 1.6 to 1.10 and fails on any that is
   neither supported nor listed, with its reason, as won't be supported (13:
   the clusterers and embeddings with no `predict` or `transform` for new
   rows, `KernelCenterer`, `PatchExtractor`). Supported models lists them,
   and exporting one raises `UnsupportedStepError` with the reason.
-- `FeatureHasher` (`input_type` `"dict"`, `"pair"` and `"string"`): a new
-  feature type, `"hashed"`, takes its samples, names the model never saw
-  included (`{ features: { city: "paris" } }`, or a list of names or
-  pairs). learnkit-export's `hashed_feature` names the input of a pipeline
-  that starts with one; inside a `ColumnTransformer` it reads a named
-  column. Older runtimes refuse these files.
+- A `Float64Array` whose `length` or `byteOffset` has been redefined can no
+  longer pass the bounds check by overflowing it.
+- The JavaScript engine is told each model's size, so a model dropped
+  without `dispose()` is collected as native memory adds up.
+- Async calls run on a fixed set of threads (as many as the worker pool's,
+  at most 4) and queue for them in order. Each call used to start a thread
+  of its own, so many `loadModelAsync` calls at once parsed at once.
+- `selfTest` allows XGBoost the float32 steps by which XGBoost's own
+  builds differ (the platform's `logf` and `expf`, and the Linux build's
+  sums for multi-output trees): two at the row's scale for margins, that
+  error carried through the transform for probabilities.
 
 ## 0.19.0
 
