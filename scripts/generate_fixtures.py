@@ -364,6 +364,14 @@ def repeated_values():
     return (X * 20).round(), y
 
 
+def churn_clean():
+    """Some of churn()'s columns, without missing values, for transformers
+    that take no NaN."""
+    X, y = churn(seed=12)
+    X = X[["plan", "device", "age", "spend", "visits"]]
+    return X.fillna({"plan": "free", "device": "web"}).fillna(X.median(numeric_only=True)), y
+
+
 def churn_strings():
     """churn()'s string columns alone, for steps that read every column as
     categories."""
@@ -561,6 +569,9 @@ def fixtures():
     add("function_sqrt_missing", FunctionTransformer(np.sqrt), with_missing())
     add("function_exact", make_pipeline(FunctionTransformer(np.rint), FunctionTransformer(np.square, inverse_func=np.sqrt)),
         diabetes())
+    # No func, but an inverse: transform passes the values on, inverse_transform doesn't.
+    add("function_inverse_only", make_pipeline(FunctionTransformer(None, inverse_func=np.exp), StandardScaler()),
+        diabetes())
     add("function_log_logistic", make_pipeline(FunctionTransformer(np.log1p), StandardScaler(), LogisticRegression()),
         cancer())
     add("function_in_columns",
@@ -582,6 +593,18 @@ def fixtures():
                                                                encoded_missing_value=-2))],
                                    transformer_weights={"ordinal": 0.5}),
                       LogisticRegression(max_iter=2000)), churn_strings())
+    # A union of text vectorizers on the one text input (word unigrams with
+    # TF-IDF beside counts of word pairs).
+    add("feature_union_text",
+        make_pipeline(make_union(TfidfVectorizer(), CountVectorizer(ngram_range=(2, 2), min_df=2)),
+                      LogisticRegression(max_iter=2000)), messages())
+    # Branches that each read some of the columns: a column one leaves unused
+    # takes the kind the other reads it as.
+    add("feature_union_columns",
+        make_pipeline(make_union(make_column_transformer((StandardScaler(), ["age", "spend"]),
+                                                         (OneHotEncoder(handle_unknown="ignore"), ["plan", "device"])),
+                                 make_column_transformer((MinMaxScaler(), ["age", "visits"]))),
+                      LogisticRegression(max_iter=3000)), churn_clean())
     # ColumnTransformer with transformer_weights (schema_version 4).
     add("column_transformer_weights",
         make_pipeline(ColumnTransformer([("a", StandardScaler(), slice(0, 5)), ("b", "passthrough", slice(5, 8))],
