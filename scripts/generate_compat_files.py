@@ -57,18 +57,19 @@ def models():
     import numpy as np
     import pandas as pd
     from sklearn.compose import ColumnTransformer
+    from sklearn.feature_extraction import DictVectorizer
     from sklearn.datasets import load_diabetes, load_iris
     from sklearn.ensemble import (AdaBoostClassifier, BaggingRegressor, GradientBoostingRegressor, IsolationForest,
                                   RandomForestClassifier, VotingClassifier)
     from sklearn.feature_extraction.text import TfidfVectorizer
-    from sklearn.impute import SimpleImputer
-    from sklearn.linear_model import LogisticRegression, PoissonRegressor, RidgeClassifierCV
+    from sklearn.impute import KNNImputer, SimpleImputer
+    from sklearn.linear_model import LogisticRegression, PoissonRegressor, Ridge, RidgeClassifierCV
     from sklearn.naive_bayes import CategoricalNB, GaussianNB
     from sklearn.neighbors import KNeighborsClassifier, NearestNeighbors
     from sklearn.multioutput import ClassifierChain, MultiOutputClassifier
     from sklearn.neural_network import MLPClassifier
-    from sklearn.pipeline import make_pipeline
-    from sklearn.preprocessing import OneHotEncoder, StandardScaler
+    from sklearn.pipeline import FeatureUnion, make_pipeline
+    from sklearn.preprocessing import OneHotEncoder, QuantileTransformer, SplineTransformer, StandardScaler
     from sklearn.svm import SVC
     from sklearn.tree import DecisionTreeClassifier, ExtraTreeRegressor
 
@@ -99,6 +100,17 @@ def models():
         rng.choice(["where", "refund", "late", "great", "broken"], 200),
         rng.choice(["is", "my", "please", "thanks", "again"], 200)))]
     yt = [int(t.split()[0] in ("where", "late")) for t in texts]
+
+    diabetes_missing = Xd.mask(rng.rand(*Xd.shape) < 0.05)
+    orders = []
+    for i in range(200):
+        row = {"items": float(rng.randint(1, 6)), "channel": str(rng.choice(["web", "app", "store"]))}
+        if rng.rand() < 0.7:
+            row["discount"] = float(rng.choice([0.0, 0.1, 0.2]))
+        if rng.rand() < 0.5:
+            row["region"] = str(rng.choice(["us", "eu"]))
+        orders.append(row)
+    yo = [int(o["channel"] == "app" or o.get("discount", 0) > 0.1) for o in orders]
 
     def fixed_threshold(pipe):
         from sklearn.base import clone
@@ -143,6 +155,19 @@ def models():
          np.column_stack([yi, (Xi.iloc[:, 0] > 5.8).astype(int)])),
         ("iris_classifier_chain", ClassifierChain(LogisticRegression(max_iter=1000), order=[1, 0]), Xi,
          np.column_stack([(yi == 0).astype(int), (Xi.iloc[:, 0] > 5.8).astype(int)])),
+        # From 0.16 (transformer_weights: schema_version 4).
+        ("diabetes_knn_imputer_spline", make_pipeline(KNNImputer(n_neighbors=3), SplineTransformer(n_knots=4),
+                                                      Ridge()), diabetes_missing, yd),
+        ("diabetes_feature_union_quantile",
+         make_pipeline(FeatureUnion([("q", QuantileTransformer(n_quantiles=50)), ("s", StandardScaler())]),
+                       Ridge()), Xd, yd),
+        ("churn_weighted_columns", make_pipeline(
+            ColumnTransformer([
+                ("cat", OneHotEncoder(handle_unknown="ignore"), ["plan", "region"]),
+                ("num", make_pipeline(SimpleImputer(strategy="median"), StandardScaler()), ["age", "spend"]),
+            ], transformer_weights={"cat": 0.5, "num": 2.0}),
+            LogisticRegression(max_iter=1000)), churn, yc),
+        ("orders_dict_vectorizer", make_pipeline(DictVectorizer(), LogisticRegression(max_iter=1000)), orders, yo),
     ]
     try:
         import lightgbm
