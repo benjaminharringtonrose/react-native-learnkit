@@ -549,16 +549,22 @@ class OneVsRest : public Estimator {
   std::vector<Member> members_;
 };
 
-// CalibratedClassifierCV with method "sigmoid" or "isotonic": the mean over
-// "calibrated" (one per fold) of each fold's calibrated probabilities.
+// CalibratedClassifierCV with method "sigmoid", "isotonic" or "temperature":
+// the mean over "calibrated" (one per fold) of each fold's calibrated
+// probabilities. A temperature fold has no calibrators but "beta" and, for
+// predict_proba, "proba_logits": how probabilities become logits ("log":
+// log(p + 1e-12), scikit-learn 1.8 and 1.9; "multinomial": p clipped to
+// [eps, 1 - eps], then log(p / geometric mean), 1.10); its probabilities are
+// softmax(beta * logits), a binary decision d giving the logits [-d, d].
 class Calibrated : public Estimator {
  public:
   explicit Calibrated(const StepInput& in) : Estimator(in), classes_(in.numClasses) {
     const std::string& method = string(in.json, "method", in.path);
-    if (method != "sigmoid" && method != "isotonic") {
-      fail("'" + in.path + "method' must be \"sigmoid\" or \"isotonic\"");
+    if (method != "sigmoid" && method != "isotonic" && method != "temperature") {
+      fail("'" + in.path + "method' must be \"sigmoid\", \"isotonic\" or \"temperature\"");
     }
     sigmoid_ = method == "sigmoid";
+    temperature_ = method == "temperature";
     const Value& list = array(in.json, "calibrated", in.path);
     if (list.size() == 0) fail("'" + in.path + "calibrated' must not be empty");
     for (size_t f = 0; f < list.size(); ++f) {
@@ -585,7 +591,22 @@ class Calibrated : public Estimator {
       if (!fold.pipeline->supports(fold.decision ? Method::DecisionFunction : Method::PredictProba)) {
         fail(in.label + ", calibrated classifier " + std::to_string(f) + " has no " + response);
       }
-      readCalibrators(json, path, fold);
+      if (temperature_) {
+        if (cls.size() != classes_) fail("'" + path + "classes' must list every class for temperature scaling");
+        fold.beta = number(json, "beta", path);
+        if (!std::isfinite(fold.beta)) fail("'" + path + "beta' must be a finite number");
+        fold.slope = std::fmax(1.0, std::fabs(fold.beta));
+        if (!fold.decision) {
+          const std::string& logits = string(json, "proba_logits", path);
+          if (logits != "log" && logits != "multinomial") {
+            fail("'" + path + "proba_logits' must be \"log\" or \"multinomial\"");
+          }
+          fold.multinomial = logits == "multinomial";
+          fold.logit = true;  // for the tolerance: logs of probabilities
+        }
+      } else {
+        readCalibrators(json, path, fold);
+      }
       folds_.push_back(std::move(fold));
     }
   }
@@ -662,7 +683,9 @@ class Calibrated : public Estimator {
     std::vector<size_t> classes;
     size_t columns = 0;
     std::vector<Calibrator> calibrators;
-    double slope = 1.0;  // the steepest calibrator, for the tolerance
+    double slope = 1.0;        // the steepest calibrator, for the tolerance
+    double beta = 1.0;         // temperature
+    bool multinomial = false;  // temperature, predict_proba: scikit-learn 1.10's logits
   };
 
   void readCalibrators(const Value& json, const std::string& path, Fold& fold) {
@@ -715,10 +738,57 @@ class Calibrated : public Estimator {
 
   static double expitOf(double v) { return 1.0 / (1.0 + std::exp(-v)); }
 
+  // _TemperatureScaling.predict on the fold's scores: logits, then
+  // sklearn.utils.extmath.softmax(beta * logits).
+  void temperatureScale(const Fold& fold, std::vector<double>& scores, double* proba) const {
+    const size_t n = classes_;
+    std::vector<double> z(n);
+    if (fold.decision) {
+      if (n == 2) {
+        z[0] = -scores[0];
+        z[1] = scores[0];
+      } else {
+        z = scores;
+      }
+    } else if (fold.multinomial) {
+      std::vector<double> p(n);
+      if (n == 2) {
+        const double q = std::min(std::max(scores[1], DBL_EPSILON), 1 - DBL_EPSILON);
+        p[0] = 1.0 - q;
+        p[1] = q;
+      } else {
+        for (size_t k = 0; k < n; ++k) p[k] = std::min(std::max(scores[k], DBL_EPSILON), 1 - DBL_EPSILON);
+      }
+      // scipy.stats.gmean: exp(mean(log(p))).
+      std::vector<double> logs(n);
+      for (size_t k = 0; k < n; ++k) logs[k] = std::log(p[k]);
+      const double gm = std::exp(numpySum(logs.data(), n) / static_cast<double>(n));
+      for (size_t k = 0; k < n; ++k) z[k] = std::log(p[k] / gm);
+    } else {
+      if (n == 2) {
+        scores[0] = 1 - scores[1];
+      }
+      for (size_t k = 0; k < n; ++k) z[k] = std::log(scores[k] + 1e-12);
+    }
+    for (size_t k = 0; k < n; ++k) z[k] = fold.beta * z[k];
+    double max = z[0];
+    for (size_t k = 1; k < n; ++k) max = std::fmax(max, z[k]);
+    for (size_t k = 0; k < n; ++k) z[k] = std::exp(z[k] - max);
+    const double sum = numpySum(z.data(), n);
+    for (size_t k = 0; k < n; ++k) {
+      proba[k] = z[k] / sum;
+      if (proba[k] > 1.0 && proba[k] <= 1.0 + 1e-5) proba[k] = 1.0;
+    }
+  }
+
   void calibrate(const Fold& fold, const double* x, double* proba) const {
     std::vector<double> scores(fold.decision ? fold.pipeline->width(Method::DecisionFunction)
                                              : fold.pipeline->width(Method::PredictProba));
     fold.pipeline->compute(fold.decision ? Method::DecisionFunction : Method::PredictProba, x, scores.data());
+    if (temperature_) {
+      temperatureScale(fold, scores, proba);
+      return;
+    }
     // A binary member's probabilities: the second only.
     if (!fold.decision && fold.columns == 1) scores.erase(scores.begin());
     std::fill(proba, proba + classes_, 0.0);
@@ -748,7 +818,103 @@ class Calibrated : public Estimator {
 
   size_t classes_;
   bool sigmoid_ = true;
+  bool temperature_ = false;
   std::vector<Fold> folds_;
+};
+
+// FixedThresholdClassifier, TunedThresholdClassifierCV: a binary classifier
+// ("estimator", fitted on the model's labels) whose predict compares the
+// positive class's score with "threshold". The score is the positive
+// class's probability ("response": "predict_proba") or the decision,
+// negated when the positive class is the first ("decision_function");
+// "pos_label" is the positive class's index. predict gives it when the score
+// is at least the threshold, else the other class. The other methods are the
+// estimator's.
+class ThresholdClassifier : public Estimator {
+ public:
+  explicit ThresholdClassifier(const StepInput& in) : Estimator(in) {
+    if (in.numClasses != 2) fail(in.label + " needs two classes");
+    const Value& est = member(in.json, "estimator", in.path);
+    if (!est.isObject()) fail("'" + in.path + "estimator' must be an object");
+    estimator_ =
+        readNestedPipeline(est, in.path + "estimator.", in.label + ", estimator", in, Task::Classification, in.label);
+    const std::string& response = string(in.json, "response", in.path);
+    if (response != "decision_function" && response != "predict_proba") {
+      fail("'" + in.path + "response' must be \"decision_function\" or \"predict_proba\"");
+    }
+    decision_ = response == "decision_function";
+    if (!estimator_->supports(decision_ ? Method::DecisionFunction : Method::PredictProba)) {
+      fail(in.label + ": its estimator has no " + response);
+    }
+    threshold_ = number(in.json, "threshold", in.path);
+    if (!std::isfinite(threshold_)) fail("'" + in.path + "threshold' must be a finite number");
+    pos_ = static_cast<size_t>(wholeNumber(number(in.json, "pos_label", in.path), in.path + "pos_label", 0, 1));
+    // predict_log_proba is the estimator's: its own, or the log of its
+    // probabilities, as its final step has it.
+    const Value& steps = array(est, "steps", in.path + "estimator.");
+    const Value& last = steps.at(steps.size() - 1);
+    const Value* type = last.isObject() ? last.find("type") : nullptr;
+    if (type && type->isString()) logProba_ = logProbaFor(type->string());
+  }
+
+  bool acceptsMissing() const override { return true; }
+  bool acceptsInfinite() const override { return true; }
+  bool acceptsStrings() const override { return true; }
+  bool acceptsText() const override { return true; }
+  bool isClassifier() const override { return true; }
+  bool supports(Method m) const override {
+    if (m == Method::Predict) return true;
+    if (m == Method::PredictProba || m == Method::DecisionFunction) return estimator_->supports(m);
+    if (m == Method::PredictLogProba) {
+      if (logProba_ == Model::LogProba::Own) return estimator_->supports(m);
+      return logProba_ == Model::LogProba::LogOfProba && estimator_->supports(Method::PredictProba);
+    }
+    return false;
+  }
+  size_t width(Method m) const override {
+    if (m == Method::PredictLogProba) return 2;
+    return m == Method::Predict ? 1 : estimator_->width(m);
+  }
+
+  void compute(Method m, const double* x, double* out) const override {
+    if (m == Method::Predict) {
+      out[0] = static_cast<double>(score(x) >= threshold_ ? pos_ : 1 - pos_);
+    } else if (m == Method::PredictLogProba && logProba_ == Model::LogProba::LogOfProba) {
+      estimator_->compute(Method::PredictProba, x, out);
+      for (size_t k = 0; k < 2; ++k) out[k] = std::log(out[k]);
+    } else {
+      estimator_->compute(m, x, out);
+    }
+  }
+
+  double magnitude(const double* x) const override { return std::fmax(1.0, estimator_->magnitude(x)); }
+  bool unsettled(const double* x) const override { return estimator_->unsettled(x); }
+
+  // One score compared with 0: above it, class 1.
+  bool predictScores(const double* x, std::vector<double>& out) const override {
+    const double d = score(x) - threshold_;
+    out.assign(1, pos_ == 1 ? d : -d);
+    return true;
+  }
+
+ private:
+  // scikit-learn's _get_response_values for a binary classifier.
+  double score(const double* x) const {
+    if (decision_) {
+      double d = 0;
+      estimator_->compute(Method::DecisionFunction, x, &d);
+      return pos_ == 0 ? -1 * d : d;
+    }
+    double p[2];
+    estimator_->compute(Method::PredictProba, x, p);
+    return p[pos_];
+  }
+
+  std::unique_ptr<Estimator> estimator_;
+  bool decision_ = false;
+  double threshold_ = 0;
+  size_t pos_ = 1;
+  Model::LogProba logProba_ = Model::LogProba::None;
 };
 
 // TransformedTargetRegressor: the regressor's prediction, then "inverse",
@@ -999,6 +1165,10 @@ std::unique_ptr<Estimator> makeOneVsRestClassifier(const StepInput& in) {
 
 std::unique_ptr<Estimator> makeCalibratedClassifierCV(const StepInput& in) {
   return std::make_unique<Calibrated>(in);
+}
+
+std::unique_ptr<Estimator> makeThresholdClassifier(const StepInput& in) {
+  return std::make_unique<ThresholdClassifier>(in);
 }
 
 std::unique_ptr<Estimator> makePipelineEstimator(const StepInput& in,

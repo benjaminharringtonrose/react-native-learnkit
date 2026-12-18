@@ -545,7 +545,7 @@ def test_refuses_an_unsupported_member_by_name():
         build_document(model)
 
 
-def test_refuses_temperature_calibration():
+def test_temperature_calibration_document():
     from sklearn.calibration import CalibratedClassifierCV
 
     X, y = iris_frame()
@@ -553,8 +553,11 @@ def test_refuses_temperature_calibration():
         model = CalibratedClassifierCV(LogisticRegression(max_iter=1000), method="temperature", cv=2).fit(X, y)
     except ValueError:
         pytest.skip("method='temperature' arrived in scikit-learn 1.8")
-    with pytest.raises(ExportError, match="method='temperature' isn't supported yet"):
-        build_document(model)
+    step = build_document(model)["steps"][0]
+    assert step["method"] == "temperature"
+    for fold, cc in zip(step["calibrated"], model.calibrated_classifiers_):
+        assert fold["beta"] == float(cc.calibrators[0].beta_)
+        assert "calibrators" not in fold and fold["classes"] == [0, 1, 2]
 
 
 def test_refuses_multilabel_one_vs_rest():
@@ -1300,3 +1303,27 @@ def test_refuses_a_classifier_fitted_on_one_class():
     for model in (DummyClassifier(), DecisionTreeClassifier()):
         with pytest.raises(ExportError, match=r"was fitted on one class \(0\)"):
             build_document(model.fit(X, np.zeros(len(X), dtype=int)))
+def test_searches_are_written_as_their_best_estimator():
+    from sklearn.model_selection import GridSearchCV
+
+    X, y = iris_frame()
+    search = GridSearchCV(make_pipeline(StandardScaler(), LogisticRegression()), {"logisticregression__C": [0.1, 1]},
+                          cv=3).fit(X, y)
+    doc = build_document(search, sample=X.iloc[:5])
+    assert [s["type"] for s in doc["steps"]] == ["StandardScaler", "LogisticRegression"]
+    assert doc["steps"][1]["coef"] == search.best_estimator_[-1].coef_.tolist()
+    with pytest.raises(ExportError, match="refit=False"):
+        export(GridSearchCV(LogisticRegression(), {"C": [0.1, 1]}, cv=3, refit=False).fit(X, y))
+
+
+def test_fixed_threshold_document():
+    from sklearn.model_selection import FixedThresholdClassifier
+
+    X, y = load_breast_cancer(return_X_y=True, as_frame=True)
+    labels = y.map({0: "malignant", 1: "benign"})
+    model = FixedThresholdClassifier(make_pipeline(StandardScaler(), LinearSVC()), threshold=0.25,
+                                     pos_label="benign", response_method="decision_function").fit(X, labels)
+    step = build_document(model)["steps"][0]
+    assert {k: step[k] for k in ("type", "response", "threshold", "pos_label")} == {
+        "type": "FixedThresholdClassifier", "response": "decision_function", "threshold": 0.25, "pos_label": 0}
+    assert [s["type"] for s in step["estimator"]["steps"]] == ["StandardScaler", "LinearSVC"]

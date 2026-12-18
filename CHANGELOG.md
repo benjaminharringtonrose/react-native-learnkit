@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **What training code hands you.** The exporter takes these as they are:
+  - `GridSearchCV`, `RandomizedSearchCV`, `HalvingGridSearchCV` and
+    `HalvingRandomSearchCV`, written as their `best_estimator_`;
+  - `FrozenEstimator` and `SelfTrainingClassifier`, written as the model
+    they wrap, anywhere in a pipeline.
+- `FixedThresholdClassifier` and `TunedThresholdClassifierCV`: a binary
+  classifier with its own decision threshold, on `predict_proba` or
+  `decision_function`, with any `pos_label`.
+- `CalibratedClassifierCV(method="temperature")` (scikit-learn 1.8 and
+  later).
+- `ExtraTreeClassifier` and `ExtraTreeRegressor`, the single trees, with
+  `apply` and `decision_path`.
+
 ## 0.12.0
 
 The whole linear family: every linear model in scikit-learn now exports

@@ -1402,6 +1402,43 @@ void testErrors() {
       "offset", "one-class offset missing");
   throwsWith(
       [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"FixedThresholdClassifier\", \"estimator\": {\"steps\": [{\"type\": "
+                 "\"LogisticRegression\", \"coef\": [[1]], \"intercept\": [0], \"proba\": \"logistic\"}]}, "
+                 "\"response\": \"predict\", \"threshold\": 0.5, \"pos_label\": 1}]",
+                 "{\"task\": \"classification\", \"classes\": [0, 1], \"methods\": [\"predict\"]}"));
+      },
+      "'steps[0].response' must be \"decision_function\" or \"predict_proba\"", "threshold response");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"FixedThresholdClassifier\", \"estimator\": {\"steps\": [{\"type\": "
+                 "\"LogisticRegression\", \"coef\": [[1]], \"intercept\": [0], \"proba\": \"logistic\"}]}, "
+                 "\"response\": \"predict_proba\", \"threshold\": 0.5, \"pos_label\": 2}]",
+                 "{\"task\": \"classification\", \"classes\": [0, 1], \"methods\": [\"predict\"]}"));
+      },
+      "steps[0].pos_label", "threshold pos_label");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"FixedThresholdClassifier\", \"estimator\": {\"steps\": [{\"type\": "
+                 "\"LogisticRegression\", \"coef\": [[1]], \"intercept\": [0], \"proba\": \"logistic\"}]}, "
+                 "\"response\": \"predict_proba\", \"threshold\": null, \"pos_label\": 1}]",
+                 "{\"task\": \"classification\", \"classes\": [0, 1], \"methods\": [\"predict\"]}"));
+      },
+      "'steps[0].threshold' must be a finite number", "threshold NaN");
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x,
+                 "[{\"type\": \"CalibratedClassifierCV\", \"method\": \"temperature\", \"calibrated\": "
+                 "[{\"steps\": [{\"type\": \"LogisticRegression\", \"coef\": [[1]], \"intercept\": [0], "
+                 "\"proba\": \"logistic\"}], \"response\": \"predict_proba\", \"logit\": false, \"classes\": [0, 1], "
+                 "\"beta\": 1.5, \"proba_logits\": \"logit\"}]}]",
+                 "{\"task\": \"classification\", \"classes\": [0, 1], \"methods\": [\"predict\"]}"));
+      },
+      "'steps[0].calibrated[0].proba_logits' must be \"log\" or \"multinomial\"", "temperature logits");
+  throwsWith(
+      [&] {
         load(doc(kHeader, x, "[{\"type\": \"LinearSVC\", \"coef\": [[1]], \"intercept\": [0]}]",
                  "{\"task\": \"classification\", \"classes\": [0, 1], \"methods\": [\"predict_proba\"]}"));
       },
