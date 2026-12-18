@@ -3,18 +3,29 @@
 ![react-native-learnkit: run scikit-learn models in React Native. pipeline.fit(), then model.lk.json, then predictProba(): native speed, numerical parity with scikit-learn, on the device.](.github/hero.jpg)
 
 Run fitted scikit-learn models and pipelines inside React Native apps, on
-the device, with the same outputs as Python.
+the device, with the same outputs as Python. Every scikit-learn estimator
+that can work on new data is supported: 196 of the 209 in scikit-learn 1.10,
+plus XGBoost and LightGBM.
 
 - **React Native first.** A pure C++ TurboModule over JSI, for the New
   Architecture. Autolinks on iOS and Android; works in Expo development
   builds and, as WebAssembly, on react-native-web.
 - **Same numbers as Python.** Every supported model is checked against
-  scikit-learn in CI, and `selfTest()` checks a model on the device.
-- **Your preprocessing comes along.** Scalers, imputers, encoders, text
-  vectorizers and `ColumnTransformer` run on the device as part of the
-  pipeline.
+  scikit-learn 1.6 to 1.10 in CI, bit for bit wherever scikit-learn's own
+  arithmetic allows, and `selfTest()` checks a model on the device.
+- **The whole pipeline comes along.** Preprocessing, feature selection,
+  text vectorizers, `ColumnTransformer`, `FeatureUnion`, grid searches and
+  nested ensembles run on the device exactly as they were fitted. Rows are
+  plain objects keyed by feature name, category strings and text included.
+- **Off the JS thread.** Every method has an `*Async` twin on a native
+  thread pool, and models can be called from worklets (Reanimated gestures,
+  VisionCamera frame processors).
 - **Small and safe.** No dependencies, no ONNX Runtime, no pickles: models
-  ship as a plain JSON file.
+  ship as a plain JSON file, or a binary `.lkb` file for large ensembles,
+  and the loader is fuzzed in CI so a downloaded file can't crash the app.
+- **Files keep working.** Every file a released exporter wrote is checked
+  against each new runtime, so updating the library never breaks a model
+  your app already ships.
 
 **Documentation:** https://benjaminharringtonrose.github.io/react-native-learnkit/
 
@@ -30,11 +41,28 @@ default). With Expo, use a development build, not Expo Go.
 
 ## What it runs
 
-Linear models, trees, forests and gradient boosting (XGBoost and LightGBM
-too), naive Bayes, nearest neighbours, SVMs, MLPs, anomaly detectors,
-clustering, ensembles, text features and the common preprocessing steps,
-with scikit-learn's methods on each. See
-[Supported models](https://benjaminharringtonrose.github.io/react-native-learnkit/#supported-models).
+| Family | Models |
+|---|---|
+| Linear | every `sklearn.linear_model` estimator (the `*CV` variants, GLMs, robust and Bayesian regressors, SGD), single and multi-target |
+| Trees and ensembles | decision trees, random and extra forests, gradient and histogram gradient boosting, AdaBoost, bagging, voting, stacking, isolation forest; XGBoost and LightGBM model files, categorical and multi-output |
+| Kernel and neighbour models | SVMs (`SVC`, `NuSVC`, `SVR`, one-class), k-nearest and radius neighbours, `NearestNeighbors`, local outlier factor, kernel ridge, label propagation |
+| Probabilistic | naive Bayes (all five), Gaussian processes (with `return_std` and `return_cov`), Gaussian mixtures, discriminant analysis, kernel density, covariance and elliptic envelope |
+| Neural networks | `MLPClassifier`, `MLPRegressor` |
+| Clustering | k-means and its variants, `Birch`, `MeanShift`, `AffinityPropagation` |
+| Decomposition and manifolds | PCA and its variants, truncated SVD, NMF, ICA, factor analysis, dictionary learning, LDA, PLS, random projections, kernel approximations, Isomap, locally linear embedding |
+| Preprocessing | scalers, imputers (KNN and iterative too), one-hot, ordinal and target encoders, binning, splines, power and quantile transforms, polynomial features, feature selectors |
+| Text and dicts | `CountVectorizer`, `TfidfVectorizer`, `HashingVectorizer`, `DictVectorizer`, `FeatureHasher`, with Python's own Unicode rules |
+| Meta-estimators | `Pipeline`, `ColumnTransformer`, `FeatureUnion`, grid and randomized searches, calibrated classifiers, one-vs-rest and one-vs-one, multi-output wrappers and chains, `TransformedTargetRegressor` |
+
+Each model gets scikit-learn's methods: `predict`, `predict_proba`,
+`predict_log_proba`, `decision_function`, `transform`,
+`inverse_transform`, `score`, `score_samples`, `kneighbors`,
+`decision_path`, the staged boosting methods and the rest, wherever
+scikit-learn has them. The 13 estimators that can't run on new rows (such
+as `DBSCAN` and `TSNE`, which have no `predict` or `transform`) are listed
+with the reason. See
+[Supported models](https://benjaminharringtonrose.github.io/react-native-learnkit/#supported-models)
+for every class and method.
 
 ## Contributing
 
