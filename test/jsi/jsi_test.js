@@ -1335,6 +1335,25 @@ function matrixOf(rows, names) {
   var marked = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{\s*'worklet';/g) || [];
   check(declared.length === 28 && marked.length === declared.length,
     'every worklet.ts function is a worklet (' + marked.length + ' of ' + declared.length + ')');
+  // The plugin turns each worklet into a const that captures the worklets
+  // it calls as it is defined, so a worklet may only call ones above it.
+  var order = [];
+  var bodies = {};
+  moduleSource.split(/(?=^export function )/m).forEach(function (part) {
+    var name = (part.match(/^export function (\w+)/) || [])[1];
+    if (!name) return;
+    if (order.indexOf(name) < 0) order.push(name);
+    bodies[name] = (bodies[name] || '') + part;
+  });
+  var late = [];
+  order.forEach(function (name, i) {
+    order.slice(i + 1).forEach(function (later) {
+      if (new RegExp('\\b' + later + '\\(').test(bodies[name].replace(/^export function \w+/, ''))) {
+        late.push(name + ' calls ' + later);
+      }
+    });
+  });
+  check(late.length === 0, 'worklet.ts calls only worklets defined above the caller (' + late.join(', ') + ')');
   ['workletPredict', 'workletPredictProba', 'workletDecisionFunction', 'workletTransform', 'workletScoreSamples',
     'workletApply', 'workletPredictLogProba', 'workletInverseTransform', 'workletDecisionPath', 'workletKNeighbors',
     'workletRadiusNeighbors', 'workletStagedPredict', 'workletStagedPredictProba',

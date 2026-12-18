@@ -308,6 +308,37 @@ export function neighborsOf(out: Float64Array, rows: number): KNeighbors {
   return { distances, indices };
 }
 
+// Defined before the worklets that call them: the worklets Babel plugin
+// turns each worklet into a const that captures the worklets it calls when
+// it is defined, so a later one isn't initialized yet (a ReferenceError on
+// the web, where the module runs as plugged).
+/** @internal scikit-learn refuses both at once, and so does `predict`. */
+export function checkPredictOptions(options: PredictOptions | undefined): void {
+  'worklet';
+  if (options && options.returnStd && options.returnCov) {
+    throw new Error('[react-native-learnkit] predict: at most one of returnStd and returnCov can be requested');
+  }
+}
+
+/**
+ * @internal `predictCov`'s rows x rows x targets values as scikit-learn's
+ * array: `cov[i][j]`, or `cov[i][j][t]` for several targets.
+ */
+export function covarianceOf(out: Float64Array, rows: number, targets: number): number[][] | number[][][] {
+  'worklet';
+  const cov: (number[] | number[][])[] = new Array(rows);
+  for (let i = 0; i < rows; i++) {
+    if (targets === 1) {
+      cov[i] = toArray(out, i * rows, (i + 1) * rows);
+    } else {
+      const row: number[][] = new Array(rows);
+      for (let j = 0; j < rows; j++) row[j] = toArray(out, (i * rows + j) * targets, (i * rows + j + 1) * targets);
+      cov[i] = row;
+    }
+  }
+  return cov as number[][] | number[][][];
+}
+
 /**
  * `predict` inside a worklet: a class label per row for a classifier, a
  * value per row for a regressor. `model` is `LearnkitModel.worklet`.
@@ -342,33 +373,6 @@ export function workletPredict<P = Prediction>(
   }
   if (options && options.returnCov) return { mean: mean, cov: covarianceOf(model.predictCov(input), mean.length, targets) };
   return mean;
-}
-
-/** @internal scikit-learn refuses both at once, and so does `predict`. */
-export function checkPredictOptions(options: PredictOptions | undefined): void {
-  'worklet';
-  if (options && options.returnStd && options.returnCov) {
-    throw new Error('[react-native-learnkit] predict: at most one of returnStd and returnCov can be requested');
-  }
-}
-
-/**
- * @internal `predictCov`'s rows x rows x targets values as scikit-learn's
- * array: `cov[i][j]`, or `cov[i][j][t]` for several targets.
- */
-export function covarianceOf(out: Float64Array, rows: number, targets: number): number[][] | number[][][] {
-  'worklet';
-  const cov: (number[] | number[][])[] = new Array(rows);
-  for (let i = 0; i < rows; i++) {
-    if (targets === 1) {
-      cov[i] = toArray(out, i * rows, (i + 1) * rows);
-    } else {
-      const row: number[][] = new Array(rows);
-      for (let j = 0; j < rows; j++) row[j] = toArray(out, (i * rows + j) * targets, (i * rows + j + 1) * targets);
-      cov[i] = row;
-    }
-  }
-  return cov as number[][] | number[][][];
 }
 
 /**
