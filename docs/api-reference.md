@@ -150,10 +150,11 @@ A loaded model. Rows are `Rows`: an array of row objects, or a `Float64Array` of
 | `stagedPredictProbaOne(row)` | `number[][]` | |
 | `stagedDecisionFunction(rows)` | `DecisionValues[]` | per row, per stage, `decisionFunction`'s score (or a score per class beyond two) |
 | `stagedDecisionFunctionOne(row)` | `DecisionValues` | |
+| `score(rows, y?, { sampleWeight }?)` | `number` | scikit-learn's `score`: accuracy, R², D², -inertia, a log-likelihood (0.20); see [Predicting](predicting.md#score) |
 | `selfTest()` | `SelfTestResult` | see [Checking parity](checking-parity.md) |
 | `dispose()` | `void` | frees native memory now; later calls throw |
 
-Each of `predict`, `predictProba`, `predictLogProba`, `decisionFunction`, `transform`, `inverseTransform`, `scoreSamples`, `apply`, `decisionPath`, `kneighbors`, `radiusNeighbors`, `stagedPredict`, `stagedPredictProba`, `stagedDecisionFunction`, `predictJointLogProba`, `mahalanobis` and `selfTest` has an `*Async` form (`predictAsync` takes `predict`'s options too) that returns a promise and computes off the JS thread. See [Async and threads](async-and-threads.md).
+Each of `predict`, `predictProba`, `predictLogProba`, `decisionFunction`, `transform`, `inverseTransform`, `scoreSamples`, `apply`, `decisionPath`, `kneighbors`, `radiusNeighbors`, `stagedPredict`, `stagedPredictProba`, `stagedDecisionFunction`, `predictJointLogProba`, `mahalanobis`, `score` and `selfTest` has an `*Async` form (`predictAsync` takes `predict`'s options too) that returns a promise and computes off the JS thread. See [Async and threads](async-and-threads.md).
 
 A method the model doesn't have throws `this model has no <method> (it supports: ...)`.
 

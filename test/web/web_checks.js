@@ -59,6 +59,7 @@ async function runChecks(api, files, cold) {
   var jointTested = 0;
   var stdTested = 0;
   var covTested = 0;
+  var scoreTested = 0;
   var inverseTested = 0;
   var pathsTested = 0;
   var neighborsTested = 0;
@@ -250,6 +251,31 @@ async function runChecks(api, files, cold) {
       covTested++;
     }
 
+    // score (0.20): scikit-learn's score on the sample, with the targets
+    // (labels) and weights in the .expected.json; sync and async alike.
+    var scSample = expectedDoc.score ? JSON.parse(files.text('fixtures/' + name)).sample : null;
+    // A row a tie decides (which selfTest skips) may be predicted the
+    // other way: then accuracy can't be compared.
+    var tied = scSample && model.task === 'classification' &&
+      JSON.stringify(model.predict(scSample.inputs)) !== JSON.stringify(scSample.outputs.predict);
+    if (expectedDoc.score && !tied) {
+      var sc = expectedDoc.score;
+      var scInputs = scSample.inputs;
+      var scoreNear = function (want, got) {
+        if (want === null) return Number.isNaN(got); // NaN is null
+        return Math.abs(want - got) <= 1e-7 * Math.max(1, Math.abs(want));
+      };
+      var plain = model.score(scInputs, sc.y === null ? undefined : sc.y);
+      var plainAsync = await model.scoreAsync(scInputs, sc.y === null ? undefined : sc.y);
+      var scoreOk = model.methods.indexOf('score') >= 0 && scoreNear(sc.value, plain) && Object.is(plainAsync, plain);
+      if (sc.weights) {
+        var weighted = model.score(scInputs, sc.y === null ? undefined : sc.y, { sampleWeight: sc.weights });
+        scoreOk = scoreOk && scoreNear(sc.weighted, weighted);
+      }
+      check(scoreOk, name + ': score matches scikit-learn, sync and async (' + plain + ' for ' + sc.value + ')');
+      scoreTested++;
+    }
+
     // The library's own file gives the same bits as the export.
     var nativeName = names.filter(function (n) {
       return n.indexOf(name.replace(/\.lk\.json$/, '') + '.model.') === 0;
@@ -276,6 +302,7 @@ async function runChecks(api, files, cold) {
   check(jointTested >= 15, 'checked predictJointLogProba on the fixtures that have it (' + jointTested + ')');
   check(stdTested >= 11, 'checked predict({ returnStd }) on the fixtures that have it (' + stdTested + ')');
   check(covTested >= 9, 'checked predict({ returnCov }) on the fixtures that have it (' + covTested + ')');
+  check(scoreTested >= 400, 'checked score on the fixtures that have it (' + scoreTested + ')');
   check(neighborsTested >= 12, 'checked kneighbors on the fixtures that have it (' + neighborsTested + ')');
   check(stagedTested >= 30, 'checked the staged methods on the fixtures that have them (' + stagedTested + ')');
   check(radiusTested >= 12, 'checked radiusNeighbors on the fixtures that have it (' + radiusTested + ')');
@@ -451,7 +478,7 @@ async function runChecks(api, files, cold) {
       return model[fn](bRows);
     };
     var sameMethods = ref.methods.every(function (method) {
-      return method === 'inverse_transform' || JSON.stringify(callOf(bin, method)) === JSON.stringify(callOf(ref, method));
+      return method === 'inverse_transform' || method === 'score' || JSON.stringify(callOf(bin, method)) === JSON.stringify(callOf(ref, method));
     });
     var asyncSame =
       JSON.stringify(await bin[ref.methods[0].replace(/_(\w)/g, function (_, c) { return c.toUpperCase(); }) + 'Async'](bRows)) ===

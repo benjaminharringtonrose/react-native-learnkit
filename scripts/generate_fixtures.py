@@ -205,7 +205,7 @@ from sklearn.svm import SVC, SVR, LinearSVC, LinearSVR, NuSVC, NuSVR, OneClassSV
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from learnkit_export import export, to_binary
-from learnkit_export._export import STAGED_METHODS, _final_and_input, kneighbors_output, radius_neighbors_output, staged_output
+from learnkit_export._export import STAGED_METHODS, _clean_gpc, _final_and_input, _gpc_factor_needs_cleaning, _scored_sample, kneighbors_output, radius_neighbors_output, staged_output
 
 # XGBoost and LightGBM are optional: without them their fixtures are left out.
 # On macOS XGBoost needs an OpenMP runtime: `brew install libomp`, or point
@@ -2301,6 +2301,110 @@ def expected_outputs(model, rows, doc):
                     names = list(model.feature_names_in_)
                     values = values[:, [names.index(f) for f in features]]
                 out["inverse_transform"] = [[_cell(v) for v in row] for row in values]
+    score = score_output(model, rows, doc)
+    if score is not None:
+        out["score"] = score
+    return out
+
+
+SCORED_CLUSTERERS = ("KMeans", "MiniBatchKMeans", "BisectingKMeans", "GaussianMixture", "BayesianGaussianMixture")
+GLMS = ("PoissonRegressor", "GammaRegressor", "TweedieRegressor")
+
+
+def scored(doc):
+    """Whether the runtime offers score (0.20): Model.cpp's deriveMethods()."""
+    last, task = doc["steps"][-1], doc["output"]["task"]
+    if task == "classification":
+        return last.get("scoring") is None
+    if task == "regression":
+        return last["type"] not in GLMS or last.get("power") is not None
+    if task == "clustering":
+        return last["type"] in SCORED_CLUSTERERS
+    if task == "anomaly_detection":
+        return last["type"] == "EllipticEnvelope"
+    return task in ("density", "covariance")
+
+
+def score_targets(model, rows, doc):
+    """Targets for score: the model's own predictions with every third row
+    wrong (another class, or a value moved by a fraction of the spread), so
+    accuracy and R^2 are neither 0 nor 1. None where score takes no y."""
+    task = doc["output"]["task"]
+    if task not in ("classification", "regression", "anomaly_detection"):
+        return None
+    pred = np.asarray(model.predict(rows))
+    if task == "anomaly_detection":
+        return np.where(np.arange(len(pred)) % 3 == 0, -pred, pred)
+    if task == "classification":
+        # As objects: a fixed-width string array would cut a longer label short.
+        y = pred.astype(object) if pred.dtype.kind in "US" else pred.copy()
+        first = y if y.ndim == 1 else y[:, 0]
+        classes = getattr(_final_and_input(model, rows)[0], "classes_", None)
+        if y.ndim > 1 and isinstance(classes, list):
+            options = list(classes[0])  # several outputs: each its own classes
+        elif y.ndim > 1:
+            options = [0, 1]  # multilabel: a 0/1 column per label
+        else:
+            options = list(classes) if classes is not None else list(dict.fromkeys(first.tolist()))
+        for i in range(0, len(first), 3):
+            if first[i] in options:
+                first[i] = options[(options.index(first[i]) + 1) % len(options)]
+        return y
+    pred = pred.astype(float)
+    last = doc["steps"][-1]
+    if last["type"] in GLMS:  # targets in its loss's range (y >= 0, or y > 0 from power 2)
+        factor = 0.75 + 0.125 * (np.arange(len(pred)) % 5)
+        y = pred * factor
+        if 1 <= last.get("power", 0) < 2:
+            y[::4] = 0.0
+        return y
+    spread = np.std(pred, axis=0) + 1.0
+    shift = ((np.arange(len(pred)) * 7) % 5 - 2) / 4.0
+    return pred + (shift if pred.ndim == 1 else shift[:, None]) * spread
+
+
+def _app_labels(model, rows, doc, y):
+    """y as the app passes it: the file's labels. A model exported with a
+    target_encoder= was fitted on encoded labels, which the file's classes
+    decode: such a label is written as the class at its index."""
+    classes = doc["output"].get("classes")
+    nested = bool(classes) and isinstance(classes[0], list)
+    fitted = getattr(_final_and_input(model, rows)[0], "classes_", None) if classes else None
+
+    def label(v, k):
+        known = classes[k] if nested else classes
+        if known is None or _cell(v) in known or fitted is None:
+            return _cell(v)
+        own = list(fitted[k] if nested else fitted)
+        return known[own.index(v)]
+
+    return [label(v, 0) if np.ndim(v) == 0 else [label(c, k) for k, c in enumerate(v)] for v in y]
+
+
+def score_output(model, rows, doc):
+    """scikit-learn's score on the sample: {"y", "value"} and, where score
+    takes sample_weight, {"weights", "weighted"}."""
+    if not scored(doc) or not hasattr(model, "score"):
+        return None
+    rows = _scored_sample(rows, pd)  # as the sample's outputs: whole numbers as float64
+    if _gpc_factor_needs_cleaning(model):
+        model = _clean_gpc(model)  # as the exporter scores it (and the runtime computes)
+    y = score_targets(model, rows, doc)
+    try:
+        value = float(model.score(rows, y))
+    except (ValueError, TypeError) as e:  # what scikit-learn itself refuses
+        print(f"  score skipped ({doc['steps'][-1]['type']}): {e}")
+        return None
+    # NaN (scikit-learn's own, e.g. a sum over -inf and +inf densities) as
+    # null, as elsewhere in the file.
+    out = {"y": None if y is None else _app_labels(model, rows, doc, y), "value": _cell(value)}
+    # With sample_weight where the final step's own score names it (a
+    # wrapper such as RANSACRegressor refuses it without metadata routing).
+    final = model.steps[-1][1] if hasattr(model, "steps") else model
+    if "sample_weight" in inspect.signature(final.score).parameters:
+        w = 1.0 + (np.arange(len(rows)) % 3)
+        out["weights"] = w.tolist()
+        out["weighted"] = _cell(float(model.score(rows, y, sample_weight=w)))
     return out
 
 

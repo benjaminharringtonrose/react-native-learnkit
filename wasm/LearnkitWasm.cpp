@@ -372,6 +372,61 @@ EMSCRIPTEN_KEEPALIVE int lk_run(int handle, int method, double* X, size_t rows, 
   }
 }
 
+// score (0.20) over `rows` rows of X (strings as lk_run takes them), with
+// y (rows * targets values; a classifier's class indices, -1 for a label it
+// doesn't know) and weights (rows values), either null. Writes the score to
+// `out` and returns 1, or 0 (and lk_error).
+EMSCRIPTEN_KEEPALIVE int lk_score(int handle, double* X, size_t rows, const char* text, const uint32_t* lengths,
+                                  size_t count, const double* y, const double* weights, double* out) {
+  try {
+    const Model* m = model(handle);
+    if (!m) throw std::runtime_error("model has been disposed");
+    RowStrings rowStrings(m->strings);
+    if (count > 0) {
+      std::vector<double> ids(count);
+      size_t at = 0;
+      for (size_t i = 0; i < count; ++i) {
+        ids[i] = rowStrings.id(std::string(text + at, lengths[i]));
+        at += lengths[i];
+      }
+      const size_t nf = m->numFeatures();
+      for (size_t j = 0; j < nf; ++j) {
+        if (m->features[j].type == FeatureType::Number) continue;
+        for (size_t r = 0; r < rows; ++r) {
+          double& v = X[r * nf + j];
+          if (std::isnan(v)) continue;
+          if (v == kUnknownString && m->features[j].optional) continue;
+          const auto i = static_cast<size_t>(v);
+          if (!(v >= 0) || i >= count) throw std::runtime_error("bad string index");
+          v = ids[i];
+        }
+      }
+    }
+    *out = score(*m, X, rows, y, weights, &rowStrings);
+    return 1;
+  } catch (const std::exception& e) {
+    g_error = e.what();
+    return 0;
+  }
+}
+
+// Whether score takes y (1), and sample weights (2): a bit each; -1 (and
+// lk_error) when the model has no score.
+EMSCRIPTEN_KEEPALIVE int lk_score_takes(int handle) {
+  const Model* m = model(handle);
+  if (!m) {
+    g_error = "model has been disposed";
+    return -1;
+  }
+  if (m->score == ScoreKind::None) {
+    std::string list;
+    for (const auto& name : m->methods) list += (list.empty() ? "" : ", ") + name;
+    g_error = "this model has no score (it supports: " + list + ")";
+    return -1;
+  }
+  return (scoreTakesTargets(*m) ? 1 : 0) | (scoreTakesWeights(*m) ? 2 : 0);
+}
+
 // The strings a transform's (or inverse_transform's) category columns
 // index, as a JSON array.
 EMSCRIPTEN_KEEPALIVE const char* lk_result_strings() { return g_text.c_str(); }

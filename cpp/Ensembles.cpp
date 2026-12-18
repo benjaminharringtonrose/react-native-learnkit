@@ -1755,6 +1755,10 @@ class MultiOutputClassifier : public Estimator {
       fail("'" + in.path + "estimators' must have one estimator per output (" +
            std::to_string(in.outputClasses.size()) + ")");
     }
+    // "native" (0.20): a tree, forest or neighbours classifier fitted on
+    // several class columns, which scikit-learn scores with accuracy_score.
+    const Value* native = in.json.find("native");
+    native_ = native && !native->isNull() && boolean(in.json, "native", in.path);
     proba_ = true;
     for (size_t i = 0; i < list.size(); ++i) {
       const std::string path = in.path + "estimators[" + std::to_string(i) + "].";
@@ -1778,6 +1782,7 @@ class MultiOutputClassifier : public Estimator {
   bool acceptsText() const override { return true; }
   bool isClassifier() const override { return true; }
   bool supports(Method m) const override { return m == Method::Predict || (m == Method::PredictProba && proba_); }
+  bool scoresEveryLabel() const override { return !native_; }
   size_t width(Method m) const override {
     if (m == Method::Predict) return members_.size();
     size_t w = 0;
@@ -1798,6 +1803,7 @@ class MultiOutputClassifier : public Estimator {
  private:
   std::vector<Member> members_;
   std::vector<size_t> classes_;
+  bool native_ = false;
   bool proba_ = false;
 };
 

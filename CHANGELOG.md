@@ -8,6 +8,21 @@ Every model.
   `MeanShift` (the nearest centre), `Birch` (the nearest subcluster's
   cluster; `transform`, the distance to each subcluster) and
   `BisectingKMeans` (down its bisection tree; `transform`).
+- `score(rows, y, { sampleWeight })` and `scoreAsync`, scikit-learn's
+  `score` wherever it has one: accuracy for classifiers, R² for regressors,
+  D² for `PoissonRegressor`, `GammaRegressor` and `TweedieRegressor`, minus
+  the inertia for k-means, the mean log-likelihood for Gaussian mixtures,
+  the total log-density for `KernelDensity`, the log-likelihood for the
+  covariance estimators. `y` takes the labels `predict` gives. Also
+  `workletScore`, and in the WebAssembly build. `methods` lists `score`;
+  files don't, so every file gets it where its model has one, except a GLM
+  file written before learnkit-export 0.20 (its new `power` field is
+  needed).
+- learnkit-export writes `power` for the GLMs, `scoring` for a
+  `LogisticRegressionCV` with its own (which then has no `score`), and
+  `"native": true` for a tree, forest or neighbours classifier fitted on
+  several class columns (scikit-learn scores it as `accuracy_score`, which
+  takes only 0/1 columns there).
 
 ## 0.19.0
 

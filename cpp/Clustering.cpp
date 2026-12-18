@@ -70,7 +70,7 @@ double dotOf(const std::vector<double>& c, const double* x) {
 // has one.
 class KMeans : public Estimator {
  public:
-  KMeans(const StepInput& in, bool transform) : Estimator(in), transform_(transform) {
+  KMeans(const StepInput& in, bool transform, bool inertia) : Estimator(in), transform_(transform), inertia_(inertia) {
     readCenters(in, "centers", "center_norms", &centers_, &norms_);
     if (in.json.find("labels")) {
       // A label is a cluster number; there are at most as many as subclusters.
@@ -88,11 +88,28 @@ class KMeans : public Estimator {
   }
 
   bool isClassifier() const override { return false; }
-  bool supports(Method m) const override { return m == Method::Predict || (transform_ && m == Method::Transform); }
+  bool supports(Method m) const override {
+    return m == Method::Predict || (transform_ && m == Method::Transform) || (m == Method::ScoreTerm && inertia());
+  }
+  // KMeans's and MiniBatchKMeans's score: -inertia. AffinityPropagation,
+  // MeanShift and Birch have none.
+  ScoreKind scoreKind() const override { return inertia() ? ScoreKind::NegInertia : ScoreKind::None; }
   size_t width(Method m) const override { return m == Method::Transform ? centers_.size() : 1; }
   size_t numClusters() const override { return labels_.empty() ? centers_.size() : numLabels_; }
 
   void compute(Method m, const double* x, double* out) const override {
+    if (m == Method::ScoreTerm) {
+      // _inertia_dense: the squared distance to the nearest centre (as
+      // predict picks it), summed directly.
+      const size_t k = nearest(x);
+      double d = 0;
+      for (size_t j = 0; j < inputWidth(); ++j) {
+        const double diff = x[j] - centers_[k][j];
+        d += diff * diff;
+      }
+      out[0] = d;
+      return;
+    }
     if (m == Method::Transform) {
       // euclidean_distances: -2 x.c, then + |x|^2, then + |c|^2, at least 0.
       double xx = 0;
@@ -105,7 +122,12 @@ class KMeans : public Estimator {
       }
       return;
     }
-    // The first centre with the smallest |c|^2 - 2 x.c.
+    const size_t label = nearest(x);
+    out[0] = static_cast<double>(labels_.empty() ? label : labels_[label]);
+  }
+
+  // The first centre with the smallest |c|^2 - 2 x.c.
+  size_t nearest(const double* x) const {
     size_t label = 0;
     double best = 0;
     for (size_t k = 0; k < centers_.size(); ++k) {
@@ -115,7 +137,7 @@ class KMeans : public Estimator {
         label = k;
       }
     }
-    out[0] = static_cast<double>(labels_.empty() ? label : labels_[label]);
+    return label;
   }
 
   // For ties in predict: the size of |c|^2 and 2 x.c.
@@ -173,7 +195,10 @@ class KMeans : public Estimator {
     return s;
   }
 
+  bool inertia() const { return inertia_; }  // KMeans, MiniBatchKMeans, BisectingKMeans
+
   bool transform_;
+  bool inertia_;
   std::vector<std::vector<double>> centers_;
   std::vector<double> norms_;
   std::vector<size_t> labels_;  // empty: the centre's own number
@@ -189,7 +214,7 @@ class KMeans : public Estimator {
 // _predict_recursive does with KMeans's labels for two centres.
 class BisectingKMeans : public Estimator {
  public:
-  explicit BisectingKMeans(const StepInput& in) : Estimator(in), flat_(in, true) {
+  explicit BisectingKMeans(const StepInput& in) : Estimator(in), flat_(in, true, true) {
     readCenters(in, "node_centers", "node_center_norms", &nodeCenters_, &nodeNorms_);
     const size_t n = nodeCenters_.size();
     const int64_t last = static_cast<int64_t>(n) - 1;
@@ -211,11 +236,12 @@ class BisectingKMeans : public Estimator {
 
   bool isClassifier() const override { return false; }
   bool supports(Method m) const override { return flat_.supports(m); }
+  ScoreKind scoreKind() const override { return ScoreKind::NegInertia; }  // over cluster_centers_, not the tree
   size_t width(Method m) const override { return flat_.width(m); }
   size_t numClusters() const override { return flat_.numClusters(); }
 
   void compute(Method m, const double* x, double* out) const override {
-    if (m == Method::Transform) return flat_.compute(m, x, out);
+    if (m == Method::Transform || m == Method::ScoreTerm) return flat_.compute(m, x, out);
     size_t node = 0;
     while (left_[node] >= 0) {
       const size_t l = static_cast<size_t>(left_[node]), r = static_cast<size_t>(right_[node]);
@@ -294,10 +320,13 @@ class BisectingKMeans : public Estimator {
 }  // namespace
 
 std::unique_ptr<Estimator> makeKMeans(const StepInput& in) {
-  return std::make_unique<KMeans>(in, true);
+  return std::make_unique<KMeans>(in, true, true);
 }
 std::unique_ptr<Estimator> makeNearestCentre(const StepInput& in) {
-  return std::make_unique<KMeans>(in, false);
+  return std::make_unique<KMeans>(in, false, false);
+}
+std::unique_ptr<Estimator> makeBirch(const StepInput& in) {
+  return std::make_unique<KMeans>(in, true, false);
 }
 std::unique_ptr<Estimator> makeBisectingKMeans(const StepInput& in) {
   return std::make_unique<BisectingKMeans>(in);

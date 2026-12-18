@@ -27,7 +27,8 @@ export type ClassLabel = string | number;
  * `predict(return_cov=True)`), which the runtime offers wherever
  * scikit-learn has them, and `kneighbors`, which only a
  * `NearestNeighbors` file declares. `mahalanobis` is the covariance
- * estimators' and `EllipticEnvelope`'s.
+ * estimators' and `EllipticEnvelope`'s. `score` (0.20) is scikit-learn's
+ * `score(X, y)`, which the runtime offers where scikit-learn has it.
  */
 export type SklearnMethod =
   | 'predict'
@@ -47,7 +48,8 @@ export type SklearnMethod =
   | 'predict_joint_log_proba'
   | 'predict_std'
   | 'predict_cov'
-  | 'mahalanobis';
+  | 'mahalanobis'
+  | 'score';
 
 /**
  * The top of a `.lk.json` file, as Metro gives it to you when you import the
@@ -151,6 +153,21 @@ export type Prediction = ClassLabel;
 export interface PredictOptions {
   returnStd?: boolean;
   returnCov?: boolean;
+}
+
+/**
+ * `score`'s targets (0.20), one per row as `predict` gives them: a class
+ * label (or a value) per row, or an array of `targets` labels (values) per
+ * row for several outputs. A `Float64Array` holds them as `predict` gives
+ * them for a `Float64Array` input: class indices for a classifier (-1 for a
+ * label it doesn't know), `targets` per row.
+ */
+export type ScoreTargets = ReadonlyArray<ClassLabel | ReadonlyArray<ClassLabel>> | Float64Array;
+
+/** `score`'s options (0.20). */
+export interface ScoreOptions {
+  /** scikit-learn's `sample_weight`: one finite weight per row. */
+  sampleWeight?: ReadonlyArray<number> | Float64Array;
 }
 
 /**
@@ -358,6 +375,12 @@ export interface NativeLearnkitModel {
   predictCov(input: Rows): Float64Array;
   /** One value per row: the squared Mahalanobis distance. */
   mahalanobis(input: Rows): Float64Array;
+  /**
+   * scikit-learn's `score(X, y, sample_weight)`: `y` holds `targets` values
+   * per row (a classifier's as class indices, -1 for a label it doesn't
+   * know), absent where score takes none (a clusterer, a density model).
+   */
+  score(input: Rows, y?: Float64Array, sampleWeight?: Float64Array): number;
   selfTest(): SelfTestResult;
   /** The async methods are absent only outside React Native (no JS-thread dispatcher). */
   predictAsync?(input: Rows): Promise<Float64Array>;
@@ -378,6 +401,7 @@ export interface NativeLearnkitModel {
   predictStdAsync?(input: Rows): Promise<Float64Array>;
   predictCovAsync?(input: Rows): Promise<Float64Array>;
   mahalanobisAsync?(input: Rows): Promise<Float64Array>;
+  scoreAsync?(input: Rows, y?: Float64Array, sampleWeight?: Float64Array): Promise<number>;
   selfTestAsync?(): Promise<SelfTestResult>;
   dispose(): void;
 }
@@ -424,6 +448,7 @@ export type WorkletModel = Pick<
   | 'predictStd'
   | 'predictCov'
   | 'mahalanobis'
+  | 'score'
 >;
 
 /** The raw object installed by the native module at `globalThis.__learnkit`. */

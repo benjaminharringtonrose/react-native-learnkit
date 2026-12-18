@@ -112,6 +112,21 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
       }
     }
   }
+  // score (0.20): the rows with targets a classifier may or may not know
+  // (indices in and out of range), values a GLM's range refuses, and
+  // weights, some of them zero.
+  if (m->score != learnkit::ScoreKind::None && rows > 0) {
+    const double targets[] = {0, 1, -1, 2, 0.5, 1e300, -3};
+    std::vector<double> y(rows * m->targets), w(rows);
+    for (size_t i = 0; i < y.size(); ++i) y[i] = targets[i % (sizeof targets / sizeof targets[0])];
+    for (size_t r = 0; r < rows; ++r) w[r] = static_cast<double>(r % 3);
+    for (const double* weights : {static_cast<const double*>(nullptr), static_cast<const double*>(w.data())}) {
+      try {
+        learnkit::score(*m, X.data(), rows, y.data(), learnkit::scoreTakesWeights(*m) ? weights : nullptr);
+      } catch (const std::exception&) {
+      }
+    }
+  }
   if (m->hasSample) {
     try {
       learnkit::selfTest(*m);

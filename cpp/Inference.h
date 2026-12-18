@@ -48,6 +48,20 @@ std::vector<ColumnKind> transformKinds(const Model& model);
 // need; without them only the model's own strings can be read.
 void run(const Model& model, Method m, const double* X, size_t rows, double* out, const CallStrings* strings = nullptr);
 
+// scikit-learn's score(X, y, sample_weight) for `rows` rows of X (0.20),
+// as model.score says (Model::score): accuracy, R^2, a GLM's D^2, -inertia,
+// the mean or sum of score_samples, or a covariance estimator's
+// log-likelihood. `y` holds model.targets values per row (a classifier's
+// class indices, -1 for a label it doesn't know), and is ignored (may be
+// null) where scikit-learn's score takes no y. `weights` (one per row, or
+// null) are sample_weight, for the scores that take it. Throws on a model
+// without score, bad targets or weights, and what run() throws.
+double score(const Model& model, const double* X, size_t rows, const double* y, const double* weights,
+             const CallStrings* strings = nullptr);
+// Whether model's score reads y, and whether it takes sample weights.
+bool scoreTakesTargets(const Model& model);
+bool scoreTakesWeights(const Model& model);
+
 class WorkerPool;
 
 // For a ragged method (isRagged(), as RadiusNeighbors): each row at its own

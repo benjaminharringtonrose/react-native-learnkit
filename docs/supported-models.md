@@ -17,6 +17,10 @@ wherever scikit-learn has it (the classifiers below with `predict_proba`,
 except the neighbour, histogram gradient boosting, calibrated, voting,
 stacking, one-vs-rest and XGBoost/LightGBM models, which scikit-learn and the
 libraries give none); see [Predicting](predicting.md#predictlogproba).
+`score` (from v0.20) is offered wherever scikit-learn's model has one: every
+classifier and regressor, k-means, the Gaussian mixtures, `KernelDensity`,
+`EllipticEnvelope` and the covariance estimators; see
+[Predicting](predicting.md#score).
 `inverse_transform` is offered for a pipeline of the transformers marked
 with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 `decision_path` is offered for the decision trees and forests below; see

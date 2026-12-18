@@ -50,6 +50,7 @@ function SwipePad() {
 | `workletInverseTransform(native, rows)` | `model.inverseTransform(rows)` |
 | `workletScoreSamples(native, rows)` | `model.scoreSamples(rows)` |
 | `workletMahalanobis(native, rows)` | `model.mahalanobis(rows)` |
+| `workletScore(native, rows, y?, options?)` | `model.score(rows, y, options)` |
 | `workletApply(native, rows)` | `model.apply(rows)` |
 | `workletDecisionPath(native, rows)` | `model.decisionPath(rows)` |
 | `workletKNeighbors(native, rows)` | `model.kneighbors(rows)` |

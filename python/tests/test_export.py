@@ -1312,6 +1312,28 @@ def test_glm_links():
     assert "link" not in build_document(Ridge().fit(X, y))["steps"][0]
 
 
+def test_score_fields():
+    """0.20: the GLMs' deviance power, a LogisticRegressionCV's own scoring and
+    a natively multi-output classifier's flag, which score needs."""
+    from sklearn.linear_model import GammaRegressor, LogisticRegressionCV, PoissonRegressor, TweedieRegressor
+    from sklearn.tree import DecisionTreeClassifier
+
+    X, labels = iris_frame()
+    y = X["petal length (cm)"] + 1
+    X = X.drop(columns="petal length (cm)")
+    assert build_document(PoissonRegressor().fit(X, y))["steps"][0]["power"] == 1.0
+    assert build_document(GammaRegressor().fit(X, y))["steps"][0]["power"] == 2.0
+    assert build_document(TweedieRegressor(power=1.5).fit(X, y))["steps"][0]["power"] == 1.5
+    assert "power" not in build_document(Ridge().fit(X, y))["steps"][0]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        assert "scoring" not in build_document(LogisticRegressionCV(cv=2, max_iter=50).fit(X, labels))["steps"][0]
+        cv = LogisticRegressionCV(cv=2, max_iter=50, scoring="neg_log_loss").fit(X, labels)
+    assert build_document(cv)["steps"][0]["scoring"] == "neg_log_loss"
+    two = np.column_stack([labels, labels])
+    assert build_document(DecisionTreeClassifier(max_depth=2).fit(X, two))["steps"][0]["native"] is True
+
+
 def test_dummy_classifier_refuses_random_strategies():
     from sklearn.dummy import DummyClassifier
 

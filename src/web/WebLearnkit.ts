@@ -9,7 +9,7 @@
 // (worker.ts) for async ones, each when first needed: an app that only uses
 // loadModelAsync (or the hooks) and the *Async methods never parses or
 // computes on the page. The model's bytes are kept for that.
-import { coreInstantiate, coreLoad, coreRun, coreSelfTest } from './core';
+import { coreInstantiate, coreLoad, coreRun, coreScore, coreSelfTest } from './core';
 import createLearnkitWasm, { type LearnkitWasm } from './learnkit-wasm';
 import binary from './learnkit-wasm-binary';
 import { startWorker, type WorkerClient } from './worker';
@@ -470,6 +470,68 @@ class WebModel {
   }
   mahalanobisAsync(input: Rows): Promise<Float64Array> {
     return this.runAsync('mahalanobis', input) as Promise<Float64Array>;
+  }
+
+  score(input: Rows, y?: Float64Array, sampleWeight?: Float64Array): number {
+    const call = this.prepareScore(input, y, sampleWeight);
+    const handle = this.mainHandle();
+    try {
+      return coreScore(module(), handle, call.X, call.rows, call.strings, call.y, call.weights);
+    } catch (e) {
+      throw prefixed(e);
+    }
+  }
+
+  async scoreAsync(input: Rows, y?: Float64Array, sampleWeight?: Float64Array): Promise<number> {
+    const call = this.prepareScore(input, y, sampleWeight);
+    const client = await workerClient();
+    if (!client) return this.score(input, y, sampleWeight);
+    await this.loadInWorker(client);
+    this.live();
+    // Copies: the caller's arrays stay theirs.
+    const X = call.X === input ? call.X.slice() : call.X;
+    try {
+      const reply = await client.send({
+        type: 'score',
+        key: this.handles.key,
+        X,
+        rows: call.rows,
+        strings: call.strings,
+        y: call.y && call.y.slice(),
+        weights: call.weights && call.weights.slice(),
+      });
+      return reply.score as number;
+    } catch (e) {
+      throw prefixed(e);
+    }
+  }
+
+  // score's checks, as readScoreCall() in cpp/LearnkitJsi.cpp makes them.
+  private prepareScore(
+    input: Rows,
+    y: Float64Array | undefined,
+    sampleWeight: Float64Array | undefined,
+  ): Input & { y: Float64Array | null; weights: Float64Array | null } {
+    this.live();
+    if (!this.info.methods.includes('score')) {
+      fail(`this model has no score (it supports: ${this.info.methods.join(', ')})`);
+    }
+    if (input === undefined) fail('score requires an input');
+    const call = readInput(this.info, input, 'predict');
+    const takes = module()._lk_score_takes(this.mainHandle());
+    const numbers = (v: unknown, what: string, expected: number): Float64Array | null => {
+      if (v === undefined || v === null) return null;
+      if (!(v instanceof Float64Array)) fail(`score takes ${what} as a Float64Array`);
+      if (v.length !== expected) {
+        fail(`${what} has ${v.length} values; the ${call.rows} rows need ${expected}`);
+      }
+      return v;
+    };
+    return {
+      ...call,
+      y: takes & 1 ? numbers(y, 'y', call.rows * this.info.targets) : null,
+      weights: numbers(sampleWeight, 'sampleWeight', call.rows),
+    };
   }
 
   selfTest(): SelfTestResult {
