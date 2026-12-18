@@ -234,7 +234,7 @@ void testValidFiles(const std::string& dir) {
   check(reg->task == Task::Regression, "regression task");
   check(reg->numFeatures() == 2 && reg->features[1].name == "monthly_spend", "features");
   check(reg->classes.empty() && !reg->hasSample, "no classes, no sample");
-  check(reg->methods.size() == 1 && reg->methods[0] == "predict", "methods");
+  check(reg->methods == std::vector<std::string>{"predict", "score"}, "methods: a regressor's score is derived");
   check(reg->steps.size() == 2 && reg->steps[0].type == "StandardScaler", "steps");
   // (18 - 12) / 6 * 0.5 + (60 - 40) / 20 * -1.25 + 3
   check(sameValues(runRows(*reg, Method::Predict, {18, 60}), {2.25}), "scaler + linear regression");
@@ -777,7 +777,7 @@ void testTrees() {
       "[{\"type\": \"RandomForestRegressor\", " + flags + ", \"trees\": [" + stump("0, 1, 2") + ", " + uneven + "]}]",
       reg);
   check(supports(*paths, Method::DecisionPath) && outputWidth(*paths, Method::DecisionPath) == 5 &&
-            same(paths->methods, {"predict", "apply", "decision_path"}),
+            same(paths->methods, {"predict", "apply", "decision_path", "score"}),
         "decision_path: offered for a forest, one slot per tree");
   check(sameValues(runRows(*paths, Method::DecisionPath, {0, 2, nan}), {0, 1, 0, 1, -1, 0, 2, 0, 2, 4, 0, 2, 0, 2, 4}),
         "decision_path: root to leaf, padded with -1; NaN as predict sends it");
@@ -921,7 +921,8 @@ void testInverse() {
                                 " {\"type\": \"LinearRegression\", \"coef\": [2], \"intercept\": 1}]",
                                 "{\"task\": \"regression\", \"methods\": [\"predict\"]}");
   check(!supports(*withEstimator, inv), "a pipeline ending in an estimator has no inverse_transform");
-  throwsWith([&] { runRows(*withEstimator, inv, {1}); }, "this model has no inverse_transform (it supports: predict)",
+  throwsWith([&] { runRows(*withEstimator, inv, {1}); },
+             "this model has no inverse_transform (it supports: predict, score)",
              "inverse_transform where there is none");
 
   auto kbins = pipeline(1,
@@ -1233,7 +1234,7 @@ void testRunErrors() {
   throwsWith([&] { runRows(*m, Method::Predict, {INFINITY, 0}); }, "row 0: 'x0' is infinite; step 0 (StandardScaler)",
              "infinity");
   throwsWith([&] { runRows(*m, Method::PredictProba, {1, 2}); },
-             "this model has no predict_proba (it supports: predict)", "unsupported method");
+             "this model has no predict_proba (it supports: predict, score)", "unsupported method");
 
   // Split over threads: the error is still the first failing row's.
   check(threadsFor(0, 4) == 1 && threadsFor(1999, 4) == 1 && threadsFor(2000, 4) == 2 && threadsFor(100000, 4) == 4 &&
@@ -1518,7 +1519,7 @@ void testGaussianProcess19() {
   const double e = std::exp(-0.5);
   check(nearValues(runRows(*m, Method::Predict, {0, 1}), {12, 2 * e + 10}),
         "GaussianProcessRegressor: predict (no white noise between a row and a point)");
-  check(m->methods == std::vector<std::string>{"predict", "predict_std", "predict_cov"},
+  check(m->methods == std::vector<std::string>{"predict", "predict_std", "predict_cov", "score"},
         "GaussianProcessRegressor: the runtime adds predict_std and predict_cov");
   check(nearValues(runRows(*m, Method::PredictStd, {0}), {std::sqrt(5.0)}),
         "GaussianProcessRegressor: predict_std = sqrt((k(x, x) - |L^-1 k|^2) * y_std^2)");
@@ -1594,9 +1595,10 @@ void testGaussianProcess19() {
   };
   auto b = bayes("{\"sigma\": [[0.5]], \"alpha\": 4, \"columns\": null, \"center\": [1]}");
   check(nearValues(runRows(*b, Method::PredictStd, {3}), {1.5}) &&
-            b->methods == std::vector<std::string>{"predict", "predict_std"},
+            b->methods == std::vector<std::string>{"predict", "predict_std", "score"},
         "BayesianRidge: predict_std = sqrt(xs sigma xs + 1 / alpha), xs centred");
-  check(bayes("null")->methods == std::vector<std::string>{"predict"}, "BayesianRidge without std: predict only");
+  check(bayes("null")->methods == std::vector<std::string>{"predict", "score"},
+        "BayesianRidge without std: predict only");
   throwsWith([&] { bayes("{\"sigma\": [[0.5]], \"alpha\": 0, \"columns\": null, \"center\": null}"); },
              "alpha' must be a positive number", "BayesianRidge's std alpha");
 }
@@ -2743,6 +2745,7 @@ std::set<std::string> addExpectedOutputs(const std::string& path, Model& m) {
   const Value doc = parseJson(text.data(), text.size());
   // Python's json writes log(0) as -Infinity, which parseJson reads.
   for (const auto& [name, rows] : doc.members()) {
+    if (name == kScoreMethod) continue;  // not per row: checkScore()
     SampleOutput o;
     if (!methodFromName(name, &o.method)) throw std::runtime_error(expectedPath + ": unknown method " + name);
     o.width = outputWidth(m, o.method);
@@ -2790,6 +2793,98 @@ std::set<std::string> addExpectedOutputs(const std::string& path, Model& m) {
     added.insert(name);
   }
   return added;
+}
+
+// score (0.20): scikit-learn's score on the sample, from <name>.expected.json
+// ({"y", "value"}, and {"weights", "weighted"} where it takes sample_weight),
+// within the parity tolerance at the score's size. A classifier's y holds
+// labels, read as class indices (-1 for one it doesn't know). Returns whether
+// the file had one.
+bool checkScore(const std::string& path, const Model& m, const std::string& name) {
+  const std::string expectedPath = path.substr(0, path.size() - std::string(".lk.json").size()) + ".expected.json";
+  std::ifstream probe(expectedPath);
+  if (!probe) return false;
+  const std::string text = readFile(expectedPath);
+  const Value doc = parseJson(text.data(), text.size());
+  const Value* entry = doc.find(kScoreMethod);
+  if (!entry) return false;
+  const size_t rows = m.sample.rows, k = m.targets;
+  std::vector<double> y;
+  const Value* ys = entry->find("y");
+  if (ys && !ys->isNull()) {
+    // A label (a number or a string) as its class index, -1 when unknown.
+    const auto indexOf = [&](bool isNumber, double number, const std::string* text, size_t output) {
+      const std::vector<Label>& classes = m.outputClasses.empty() ? m.classes : m.outputClasses[output];
+      for (size_t c = 0; c < classes.size(); ++c) {
+        const Label& l = classes[c];
+        if (l.isNumber ? isNumber && number == l.number : text && *text == l.text) return static_cast<double>(c);
+      }
+      return -1.0;
+    };
+    for (size_t r = 0; r < ys->size(); ++r) {
+      const Value& row = ys->type() == Value::Type::Array ? ys->at(r) : *ys;
+      for (size_t j = 0; j < k; ++j) {
+        bool isNumber = true;
+        double number = 0;
+        const std::string* text = nullptr;
+        if (ys->type() == Value::Type::NumberArray) {
+          number = ys->numberAt(r);
+        } else if (row.type() == Value::Type::NumberArray) {
+          number = row.numberAt(j);
+        } else {
+          const Value& cell = row.type() == Value::Type::Array ? row.at(j) : row;
+          isNumber = cell.isNumber();
+          if (isNumber) number = cell.number();
+          if (cell.isString()) text = &cell.string();
+        }
+        y.push_back(m.task == Task::Classification ? indexOf(isNumber, number, text, j) : number);
+      }
+    }
+    if (y.size() != rows * k) {
+      check(false, name + ": score's y has " + std::to_string(y.size()) + " values");
+      return true;
+    }
+  }
+  // A classifier's row that a tie decides (which selfTest skips) may be
+  // predicted the other way: then accuracy can't be compared.
+  if (m.task == Task::Classification) {
+    for (const SampleOutput& o : m.sample.outputs) {
+      if (o.method != Method::Predict) continue;
+      std::vector<double> pred(o.values.size());
+      run(m, Method::Predict, m.sample.inputs.data(), rows, pred.data());
+      if (pred != o.values) {
+        std::printf("    %s: a tie decides a row's class; score not compared\n", name.c_str());
+        return true;
+      }
+    }
+  }
+  // XGBoost predicts in float32, and scikit-learn's r2_score computes in its
+  // predictions' type: within float32's precision.
+  bool float32 = false;
+  for (const auto& s : m.steps) float32 = float32 || s.type.rfind("XGB", 0) == 0;
+  const auto compare = [&](const char* key, const double* w, const std::string& what) {
+    const Value* v = entry->find(key);
+    const double expected = v->isNull() ? std::nan("") : v->number();  // NaN is null
+    double actual = 0;
+    try {
+      actual = score(m, m.sample.inputs.data(), rows, y.empty() ? nullptr : y.data(), w);
+    } catch (const std::exception& e) {
+      check(false, name + ": " + what + ": " + e.what());
+      return;
+    }
+    const bool ok = float32 ? std::fabs(expected - actual) <= 1e-6 * std::max(1.0, std::fabs(expected))
+                            : closeEnough(expected, actual, 1e3 * (1 + std::fabs(expected)));
+    check(ok, name + ": " + what);
+    if (!ok) std::printf("    %s: expected %.17g, got %.17g\n", what.c_str(), expected, actual);
+  };
+  compare("value", nullptr, "score");
+  const Value* weights = entry->find("weights");
+  if (weights) {
+    std::vector<double> w;
+    for (size_t i = 0; i < weights->size(); ++i) w.push_back(weights->numberAt(i));
+    compare("weighted", w.data(), "score with sample weights");
+  }
+  return true;
 }
 
 // Checks one fixture: selfTest passes, and every method gives the same bits
@@ -2853,6 +2948,24 @@ void checkFixture(const std::string& path, bool generated) {
     if (method == Method::DecisionPath && offered && !has) continue;
     check(has == offered, name + ": scikit-learn's " + methodName(method) + " exactly where the runtime offers it (" +
                               (offered ? "offered" : "not offered") + ")");
+  }
+  // score: from .expected.json, never the file's sample (selfTest doesn't
+  // cover it), so uncovered there.
+  if (m->score != ScoreKind::None) {
+    ++uncovered;
+    if (!checkScore(path, *m, name) && generated) {
+      // scikit-learn's score raised on the sample (a classifier with
+      // several outputs, not all 0/1): so must the runtime's.
+      std::vector<double> y(m->sample.rows * m->targets);
+      run(*m, Method::Predict, m->sample.inputs.data(), m->sample.rows, y.data());
+      bool threw = false;
+      try {
+        score(*m, m->sample.inputs.data(), m->sample.rows, y.data(), nullptr);
+      } catch (const std::exception&) {
+        threw = true;
+      }
+      check(threw, name + ": scikit-learn's score where the runtime has one, or both refuse");
+    }
   }
   const SelfTestResult st = selfTest(*m);
   // LEARNKIT_VERBOSE=1: what each fixture compared (rows a tie leaves
@@ -3318,9 +3431,10 @@ void testNeighbors() {
   // at the same distance in index order. The k-neighbours models get it
   // without listing it.
   check(sameValues(runRows(*knr, Method::KNeighbors, {0.25, 2.5}), {0.25, 0.75, 0, 1, 0.5, 0.5, 2, 3}) &&
-            same(knr->methods, {"predict", "kneighbors"}),
+            same(knr->methods, {"predict", "kneighbors", "score"}),
         "kneighbors: distances, then indices; ties by index");
-  check(same(uniform->methods, {"predict", "predict_proba", "kneighbors"}), "a KNeighborsClassifier has kneighbors");
+  check(same(uniform->methods, {"predict", "predict_proba", "kneighbors", "score"}),
+        "a KNeighborsClassifier has kneighbors");
   const std::string nnOut = "{\"task\": \"neighbors\", \"methods\": [\"kneighbors\"]}";
   auto nn = pipeline(2,
                      "[{\"type\": \"NearestNeighbors\", \"points\": [[0, 0], [3, 4], [1, 1], [-1, -1]], "
@@ -3817,7 +3931,7 @@ void testNativeModels() {
   auto xgb = load(xgbBooster("binary:logistic", "[5E-1]"));
   check(xgb->task == Task::Classification && xgb->classes.size() == 2 && xgb->features.size() == 1 &&
             xgb->features[0].name == "f0" &&
-            xgb->methods == std::vector<std::string>{"predict", "predict_proba", "decision_function", "apply"},
+            xgb->methods == std::vector<std::string>{"predict", "predict_proba", "decision_function", "apply", "score"},
         "an XGBoost JSON model loads as a classifier with XGBoost's feature names");
   auto cls =
       pipeline(1, "[{\"type\": \"XGBClassifier\", \"booster\": " + xgbBooster("binary:logistic", "[5E-1]") + "}]",
@@ -3827,7 +3941,7 @@ void testNativeModels() {
         "an XGBoost JSON model predicts as its exported form");
   auto reg = load(xgbBooster("reg:squarederror", "5E-1"));
   check(reg->task == Task::Regression &&
-            reg->methods == std::vector<std::string>{"predict", "decision_function", "apply"},
+            reg->methods == std::vector<std::string>{"predict", "decision_function", "apply", "score"},
         "an XGBoost regression objective loads as a regressor");
   auto lgbm = load(lgbmText("regression", "2"));
   check(lgbm->task == Task::Regression && lgbm->features.size() == 1 && lgbm->features[0].name == "Column_0",
@@ -3897,6 +4011,85 @@ void testNativeModels() {
              "a length past the end of the input", "a UBJSON string longer than the input");
   throwsWith([&] { load(ubj({'{', 'U', 1, 'a', 'Z', '}', 'x'})); }, "unexpected data after the document",
              "bytes after a UBJSON document");
+}
+
+// score (0.20): each kind's formula, and its checks.
+void testScore20() {
+  std::printf("score\n");
+  const double nan = std::nan("");
+  const auto near = [](double a, double b) { return std::fabs(a - b) <= 1e-12 * (1 + std::fabs(b)); };
+  auto lin = pipeline(1, "[{\"type\": \"LinearRegression\", \"coef\": [2], \"intercept\": 1}]",
+                      "{\"task\": \"regression\", \"methods\": [\"predict\"]}");
+  check(lin->score == ScoreKind::R2 && scoreTakesTargets(*lin) && scoreTakesWeights(*lin),
+        "a regressor's score is R^2");
+  const std::vector<double> X = {0, 1, 2}, y = {1, 3, 6};
+  check(near(score(*lin, X.data(), 3, y.data(), nullptr), 1 - 9.0 / 114), "R^2: 1 - residuals / spread");
+  const std::vector<double> w = {1, 1, 2};
+  // Weighted mean 4, residuals 2, spread 9 + 1 + 8 = 18.
+  check(near(score(*lin, X.data(), 3, y.data(), w.data()), 1 - 2.0 / 18), "R^2 with sample weights");
+  check(std::isnan(score(*lin, X.data(), 1, y.data(), nullptr)), "R^2 of one row is NaN, as scikit-learn's");
+  const std::vector<double> flat = {1, 1};
+  check(score(*lin, std::vector<double>{0, 0}.data(), 2, flat.data(), nullptr) == 1,
+        "R^2 of a perfect fit to a constant is 1");
+  check(score(*lin, std::vector<double>{0, 1}.data(), 2, flat.data(), nullptr) == 0,
+        "R^2 missing a constant is 0, not -inf");
+  throwsWith([&] { score(*lin, X.data(), 3, nullptr, nullptr); }, "score needs y", "R^2 without y");
+  throwsWith([&] { score(*lin, X.data(), 3, std::vector<double>{1, nan, 2}.data(), nullptr); },
+             "y[1] must hold finite numbers", "a NaN target");
+  throwsWith([&] { score(*lin, X.data(), 3, y.data(), std::vector<double>{1, -1, 0}.data()); },
+             "sample weights sum to zero", "weights summing to zero");
+  throwsWith([&] { score(*lin, X.data(), 0, y.data(), nullptr); }, "at least one row", "no rows");
+
+  auto clf =
+      pipeline(1, "[{\"type\": \"LogisticRegression\", \"coef\": [[1]], \"intercept\": [0], \"proba\": \"logistic\"}]",
+               "{\"task\": \"classification\", \"classes\": [\"a\", \"b\"], \"methods\": [\"predict\"]}");
+  const std::vector<double> labels = {1, 0, -1};  // b, a, a label it doesn't know
+  check(clf->score == ScoreKind::Accuracy &&
+            near(score(*clf, std::vector<double>{1, -1, 1}.data(), 3, labels.data(), nullptr), 2.0 / 3) &&
+            near(score(*clf, std::vector<double>{1, -1, 1}.data(), 3, labels.data(), w.data()), 0.5),
+        "accuracy, plain and weighted; an unknown label is wrong");
+  auto cv = pipeline(
+      1, "[{\"type\": \"LogisticRegressionCV\", \"coef\": [[1]], \"intercept\": [0], \"scoring\": \"roc_auc\"}]",
+      "{\"task\": \"classification\", \"classes\": [\"a\", \"b\"], \"methods\": [\"predict\"]}");
+  check(cv->score == ScoreKind::None && std::find(cv->methods.begin(), cv->methods.end(), "score") == cv->methods.end(),
+        "LogisticRegressionCV with its own scoring: no score");
+  throwsWith([&] { score(*cv, X.data(), 1, y.data(), nullptr); }, "this model has no score",
+             "score where there is none");
+
+  auto km = pipeline(2, "[{\"type\": \"KMeans\", \"centers\": [[0, 0], [3, 4]], \"center_norms\": [0, 25]}]",
+                     "{\"task\": \"clustering\", \"methods\": [\"predict\", \"transform\"]}");
+  const std::vector<double> pts = {3, 3, 0, 1};
+  check(km->score == ScoreKind::NegInertia && !scoreTakesTargets(*km) &&
+            score(*km, pts.data(), 2, nullptr, nullptr) == -2 &&
+            score(*km, pts.data(), 2, nullptr, std::vector<double>{2, 1}.data()) == -3,
+        "KMeans: -inertia, weighted");
+  auto ms = pipeline(2, "[{\"type\": \"MeanShift\", \"centers\": [[0, 0]], \"center_norms\": [0]}]",
+                     "{\"task\": \"clustering\", \"methods\": [\"predict\"]}");
+  check(ms->score == ScoreKind::None, "MeanShift has no score");
+
+  auto poisson = pipeline(
+      1, "[{\"type\": \"PoissonRegressor\", \"coef\": [0], \"intercept\": 0, \"link\": \"log\", \"power\": 1}]",
+      "{\"task\": \"regression\", \"methods\": [\"predict\"]}");
+  // Predicting 1 for y = 0 and 2: deviance (1 + (1 - 2 * 0)) / 2 + constant (0 + 2 log 2 - 2) / 2 against
+  // the null model's, which predicts the mean 1: the same. D^2 = 0.
+  check(poisson->score == ScoreKind::Deviance &&
+            near(score(*poisson, std::vector<double>{0, 0}.data(), 2, std::vector<double>{0, 2}.data(), nullptr), 0),
+        "PoissonRegressor: D^2 of the null model is 0");
+  throwsWith([&] { score(*poisson, std::vector<double>{0}.data(), 1, std::vector<double>{-1}.data(), nullptr); },
+             "y[0] is out of this model's range: it must be at least 0", "a negative count");
+  auto oldGlm = pipeline(1, "[{\"type\": \"PoissonRegressor\", \"coef\": [0], \"intercept\": 0, \"link\": \"log\"}]",
+                         "{\"task\": \"regression\", \"methods\": [\"predict\"]}");
+  check(oldGlm->score == ScoreKind::None, "a GLM from before 0.20 (no power): no score");
+  throwsWith(
+      [&] {
+        pipeline(
+            1, "[{\"type\": \"TweedieRegressor\", \"coef\": [0], \"intercept\": 0, \"link\": \"log\", \"power\": 0.5}]",
+            "{\"task\": \"regression\", \"methods\": [\"predict\"]}");
+      },
+      "'steps[0].power' must be a finite number, at most 0 or at least 1", "a Tweedie power between 0 and 1");
+  auto scaler = pipeline(1, "[{\"type\": \"StandardScaler\", \"mean\": [0], \"scale\": [1]}]",
+                         "{\"task\": \"transform\", \"methods\": [\"transform\"]}");
+  check(scaler->score == ScoreKind::None, "a transformer has no score");
 }
 
 // Binary model files (.lkb, 0.19): "LKB1", the header's length, the JSON
@@ -4429,6 +4622,7 @@ int main(int argc, char** argv) {
       testHashing();
       testPacked();
       testBinaryFiles();
+      testScore20();
       testNeighbors();
       testLocalOutlierFactor();
       testSvm();

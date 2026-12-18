@@ -126,6 +126,9 @@ struct Model {
   // `methods` (deriveMethods()).
   enum class LogProba { None, LogOfProba, Own };
   LogProba logProba = LogProba::None;
+  // How score(X, y) works (0.20), from the final step: None for a model
+  // without one. The loader adds "score" to `methods` otherwise.
+  ScoreKind score = ScoreKind::None;
   // Whether it has inverse_transform: a pipeline of transformers, each with
   // an inverse (Transformer::hasInverse()), whose transform writes numbers.
   bool inverse = false;

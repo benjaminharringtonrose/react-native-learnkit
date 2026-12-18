@@ -24,6 +24,10 @@ constexpr int kMaxDepth = 256;  // as the parser
 class Scanner {
  public:
   bool lastHasStd = false;  // the last top-level step has a "std" object
+  // The last top-level step's "scoring" (LogisticRegressionCV's own) and
+  // "power" (a GLM's), when not null: score depends on them (0.20).
+  bool lastHasScoring = false;
+  bool lastHasPower = false;
   Scanner(const char* data, size_t size) : start_(data), p_(data), end_(data + size) {}
 
   std::string error;
@@ -152,6 +156,8 @@ class Scanner {
         if (top) {
           top->push_back(type);
           lastHasStd = sawStd_;
+          lastHasScoring = sawScoring_;
+          lastHasPower = sawPower_;
         }
         all.insert(all.end(), nested.begin(), nested.end());
       } else if (!value(depth + 1)) {
@@ -171,7 +177,9 @@ class Scanner {
     std::set<std::string> keys;
     bool typed = false;
     sawStd_ = false;
-    bool std = false;
+    sawScoring_ = false;
+    sawPower_ = false;
+    bool std = false, scoring = false, power = false;
     if (!peek('}')) {
       do {
         std::string key;
@@ -195,11 +203,15 @@ class Scanner {
         // A linear regressor's predict(return_std=True) (0.19), when the
         // file has it.
         if (first && key == "std" && !peek('n')) std = true;
+        if (first && key == "scoring" && !peek('n')) scoring = true;
+        if (first && key == "power" && !peek('n')) power = true;
         if (!value(depth + 1)) return false;
       } while (comma());
     }
     if (!expect('}')) return false;
     sawStd_ = std;
+    sawScoring_ = scoring;
+    sawPower_ = power;
     if (!typed) type->clear();
     for (auto& [key, found] : candidates) {
       if (readsNested(*type, key)) nested.insert(nested.end(), found.begin(), found.end());
@@ -271,6 +283,8 @@ class Scanner {
 
  private:
   bool sawStd_ = false;
+  bool sawScoring_ = false;
+  bool sawPower_ = false;
   bool bad(const std::string& what) {
     if (error.empty()) error = what + " at byte " + std::to_string(p_ - start_);
     return false;
@@ -365,7 +379,7 @@ ModelInfo inspectModel(const char* data, size_t size) {
   const auto* bytes = reinterpret_cast<const unsigned char*>(data);
   const size_t bom = size >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
   Scanner scan(data + bom, size - bom);
-  bool scanStd = false;
+  bool scanStd = false, scanScoring = false, scanPower = false;
   bool sawFormat = false, sawSteps = false, sawOutput = false;
   std::set<std::string> keys;  // a repeated key is skipped: the loader reads the first
   std::vector<std::string> allTypes;
@@ -411,6 +425,8 @@ ModelInfo inspectModel(const char* data, size_t size) {
         sawSteps = true;
         ok = scan.stepList(1, allTypes, &info.steps);
         scanStd = scan.lastHasStd;
+        scanScoring = scan.lastHasScoring;
+        scanPower = scan.lastHasPower;
       } else if (!first) {
         ok = scan.value(1);  // the loader reads the first
       } else {
@@ -485,6 +501,19 @@ ModelInfo inspectModel(const char* data, size_t size) {
        (scanStd && (info.steps.back() == "BayesianRidge" || info.steps.back() == "ARDRegression")))) {
     info.methods.push_back(methodName(Method::PredictStd));
     if (info.steps.back() == "GaussianProcessRegressor") info.methods.push_back(methodName(Method::PredictCov));
+  }
+  // score (0.20), as deriveMethods() and the estimators' scoreKind() give it.
+  if (!info.steps.empty()) {
+    const std::string& last = info.steps.back();
+    const bool glm = last == "PoissonRegressor" || last == "GammaRegressor" || last == "TweedieRegressor";
+    const bool scored = info.task == "classification" ? !scanScoring
+                        : info.task == "regression"   ? !glm || scanPower
+                        : info.task == "clustering"
+                            ? last == "KMeans" || last == "MiniBatchKMeans" || last == "BisectingKMeans" ||
+                                  last == "GaussianMixture" || last == "BayesianGaussianMixture"
+                        : info.task == "anomaly_detection" ? last == "EllipticEnvelope"
+                                                           : info.task == "density" || info.task == "covariance";
+    if (scored) info.methods.push_back(kScoreMethod);
   }
   const auto& supported = supportedSteps();
   const std::unordered_set<std::string> known(supported.begin(), supported.end());

@@ -69,7 +69,29 @@ enum class Method {
   PredictJointLogProba,
   PredictStd,
   PredictCov,
-  Mahalanobis
+  Mahalanobis,
+  // Internal (no name a file or the app uses): what score() sums per row
+  // (scoreKind()): k-means's squared distance to the nearest centre, a GLM's
+  // linear predictor, a covariance estimator's x - location.
+  ScoreTerm
+};
+
+// score's name in a model's methods (Model::methods). Not a Method: it
+// reads a batch and targets, not a row (score() in Inference.h).
+constexpr const char* kScoreMethod = "score";
+
+// How scikit-learn's score(X, y) works for a model (0.20). Default: by the
+// final step's role, Accuracy for a classifier and R2 for a regressor.
+enum class ScoreKind {
+  Default,
+  None,              // scikit-learn has no score, or one the runtime doesn't repeat
+  Accuracy,          // accuracy_score(y, predict(X)): every output right
+  R2,                // r2_score(y, predict(X)), outputs averaged
+  Deviance,          // a GLM's D^2: 1 - deviance / the null model's
+  NegInertia,        // k-means: -(weighted sum of squared distances to the nearest centre)
+  MeanScoreSamples,  // the mixtures: mean(score_samples(X))
+  SumScoreSamples,   // KernelDensity: sum(score_samples(X))
+  LogLikelihood      // covariance estimators: X's Gaussian log-likelihood under the fit
 };
 
 // The method a staged method gives after each stage (Predict for
@@ -423,6 +445,16 @@ class Estimator : public StepBase {
   // (`same`: the pair is a row with itself, where scikit-learn's WhiteKernel
   // adds its noise), width(PredictCov) values; covarianceScale() its
   // tolerance scale.
+  // score() (0.20): which score scikit-learn's has (scoreKind()); a GLM's
+  // half-deviance (Deviance: its power and whether its link is log); a
+  // covariance estimator's log-likelihood of a test covariance (p * p,
+  // row-major; LogLikelihood). scoresEveryLabel(): a classifier with
+  // several outputs whose score takes any labels (MultiOutputClassifier's
+  // own score), not only 0/1 columns as accuracy_score.
+  virtual ScoreKind scoreKind() const { return ScoreKind::Default; }
+  virtual bool scoresEveryLabel() const { return false; }
+  virtual bool glmFamily(double* /*power*/, bool* /*logLink*/) const { return false; }
+  virtual double logLikelihood(const std::vector<double>& /*testCov*/) const { return 0; }
   virtual size_t covarianceTerms() const { return 0; }
   virtual void covarianceRow(const double* /*x*/, double* /*terms*/) const {}
   virtual void covariance(const double* /*xi*/, const double* /*ti*/, const double* /*xj*/, const double* /*tj*/,
@@ -589,7 +621,8 @@ std::unique_ptr<Estimator> makeOneVsOneClassifier(const StepInput& in);
 
 // Clustering.cpp: KMeans, MiniBatchKMeans.
 std::unique_ptr<Estimator> makeKMeans(const StepInput& in);
-std::unique_ptr<Estimator> makeNearestCentre(const StepInput& in);  // AffinityPropagation, MeanShift, Birch
+std::unique_ptr<Estimator> makeNearestCentre(const StepInput& in);  // AffinityPropagation, MeanShift
+std::unique_ptr<Estimator> makeBirch(const StepInput& in);
 std::unique_ptr<Estimator> makeBisectingKMeans(const StepInput& in);
 
 // Nearest neighbours (Neighbors.cpp).

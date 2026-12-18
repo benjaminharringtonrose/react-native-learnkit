@@ -206,7 +206,7 @@ const std::vector<StepKind>& stepKinds() {
       {"BisectingKMeans", Role::Clusterer, nullptr, makeBisectingKMeans},
       {"AffinityPropagation", Role::Clusterer, nullptr, makeNearestCentre},
       {"MeanShift", Role::Clusterer, nullptr, makeNearestCentre},
-      {"Birch", Role::Clusterer, nullptr, makeKMeans},
+      {"Birch", Role::Clusterer, nullptr, makeBirch},
       {"VotingClassifier", Role::Classifier, nullptr, makeVotingClassifier},
       {"VotingRegressor", Role::Regressor, nullptr, makeVotingRegressor},
       {"StackingClassifier", Role::Classifier, nullptr, makeStackingClassifier},
@@ -547,6 +547,16 @@ void deriveMethods(Model& m) {
   for (Method m2 : {Method::PredictStd, Method::PredictCov}) {
     if (m.estimator->supports(m2)) m.methods.push_back(methodName(m2));
   }
+  // score (0.20): the estimator's own, or a classifier's accuracy and a
+  // regressor's R^2 (ClassifierMixin, RegressorMixin).
+  ScoreKind score = m.estimator->scoreKind();
+  if (score == ScoreKind::Default) {
+    score = m.task == Task::Classification ? ScoreKind::Accuracy
+            : m.task == Task::Regression   ? ScoreKind::R2
+                                           : ScoreKind::None;
+  }
+  m.score = score;
+  if (score != ScoreKind::None) m.methods.push_back(kScoreMethod);
 }
 
 // A list of class labels, each a string or a number.

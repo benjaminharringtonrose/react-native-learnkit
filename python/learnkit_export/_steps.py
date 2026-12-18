@@ -1123,9 +1123,12 @@ def _per_output(step, outputs, export_one):
     MultiOutputClassifier of one single-output copy per output: each output's
     arithmetic is independent (the same leaves or neighbours, that output's
     classes), so the outputs are the same."""
+    # "native" (0.20): scikit-learn scores the model with accuracy_score,
+    # not a MultiOutputClassifier's own score.
     return {
         "type": "MultiOutputClassifier",
         "estimators": [{"name": str(k), "steps": [export_one(step, k)]} for k in range(outputs)],
+        "native": True,
     }
 
 
@@ -1218,6 +1221,8 @@ def _linear_regressor(step, target=None):
     }
     if name in GLMS:
         doc["link"] = _glm_link(step)
+        # The Tweedie power of its deviance, for score's D^2 (0.20).
+        doc["power"] = {"PoissonRegressor": 1.0, "GammaRegressor": 2.0}.get(name, float(getattr(step, "power", 0.0)))
     if name in ("BayesianRidge", "ARDRegression") and coef.ndim == 1:
         doc["std"] = _bayesian_std(step)
     return doc
@@ -1289,7 +1294,14 @@ def _logistic_regression(step):
 
 @register("LogisticRegressionCV")
 def _logistic_regression_cv(step):
-    return _classifier(step, _logistic_proba(step))
+    doc = _classifier(step, _logistic_proba(step))
+    # score uses `scoring` (accuracy when None, or scikit-learn 1.10's
+    # transitional default "warn"): the runtime has no score for another
+    # (0.20).
+    scoring = getattr(step, "scoring", None)
+    if scoring not in (None, "accuracy", "warn"):
+        doc["scoring"] = scoring if isinstance(scoring, str) else type(scoring).__name__
+    return doc
 
 
 @register("SGDClassifier")

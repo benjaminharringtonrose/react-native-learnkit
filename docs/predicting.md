@@ -196,6 +196,20 @@ Each step's inverse is scikit-learn's ([Methods the runtime adds](model-format.m
 - `OneHotEncoder` reads each block's largest column as its category. A block of zeros is the dropped category, or missing for an encoder with `handle_unknown="ignore"`, or an error.
 - Values scikit-learn's inverse refuses throw, naming the row, column and step: an infinity, or NaN for the steps that don't take it (`KBinsDiscretizer`, `OneHotEncoder`, `PCA`, `TruncatedSVD`, the selectors), or a bin or code that isn't one.
 
+## `score`
+
+`score(rows, y, { sampleWeight })` is scikit-learn's `score(X, y, sample_weight)` (0.20): one number for the rows, of the kind scikit-learn's model gives. A classifier's is its accuracy, a regressor's R², a Poisson, Gamma or Tweedie regressor's D², k-means' minus its inertia, a Gaussian mixture's mean log-likelihood, `KernelDensity`'s total log-density and a covariance estimator's log-likelihood. `methods` lists `score` where the model has one ([the list](model-format.md#methods-the-runtime-adds)).
+
+```ts
+const accuracy = model.score(rows, ['churn', 'stay', 'stay']);
+const r2 = regressor.score(rows, [12.5, 3.1, 7.0], { sampleWeight: [1, 2, 1] });
+const negInertia = kmeans.score(rows); // a clusterer takes no y
+```
+
+`y` holds a label (or value) per row, as `predict` gives them; for several outputs an array per row. A label the model doesn't know counts as wrong. A `Float64Array` `y` holds what `predict` gives for a `Float64Array`: class indices for a classifier (-1 for an unknown label), `targets` values per row. Leave `y` out where scikit-learn's `score` takes none (the clusterers, the density and covariance models). `sampleWeight` is scikit-learn's `sample_weight` where its `score` takes one (classifiers, regressors, k-means).
+
+The score is over every row of the call, so it isn't split into per-row calls; `scoreAsync` computes it off the JS thread.
+
 ## Model information
 
 | Property | |

@@ -17,6 +17,8 @@ import type {
   PredictionWithStd,
   Row,
   Rows,
+  ScoreOptions,
+  ScoreTargets,
   SelfTestResult,
   SklearnMethod,
   Task,
@@ -34,6 +36,8 @@ import {
   stagedOf,
   pathsOf,
   shapeRows,
+  scoreTargets,
+  scoreWeights,
   toArray,
   transformRows,
 } from './worklet';
@@ -723,6 +727,34 @@ export class LearnkitModel {
     return this.runAsync('mahalanobis', input, (part, out) =>
       part instanceof Float64Array ? (out as Float64Array) : toArray(out as Float64Array),
     );
+  }
+
+  // --- score -----------------------------------------------------------------
+
+  /**
+   * scikit-learn's `score(X, y, sample_weight)` (0.20): accuracy for a
+   * classifier, R² for a regressor, D² for a generalized linear model,
+   * -inertia for k-means, the mean log-likelihood for a Gaussian mixture,
+   * the total log-density for `KernelDensity`, the log-likelihood for a
+   * covariance estimator. `y` holds a label or value per row, as `predict`
+   * gives them (an array per row for several outputs); leave it out where
+   * scikit-learn's score takes none (a clusterer, a density model). `methods`
+   * lists `score` where the model has one.
+   */
+  score(input: Rows, y?: ScoreTargets, options?: ScoreOptions): number {
+    const native = this.live();
+    return native.score(input, scoreTargets(native, y), scoreWeights(options));
+  }
+
+  /** `score` off the JS thread; see "Async calls" above. */
+  async scoreAsync(input: Rows, y?: ScoreTargets, options?: ScoreOptions): Promise<number> {
+    return this.track((native) => {
+      const targets = scoreTargets(native, y);
+      const weights = scoreWeights(options);
+      return native.scoreAsync
+        ? native.scoreAsync(input, targets, weights)
+        : Promise.resolve(native.score(input, targets, weights));
+    });
   }
 
   // --- apply -----------------------------------------------------------------

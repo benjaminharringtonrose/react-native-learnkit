@@ -87,6 +87,57 @@ export function coreRun(
   return { out: out, strings: lk.UTF8ToString(lk._lk_result_strings()) };
 }
 
+/**
+ * score (0.20) over `rows` rows of X (strings as coreRun takes them), with y
+ * (a classifier's class indices) and the sample weights, either null.
+ */
+export function coreScore(
+  lk: LearnkitWasm,
+  handle: number,
+  X: Float64Array,
+  rows: number,
+  strings: string[],
+  y: Float64Array | null,
+  weights: Float64Array | null,
+): number {
+  var encoder = new TextEncoder();
+  var encoded: Uint8Array[] = [];
+  var total = 0;
+  for (var i = 0; i < strings.length; i++) {
+    encoded.push(encoder.encode(strings[i] as string));
+    total += (encoded[i] as Uint8Array).length;
+  }
+  var pX = lk._malloc((X.length > 0 ? X.length : 1) * 8);
+  var pText = lk._malloc(total > 0 ? total : 1);
+  var pLengths = lk._malloc((encoded.length > 0 ? encoded.length : 1) * 4);
+  var pY = y ? lk._malloc((y.length > 0 ? y.length : 1) * 8) : 0;
+  var pW = weights ? lk._malloc((weights.length > 0 ? weights.length : 1) * 8) : 0;
+  var pOut = lk._malloc(8);
+  try {
+    lk.HEAPF64.set(X, pX / 8);
+    if (y) lk.HEAPF64.set(y, pY / 8);
+    if (weights) lk.HEAPF64.set(weights, pW / 8);
+    var at = 0;
+    for (var j = 0; j < encoded.length; j++) {
+      var b = encoded[j] as Uint8Array;
+      lk.HEAPU8.set(b, pText + at);
+      lk.HEAPU32[pLengths / 4 + j] = b.length;
+      at += b.length;
+    }
+    if (!lk._lk_score(handle, pX, rows, pText, pLengths, encoded.length, pY, pW, pOut)) {
+      throw new Error(lk.UTF8ToString(lk._lk_error()));
+    }
+    return lk.HEAPF64[pOut / 8] as number;
+  } finally {
+    lk._free(pX);
+    lk._free(pText);
+    lk._free(pLengths);
+    if (pY) lk._free(pY);
+    if (pW) lk._free(pW);
+    lk._free(pOut);
+  }
+}
+
 /** The self-test's result as JSON text. */
 export function coreSelfTest(lk: LearnkitWasm, handle: number): string {
   var p = lk._lk_self_test(handle);

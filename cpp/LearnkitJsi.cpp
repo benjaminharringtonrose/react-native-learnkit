@@ -442,6 +442,37 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
                   });
       }
     }
+    if (name == "score") {
+      return fn(rt, "score", 3, [self](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t n) {
+        std::shared_ptr<Model> m = self->requireModel(rt);
+        ScoreCall call = readScoreCall(rt, *m, args, n, false);
+        try {
+          return jsi::Value(score(*m, call.in.data, call.in.rows, call.y.empty() ? nullptr : call.y.data(),
+                                  call.weights.empty() ? nullptr : call.weights.data(), call.in.strings.get()));
+        } catch (const std::exception& e) {
+          throwJs(rt, e.what());
+        }
+      });
+    }
+    if (name == "scoreAsync" && dispatcher_ && !home) return notInWorklet(rt, "scoreAsync", "score");
+    if (name == "scoreAsync" && dispatcher_) {
+      return fn(rt, "scoreAsync", 3, [self](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t n) {
+        return rejectOnThrow(rt, [&] {
+          std::shared_ptr<Model> m = self->requireModel(rt);
+          auto call = std::make_shared<ScoreCall>(readScoreCall(rt, *m, args, n, true));
+          JsDispatcher dispatcher = self->dispatcher_;
+          return makePromise(rt, [m, call, dispatcher](jsi::Runtime&, std::shared_ptr<Deferred> d) {
+            runInBackground<double>(
+                dispatcher, std::move(d),
+                [m, call]() {
+                  return score(*m, call->in.data, call->in.rows, call->y.empty() ? nullptr : call->y.data(),
+                               call->weights.empty() ? nullptr : call->weights.data(), call->in.strings.get());
+                },
+                [](jsi::Runtime&, double& v) { return jsi::Value(v); });
+          });
+        });
+      });
+    }
     if (name == "selfTest") {
       return fn(rt, "selfTest", 0, [self](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
         std::shared_ptr<Model> m = self->requireModel(rt);
@@ -561,7 +592,9 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
       names.push_back(jsi::PropNameID::forAscii(rt, b.name));
       if (async) names.push_back(jsi::PropNameID::forAscii(rt, b.asyncName));
     }
+    names.push_back(jsi::PropNameID::forAscii(rt, "score"));
     if (async) names.push_back(jsi::PropNameID::forAscii(rt, "selfTestAsync"));
+    if (async) names.push_back(jsi::PropNameID::forAscii(rt, "scoreAsync"));
     return names;
   }
 
@@ -581,6 +614,50 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
     std::shared_ptr<Model> m = current();
     if (!m) throwJs(rt, "model has been disposed");
     return m;
+  }
+
+  // score(input, y, sampleWeight): the rows as for predict, y (targets
+  // values per row: a classifier's class indices, which the TS wrapper
+  // finds from the labels) and the weights as Float64Arrays, either
+  // undefined. Always copied: score reads them all before it returns.
+  struct ScoreCall {
+    Input in;
+    std::vector<double> y, weights;
+  };
+
+  static ScoreCall readScoreCall(jsi::Runtime& rt, const Model& m, const jsi::Value* args, size_t n, bool copy) {
+    if (m.score == ScoreKind::None) {
+      std::string list;
+      for (const auto& name : m.methods) list += (list.empty() ? "" : ", ") + name;
+      throwJs(rt, "this model has no score (it supports: " + list + ")");
+    }
+    if (n < 1) throwJs(rt, "score requires an input");
+    ScoreCall call;
+    call.in = readInput(rt, m, Method::Predict, args[0], copy);
+    const auto numbers = [&](size_t i, const char* what, size_t expected, std::vector<double>& out) {
+      if (n <= i || args[i].isUndefined() || args[i].isNull()) return;
+      if (!args[i].isObject() || !isInstanceOf(rt, args[i].asObject(rt), "Float64Array")) {
+        throwJs(rt, std::string("score takes ") + what + " as a Float64Array");
+      }
+      const jsi::Object obj = args[i].asObject(rt);
+      const size_t length = static_cast<size_t>(obj.getProperty(rt, "length").asNumber());
+      if (length != expected) {
+        throwJs(rt, std::string(what) + " has " + std::to_string(length) + " values; the " +
+                        std::to_string(call.in.rows) + " rows need " + std::to_string(expected));
+      }
+      const size_t offset = static_cast<size_t>(obj.getProperty(rt, "byteOffset").asNumber());
+      jsi::ArrayBuffer buffer = obj.getProperty(rt, "buffer").asObject(rt).getArrayBuffer(rt);
+      if (offset + length * sizeof(double) > buffer.size(rt)) throwJs(rt, std::string(what) + " is out of bounds of its buffer");
+      const auto* p = reinterpret_cast<const double*>(buffer.data(rt) + offset);
+      out.assign(p, p + length);
+    };
+    if (scoreTakesTargets(m)) numbers(1, "y", call.in.rows * m.targets, call.y);
+    numbers(2, "sampleWeight", call.in.rows, call.weights);
+    if (copy && call.in.data != call.in.owned.data()) {
+      call.in.owned.assign(call.in.data, call.in.data + call.in.rows * m.numFeatures());
+      call.in.data = call.in.owned.data();
+    }
+    return call;
   }
 
   static jsi::Value notInWorklet(jsi::Runtime& rt, const char* asyncName, const char* syncName) {

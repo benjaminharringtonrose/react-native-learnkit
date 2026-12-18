@@ -501,16 +501,43 @@ class LinearRegressor : public LinearModel {
       } else if (kind != "identity") {
         fail("'" + path + "link' must be identity or log (got '" + kind + "')");
       }
+      hasLink_ = true;
+    }
+    // The GLMs' Tweedie power (0.20; Poisson 1, Gamma 2), for score's
+    // deviance. A GLM without it has no score.
+    const Value* power = json.find("power");
+    if (power && !power->isNull()) {
+      if (!hasLink_) fail("'" + path + "power' needs a 'link' (a GLM)");
+      power_ = number(json, "power", path);
+      if (!std::isfinite(power_) || (power_ > 0 && power_ < 1)) {
+        fail("'" + path + "power' must be a finite number, at most 0 or at least 1");
+      }
+      glm_ = true;
     }
     readStd(json, path, width);
   }
 
   bool isClassifier() const override { return false; }
-  bool supports(Method m) const override { return m == Method::Predict || (m == Method::PredictStd && hasStd_); }
+  bool supports(Method m) const override {
+    return m == Method::Predict || (m == Method::PredictStd && hasStd_) || (m == Method::ScoreTerm && glm_);
+  }
   size_t width(Method) const override { return 1; }
+  ScoreKind scoreKind() const override {
+    return glm_ ? ScoreKind::Deviance : hasLink_ ? ScoreKind::None : ScoreKind::Default;
+  }
+  bool glmFamily(double* power, bool* logLink) const override {
+    if (!glm_) return false;
+    *power = power_;
+    *logLink = logLink_;
+    return true;
+  }
   void compute(Method m, const double* x, double* out) const override {
     if (m == Method::PredictStd) {
       out[0] = std::sqrt(variance(x, nullptr));
+      return;
+    }
+    if (m == Method::ScoreTerm) {  // the linear predictor, deviance's raw_prediction
+      out[0] = decision(0, x);
       return;
     }
     const double eta = decision(0, x);
@@ -579,6 +606,9 @@ class LinearRegressor : public LinearModel {
   }
 
   bool logLink_ = false;
+  bool hasLink_ = false;
+  bool glm_ = false;
+  double power_ = 0;
   bool hasStd_ = false;
   std::vector<size_t> stdColumns_;
   std::vector<double> sigma_, stdCenter_;
@@ -654,6 +684,10 @@ class LinearClassifier : public LinearModel {
       coef_.insert(coef_.end(), row.begin(), row.end());
     }
     intercept_ = numbersOf(member(json, "intercept", path), path + "intercept", nOut_, "coef has rows:");
+    // LogisticRegressionCV's score uses its `scoring` (0.20): the file names
+    // one other than accuracy, which the runtime doesn't repeat.
+    const Value* scoring = json.find("scoring");
+    customScoring_ = scoring && !scoring->isNull();
     const Value* proba = json.find("proba");
     if (proba && !proba->isNull()) {
       const std::string& kind = string(json, "proba", path);
@@ -671,6 +705,7 @@ class LinearClassifier : public LinearModel {
   }
 
   bool isClassifier() const override { return true; }
+  ScoreKind scoreKind() const override { return customScoring_ ? ScoreKind::None : ScoreKind::Default; }
 
   bool supports(Method m) const override {
     if (m == Method::PredictProba) return proba_ != Proba::None;
@@ -705,6 +740,7 @@ class LinearClassifier : public LinearModel {
   }
 
  private:
+  bool customScoring_ = false;
   size_t predictIndex(const double* x) const {
     if (nOut_ == 1) return decision(0, x) > 0 ? 1 : 0;
     size_t best = 0;
@@ -890,6 +926,8 @@ const char* methodName(Method m) {
       return "predict_cov";
     case Method::Mahalanobis:
       return "mahalanobis";
+    case Method::ScoreTerm:
+      return "score term";  // internal: methodFromName() doesn't read it
   }
   return "unknown";
 }

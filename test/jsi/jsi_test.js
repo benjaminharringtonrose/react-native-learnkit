@@ -93,14 +93,14 @@ function matrixOf(rows, names) {
   check(same(m.classes, ['stay', 'churn']), 'classes');
   check(same(m.featureNames, ['tenure_months', 'monthly_spend', 'support_calls']), 'featureNames');
   check(same(m.featureTypes, ['number', 'number', 'number']), 'featureTypes');
-  check(same(m.methods, ['predict', 'predict_proba', 'decision_function', 'predict_log_proba']),
-    'methods: the file\'s, then predict_log_proba, which scikit-learn has for this model');
+  check(same(m.methods, ['predict', 'predict_proba', 'decision_function', 'predict_log_proba', 'score']),
+    'methods: the file\'s, then predict_log_proba and score, which scikit-learn has for this model');
   check(same(m.steps, ['SimpleImputer', 'LogisticRegression']), 'steps');
   check(lk.supportedSteps.indexOf('LogisticRegression') >= 0, 'supportedSteps lists the linear models');
   check(m.hasSample === true && m.sklearnVersion === '1.10.0', 'sample, sklearnVersion');
   var keys = Object.keys(m);
   ['featureNames', 'outputClasses', 'outputNames', 'dispose', 'predict', 'predictProba', 'decisionFunction',
-    'predictAsync', 'selfTest', 'selfTestAsync'].forEach(function (k) { check(keys.indexOf(k) >= 0, 'getPropertyNames lists ' + k); });
+    'predictAsync', 'selfTest', 'selfTestAsync', 'score', 'scoreAsync'].forEach(function (k) { check(keys.indexOf(k) >= 0, 'getPropertyNames lists ' + k); });
 
   // Methods on row objects and on a Float64Array.
   var matrix = matrixOf(sampleRows, m.featureNames);
@@ -135,7 +135,7 @@ function matrixOf(rows, names) {
 
   var reg = lk.loadModel(regressionText);
   check(sameBits(reg.predict([{ tenure_months: 18, monthly_spend: 60 }]), [2.25]), 'regression predict');
-  throws(function () { reg.predictProba([]); }, /this model has no predict_proba \(it supports: predict\)/,
+  throws(function () { reg.predictProba([]); }, /this model has no predict_proba \(it supports: predict, score\)/,
     'unsupported method');
   throws(function () { reg.predict([{ tenure_months: null, monthly_spend: 1 }]); },
     /row 0: 'tenure_months' is missing \(null or NaN\), and step 1 \(LinearRegression\)/, 'missing value');
@@ -192,7 +192,7 @@ function matrixOf(rows, names) {
     var rows = JSON.parse(readText(FIXTURES + '/../fixtures/' + name + '.lk.json')).sample.inputs;
     var same = json.methods.every(function (method) {
       var fn = method.replace(/_(\w)/g, function (_, c) { return c.toUpperCase(); });
-      if (fn === 'inverseTransform') return true;
+      if (fn === 'inverseTransform' || fn === 'score') return true;
       var a = fromBytes[fn](rows), b = json[fn](rows), c = fromPath[fn](rows);
       return sameBits(a, b) && sameBits(c, b);
     });
@@ -479,7 +479,7 @@ function matrixOf(rows, names) {
   var stackDoc = JSON.parse(readText(stackPath));
   var info = api.inspectModelFile(stackPath);
   check(info.supported === true && info.problems.length === 0 && same(info.steps, stackDoc.steps.map(function (s) { return s.type; })) &&
-        info.task === 'classification' && same(info.methods, stackDoc.output.methods) && info.hasSample === true &&
+        info.task === 'classification' && same(info.methods, stackDoc.output.methods.concat(['score'])) && info.hasSample === true &&
         info.numFeatures === stackDoc.input.features.length && info.schemaVersion === 1 &&
         info.exporterVersion === stackDoc.exporter_version && info.bytes === readBytes(stackPath).byteLength &&
         info.unsupportedSteps.length === 0 && info.metadata === undefined,
@@ -634,7 +634,7 @@ function matrixOf(rows, names) {
     .predictLogProba(JSON.parse(readText(FIXTURES + '/../fixtures/decision_tree_classifier.lk.json')).sample.inputs))
     .indexOf(-Infinity) >= 0, 'predictLogProba gives -Infinity for a probability of 0');
   throws(function () { api.loadModel(regressionText).predictLogProba([{ tenure_months: 18, monthly_spend: 60 }]); },
-    /^\[react-native-learnkit\] this model has no predict_log_proba \(it supports: predict\)/,
+    /^\[react-native-learnkit\] this model has no predict_log_proba \(it supports: predict, score\)/,
     'a regressor has no predictLogProba');
 
   // predict_joint_log_proba (naive Bayes), from the .expected.json, in a
@@ -697,7 +697,7 @@ function matrixOf(rows, names) {
   }, /^\[react-native-learnkit\] predict: at most one of returnStd and returnCov can be requested$/,
   'predict refuses returnStd and returnCov together');
   throws(function () { api.loadModel(regressionText).predict([{ tenure_months: 18, monthly_spend: 60 }], { returnStd: true }); },
-    /^\[react-native-learnkit\] this model has no predict_std \(it supports: predict\)/,
+    /^\[react-native-learnkit\] this model has no predict_std \(it supports: predict, score\)/,
     'a linear regression has no returnStd');
 
   // mahalanobis: a covariance estimator and EllipticEnvelope, from the sample.
@@ -711,6 +711,48 @@ function matrixOf(rows, names) {
       check(sameBits(a, d), name + ': mahalanobisAsync: same bits as sync');
     }));
   });
+  // score (0.20): scikit-learn's, from the .expected.json (y as labels or
+  // values, the weights), for each kind; sync, async and in a worklet's
+  // runtime alike.
+  function scoreNear(want, got) {
+    return Math.abs(want - got) <= 1e-7 * Math.max(1, Math.abs(want));
+  }
+  ['logistic_string_labels', 'random_forest_classifier', 'linear_regression', 'multi_output_ridge', 'poisson',
+    'gamma', 'kmeans', 'gaussian_mixture_full', 'kernel_density_gaussian', 'ledoit_wolf', 'elliptic_envelope',
+    'multi_output_classifier_churn'].forEach(function (name) {
+    var doc = JSON.parse(readText(FIXTURES + '/../fixtures/' + name + '.lk.json'));
+    var want = JSON.parse(readText(FIXTURES + '/../fixtures/' + name + '.expected.json').replace(/-Infinity/g, 'null')).score;
+    var m = api.loadModel(doc);
+    var y = want.y === null ? undefined : want.y;
+    var got = m.score(doc.sample.inputs, y);
+    var ok = m.methods.indexOf('score') >= 0 && scoreNear(want.value, got);
+    if (want.weights) ok = ok && scoreNear(want.weighted, m.score(doc.sample.inputs, y, { sampleWeight: want.weights }));
+    check(ok, name + ': score matches scikit-learn (' + got + ' for ' + want.value + ')');
+    check(Object.is(api.workletScore(m.worklet, doc.sample.inputs, y), got), name + ': workletScore: same bits');
+    asyncTests.push(m.scoreAsync(doc.sample.inputs, y).then(function (a) {
+      check(Object.is(a, got), name + ': scoreAsync: same bits as sync');
+    }));
+  });
+  (function () {
+    var doc = JSON.parse(readText(FIXTURES + '/../fixtures/logistic_string_labels.lk.json'));
+    var m = api.loadModel(doc);
+    var labels = m.predict(doc.sample.inputs);
+    check(m.score(doc.sample.inputs, labels) === 1, 'score of the model\'s own predictions is 1');
+    var unknown = labels.map(function (l, i) { return i === 0 ? 'no such label' : l; });
+    check(m.score(doc.sample.inputs, unknown) === (labels.length - 1) / labels.length,
+      'score: a label the model doesn\'t know counts as wrong');
+    throws(function () { m.score(doc.sample.inputs); },
+      /^\[react-native-learnkit\] score needs y, the targets for each row$/, 'score without y');
+    throws(function () { m.score(doc.sample.inputs, labels.slice(1)); },
+      /^\[react-native-learnkit\] y has \d+ values; the \d+ rows need \d+$/, 'score with too few targets');
+    throws(function () { m.score(doc.sample.inputs, labels, { sampleWeight: labels.map(function () { return 0; }) }); },
+      /^\[react-native-learnkit\] sample weights sum to zero/, 'score with weights summing to zero');
+    throws(function () { m.score(doc.sample.inputs, 'yes'); },
+      /^\[react-native-learnkit\] score takes y as an array/, 'score with y not an array');
+    var km = api.loadModel(readText(FIXTURES + '/../fixtures/mean_shift.lk.json'));
+    throws(function () { km.score([{}]); },
+      /^\[react-native-learnkit\] this model has no score \(it supports: predict\)$/, 'MeanShift has no score');
+  })();
   check(api.loadModel(readText(FIXTURES + '/../fixtures/ledoit_wolf.lk.json')).task === 'covariance',
     'a covariance estimator\'s task is covariance');
 
@@ -1204,7 +1246,7 @@ function matrixOf(rows, names) {
   var kmDoc = JSON.parse(readText(fixtureDir + 'kmeans.lk.json'));
   var km = api.loadModel(kmDoc);
   check(km.task === 'clustering' && km.classes === undefined, 'clustering task, no classes');
-  check(same(km.methods, ['predict', 'transform']), 'clusterer methods');
+  check(same(km.methods, ['predict', 'transform', 'score']), 'clusterer methods');
   check(same(km.featureNamesOut, ['distance0', 'distance1', 'distance2']) &&
         same(km.featureTypesOut, ['number', 'number', 'number']), 'clusterer transform columns');
   check(same(km.predict(kmDoc.sample.inputs), kmDoc.sample.outputs.predict), 'cluster numbers match sklearn');
@@ -1359,7 +1401,7 @@ function matrixOf(rows, names) {
   var moduleSource = readText(LIB + '/../module/worklet.js');
   var declared = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{/g) || [];
   var marked = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{\s*'worklet';/g) || [];
-  check(declared.length === 28 && marked.length === declared.length,
+  check(declared.length === 31 && marked.length === declared.length,
     'every worklet.ts function is a worklet (' + marked.length + ' of ' + declared.length + ')');
   // The plugin turns each worklet into a const that captures the worklets
   // it calls as it is defined, so a worklet may only call ones above it.

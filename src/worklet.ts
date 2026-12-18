@@ -11,6 +11,8 @@ import type {
   PredictionWithStd,
   Row,
   Rows,
+  ScoreOptions,
+  ScoreTargets,
   TransformValue,
   WorkletModel,
 } from './types';
@@ -373,6 +375,71 @@ export function workletPredict<P = Prediction>(
   }
   if (options && options.returnCov) return { mean: mean, cov: covarianceOf(model.predictCov(input), mean.length, targets) };
   return mean;
+}
+
+/**
+ * @internal `score`'s targets as the native method reads them: `targets`
+ * numbers per row, a classifier's labels as class indices (-1 for one it
+ * doesn't know). undefined for none.
+ */
+export function scoreTargets(model: WorkletModel, y: ScoreTargets | undefined | null): Float64Array | undefined {
+  'worklet';
+  if (y === undefined || y === null) return undefined;
+  if (y instanceof Float64Array) return y;
+  if (!Array.isArray(y)) {
+    throw new Error('[react-native-learnkit] score takes y as an array (a label or value per row) or a Float64Array');
+  }
+  const targets = model.targets ?? 1;
+  const classifier = model.task === 'classification';
+  const out = new Float64Array(y.length * targets);
+  for (let r = 0; r < y.length; r++) {
+    // An array per row (`targets` values), or for one output a value per
+    // row (an array of one too, as a one-output MultiOutputClassifier's
+    // predict gives it).
+    const row = y[r];
+    const isArray = Array.isArray(row);
+    if (isArray ? (row as ReadonlyArray<ClassLabel>).length !== targets : targets > 1) {
+      throw new Error(`[react-native-learnkit] y[${r}] must be an array of ${targets} values, one per output`);
+    }
+    for (let k = 0; k < targets; k++) {
+      const v = isArray ? (row as ReadonlyArray<ClassLabel>)[k] : (row as ClassLabel);
+      if (classifier) {
+        const classes = (model.outputClasses ? model.outputClasses[k] : model.classes) ?? [];
+        out[r * targets + k] = classes.indexOf(v as ClassLabel);
+      } else if (typeof v === 'number') {
+        out[r * targets + k] = v;
+      } else {
+        throw new Error(`[react-native-learnkit] y[${r}] must hold numbers`);
+      }
+    }
+  }
+  return out;
+}
+
+/** @internal `score`'s sample weights as the native method reads them. */
+export function scoreWeights(options: ScoreOptions | undefined): Float64Array | undefined {
+  'worklet';
+  const w = options ? options.sampleWeight : undefined;
+  if (w === undefined || w === null) return undefined;
+  if (w instanceof Float64Array) return w;
+  if (!Array.isArray(w)) {
+    throw new Error('[react-native-learnkit] sampleWeight must be an array of numbers or a Float64Array');
+  }
+  const out = new Float64Array(w.length);
+  for (let i = 0; i < w.length; i++) {
+    if (typeof w[i] !== 'number') throw new Error(`[react-native-learnkit] sampleWeight[${i}] must be a number`);
+    out[i] = w[i] as number;
+  }
+  return out;
+}
+
+/**
+ * `score` inside a worklet: scikit-learn's `score(X, y, sample_weight)`.
+ * `model` is `LearnkitModel.worklet`.
+ */
+export function workletScore(model: WorkletModel, input: Rows, y?: ScoreTargets, options?: ScoreOptions): number {
+  'worklet';
+  return model.score(input, scoreTargets(model, y), scoreWeights(options));
 }
 
 /**

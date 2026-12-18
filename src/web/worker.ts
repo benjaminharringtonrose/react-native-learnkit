@@ -12,7 +12,7 @@
 // so the worker says when it has started, and startWorker() resolves then:
 // with undefined if an error comes first. A worker that fails after that is
 // dropped too (onDead), and later calls run on the page.
-import { coreInstantiate, coreLoad, coreRun, coreSelfTest } from './core';
+import { coreInstantiate, coreLoad, coreRun, coreScore, coreSelfTest } from './core';
 import glue from './learnkit-wasm-glue';
 
 // What the page sends: a message per call, answered by `id`.
@@ -20,9 +20,27 @@ type Request =
   | { id: number; type: 'load'; key: number; bytes: Uint8Array; sha256: string; range: [number, number] | null }
   | { id: number; type: 'run'; key: number; method: number; X: Float64Array; rows: number; strings: string[] }
   | { id: number; type: 'selfTest'; key: number }
+  | {
+      id: number;
+      type: 'score';
+      key: number;
+      X: Float64Array;
+      rows: number;
+      strings: string[];
+      y: Float64Array | null;
+      weights: Float64Array | null;
+    }
   | { id: number; type: 'free'; key: number };
 
-type Reply = { id: number; error?: string; info?: string; out?: Float64Array; strings?: string; result?: string };
+type Reply = {
+  id: number;
+  error?: string;
+  info?: string;
+  out?: Float64Array;
+  strings?: string;
+  result?: string;
+  score?: number;
+};
 
 // Runs in the worker, from its source text: it may use only its parameters
 // and the worker's globals (see core.ts).
@@ -32,6 +50,7 @@ function workerMain(
   load: typeof coreLoad,
   run: typeof coreRun,
   selfTest: typeof coreSelfTest,
+  score: typeof coreScore,
 ) {
   var scope = self as unknown as {
     onmessage: ((e: { data: unknown }) => void) | null;
@@ -70,6 +89,8 @@ function workerMain(
       } else if (r.type === 'run') {
         var result = run(lk, handles[r.key] as number, r.method, r.X, r.rows, r.strings);
         scope.postMessage({ id: r.id, out: result.out, strings: result.strings }, [result.out.buffer]);
+      } else if (r.type === 'score') {
+        scope.postMessage({ id: r.id, score: score(lk, handles[r.key] as number, r.X, r.rows, r.strings, r.y, r.weights) });
       } else if (r.type === 'selfTest') {
         scope.postMessage({ id: r.id, result: selfTest(lk, handles[r.key] as number) });
       } else if (r.type === 'free') {
@@ -100,7 +121,7 @@ export function startWorker(compiled: WebAssembly.Module, onDead: () => void): P
     '\n;(' +
     String(workerMain) +
     ')(createLearnkitWasm, ' +
-    [coreInstantiate, coreLoad, coreRun, coreSelfTest].map(String).join(', ') +
+    [coreInstantiate, coreLoad, coreRun, coreSelfTest, coreScore].map(String).join(', ') +
     ');\n';
   let worker: Worker;
   try {

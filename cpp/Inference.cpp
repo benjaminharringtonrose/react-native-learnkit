@@ -569,6 +569,215 @@ void runParallel(const Model& m, Method method, const double* X, size_t rows, do
   }
 }
 
+bool scoreTakesTargets(const Model& m) {
+  return m.score == ScoreKind::Accuracy || m.score == ScoreKind::R2 || m.score == ScoreKind::Deviance;
+}
+
+bool scoreTakesWeights(const Model& m) {
+  return scoreTakesTargets(m) || m.score == ScoreKind::NegInertia;
+}
+
+namespace {
+
+// np.average(a, weights=w) of a 1-D array: sum(a * w) / sum(w), or mean(a).
+double average(const std::vector<double>& a, const double* weights) {
+  if (!weights) return numpySum(a.data(), a.size()) / static_cast<double>(a.size());
+  std::vector<double> aw(a.size());
+  for (size_t i = 0; i < a.size(); ++i) aw[i] = a[i] * weights[i];
+  return numpySum(aw.data(), aw.size()) / numpySum(weights, a.size());
+}
+
+// numpy's sum along axis 0 of a rows x k C-contiguous array, column j: a
+// pairwise sum when k is 1 (one contiguous run), row after row otherwise.
+double columnSum(const std::vector<double>& a, size_t rows, size_t k, size_t j) {
+  if (k == 1) return numpySum(a.data(), rows);
+  double s = 0;
+  for (size_t i = 0; i < rows; ++i) s += a[i * k + j];
+  return s;
+}
+
+// r2_score(y, pred, sample_weight), multioutput="uniform_average".
+double r2(const double* y, const std::vector<double>& pred, size_t rows, size_t k, const double* w) {
+  if (rows < 2) return std::numeric_limits<double>::quiet_NaN();  // not well-defined, scikit-learn's nan
+  std::vector<double> t(rows * k);
+  double wsum = 1;
+  if (w) wsum = numpySum(w, rows);
+  // np.average(y, axis=0, weights=w).
+  std::vector<double> mean(k);
+  for (size_t i = 0; i < rows * k; ++i) t[i] = w ? y[i] * w[i / k] : y[i];
+  for (size_t j = 0; j < k; ++j) mean[j] = columnSum(t, rows, k, j) / (w ? wsum : static_cast<double>(rows));
+  std::vector<double> scores(k);
+  for (size_t j = 0; j < k; ++j) {
+    for (size_t i = 0; i < rows; ++i) {
+      const double d = y[i * k + j] - pred[i * k + j];
+      t[i * k + j] = (w ? w[i] : 1.0) * (d * d);
+    }
+    const double numerator = columnSum(t, rows, k, j);
+    for (size_t i = 0; i < rows; ++i) {
+      const double d = y[i * k + j] - mean[j];
+      t[i * k + j] = (w ? w[i] : 1.0) * (d * d);
+    }
+    const double denominator = columnSum(t, rows, k, j);
+    // force_finite: 1 for a perfect fit, 0 for a constant target missed.
+    scores[j] = numerator == 0 ? 1.0 : denominator == 0 ? 0.0 : 1 - numerator / denominator;
+  }
+  return numpySum(scores.data(), k) / static_cast<double>(k);
+}
+
+// A GLM's half deviance per row (sklearn/_loss: closs_half_tweedie and
+// closs_half_tweedie_identity) and constant_to_optimal_zero.
+double halfDeviance(double y, double raw, double p, bool logLink) {
+  if (logLink) {
+    if (p == 0) {
+      const double d = std::exp(raw) - y;
+      return 0.5 * d * d;
+    }
+    if (p == 1) return std::exp(raw) - y * raw;
+    if (p == 2) return raw + y * std::exp(-raw);
+    return std::exp((2. - p) * raw) / (2. - p) - y * std::exp((1. - p) * raw) / (1. - p);
+  }
+  if (p == 0) return 0.5 * (raw - y) * (raw - y);
+  if (p == 1) return y == 0 ? raw : y * std::log(y / raw) + raw - y;
+  if (p == 2) return std::log(raw / y) + y / raw - 1.;
+  double tmp = std::pow(raw, 1. - p);
+  tmp = raw * tmp / (2. - p) - y * tmp / (1. - p);
+  if (y > 0) tmp += std::pow(y, 2. - p) / ((1. - p) * (2. - p));
+  return tmp;
+}
+
+double devianceConstant(double y, double p, bool logLink) {
+  if (!logLink || p == 0) return 0;
+  if (p == 1) return (y == 0 ? 0.0 : y * std::log(y)) - y;  // xlogy(y, y) - y
+  if (p == 2) return -std::log(y) - 1;
+  return std::pow(std::max(y, 0.0), 2 - p) / (1 - p) / (2 - p);
+}
+
+}  // namespace
+
+double score(const Model& m, const double* X, size_t rows, const double* y, const double* weights,
+             const CallStrings* strings) {
+  if (m.score == ScoreKind::None) fail("this model has no score");
+  if (rows == 0) fail("score needs at least one row");
+  const size_t k = m.targets;
+  if (scoreTakesTargets(m)) {
+    if (!y) fail("score needs y, the targets for each row");
+    for (size_t i = 0; i < rows * k; ++i) {
+      if (!std::isfinite(y[i])) fail("y[" + std::to_string(i / k) + "] must hold finite numbers");
+    }
+  }
+  if (weights) {
+    if (!scoreTakesWeights(m)) fail("this model's score doesn't take sample weights");
+    for (size_t i = 0; i < rows; ++i) {
+      if (!std::isfinite(weights[i])) fail("sampleWeight[" + std::to_string(i) + "] must be a finite number");
+    }
+    if (numpySum(weights, rows) == 0) fail("sample weights sum to zero, so they can't be normalized");
+  }
+  switch (m.score) {
+    case ScoreKind::Accuracy: {
+      std::vector<double> pred(rows * outputWidth(m, Method::Predict));
+      run(m, Method::Predict, X, rows, pred.data(), strings);
+      // Several outputs: accuracy_score takes them only as 0/1 columns
+      // (multilabel), MultiOutputClassifier.score any labels.
+      if (!m.outputClasses.empty() && !m.estimator->scoresEveryLabel()) {
+        for (size_t i = 0; i < rows * k; ++i) {
+          for (double index : {pred[i], y[i]}) {
+            const auto& classes = m.outputClasses[i % k];
+            const bool binary =
+                index >= 0 && index < static_cast<double>(classes.size()) &&
+                classes[static_cast<size_t>(index)].isNumber &&
+                (classes[static_cast<size_t>(index)].number == 0 || classes[static_cast<size_t>(index)].number == 1);
+            if (!binary) {
+              fail(
+                  "scikit-learn's score (accuracy_score) takes several outputs only as 0/1 columns; y or the "
+                  "predictions hold other labels (multiclass-multioutput isn't supported)");
+            }
+          }
+        }
+      }
+      std::vector<double> right(rows);
+      for (size_t i = 0; i < rows; ++i) {
+        bool all = true;
+        for (size_t j = 0; j < k; ++j) all = all && pred[i * k + j] == y[i * k + j];
+        right[i] = all ? 1 : 0;
+      }
+      return average(right, weights);
+    }
+    case ScoreKind::R2: {
+      std::vector<double> pred(rows * k);
+      run(m, Method::Predict, X, rows, pred.data(), strings);
+      // r2_score refuses NaN (a radius regressor's row without neighbours,
+      // an isotonic regressor's out_of_bounds="nan").
+      for (size_t i = 0; i < rows * k; ++i) {
+        if (std::isnan(pred[i])) {
+          fail("row " + std::to_string(i / k) + "'s prediction is NaN, which scikit-learn's score (r2_score) refuses");
+        }
+      }
+      return r2(y, pred, rows, k, weights);
+    }
+    case ScoreKind::Deviance: {
+      double p = 0;
+      bool logLink = false;
+      m.estimator->glmFamily(&p, &logLink);
+      // The loss's y_true range (base_loss.in_y_true_range).
+      for (size_t i = 0; i < rows; ++i) {
+        const bool ok = p <= 0 ? true : p < 2 ? y[i] >= 0 : y[i] > 0;
+        if (!ok) {
+          fail("y[" + std::to_string(i) +
+               "] is out of this model's range: " + (p < 2 ? "it must be at least 0" : "it must be above 0"));
+        }
+      }
+      std::vector<double> raw(rows);
+      run(m, Method::ScoreTerm, X, rows, raw.data(), strings);
+      std::vector<double> loss(rows), constant(rows), nullLoss(rows);
+      for (size_t i = 0; i < rows; ++i) {
+        loss[i] = halfDeviance(y[i], raw[i], p, logLink);
+        constant[i] = devianceConstant(y[i], p, logLink);
+      }
+      const double c = average(constant, weights);
+      const double deviance = average(loss, weights);
+      std::vector<double> yv(y, y + rows);
+      const double yMean = average(yv, weights);
+      const double rawMean = logLink ? std::log(yMean) : yMean;
+      for (size_t i = 0; i < rows; ++i) nullLoss[i] = halfDeviance(y[i], rawMean, p, logLink);
+      const double devianceNull = average(nullLoss, weights);
+      return 1 - (deviance + c) / (devianceNull + c);
+    }
+    case ScoreKind::NegInertia: {
+      std::vector<double> d(rows);
+      run(m, Method::ScoreTerm, X, rows, d.data(), strings);
+      double inertia = 0;
+      for (size_t i = 0; i < rows; ++i) inertia += d[i] * (weights ? weights[i] : 1.0);
+      return -inertia;
+    }
+    case ScoreKind::MeanScoreSamples:
+    case ScoreKind::SumScoreSamples: {
+      std::vector<double> s(rows);
+      run(m, Method::ScoreSamples, X, rows, s.data(), strings);
+      const double sum = numpySum(s.data(), rows);
+      return m.score == ScoreKind::SumScoreSamples ? sum : sum / static_cast<double>(rows);
+    }
+    case ScoreKind::LogLikelihood: {
+      const size_t p = outputWidth(m, Method::ScoreTerm);
+      std::vector<double> c(rows * p);
+      run(m, Method::ScoreTerm, X, rows, c.data(), strings);
+      // empirical_covariance(X - location, assume_centered=True): X'X / n.
+      std::vector<double> cov(p * p);
+      for (size_t a = 0; a < p; ++a) {
+        for (size_t b = 0; b < p; ++b) {
+          double s = 0;
+          for (size_t i = 0; i < rows; ++i) s += c[i * p + a] * c[i * p + b];
+          cov[a * p + b] = s / static_cast<double>(rows);
+        }
+      }
+      return m.estimator->logLikelihood(cov);
+    }
+    case ScoreKind::Default:
+    case ScoreKind::None:
+      break;
+  }
+  fail("this model has no score");
+}
+
 bool closeEnough(double expected, double actual, double scale) {
   if (std::isnan(expected) || std::isnan(actual)) return std::isnan(expected) && std::isnan(actual);
   if (expected == actual) return true;  // includes equal infinities

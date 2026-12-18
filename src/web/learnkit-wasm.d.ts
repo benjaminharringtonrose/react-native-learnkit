@@ -27,6 +27,18 @@ export interface LearnkitWasm {
   _lk_ragged(method: number): number;
   _lk_packed(): number;
   _lk_packed_size(): number;
+  _lk_score(
+    handle: number,
+    X: number,
+    rows: number,
+    text: number,
+    lengths: number,
+    count: number,
+    y: number,
+    weights: number,
+    out: number,
+  ): number;
+  _lk_score_takes(handle: number): number;
   _lk_self_test(handle: number): number;
   _lk_inspect(data: number, size: number): number;
   UTF8ToString(pointer: number): string;

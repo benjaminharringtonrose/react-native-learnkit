@@ -190,6 +190,7 @@ class GaussianMixture : public Estimator {
   }
 
   bool isClassifier() const override { return false; }
+  ScoreKind scoreKind() const override { return ScoreKind::MeanScoreSamples; }  // mean(score_samples(X))
   bool supports(Method m) const override {
     return m == Method::Predict || m == Method::PredictProba || m == Method::ScoreSamples;
   }
@@ -443,12 +444,31 @@ class EllipticEnvelope : public Estimator {
 
   bool isClassifier() const override { return false; }
   bool supports(Method m) const override {
-    if (m == Method::Mahalanobis) return true;
+    if (m == Method::Mahalanobis || m == Method::ScoreTerm) return true;
     return detector_ && (m == Method::Predict || m == Method::DecisionFunction || m == Method::ScoreSamples);
   }
-  size_t width(Method) const override { return 1; }
+  size_t width(Method m) const override { return m == Method::ScoreTerm ? d_ : 1; }
+
+  // EllipticEnvelope's score is accuracy (OutlierMixin); the covariance
+  // estimators' is the test data's log-likelihood (EmpiricalCovariance.score).
+  ScoreKind scoreKind() const override { return detector_ ? ScoreKind::Accuracy : ScoreKind::LogLikelihood; }
+
+  // log_likelihood(test_cov, precision): (-sum(test_cov * precision) +
+  // fast_logdet(precision) - p log(2 pi)) / 2.
+  double logLikelihood(const std::vector<double>& testCov) const override {
+    std::vector<double> product(d_ * d_);
+    for (size_t i = 0; i < d_ * d_; ++i) product[i] = testCov[i] * precision_[i];
+    double ll = -numpySum(product.data(), product.size()) + logDet();
+    ll -= static_cast<double>(d_) * std::log(2 * M_PI);
+    ll /= 2.0;
+    return ll;
+  }
 
   void compute(Method m, const double* x, double* out) const override {
+    if (m == Method::ScoreTerm) {  // x - location, empirical_covariance's centred row
+      for (size_t i = 0; i < d_; ++i) out[i] = x[i] - location_[i];
+      return;
+    }
     if (m == Method::Mahalanobis) {
       out[0] = distance(x, nullptr);
       return;
@@ -476,6 +496,34 @@ class EllipticEnvelope : public Estimator {
   }
 
  private:
+  // fast_logdet(precision): log |det| by LU with partial pivoting (LAPACK's
+  // getrf, which numpy's slogdet calls), -inf unless the determinant is
+  // positive.
+  double logDet() const {
+    std::vector<double> a = precision_;
+    double logAbs = 0;
+    bool negative = false;
+    for (size_t k = 0; k < d_; ++k) {
+      size_t pivot = k;
+      for (size_t i = k + 1; i < d_; ++i) {
+        if (std::fabs(a[i * d_ + k]) > std::fabs(a[pivot * d_ + k])) pivot = i;
+      }
+      if (a[pivot * d_ + k] == 0) return -std::numeric_limits<double>::infinity();
+      if (pivot != k) {
+        for (size_t j = 0; j < d_; ++j) std::swap(a[k * d_ + j], a[pivot * d_ + j]);
+        negative = !negative;
+      }
+      const double diag = a[k * d_ + k];
+      if (diag < 0) negative = !negative;
+      logAbs += std::log(std::fabs(diag));
+      for (size_t i = k + 1; i < d_; ++i) {
+        const double f = a[i * d_ + k] / diag;
+        for (size_t j = k + 1; j < d_; ++j) a[i * d_ + j] -= f * a[k * d_ + j];
+      }
+    }
+    return negative ? -std::numeric_limits<double>::infinity() : logAbs;
+  }
+
   // The squared Mahalanobis distance (x - location) P (x - location).
   double distance(const double* x, double* size) const {
     double m = 0, s = 0;
@@ -643,6 +691,7 @@ class KernelDensity : public Estimator {
   }
 
   bool isClassifier() const override { return false; }
+  ScoreKind scoreKind() const override { return ScoreKind::SumScoreSamples; }  // sum(score_samples(X))
   bool supports(Method m) const override { return m == Method::ScoreSamples; }
   size_t width(Method) const override { return 1; }
 
