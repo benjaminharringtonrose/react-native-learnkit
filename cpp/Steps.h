@@ -377,6 +377,11 @@ class Estimator : public StepBase {
   virtual bool supports(Method m) const = 0;
   // Values per row that `m` writes.
   virtual size_t width(Method m) const = 0;
+  // A clusterer's number of clusters, which bounds predict's: transform's
+  // distances (k-means) or predict_proba's components (the mixtures).
+  virtual size_t numClusters() const {
+    return width(supports(Method::Transform) ? Method::Transform : Method::PredictProba);
+  }
   // Computes `m` for one row. Predict on a classifier writes the index of the
   // class in classes_.
   virtual void compute(Method m, const double* x, double* out) const = 0;
@@ -584,6 +589,8 @@ std::unique_ptr<Estimator> makeOneVsOneClassifier(const StepInput& in);
 
 // Clustering.cpp: KMeans, MiniBatchKMeans.
 std::unique_ptr<Estimator> makeKMeans(const StepInput& in);
+std::unique_ptr<Estimator> makeNearestCentre(const StepInput& in);  // AffinityPropagation, MeanShift, Birch
+std::unique_ptr<Estimator> makeBisectingKMeans(const StepInput& in);
 
 // Nearest neighbours (Neighbors.cpp).
 std::unique_ptr<Estimator> makeKNeighborsClassifier(const StepInput& in);

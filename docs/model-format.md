@@ -795,6 +795,9 @@ scikit-learn's `get_feature_names_out` (`votingclassifier_lr0`, ...).
 | `type` | Parameters | Output |
 | --- | --- | --- |
 | `KMeans`, `MiniBatchKMeans` | `centers` (`cluster_centers_`, one row per cluster), `center_norms` (their squared norms, as scikit-learn's `row_norms(centers, squared=True)` gives them) | `predict`: the cluster `k` with the smallest `center_norms[k] + -2 * sum(x * centers[k])`, the first on a tie. `transform`: per cluster, `sqrt(max(0, -2 * sum(x * centers[k]) + sum(x * x) + center_norms[k]))`, scikit-learn's `euclidean_distances` |
+| `AffinityPropagation`, `MeanShift` (0.20) | `centers`, `center_norms`, as `KMeans` | `predict` as `KMeans`'s (scikit-learn's `pairwise_distances_argmin`); no `transform` |
+| `Birch` (0.20) | `centers` (`subcluster_centers_`), `center_norms` (`_subcluster_norms`), optional `labels` (`subcluster_labels_`, each subcluster's cluster; absent when it is the subcluster's own number) | `predict`: `labels[k]` of the subcluster `KMeans`'s `predict` picks. `transform`: the distance to each subcluster, as `KMeans` |
+| `BisectingKMeans` (0.20) | `centers`, `center_norms` (`cluster_centers_`, for `transform`, as `KMeans`); its bisection tree as node arrays, breadth first: `left`, `right` (a node's children, after it; -1 at a leaf), `label` (a leaf's cluster, -1 elsewhere), `node_centers` (each node's centre plus the training mean, as scikit-learn adds it), `node_center_norms` | `predict`: from node 0, to the child `c` with the smaller `node_center_norms[c] + -2 * sum(x * node_centers[c])` (the left on a tie) until a leaf, then its `label`. `transform` as `KMeans` |
 
 scikit-learn computes both through BLAS, so they match within the tolerance
 below. A predicted cluster that differs from scikit-learn's passes when the

@@ -381,6 +381,52 @@ void testSteps() {
   throwsWith([&] { runRows(*kmeans, Method::Predict, {nan, 1}); }, "doesn't accept missing values",
              "KMeans refuses NaN");
 
+  // 0.20: the nearest centre without transform, Birch's labels, and
+  // BisectingKMeans's tree.
+  const std::string cl = "{\"task\": \"clustering\", \"methods\": [\"predict\"]}";
+  auto meanShift =
+      pipeline(2, "[{\"type\": \"MeanShift\", \"centers\": [[0, 0], [3, 4]], \"center_norms\": [0, 25]}]", cl);
+  check(sameValues(runRows(*meanShift, Method::Predict, {3, 3, 0, 1}), {1, 0}) &&
+            !supports(*meanShift, Method::Transform),
+        "MeanShift: predict, no transform");
+  auto birch = pipeline(2,
+                        "[{\"type\": \"Birch\", \"centers\": [[0, 0], [3, 4], [1, 0]], \"center_norms\": [0, 25, 1], "
+                        "\"labels\": [1, 0, 1]}]",
+                        "{\"task\": \"clustering\", \"methods\": [\"predict\", \"transform\"]}");
+  check(sameValues(runRows(*birch, Method::Predict, {3, 4, 1, 0, 0, 0}), {0, 1, 1}) &&
+            sameValues(runRows(*birch, Method::Transform, {3, 4}), {5, 0, std::sqrt(20.0)}),
+        "Birch: a subcluster's label, distances to subclusters");
+  throwsWith(
+      [&] {
+        pipeline(2, "[{\"type\": \"Birch\", \"centers\": [[0, 0]], \"center_norms\": [0], \"labels\": [1]}]", cl);
+      },
+      "'steps[0].labels[0]' must be a whole number from 0 to 0", "Birch labels past its subclusters");
+  // Root 0 splits into 1 ([0, 0], a leaf: cluster 2) and 2, which splits into
+  // 3 ([4, 0], cluster 0) and 4 ([4, 4], cluster 1).
+  const std::string tree =
+      "\"centers\": [[4, 0], [4, 4], [0, 0]], \"center_norms\": [16, 32, 0], "
+      "\"node_centers\": [[2, 1], [0, 0], [4, 2], [4, 0], [4, 4]], \"node_center_norms\": [5, 0, 20, 16, 32], ";
+  auto bisect = [&](const std::string& nodes) {
+    return pipeline(2, "[{\"type\": \"BisectingKMeans\", " + tree + nodes + "}]",
+                    "{\"task\": \"clustering\", \"methods\": [\"predict\", \"transform\"]}");
+  };
+  auto bkm = bisect("\"left\": [1, -1, 3, -1, -1], \"right\": [2, -1, 4, -1, -1], \"label\": [-1, 2, -1, 0, 1]");
+  check(sameValues(runRows(*bkm, Method::Predict, {0, 1, 5, 0, 4, 5}), {2, 0, 1}) &&
+            sameValues(runRows(*bkm, Method::Transform, {4, 0}), {0, 4, 4}),
+        "BisectingKMeans: down the tree; transform as KMeans");
+  throwsWith(
+      [&] { bisect("\"left\": [1, -1, 0, -1, -1], \"right\": [2, -1, 4, -1, -1], \"label\": [-1, 2, -1, 0, 1]"); },
+      "must name nodes after node 2", "a tree that loops");
+  throwsWith(
+      [&] { bisect("\"left\": [1, -1, 3, -1, -1], \"right\": [2, -1, -1, -1, -1], \"label\": [-1, 2, -1, 0, 1]"); },
+      "must both be -1 or neither", "a node with one child");
+  throwsWith(
+      [&] { bisect("\"left\": [1, -1, 3, -1, -1], \"right\": [2, -1, 4, -1, -1], \"label\": [-1, 2, 0, 0, 1]"); },
+      "must be a cluster at a leaf, -1 elsewhere", "a label on an inner node");
+  throwsWith(
+      [&] { bisect("\"left\": [1, -1, 3, -1, -1], \"right\": [2, -1, 4, -1, -1], \"label\": [-1, 3, -1, 0, 1]"); },
+      "'steps[0].label[1]' must be a whole number from -1 to 2", "a leaf's label past the clusters");
+
   // Ensembles: members are pipelines of their own.
   const std::string lin = "{\"type\": \"LinearRegression\", \"coef\": [";
   auto voting = pipeline(

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+Every model.
+
+- The other clusterers with a `predict`: `AffinityPropagation` and
+  `MeanShift` (the nearest centre), `Birch` (the nearest subcluster's
+  cluster; `transform`, the distance to each subcluster) and
+  `BisectingKMeans` (down its bisection tree; `transform`).
+
 ## 0.19.0
 
 Probabilistic models, and binary model files.
