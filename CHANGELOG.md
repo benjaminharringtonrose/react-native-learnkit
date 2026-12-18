@@ -1,8 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.16.0
 
 The rest of preprocessing.
+
+The file format adds `schema_version` 4, used only for a `ColumnTransformer`
+with `transformer_weights` (its branches carry a `weight`): apps that load
+those files need react-native-learnkit 0.16.0, and a 0.15 runtime refuses
+them with a message to upgrade. Every other file is written as before, and
+files written for 0.15 load in 0.16.0. Files with the new steps
+(`DictVectorizer`, `KNNImputer`, ...) need 0.16.0 too; older runtimes refuse
+them by the step's name. learnkit-export 0.16.0 exports the new steps.
 
 - `MissingIndicator` on its own (numeric columns; `features`, `error_on_new`).
 - `FunctionTransformer` with an element-wise numpy function each way
