@@ -454,6 +454,14 @@ std::unique_ptr<Transformer> makeProjection(const StepInput& in);
 std::unique_ptr<Transformer> makeProjectionOfEstimator(const StepInput& in);
 std::unique_ptr<Estimator> makePlsRegressor(const StepInput& in);
 std::unique_ptr<Estimator> makeLinearDiscriminantAnalysis(const StepInput& in);
+// KernelPCA, Nystroem; RBFSampler, SkewedChi2Sampler (makeSampler);
+// AdditiveChi2Sampler; PolynomialCountSketch; FeatureAgglomeration.
+// BernoulliRBM is a projection.
+std::unique_ptr<Transformer> makeKernelTransformer(const StepInput& in);
+std::unique_ptr<Transformer> makeSampler(const StepInput& in);
+std::unique_ptr<Transformer> makeAdditiveChi2Sampler(const StepInput& in);
+std::unique_ptr<Transformer> makePolynomialCountSketch(const StepInput& in);
+std::unique_ptr<Transformer> makeFeatureAgglomeration(const StepInput& in);
 // VarianceThreshold, SelectKBest, SelectFromModel, RFE and the other
 // fitted selectors: the columns they keep.
 std::unique_ptr<Transformer> makeFeatureSelector(const StepInput& in);
@@ -566,5 +574,7 @@ std::unique_ptr<Estimator> makeDiscreteNB(const StepInput& in);
 // numpy's sum of n contiguous doubles (np.sum's pairwise summation), for
 // results bit-identical to sklearn's.
 double numpySum(const double* a, size_t n);
+// scipy.special.expit: 1 / (1 + exp(-x)).
+double expit(double x);
 
 }  // namespace learnkit

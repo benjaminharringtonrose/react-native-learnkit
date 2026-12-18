@@ -47,9 +47,16 @@ from sklearn.ensemble import (
 )
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer, TransformedTargetRegressor, make_column_transformer
-from sklearn.cluster import KMeans, MiniBatchKMeans
+from sklearn.cluster import FeatureAgglomeration, KMeans, MiniBatchKMeans
 from sklearn.cross_decomposition import CCA, PLSSVD, PLSCanonical, PLSRegression
-from sklearn.decomposition import PCA, FactorAnalysis, FastICA, IncrementalPCA, TruncatedSVD
+from sklearn.decomposition import PCA, FactorAnalysis, FastICA, IncrementalPCA, KernelPCA, TruncatedSVD
+from sklearn.kernel_approximation import (
+    AdditiveChi2Sampler,
+    Nystroem,
+    PolynomialCountSketch,
+    RBFSampler,
+    SkewedChi2Sampler,
+)
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.random_projection import GaussianRandomProjection, SparseRandomProjection
 from sklearn.feature_extraction import DictVectorizer
@@ -106,7 +113,7 @@ from sklearn.linear_model import (
     TheilSenRegressor,
     TweedieRegressor,
 )
-from sklearn.neural_network import MLPClassifier, MLPRegressor
+from sklearn.neural_network import BernoulliRBM, MLPClassifier, MLPRegressor
 from sklearn.isotonic import IsotonicRegression
 from sklearn.naive_bayes import BernoulliNB, CategoricalNB, ComplementNB, GaussianNB, MultinomialNB
 from sklearn.neighbors import (
@@ -1156,6 +1163,37 @@ def fixtures():
     add("lda_in_column_transformer",
         make_pipeline(ColumnTransformer([("lda", LinearDiscriminantAnalysis(n_components=2), [0, 1, 2, 3])]),
                       LogisticRegression(max_iter=1000)), iris())
+
+    # v0.17's kernel maps and approximations, BernoulliRBM, FeatureAgglomeration.
+    add("kernel_pca_rbf", KernelPCA(n_components=3, kernel="rbf", gamma=0.5), iris())
+    add("kernel_pca_poly_inverse", KernelPCA(n_components=3, kernel="poly", degree=2, fit_inverse_transform=True),
+        iris())
+    add("kernel_pca_cosine", KernelPCA(n_components=2, kernel="cosine"), iris())
+    add("kernel_pca_sigmoid", KernelPCA(n_components=2, kernel="sigmoid", gamma=0.01), iris())
+    add("kernel_pca_linear", KernelPCA(n_components=4, kernel="linear"), diabetes())
+    add("kernel_pca_logistic", make_pipeline(StandardScaler(), KernelPCA(n_components=5, kernel="rbf"),
+                                             LogisticRegression(max_iter=1000)), cancer())
+    add("nystroem", Nystroem(n_components=30, random_state=0), iris())
+    add("nystroem_poly_ridge", make_pipeline(StandardScaler(), Nystroem(kernel="poly", degree=2, n_components=25,
+                                                                        random_state=0), Ridge()), diabetes())
+    add("nystroem_laplacian_logistic",
+        make_pipeline(StandardScaler(), Nystroem(kernel="laplacian", n_components=40, random_state=0),
+                      LogisticRegression(max_iter=1000)), cancer())
+    add("rbf_sampler_logistic", make_pipeline(StandardScaler(), RBFSampler(n_components=50, random_state=0),
+                                              LogisticRegression(max_iter=1000)), cancer())
+    add("skewed_chi2_sampler", SkewedChi2Sampler(n_components=15, skewedness=1.0, random_state=0), iris())
+    add("additive_chi2_sampler", AdditiveChi2Sampler(sample_steps=2), iris(),
+        extra=lambda X: X.iloc[:3] * 0)
+    add("polynomial_count_sketch", PolynomialCountSketch(n_components=50, degree=2, random_state=0), iris())
+    add("polynomial_count_sketch_coef0_ridge",
+        make_pipeline(StandardScaler(), PolynomialCountSketch(n_components=64, degree=3, coef0=1, gamma=0.5,
+                                                              random_state=0), Ridge()), diabetes())
+    add("bernoulli_rbm_logistic", make_pipeline(MinMaxScaler(), BernoulliRBM(n_components=10, random_state=0),
+                                                LogisticRegression(max_iter=1000)), cancer())
+    add("feature_agglomeration", FeatureAgglomeration(n_clusters=4), diabetes())
+    add("feature_agglomeration_median", FeatureAgglomeration(n_clusters=6, pooling_func=np.median), cancer())
+    add("feature_agglomeration_max_ridge", make_pipeline(FeatureAgglomeration(n_clusters=3, pooling_func=np.max),
+                                                         Ridge()), diabetes())
 
     # Ensembles: members are whole pipelines.
     def scaled_logistic():

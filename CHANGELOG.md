@@ -15,6 +15,13 @@ Closed-form projections.
   `transform`.
 - `PLSRegression`, `PLSCanonical` and `CCA`: `predict` (one target or
   several) and `transform`.
+- `KernelPCA` (`inverse_transform` too, when fitted with
+  `fit_inverse_transform`) and `Nystroem`, with the linear, poly, rbf,
+  sigmoid, cosine and (`Nystroem`) laplacian kernels.
+- The kernel approximations `RBFSampler`, `SkewedChi2Sampler`,
+  `AdditiveChi2Sampler` and `PolynomialCountSketch` (its FFT product
+  computed as the convolution it is), and `BernoulliRBM`.
+- `FeatureAgglomeration` (`transform`, exact, and `inverse_transform`).
 
 ## 0.16.0
 

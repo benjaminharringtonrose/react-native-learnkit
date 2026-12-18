@@ -1,13 +1,16 @@
 // Fitted linear projections beyond PCA: FastICA, FactorAnalysis, the random
 // projections, NeighborhoodComponentsAnalysis, the PLS family (PLSSVD; and
 // PLSRegression, PLSCanonical and CCA, which also predict) and
-// LinearDiscriminantAnalysis (a classifier whose transform is one).
+// LinearDiscriminantAnalysis (a classifier whose transform is one); and,
+// from part 2 of 0.17, the kernel maps (KernelPCA, Nystroem), the kernel
+// approximations, BernoulliRBM and FeatureAgglomeration.
 //
 // Each is a chain of matrix products, which scikit-learn computes through
 // BLAS, so the outputs match within the parity tolerance (exact() is false),
 // scaled by the size of the terms each product sums.
 //
 // Core file: C++17.
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <memory>
@@ -30,12 +33,14 @@ namespace {
 using namespace params;
 
 // A matrix with one row of `cols` weights per output, read from `v`.
-std::vector<std::vector<double>> readRows(const Value& v, const std::string& name, size_t cols) {
+// At most `maxRows` rows (an output each, or a stored point).
+std::vector<std::vector<double>> readRows(const Value& v, const std::string& name, size_t cols,
+                                          size_t maxRows = kMaxOutputColumns) {
   if (!v.isArray() || v.type() != Value::Type::Array || v.size() == 0) {
     fail("'" + name + "' must be a non-empty array of rows");
   }
-  if (v.size() > kMaxOutputColumns) {
-    fail("'" + name + "' has more than " + std::to_string(kMaxOutputColumns) + " rows");
+  if (v.size() > maxRows) {
+    fail("'" + name + "' has more than " + std::to_string(maxRows) + " rows");
   }
   std::vector<std::vector<double>> out;
   out.reserve(v.size());
@@ -128,6 +133,15 @@ class Projection {
       if (scale_[j] == 0) fail("'" + path + "scale[" + std::to_string(j) + "]' must not be 0");
     }
     maps_ = readMaps(json, "maps", path, width);
+    // "activation": null, or "logistic" (scipy's expit) on each output
+    // (BernoulliRBM).
+    const Value* activation = json.find("activation");
+    if (activation && !activation->isNull()) {
+      if (!activation->isString() || activation->string() != "logistic") {
+        fail("'" + path + "activation' must be null or \"logistic\"");
+      }
+      logistic_ = true;
+    }
     const Value* inverse = json.find("inverse");
     if (inverse && !inverse->isNull()) {
       if (!inverse->isObject()) fail("'" + path + "inverse' must be an object or null");
@@ -148,6 +162,9 @@ class Projection {
       if (!scale_.empty()) a[j] /= scale_[j];
     }
     run(maps_, a, b);
+    if (logistic_) {
+      for (double& v : a) v = expit(v);
+    }
     std::copy(a.begin(), a.end(), out);
   }
 
@@ -214,6 +231,7 @@ class Projection {
   size_t width_;
   std::vector<double> mean_, scale_;
   std::vector<LinearMap> maps_, inverse_;
+  bool logistic_ = false;
 };
 
 // scikit-learn's output names for these steps: the class name, lowercased,
@@ -349,6 +367,583 @@ class Lda : public Estimator {
   std::vector<std::string> names_;
 };
 
+// ---------------------------------------------------------------------------
+// Kernel maps: KernelPCA and Nystroem. scikit-learn's pairwise kernel between
+// the row and stored points, then (KernelPCA) KernelCenterer's centring, then
+// linear maps.
+// ---------------------------------------------------------------------------
+
+enum class KernelKind { Linear, Poly, Rbf, Sigmoid, Cosine, Laplacian };
+
+// The most points a kernel step stores.
+constexpr size_t kMaxPoints = size_t(1) << 20;
+
+// x / sqrt(sum x^2), as sklearn's normalize (a zero norm leaves x as it is).
+std::vector<double> normalized(const double* x, size_t n) {
+  double sq = 0;
+  for (size_t j = 0; j < n; ++j) sq += x[j] * x[j];
+  double norm = std::sqrt(sq);
+  if (norm < 10 * DBL_EPSILON) norm = 1;
+  std::vector<double> out(x, x + n);
+  for (double& v : out) v /= norm;
+  return out;
+}
+
+class Kernel {
+ public:
+  Kernel(const Value& json, const std::string& path, size_t width) : width_(width) {
+    const std::string& kind = string(json, "kernel", path);
+    if (kind == "linear") {
+      kind_ = KernelKind::Linear;
+    } else if (kind == "poly") {
+      kind_ = KernelKind::Poly;
+    } else if (kind == "rbf") {
+      kind_ = KernelKind::Rbf;
+    } else if (kind == "sigmoid") {
+      kind_ = KernelKind::Sigmoid;
+    } else if (kind == "cosine") {
+      kind_ = KernelKind::Cosine;
+    } else if (kind == "laplacian") {
+      kind_ = KernelKind::Laplacian;
+    } else {
+      fail("'" + path + "kernel' must be linear, poly, rbf, sigmoid, cosine or laplacian (got '" + kind + "')");
+    }
+    gamma_ = finite(json, "gamma", path);
+    coef0_ = finite(json, "coef0", path);
+    degree_ = finite(json, "degree", path);
+    points_ = readRows(member(json, "points", path), path + "points", width, kMaxPoints);
+    for (auto& p : points_) {
+      if (kind_ == KernelKind::Rbf) {
+        double sq = 0;
+        for (double v : p) sq += v * v;
+        norms_.push_back(sq);
+      }
+      if (kind_ == KernelKind::Cosine) p = normalized(p.data(), p.size());
+    }
+  }
+
+  size_t points() const { return points_.size(); }
+
+  // K[i] = k(x, points[i]); E[i], when given, the size of the terms behind it.
+  void values(const double* in, double* K, double* E) const {
+    std::vector<double> xn;
+    const double* x = in;
+    if (kind_ == KernelKind::Cosine) {
+      xn = normalized(in, width_);
+      x = xn.data();
+    }
+    double xx = 0;
+    if (kind_ == KernelKind::Rbf) {
+      for (size_t j = 0; j < width_; ++j) xx += x[j] * x[j];
+    }
+    for (size_t i = 0; i < points_.size(); ++i) {
+      const std::vector<double>& p = points_[i];
+      double dot = 0, size = 0;
+      if (kind_ == KernelKind::Laplacian) {
+        for (size_t j = 0; j < width_; ++j) dot += std::fabs(x[j] - p[j]);
+        size = dot;
+      } else {
+        for (size_t j = 0; j < width_; ++j) {
+          dot += x[j] * p[j];
+          size += std::fabs(x[j] * p[j]);
+        }
+      }
+      double k = 0, e = 0;
+      switch (kind_) {
+        case KernelKind::Linear:
+        case KernelKind::Cosine:
+          k = dot;
+          e = size;
+          break;
+        case KernelKind::Poly: {
+          double b = dot;
+          b *= gamma_;
+          b += coef0_;
+          k = std::pow(b, degree_);
+          const double sb = gamma_ * size + std::fabs(coef0_);
+          e = std::fabs(k) + std::fabs(degree_) * std::pow(std::fmax(std::fabs(b), sb), degree_ - 1) * sb;
+          break;
+        }
+        case KernelKind::Rbf: {
+          // euclidean_distances: -2 x.y + |x|^2 + |y|^2, at least 0.
+          double d = -2 * dot;
+          d += xx;
+          d += norms_[i];
+          d = std::fmax(d, 0.0);
+          d *= -gamma_;
+          k = std::exp(d);
+          e = k + k * gamma_ * (2 * size + xx + norms_[i]);
+          break;
+        }
+        case KernelKind::Sigmoid: {
+          double b = dot;
+          b *= gamma_;
+          b += coef0_;
+          k = std::tanh(b);
+          e = std::fabs(k) + gamma_ * size + std::fabs(coef0_);
+          break;
+        }
+        case KernelKind::Laplacian: {
+          const double d = -gamma_ * dot;
+          k = std::exp(d);
+          e = k + k * gamma_ * size;
+          break;
+        }
+      }
+      K[i] = k;
+      if (E) E[i] = e;
+    }
+  }
+
+ private:
+  static double finite(const Value& json, const char* key, const std::string& path) {
+    const double v = number(json, key, path);
+    if (!std::isfinite(v)) fail("'" + path + key + "' must be a finite number");
+    return v;
+  }
+
+  size_t width_;
+  KernelKind kind_ = KernelKind::Linear;
+  double gamma_ = 0, coef0_ = 0, degree_ = 1;
+  std::vector<std::vector<double>> points_;
+  std::vector<double> norms_;  // rbf: each point's sum of squares
+};
+
+// The kernel's values, centred where the step has "center" (KernelPCA's
+// KernelCenterer: K - fit_rows - mean(K) + fit_all), then the maps.
+class KernelMap {
+ public:
+  KernelMap(const Value& json, const std::string& path, size_t width) : kernel_(json, path, width) {
+    const Value* center = json.find("center");
+    if (center && !center->isNull()) {
+      if (!center->isObject()) fail("'" + path + "center' must be an object or null");
+      fitRows_ = numbersOf(member(*center, "fit_rows", path + "center."), path + "center.fit_rows", kernel_.points(),
+                           "'points' has rows:");
+      if (fitRows_.size() != kernel_.points()) {
+        fail("'" + path + "center.fit_rows' must have " + std::to_string(kernel_.points()) + " values");
+      }
+      fitAll_ = number(*center, "fit_all", path + "center.");
+      centered_ = true;
+    }
+    maps_ = readMaps(json, "maps", path, kernel_.points());
+  }
+
+  size_t outputs() const { return maps_.back().outputs(); }
+
+  void forward(const double* x, double* out, double* magnitude) const {
+    const size_t n = kernel_.points();
+    std::vector<double> K(n), E(magnitude ? n : 0), b;
+    kernel_.values(x, K.data(), magnitude ? E.data() : nullptr);
+    if (centered_) {
+      double sum = 0, esum = 0;
+      for (size_t i = 0; i < n; ++i) sum += K[i];
+      const double cols = sum / static_cast<double>(n);
+      for (size_t i = 0; i < n; ++i) {
+        double k = K[i];
+        k -= fitRows_[i];
+        k -= cols;
+        k += fitAll_;
+        K[i] = k;
+      }
+      if (magnitude) {
+        for (size_t i = 0; i < n; ++i) esum += E[i];
+        const double shared = esum / static_cast<double>(n) + std::fabs(cols) + std::fabs(fitAll_);
+        for (size_t i = 0; i < n; ++i) E[i] += std::fabs(fitRows_[i]) + shared;
+      }
+    }
+    if (magnitude) {
+      for (const LinearMap& m : maps_) {
+        b.resize(m.outputs());
+        m.sizes(E.data(), b.data());
+        E.swap(b);
+      }
+      double mag = 1.0;
+      for (double v : E) mag = std::fmax(mag, v);
+      *magnitude = mag;
+      return;
+    }
+    for (const LinearMap& m : maps_) {
+      b.resize(m.outputs());
+      m.apply(K.data(), b.data());
+      K.swap(b);
+    }
+    std::copy(K.begin(), K.end(), out);
+  }
+
+ private:
+  Kernel kernel_;
+  bool centered_ = false;
+  std::vector<double> fitRows_;
+  double fitAll_ = 0;
+  std::vector<LinearMap> maps_;
+};
+
+// KernelPCA, Nystroem: a KernelMap; KernelPCA's inverse_transform (where
+// fitted) another, from the output ("inverse": kernel and points).
+class KernelTransformer : public Transformer {
+ public:
+  explicit KernelTransformer(const StepInput& in) : Transformer(in), map_(in.json, in.path, in.width()) {
+    for (const std::string& name : prefixedNames(stepType(in), map_.outputs())) {
+      outputNames_.push_back(name);
+      outputKinds_.push_back(ColumnKind::Number);
+    }
+    const Value* inverse = in.json.find("inverse");
+    if (inverse && !inverse->isNull()) {
+      if (!inverse->isObject()) fail("'" + in.path + "inverse' must be an object or null");
+      inverse_.reset(new KernelMap(*inverse, in.path + "inverse.", map_.outputs()));
+      if (inverse_->outputs() != in.width()) {
+        fail("'" + in.path + "inverse.maps' must end with " + std::to_string(in.width()) + " outputs (one per column)");
+      }
+    }
+  }
+
+  bool acceptsMissing() const override { return false; }
+  bool exact() const override { return false; }
+  void transform(const double* in, double* out) const override { map_.forward(in, out, nullptr); }
+  double magnitude(const double* in) const override {
+    double m = 1;
+    map_.forward(in, nullptr, &m);
+    return m;
+  }
+
+  bool hasInverse() const override { return inverse_ != nullptr; }
+  bool inverseExact() const override { return false; }
+  void inverseTransform(const double* in, double* out) const override { inverse_->forward(in, out, nullptr); }
+  double inverseMagnitude(const double* in) const override {
+    double m = 1;
+    inverse_->forward(in, nullptr, &m);
+    return m;
+  }
+
+ private:
+  KernelMap map_;
+  std::unique_ptr<KernelMap> inverse_;
+};
+
+// ---------------------------------------------------------------------------
+// Random Fourier features: RBFSampler and SkewedChi2Sampler.
+// cos(x . weights[i] + offset[i]) * factor, x first log(x + skewedness) for
+// SkewedChi2Sampler (which refuses x <= -skewedness).
+// ---------------------------------------------------------------------------
+class Sampler : public Transformer {
+ public:
+  explicit Sampler(const StepInput& in) : Transformer(in) {
+    map_.weights = readRows(member(in.json, "weights", in.path), in.path + "weights", in.width());
+    map_.offset =
+        numbersOf(member(in.json, "offset", in.path), in.path + "offset", map_.outputs(), "'weights' has rows:");
+    if (map_.offset.size() != map_.outputs()) {
+      fail("'" + in.path + "offset' must have " + std::to_string(map_.outputs()) + " values");
+    }
+    factor_ = number(in.json, "factor", in.path);
+    const Value* skew = in.json.find("skewedness");
+    if (skew && !skew->isNull()) {
+      skewed_ = true;
+      skewedness_ = number(in.json, "skewedness", in.path);
+    }
+    for (const std::string& name : prefixedNames(stepType(in), map_.outputs())) {
+      outputNames_.push_back(name);
+      outputKinds_.push_back(ColumnKind::Number);
+    }
+  }
+
+  bool acceptsMissing() const override { return false; }
+  bool exact() const override { return false; }
+
+  void transform(const double* in, double* out) const override {
+    std::vector<double> x = input(in, nullptr);
+    map_.apply(x.data(), out);
+    for (size_t i = 0; i < map_.outputs(); ++i) {
+      out[i] = std::cos(out[i]);
+      out[i] *= factor_;
+    }
+  }
+
+  double magnitude(const double* in) const override {
+    std::vector<double> sizes(inputWidth());
+    input(in, sizes.data());
+    std::vector<double> s(map_.outputs());
+    map_.sizes(sizes.data(), s.data());
+    double m = 1;
+    for (double v : s) m = std::fmax(m, std::fabs(factor_) * v);
+    return m;
+  }
+
+ private:
+  std::vector<double> input(const double* in, double* sizes) const {
+    std::vector<double> x(in, in + inputWidth());
+    for (size_t j = 0; j < x.size(); ++j) {
+      if (skewed_) {
+        if (x[j] <= -skewedness_) {
+          throw ValueError(label() + ": X may not contain entries smaller than -skewedness (column " + inputNames()[j] +
+                           ")");
+        }
+        const double raw = x[j];
+        x[j] += skewedness_;
+        if (sizes) sizes[j] = std::fabs(std::log(x[j])) + (std::fabs(raw) + std::fabs(skewedness_)) / x[j];
+        x[j] = std::log(x[j]);
+      } else if (sizes) {
+        sizes[j] = std::fabs(x[j]);
+      }
+    }
+    return x;
+  }
+
+  LinearMap map_;
+  double factor_ = 1;
+  bool skewed_ = false;
+  double skewedness_ = 0;
+};
+
+// AdditiveChi2Sampler: per column, sqrt(x * interval), then for j = 1 to
+// steps - 1, factor * cos(j * log_step) and factor * sin(j * log_step), with
+// log_step = interval * log(x) and factor = sqrt(2 * x * interval /
+// cosh(pi * j * interval)); 0 everywhere for x = 0. Output blocks as
+// np.hstack writes them: the first values of every column, then each j's
+// cosines, then its sines.
+// np.pi.
+constexpr double kPi = 3.141592653589793;
+
+class AdditiveChi2Sampler : public Transformer {
+ public:
+  explicit AdditiveChi2Sampler(const StepInput& in) : Transformer(in) {
+    steps_ =
+        static_cast<size_t>(wholeNumber(number(in.json, "sample_steps", in.path), in.path + "sample_steps", 1, 64));
+    interval_ = number(in.json, "sample_interval", in.path);
+    if (!(interval_ > 0) || !std::isfinite(interval_)) fail("'" + in.path + "sample_interval' must be above 0");
+    if (in.width() * (2 * steps_ - 1) > kMaxOutputColumns) fail(in.label + " has too many output columns");
+    const size_t blocks = 2 * steps_ - 1;
+    for (size_t b = 0; b < blocks; ++b) {
+      for (size_t j = 0; j < in.width(); ++j) {
+        outputNames_.push_back("additivechi2sampler" + std::to_string(b * in.width() + j));
+        outputKinds_.push_back(ColumnKind::Number);
+      }
+    }
+  }
+
+  bool acceptsMissing() const override { return false; }
+  bool exact() const override { return false; }
+
+  void transform(const double* in, double* out) const override { run(in, out, nullptr); }
+  double magnitude(const double* in) const override {
+    double m = 1;
+    run(in, nullptr, &m);
+    return m;
+  }
+
+ private:
+  void run(const double* in, double* out, double* magnitude) const {
+    const size_t w = inputWidth();
+    for (size_t c = 0; c < w; ++c) {
+      const double x = in[c];
+      if (x < 0) throw ValueError(label() + ": negative value in column " + inputNames()[c]);
+      if (x == 0) {
+        if (out) {
+          for (size_t b = 0; b < 2 * steps_ - 1; ++b) out[b * w + c] = 0;
+        }
+        continue;
+      }
+      if (out) out[c] = std::sqrt(x * interval_);
+      const double logStep = interval_ * std::log(x);
+      const double step = 2 * x * interval_;
+      for (size_t j = 1; j < steps_; ++j) {
+        const double jd = static_cast<double>(j);
+        const double factor = std::sqrt(step / std::cosh(kPi * jd * interval_));
+        const double arg = jd * logStep;
+        if (out) {
+          out[(2 * j - 1) * w + c] = factor * std::cos(arg);
+          out[2 * j * w + c] = factor * std::sin(arg);
+        }
+        if (magnitude) *magnitude = std::fmax(*magnitude, factor * (std::fabs(arg) + 1));
+      }
+      if (magnitude) *magnitude = std::fmax(*magnitude, std::sqrt(x * interval_));
+    }
+  }
+
+  size_t steps_ = 1;
+  double interval_ = 0;
+};
+
+// PolynomialCountSketch: x * sqrt(gamma) (and sqrt(coef0) as a last column
+// when coef0 != 0) sketched per degree d, column j adding bit[d][j] * x[j]
+// at index[d][j]; then the circular convolution of the degree sketches,
+// which scikit-learn computes as ifft(prod(fft(...))). Within the parity
+// tolerance, scaled by the convolution of their absolute values.
+class PolynomialCountSketch : public Transformer {
+ public:
+  explicit PolynomialCountSketch(const StepInput& in) : Transformer(in) {
+    gamma_ = number(in.json, "gamma", in.path);
+    coef0_ = number(in.json, "coef0", in.path);
+    if (!(gamma_ >= 0) || !std::isfinite(gamma_)) fail("'" + in.path + "gamma' must be 0 or above");
+    if (!(coef0_ >= 0) || !std::isfinite(coef0_)) fail("'" + in.path + "coef0' must be 0 or above");
+    n_ = static_cast<size_t>(
+        wholeNumber(number(in.json, "n_components", in.path), in.path + "n_components", 1, kMaxOutputColumns));
+    const size_t cols = in.width() + (coef0_ != 0 ? 1 : 0);
+    const Value& index = array(in.json, "index_hash", in.path);
+    const Value& bits = array(in.json, "bit_hash", in.path);
+    degree_ = index.size();
+    if (degree_ == 0 || degree_ > 16) fail("'" + in.path + "index_hash' must have 1 to 16 rows (one per degree)");
+    if (bits.size() != degree_) fail("'" + in.path + "bit_hash' must have " + std::to_string(degree_) + " rows");
+    for (size_t d = 0; d < degree_; ++d) {
+      const std::string i = std::to_string(d);
+      index_.push_back(intsOf(index.at(d), in.path + "index_hash[" + i + "]", cols, 0, static_cast<int64_t>(n_) - 1));
+      std::vector<int64_t> b = intsOf(bits.at(d), in.path + "bit_hash[" + i + "]", cols, -1, 1);
+      for (int64_t v : b) {
+        if (v == 0) fail("'" + in.path + "bit_hash[" + i + "]' must hold -1 or 1");
+      }
+      bit_.push_back(std::move(b));
+    }
+    for (const std::string& name : prefixedNames(stepType(in), n_)) {
+      outputNames_.push_back(name);
+      outputKinds_.push_back(ColumnKind::Number);
+    }
+  }
+
+  bool acceptsMissing() const override { return false; }
+  bool exact() const override { return false; }
+
+  void transform(const double* in, double* out) const override {
+    std::vector<std::vector<double>> c = sketches(in, false);
+    std::vector<double> r = convolve(c);
+    std::copy(r.begin(), r.end(), out);
+  }
+
+  double magnitude(const double* in) const override {
+    std::vector<std::vector<double>> c = sketches(in, true);
+    double total = 1;
+    for (const auto& s : c) {
+      double sum = 0;
+      for (double v : s) sum += v;
+      total *= sum;
+    }
+    return std::fmax(1.0, total);
+  }
+
+ private:
+  static std::vector<int64_t> intsOf(const Value& v, const std::string& name, size_t n, int64_t lo, int64_t hi) {
+    const std::vector<double> d = numbersOf(v, name, n, "the sketch reads columns:");
+    if (d.size() != n) fail("'" + name + "' must have " + std::to_string(n) + " values");
+    std::vector<int64_t> out(n);
+    for (size_t i = 0; i < n; ++i) out[i] = wholeNumber(d[i], name + "[" + std::to_string(i) + "]", lo, hi);
+    return out;
+  }
+
+  std::vector<std::vector<double>> sketches(const double* in, bool absolute) const {
+    const double root = std::sqrt(gamma_);
+    std::vector<double> x(in, in + inputWidth());
+    for (double& v : x) v = root * v;
+    if (coef0_ != 0) x.push_back(std::sqrt(coef0_) * 1.0);
+    std::vector<std::vector<double>> c(degree_, std::vector<double>(n_, 0.0));
+    for (size_t j = 0; j < x.size(); ++j) {
+      for (size_t d = 0; d < degree_; ++d) {
+        const double t = static_cast<double>(bit_[d][j]) * x[j];
+        c[d][static_cast<size_t>(index_[d][j])] += absolute ? std::fabs(t) : t;
+      }
+    }
+    return c;
+  }
+
+  // The circular convolution of the sketches, over each one's non-zero
+  // entries (at most a column each).
+  std::vector<double> convolve(const std::vector<std::vector<double>>& c) const {
+    std::vector<double> acc = c[0], next(n_);
+    for (size_t d = 1; d < degree_; ++d) {
+      std::fill(next.begin(), next.end(), 0.0);
+      for (size_t i = 0; i < n_; ++i) {
+        const double a = c[d][i];
+        if (a == 0) continue;
+        for (size_t k = 0; k < n_; ++k) next[(i + k) % n_] += a * acc[k];
+      }
+      acc.swap(next);
+    }
+    return acc;
+  }
+
+  double gamma_ = 1, coef0_ = 0;
+  size_t n_ = 0, degree_ = 0;
+  std::vector<std::vector<int64_t>> index_, bit_;
+};
+
+// FeatureAgglomeration: each output pools the input columns whose "labels"
+// entry is its index ("pooling": "mean", as np.bincount sums them in column
+// order and divides by their count; "max", "min" or "median"). Exact.
+// inverse_transform gives each column its cluster's value.
+class FeatureAgglomeration : public Transformer {
+ public:
+  explicit FeatureAgglomeration(const StepInput& in) : Transformer(in) {
+    const std::vector<int64_t> labels =
+        integers(in.json, "labels", in.path, in.width(), 0, static_cast<int64_t>(in.width()) - 1);
+    size_t k = 0;
+    for (int64_t l : labels) k = std::max(k, static_cast<size_t>(l) + 1);
+    members_.assign(k, {});
+    for (size_t j = 0; j < labels.size(); ++j) {
+      labels_.push_back(static_cast<size_t>(labels[j]));
+      members_[labels_.back()].push_back(j);
+    }
+    for (size_t c = 0; c < k; ++c) {
+      if (members_[c].empty())
+        fail("'" + in.path + "labels' must use every cluster from 0 to " + std::to_string(k - 1));
+    }
+    const std::string& pooling = string(in.json, "pooling", in.path);
+    if (pooling == "mean") {
+      pooling_ = Pooling::Mean;
+    } else if (pooling == "max") {
+      pooling_ = Pooling::Max;
+    } else if (pooling == "min") {
+      pooling_ = Pooling::Min;
+    } else if (pooling == "median") {
+      pooling_ = Pooling::Median;
+    } else {
+      fail("'" + in.path + "pooling' must be mean, max, min or median (got '" + pooling + "')");
+    }
+    for (const std::string& name : prefixedNames(stepType(in), k)) {
+      outputNames_.push_back(name);
+      outputKinds_.push_back(ColumnKind::Number);
+    }
+  }
+
+  bool acceptsMissing() const override { return false; }
+
+  void transform(const double* in, double* out) const override {
+    for (size_t c = 0; c < members_.size(); ++c) {
+      const std::vector<size_t>& m = members_[c];
+      switch (pooling_) {
+        case Pooling::Mean: {
+          double sum = 0;
+          for (size_t j : m) sum += in[j];
+          out[c] = sum / static_cast<double>(m.size());
+          break;
+        }
+        case Pooling::Max:
+        case Pooling::Min: {
+          double v = in[m[0]];
+          for (size_t j : m) v = pooling_ == Pooling::Max ? std::fmax(v, in[j]) : std::fmin(v, in[j]);
+          out[c] = v;
+          break;
+        }
+        case Pooling::Median: {
+          std::vector<double> v;
+          for (size_t j : m) v.push_back(in[j]);
+          std::sort(v.begin(), v.end());
+          const size_t h = v.size() / 2;
+          out[c] = v.size() % 2 ? v[h] : (v[h - 1] + v[h]) / 2;
+          break;
+        }
+      }
+    }
+  }
+
+  bool hasInverse() const override { return true; }
+  void inverseTransform(const double* in, double* out) const override {
+    for (size_t j = 0; j < labels_.size(); ++j) out[j] = in[labels_[j]];
+  }
+
+ private:
+  enum class Pooling { Mean, Max, Min, Median };
+  std::vector<size_t> labels_;
+  std::vector<std::vector<size_t>> members_;
+  Pooling pooling_ = Pooling::Mean;
+};
+
 }  // namespace
 
 std::unique_ptr<Transformer> makeProjection(const StepInput& in) {
@@ -365,6 +960,26 @@ std::unique_ptr<Estimator> makePlsRegressor(const StepInput& in) {
 
 std::unique_ptr<Estimator> makeLinearDiscriminantAnalysis(const StepInput& in) {
   return std::make_unique<Lda>(in);
+}
+
+std::unique_ptr<Transformer> makeKernelTransformer(const StepInput& in) {
+  return std::make_unique<KernelTransformer>(in);
+}
+
+std::unique_ptr<Transformer> makeSampler(const StepInput& in) {
+  return std::make_unique<Sampler>(in);
+}
+
+std::unique_ptr<Transformer> makeAdditiveChi2Sampler(const StepInput& in) {
+  return std::make_unique<AdditiveChi2Sampler>(in);
+}
+
+std::unique_ptr<Transformer> makePolynomialCountSketch(const StepInput& in) {
+  return std::make_unique<PolynomialCountSketch>(in);
+}
+
+std::unique_ptr<Transformer> makeFeatureAgglomeration(const StepInput& in) {
+  return std::make_unique<FeatureAgglomeration>(in);
 }
 
 }  // namespace learnkit

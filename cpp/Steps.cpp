@@ -513,11 +513,6 @@ class LinearOneClass : public LinearModel {
 
 enum class Proba { None, Logistic, Softmax, ModifiedHuber };
 
-double expit(double x) {
-  // scipy.special.expit
-  return 1.0 / (1.0 + std::exp(-x));
-}
-
 // "coef": [[n_features] per row], "intercept": [rows], "proba": how
 // predict_proba turns decisions into probabilities (absent: no predict_proba).
 // One row for a binary classifier (decision > 0 picks classes_[1]), one row
@@ -745,6 +740,11 @@ class DummyRegressor : public Estimator {
 };
 
 }  // namespace
+
+double expit(double x) {
+  // scipy.special.expit
+  return 1.0 / (1.0 + std::exp(-x));
+}
 
 const char* methodName(Method m) {
   switch (m) {

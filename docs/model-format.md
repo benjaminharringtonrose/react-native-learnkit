@@ -108,6 +108,8 @@ Some of scikit-learn's methods are computed from what a file already holds, so f
 | `PCA`, `IncrementalPCA` | `x[j] = sum over i of y[i] * components[i][j]`, then `+ mean[j]`; whitened, each component times `inverse_scale[i]` first. Within the parity tolerance (BLAS). Needs `mean` (files from 0.11) |
 | `TruncatedSVD` | `x[j] = sum over i of y[i] * components[i][j]`. Within the parity tolerance |
 | `FastICA`, `GaussianRandomProjection`, `SparseRandomProjection` | the projection's `inverse` maps, then `* scale` and `+ mean` where present ([Projections](#projections)). Within the parity tolerance |
+| `KernelPCA` | with `fit_inverse_transform=True` only: its `inverse` kernel map ([Kernel maps](#kernel-maps-and-approximations)). Within the parity tolerance |
+| `FeatureAgglomeration` | each column gets its cluster's value. Exact |
 
 The other transformers have no `inverse_transform` in scikit-learn (`Binarizer`, `Normalizer`, `PolynomialFeatures`, `ColumnTransformer`, `TargetEncoder`, `TfidfTransformer`, `HashingVectorizer`, the clusterers' distances). The text vectorizers have one that returns each row's terms, which the runtime doesn't offer.
 
@@ -254,7 +256,9 @@ From 0.17, steps that multiply by fitted matrices share these fields:
   summed in order, then `+ offset[i]`;
 - `inverse` (optional): `{"maps": [...]}` from the output back to the input's
   width, after which the runtime multiplies by `scale` and adds `mean`
-  (`inverse_transform`).
+  (`inverse_transform`);
+- `activation` (optional): `null`, or `"logistic"` for scipy's `expit`
+  (`1 / (1 + exp(-y))`) on each output after the maps.
 
 Output columns are named as scikit-learn's: the class name in lower case
 and the index (`fastica0`, ...). scikit-learn computes the products through
@@ -270,6 +274,20 @@ plus `abs(offset[i])`. They refuse NaN and infinities, as scikit-learn does.
 | `GaussianRandomProjection`, `SparseRandomProjection` | `null` | `null` | `components_` (written out in full) | `inverse_components_`, or the pseudo-inverse scikit-learn computes when it wasn't kept |
 | `NeighborhoodComponentsAnalysis` | `null` | `null` | `components_` | none |
 | `PLSSVD` | `_x_mean` | `_x_std` | `x_weights_.T` | none |
+| `BernoulliRBM` | `null` | `null` | `components_`, `offset` `intercept_hidden_`; `activation` `"logistic"` | none |
+
+### Kernel maps and approximations
+
+From 0.17. All but `FeatureAgglomeration` match within the
+[parity tolerance](#parity) and refuse NaN and infinities.
+
+| `type` | Parameters | Transform |
+| --- | --- | --- |
+| `KernelPCA`, `Nystroem` | `kernel` (`"linear"`, `"poly"`, `"rbf"`, `"sigmoid"`, `"cosine"` or `"laplacian"`), `gamma`, `degree`, `coef0` (resolved: `KernelPCA`'s `gamma_`; for `Nystroem`, scikit-learn's defaults `1 / n_features`, 3 and 1 where they are `None`), `points` (`X_fit_` or `components_`, at most 2^20 rows), `center` (`KernelPCA`: `{"fit_rows": K_fit_rows_, "fit_all": K_fit_all_}`; else absent), `maps` (as a [projection](#projections)'s, from the kernel values: `KernelPCA` `eigenvectors_ / sqrt(eigenvalues_)` transposed (0 where an eigenvalue is 0), `Nystroem` `normalization_`), `inverse` (`KernelPCA` with `fit_inverse_transform`: the same kernel fields with `points` `X_transformed_fit_` and `maps` `dual_coef_.T`; else `null`) | `K[i]` = the kernel of `x` and `points[i]`, as scikit-learn's `pairwise_kernels`: `"linear"` `x . p`; `"poly"` `(x . p * gamma + coef0) ** degree`; `"rbf"` `exp(max(-2 x . p + sum(x^2) + sum(p^2), 0) * -gamma)`; `"sigmoid"` `tanh(x . p * gamma + coef0)`; `"cosine"` the dot product of `x` and `p` each divided by its norm (a norm under `10 * DBL_EPSILON` counts as 1); `"laplacian"` `exp(-gamma * sum(abs(x - p)))`. With `center`, `K[i] = K[i] - fit_rows[i] - mean(K) + fit_all`. Then the maps |
+| `RBFSampler`, `SkewedChi2Sampler` | `weights` (`random_weights_.T`: a row per output), `offset` (`random_offset_`), `factor` (`(2 / n_components) ** 0.5`, or `sqrt(2) / sqrt(n_components)`), `skewedness` (`SkewedChi2Sampler`; else `null`) | `cos(sum(x * weights[i]) + offset[i]) * factor`; with `skewedness`, each `x` is first `log(x + skewedness)`, and a value at or below `-skewedness` is an error |
+| `AdditiveChi2Sampler` | `sample_steps`, `sample_interval` (resolved: 0.8, 0.5, 0.4 for 1, 2, 3 steps when `None`) | Per column, `sqrt(x * interval)`, then for each `j` from 1 to `sample_steps - 1`, `factor * cos(j * interval * log(x))` and `factor * sin(...)`, with `factor = sqrt(2 * x * interval / cosh(pi * j * interval))`; all 0 where `x` is 0. Columns in `np.hstack`'s order: the first values of every column, then each `j`'s cosines, then its sines. A negative value is an error |
+| `PolynomialCountSketch` | `gamma`, `coef0`, `n_components`, `index_hash`, `bit_hash` (`indexHash_`, `bitHash_`: a row per degree, a value per column, plus one for the `sqrt(coef0)` column when `coef0` isn't 0) | `x * sqrt(gamma)` (and `sqrt(coef0)`) sketched per degree (column `j` adds `bit_hash[d][j] * x[j]` at `index_hash[d][j]`), then the circular convolution of the degree sketches, which scikit-learn computes with FFTs; the tolerance scale is the product of the sketches' sums of absolute values |
+| `FeatureAgglomeration` | `labels` (each input column's cluster, numbered from 0, every cluster used), `pooling` (`"mean"`, `"max"`, `"min"` or `"median"`) | Each cluster's columns pooled: `"mean"` sums them in column order (as `np.bincount`) and divides by their count; `"median"` is the middle value, or the mean of the middle two. Exact |
 
 `Binarizer`, `Normalizer`, `KBinsDiscretizer` and `PolynomialFeatures` refuse
 NaN and infinities, as scikit-learn does. `PowerTransformer` passes NaN
@@ -718,8 +736,9 @@ memory) or `"l2"` (numpy's `einsum`, whose SIMD order depends on the CPU),
 between maths libraries), `TfidfTransformer` and `TfidfVectorizer` with
 `norm="l2"` or `sublinear_tf`, and `HashingVectorizer` with `norm="l2"`
 (the compiled sum of squares may use fused multiply-adds; `log`, as
-above), and `PCA`, `IncrementalPCA`, `TruncatedSVD` and the
-[projections](#projections) (scikit-learn multiplies through BLAS, whose summation order depends on the
+above), and `PCA`, `IncrementalPCA`, `TruncatedSVD`, the
+[projections](#projections) and the [kernel maps and approximations](#kernel-maps-and-approximations)
+(but `FeatureAgglomeration`) (scikit-learn multiplies through BLAS, whose summation order depends on the
 library and CPU). Those match within the tolerance above, as does any
 pipeline that contains one. For the projections, `scale` is the size of the
 terms behind the output, `sum |x * components[i]|` plus `|offset[i]|`,

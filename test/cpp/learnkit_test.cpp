@@ -1442,6 +1442,91 @@ void testProjections17() {
              "'output.targets' is 1 but the model predicts 2", "PLS targets must agree");
 }
 
+void testKernels17() {
+  std::printf("v0.17 kernels\n");
+  // KernelPCA, linear kernel on points [1, 0] and [0, 2], centred, then a map.
+  const std::string kpca =
+      "[{\"type\": \"KernelPCA\", \"kernel\": \"linear\", \"gamma\": 1, \"degree\": 3, \"coef0\": 1, "
+      "\"points\": [[1, 0], [0, 2]], \"center\": {\"fit_rows\": [0.5, 2], \"fit_all\": 1}, "
+      "\"maps\": [{\"weights\": [[1, -1]], \"offset\": null}], \"inverse\": null}]";
+  auto k = pipeline(2, kpca, kTransform);
+  // K = [3, 2]; mean 2.5: [3 - 0.5 - 2.5 + 1, 2 - 2 - 2.5 + 1] = [1, -1.5]; 1 + 1.5.
+  check(sameValues(runRows(*k, Method::Transform, {3, 1}), {2.5}), "KernelPCA: kernel, centring, map");
+  auto kernelError = [&](const std::string& fields, const std::string& message, const std::string& what) {
+    throwsWith([&] { pipeline(2, "[{\"type\": \"Nystroem\", " + fields + "}]", kTransform); }, message, what);
+  };
+  const std::string params = "\"gamma\": 1, \"degree\": 3, \"coef0\": 1, ";
+  kernelError("\"kernel\": \"chi2\", " + params + "\"points\": [[1, 0]], \"maps\": [{\"weights\": [[1]]}]",
+              "must be linear, poly, rbf, sigmoid, cosine or laplacian", "an unknown kernel");
+  kernelError("\"kernel\": \"rbf\", " + params + "\"points\": [[1, 0, 2]], \"maps\": [{\"weights\": [[1]]}]",
+              "must have 2 values", "points of the wrong width");
+  kernelError("\"kernel\": \"rbf\", " + params + "\"points\": [[1, 0]], \"maps\": [{\"weights\": [[1, 2]]}]",
+              "must have 1 values", "a map wider than the points");
+  kernelError(
+      "\"kernel\": \"rbf\", \"gamma\": null, \"degree\": 3, \"coef0\": 1, \"points\": [[1, 0]], "
+      "\"maps\": [{\"weights\": [[1]]}]",
+      "must be a finite number", "a missing gamma");
+  auto rbf = pipeline(2,
+                      "[{\"type\": \"Nystroem\", \"kernel\": \"rbf\", " + params +
+                          "\"points\": [[1, 0]], \"maps\": [{\"weights\": [[2]]}]}]",
+                      kTransform);
+  check(sameValues(runRows(*rbf, Method::Transform, {1, 0}), {2}), "rbf kernel of a stored point is 1");
+
+  // RBFSampler: cos(x . w + offset) * factor.
+  auto sampler = pipeline(
+      1, "[{\"type\": \"RBFSampler\", \"weights\": [[0]], \"offset\": [0], \"factor\": 0.5, \"skewedness\": null}]",
+      kTransform);
+  check(sameValues(runRows(*sampler, Method::Transform, {7}), {0.5}), "RBFSampler");
+  auto skewed = pipeline(
+      1, "[{\"type\": \"SkewedChi2Sampler\", \"weights\": [[1]], \"offset\": [0], \"factor\": 1, \"skewedness\": 1}]",
+      kTransform);
+  check(sameValues(runRows(*skewed, Method::Transform, {0}), {1}), "SkewedChi2Sampler: cos(log(0 + 1))");
+  throwsWith([&] { runRows(*skewed, Method::Transform, {-1}); }, "smaller than -skewedness",
+             "SkewedChi2Sampler refuses x <= -skewedness");
+
+  // AdditiveChi2Sampler: zeros stay zeros; negatives are refused.
+  auto chi2 =
+      pipeline(2, "[{\"type\": \"AdditiveChi2Sampler\", \"sample_steps\": 2, \"sample_interval\": 0.5}]", kTransform);
+  const std::vector<double> c = runRows(*chi2, Method::Transform, {0, 2});
+  check(c.size() == 6 && c[0] == 0 && c[2] == 0 && c[4] == 0 && c[1] == 1, "AdditiveChi2Sampler blocks");
+  throwsWith([&] { runRows(*chi2, Method::Transform, {-1, 2}); }, "negative value", "AdditiveChi2Sampler negatives");
+
+  // PolynomialCountSketch, degree 2, 3 components: the sketches' circular
+  // convolution.
+  auto sketch = pipeline(2,
+                         "[{\"type\": \"PolynomialCountSketch\", \"gamma\": 1, \"coef0\": 0, \"n_components\": 3, "
+                         "\"index_hash\": [[0, 1], [2, 2]], \"bit_hash\": [[1, -1], [1, 1]]}]",
+                         kTransform);
+  // c0 = [2, -3, 0], c1 = [0, 0, 5]: (c0 * c1)[k] = sum c1[i] c0[k - i]: [-15, 0, 10].
+  check(sameValues(runRows(*sketch, Method::Transform, {2, 3}), {-15, 0, 10}), "PolynomialCountSketch");
+  throwsWith(
+      [&] {
+        pipeline(2,
+                 "[{\"type\": \"PolynomialCountSketch\", \"gamma\": 1, \"coef0\": 0, \"n_components\": 3, "
+                 "\"index_hash\": [[0, 3]], \"bit_hash\": [[1, 1]]}]",
+                 kTransform);
+      },
+      "index_hash[0][1]' must be a whole number from 0 to 2", "a hash index past the components");
+
+  // FeatureAgglomeration: exact pooling and its inverse.
+  auto agglo =
+      pipeline(3, "[{\"type\": \"FeatureAgglomeration\", \"labels\": [1, 0, 1], \"pooling\": \"mean\"}]", kTransform);
+  check(sameValues(runRows(*agglo, Method::Transform, {1, 5, 2}), {5, 1.5}), "FeatureAgglomeration mean");
+  check(sameValues(runRows(*agglo, Method::InverseTransform, {5, 1.5}), {1.5, 5, 1.5}), "FeatureAgglomeration inverse");
+  throwsWith(
+      [&] {
+        pipeline(3, "[{\"type\": \"FeatureAgglomeration\", \"labels\": [0, 2, 2], \"pooling\": \"mean\"}]", kTransform);
+      },
+      "must use every cluster", "FeatureAgglomeration skips a cluster");
+
+  // BernoulliRBM: a projection with the logistic activation.
+  auto rbm = pipeline(1,
+                      "[{\"type\": \"BernoulliRBM\", \"mean\": null, \"scale\": null, \"maps\": [{\"weights\": [[1]], "
+                      "\"offset\": [0]}], \"activation\": \"logistic\"}]",
+                      kTransform);
+  check(sameValues(runRows(*rbm, Method::Transform, {0}), {0.5}), "BernoulliRBM: expit");
+}
+
 void testPreprocessing16() {
   std::printf("v0.16 preprocessing\n");
   // MissingIndicator: a 0/1 column per listed column.
@@ -3754,6 +3839,7 @@ int main(int argc, char** argv) {
       testMultilabel();
       testPreprocessing16();
       testProjections17();
+      testKernels17();
       testOutputCode();
       testErrors();
       testIntegrity();
