@@ -59,18 +59,20 @@ def models():
     from sklearn.compose import ColumnTransformer
     from sklearn.cluster import FeatureAgglomeration
     from sklearn.cross_decomposition import PLSRegression
-    from sklearn.decomposition import FastICA, KernelPCA
+    from sklearn.decomposition import (NMF, DictionaryLearning, FastICA, KernelPCA, LatentDirichletAllocation,
+                                       SparsePCA)
     from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
     from sklearn.feature_extraction import DictVectorizer
     from sklearn.kernel_approximation import Nystroem, PolynomialCountSketch
     from sklearn.datasets import load_diabetes, load_iris
     from sklearn.ensemble import (AdaBoostClassifier, BaggingRegressor, GradientBoostingRegressor, IsolationForest,
                                   RandomForestClassifier, VotingClassifier)
-    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
     from sklearn.impute import KNNImputer, SimpleImputer
     from sklearn.linear_model import LogisticRegression, PoissonRegressor, Ridge, RidgeClassifierCV
     from sklearn.naive_bayes import CategoricalNB, GaussianNB
-    from sklearn.neighbors import KNeighborsClassifier, NearestNeighbors
+    from sklearn.manifold import Isomap, LocallyLinearEmbedding
+    from sklearn.neighbors import KNeighborsClassifier, KNeighborsTransformer, NearestNeighbors
     from sklearn.multioutput import ClassifierChain, MultiOutputClassifier
     from sklearn.neural_network import MLPClassifier
     from sklearn.pipeline import FeatureUnion, make_pipeline
@@ -186,6 +188,22 @@ def models():
         ("diabetes_count_sketch_ridge", make_pipeline(StandardScaler(), PolynomialCountSketch(
             n_components=32, degree=2, random_state=0), Ridge()), Xd, yd),
         ("diabetes_feature_agglomeration", FeatureAgglomeration(n_clusters=4), Xd, None),
+        # From 0.18.
+        ("iris_nmf", NMF(n_components=2, init="nndsvda", max_iter=500, random_state=0), Xi, None),
+        ("iris_nmf_mu_logistic", make_pipeline(NMF(n_components=3, solver="mu", beta_loss="kullback-leibler",
+                                                   init="nndsvda", max_iter=500, random_state=0),
+                                               LogisticRegression(max_iter=1000)), Xi, yi),
+        ("iris_dictionary_learning_omp", DictionaryLearning(n_components=3, transform_algorithm="omp",
+                                                            transform_n_nonzero_coefs=2, random_state=0),
+         Xi, None),
+        ("diabetes_sparse_pca", SparsePCA(n_components=3, random_state=0), Xd, None),
+        ("messages_lda_topics", make_pipeline(CountVectorizer(), LatentDirichletAllocation(n_components=3,
+                                                                                         random_state=0)),
+         texts, None),
+        ("iris_isomap_logistic", make_pipeline(Isomap(n_neighbors=8, n_components=2),  # its geodesics are n x n
+                                               LogisticRegression(max_iter=1000)), Xi.iloc[::3], yi.iloc[::3]),
+        ("iris_locally_linear", LocallyLinearEmbedding(n_neighbors=8, n_components=2, random_state=0), Xi, None),
+        ("iris_kneighbors_transformer", KNeighborsTransformer(n_neighbors=4, mode="distance"), Xi, None),
     ]
     try:
         import lightgbm
@@ -215,6 +233,9 @@ def load_openmp():
         os.execve(sys.executable, [sys.executable, *sys.argv], env)
 
 
+OFF_TRAINING = {"iris_isomap_logistic", "iris_locally_linear", "iris_kneighbors_transformer"}
+
+
 def write(out_dir):
     import inspect
     import warnings
@@ -232,6 +253,8 @@ def write(out_dir):
     for name, model, X, y in models():
         model.fit(X, y) if y is not None else model.fit(X)
         sample = X[::15][:12] if isinstance(X, list) else X.iloc[::15][:12]
+        if name in OFF_TRAINING:  # a training row is its own nearest point: a tie scikit-learn's rounding decides
+            sample = sample * 1.02 + 0.05
         variants = [(name, {})]
         if packs and name == "iris_knn":
             variants.append((name + "_packed", {"packed": True}))
