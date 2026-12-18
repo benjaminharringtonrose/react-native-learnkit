@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.14.0
+
+The remaining ensembles and classic classifiers.
+
+Files written for 0.13 load in 0.14.0: the format is unchanged, with new
+step kinds only. learnkit-export 0.14.0 exports the new models.
 
 - AdaBoost: `AdaBoostClassifier` (SAMME; `predict`, `predict_proba`,
   `decision_function`, `predict_log_proba`, and `staged_predict`,
