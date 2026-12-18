@@ -1072,6 +1072,12 @@ def fixtures():
         add("fixed_threshold_strings",
             FixedThresholdClassifier(GaussianNB(), threshold=0.9, pos_label="malignant"), cancer_named())
         add("tuned_threshold", TunedThresholdClassifierCV(scaled_logistic(), cv=3, random_state=0), cancer())
+        add("fixed_threshold_churn",
+            FixedThresholdClassifier(make_pipeline(churn_columns(), LogisticRegression(max_iter=1000)), threshold=0.3),
+            churn(), extra=unseen)
+        add("tuned_threshold_churn",
+            TunedThresholdClassifierCV(make_pipeline(churn_columns(), LogisticRegression(max_iter=1000)), cv=3),
+            churn())
         add("tuned_threshold_f1_strings",
             TunedThresholdClassifierCV(GaussianNB(), scoring=make_scorer(f1_score, pos_label="malignant"), cv=3),
             cancer_named())

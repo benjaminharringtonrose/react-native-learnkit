@@ -989,6 +989,8 @@ ENSEMBLES = (
     "CalibratedClassifierCV",
     "TransformedTargetRegressor",
     "MultiOutputRegressor",
+    "FixedThresholdClassifier",
+    "TunedThresholdClassifierCV",
 )
 
 
@@ -1017,6 +1019,8 @@ def ensemble_members(step):
         return [("regressor", step.regressor_)]
     if name == "MultiOutputRegressor":
         return [(str(t), e) for t, e in enumerate(step.estimators_)]
+    if name in ("FixedThresholdClassifier", "TunedThresholdClassifierCV"):
+        return [("estimator", getattr(step, "estimator_", None) or step.estimator)]
     if hasattr(step, "named_estimators_"):
         pairs = [(n, e) for n, e in step.named_estimators_.items() if not _is_drop(e)]
     else:

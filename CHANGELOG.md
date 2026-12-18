@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Fix: `FixedThresholdClassifier` and `TunedThresholdClassifierCV` around a
+  pipeline that reads string columns (an encoder or a `ColumnTransformer`)
+  exported only with an error saying the column must be a number. The
+  exporter now reads those columns through the threshold step, as it does
+  for the other wrappers.
+
 ## 0.13.0
 
 What training code hands you: export the object `fit` gave you (a
