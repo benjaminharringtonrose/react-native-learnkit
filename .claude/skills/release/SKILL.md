@@ -147,6 +147,11 @@ uv cache clean learnkit-export   # else uv may reuse an index lookup from before
 npm run test:cpp
 ```
 
+For a minor release, add (before generating) a few small models that use its new steps
+or format fields to `models()` in `scripts/generate_compat_files.py`, under
+a `# From <version>.` comment (older exporters skip them; older folders
+are never regenerated), so the files apps will ship with it are pinned too.
+
 Commit the folder and open a small PR ("Compatibility files for
 <version>"). It must merge before the next release is tagged (step 2
 checks).
