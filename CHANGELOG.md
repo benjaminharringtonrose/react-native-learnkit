@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.15.0
+
+Multi-output and multilabel classification.
+
+The file format adds `schema_version` 3, used only for the new
+multi-output classifiers (`output.classes` a list per output): apps that
+load those files need react-native-learnkit 0.15.0, and a 0.14 runtime
+refuses them with a message to upgrade. Every other file is written as
+before, and files written for 0.14 load in 0.15.0. learnkit-export 0.15.0
+exports the new models and takes a `target_encoder`.
 
 - Classifiers with several outputs: `MultiOutputClassifier` with any
   supported classifier, and decision trees, random forests, extra trees and
@@ -20,9 +29,6 @@
   `LabelEncoder`, `LabelBinarizer` or `MultiLabelBinarizer` that encoded
   `y`, so the app gets the original labels. A label indicator's names go
   in the new `output.names`, read as `outputNames` (native, web, worklets).
-- Format: `schema_version` 3, for these files only (`output.classes` a list
-  per output). Other files are written as before and load in earlier
-  runtimes; a 0.14 runtime refuses a version 3 file and says to upgrade.
 
 ## 0.14.0
 
