@@ -408,6 +408,120 @@ std::unique_ptr<Transformer> makePolynomialFeatures(const StepInput& in) {
   return std::make_unique<PolynomialFeatures>(in);
 }
 
+// FunctionTransformer with a numpy function: "func" (and "inverse_func",
+// for inverse_transform) the name of an element-wise numpy function, or
+// null for the identity. Maths library functions (exp, log, ...) differ from
+// numpy's in their last bits, so those outputs match within the parity
+// tolerance.
+namespace {
+
+const std::vector<std::string>& unaryNames() {
+  static const std::vector<std::string> names = {"exp",  "expm1", "exp2",    "log",   "log1p",    "log2", "log10",
+                                                 "sqrt", "cbrt",  "square",  "abs",   "negative", "sign", "floor",
+                                                 "ceil", "trunc", "rint",    "sinh",  "cosh",     "tanh", "sin",
+                                                 "cos",  "tan",   "arcsinh", "arctan"};
+  return names;
+}
+
+bool exactUnary(const std::string& f) {
+  return f.empty() || f == "square" || f == "abs" || f == "negative" || f == "sign" || f == "floor" || f == "ceil" ||
+         f == "trunc" || f == "rint" || f == "sqrt";
+}
+
+double applyUnary(const std::string& f, double x) {
+  if (f.empty()) return x;
+  if (f == "exp") return std::exp(x);
+  if (f == "expm1") return std::expm1(x);
+  if (f == "exp2") return std::exp2(x);
+  if (f == "log") return std::log(x);
+  if (f == "log1p") return std::log1p(x);
+  if (f == "log2") return std::log2(x);
+  if (f == "log10") return std::log10(x);
+  if (f == "sqrt") return std::sqrt(x);
+  if (f == "cbrt") return std::cbrt(x);
+  if (f == "square") return x * x;
+  if (f == "abs") return std::fabs(x);
+  if (f == "negative") return -x;
+  if (f == "sign") return std::isnan(x) ? x : (x > 0) - (x < 0);
+  if (f == "floor") return std::floor(x);
+  if (f == "ceil") return std::ceil(x);
+  if (f == "trunc") return std::trunc(x);
+  if (f == "rint") return std::nearbyint(x);
+  if (f == "sinh") return std::sinh(x);
+  if (f == "cosh") return std::cosh(x);
+  if (f == "tanh") return std::tanh(x);
+  if (f == "sin") return std::sin(x);
+  if (f == "cos") return std::cos(x);
+  if (f == "tan") return std::tan(x);
+  if (f == "arcsinh") return std::asinh(x);
+  return std::atan(x);  // arctan
+}
+
+std::string unaryName(const Value& json, const char* key, const std::string& path) {
+  const Value& v = member(json, key, path);
+  if (v.isNull()) return "";
+  if (v.isString()) {
+    for (const auto& n : unaryNames()) {
+      if (n == v.string()) return n;
+    }
+  }
+  std::string list;
+  for (const auto& n : unaryNames()) list += (list.empty() ? "" : ", ") + n;
+  fail("'" + path + key + "' must be null or one of " + list);
+}
+
+class FunctionTransformer : public Transformer {
+ public:
+  explicit FunctionTransformer(const StepInput& in) : Transformer(in) {
+    sameOutputs();
+    func_ = unaryName(in.json, "func", in.path);
+    inverse_ = unaryName(in.json, "inverse_func", in.path);
+  }
+
+  bool acceptsInfinite() const override { return true; }
+  bool exact() const override { return exactUnary(func_); }
+  // The largest value in and out: a maths library function's last bit.
+  double magnitude(const double* in) const override {
+    double m = 1;
+    for (size_t j = 0; j < inputWidth(); ++j) {
+      const double y = applyUnary(func_, in[j]);
+      if (std::isfinite(in[j])) m = std::fmax(m, std::fabs(in[j]));
+      if (std::isfinite(y)) m = std::fmax(m, std::fabs(y));
+    }
+    return m;
+  }
+
+  void transform(const double* in, double* out) const override {
+    for (size_t j = 0; j < inputWidth(); ++j) out[j] = applyUnary(func_, in[j]);
+  }
+
+  // scikit-learn's inverse_transform is inverse_func, or the identity.
+  bool hasInverse() const override { return true; }
+  InverseInput inverseInput() const override { return InverseInput::Any; }
+  void inverseTransform(const double* in, double* out) const override {
+    for (size_t j = 0; j < inputWidth(); ++j) out[j] = applyUnary(inverse_, in[j]);
+  }
+  bool inverseExact() const override { return exactUnary(inverse_); }
+  double inverseMagnitude(const double* in) const override {
+    double m = 1;
+    for (size_t j = 0; j < inputWidth(); ++j) {
+      const double y = applyUnary(inverse_, in[j]);
+      if (std::isfinite(in[j])) m = std::fmax(m, std::fabs(in[j]));
+      if (std::isfinite(y)) m = std::fmax(m, std::fabs(y));
+    }
+    return m;
+  }
+
+ private:
+  std::string func_, inverse_;
+};
+
+}  // namespace
+
+std::unique_ptr<Transformer> makeFunctionTransformer(const StepInput& in) {
+  return std::make_unique<FunctionTransformer>(in);
+}
+
 std::unique_ptr<Transformer> makePowerTransformer(const StepInput& in) {
   return std::make_unique<PowerTransformer>(in);
 }

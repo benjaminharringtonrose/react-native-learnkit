@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+The rest of preprocessing.
+
+- `MissingIndicator` on its own (numeric columns; `features`, `error_on_new`).
+- `FunctionTransformer` with an element-wise numpy function each way
+  (`np.log1p`, `np.exp`, `np.sqrt` and 22 more), `inverse_transform`
+  included. Other functions stay refused: they are Python code.
+- Multilabel `RidgeClassifier` and `RidgeClassifierCV`: a 0/1 prediction
+  and a decision per label.
+
 ## 0.15.0
 
 Multi-output and multilabel classification.

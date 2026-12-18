@@ -26,6 +26,7 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | --- | --- |
 | `StandardScaler`, `MinMaxScaler`, `RobustScaler`, `MaxAbsScaler` | `transform`, `inverse_transform` |
 | `SimpleImputer` (numeric and string columns; `add_indicator`, `keep_empty_features`) | `transform`, `inverse_transform` (with `add_indicator`) |
+| `MissingIndicator` (numeric columns; `features`, `error_on_new`) | `transform` |
 | `Pipeline`, including nested pipelines | all |
 | `LinearRegression`, `Ridge`, `Lasso`, `ElasticNet` (single target) | `predict` |
 | `LogisticRegression` (binary, multinomial, one-vs-rest) | `predict`, `predict_proba`, `decision_function` |
@@ -35,7 +36,7 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `PoissonRegressor`, `GammaRegressor`, `TweedieRegressor` (`link` `"auto"`, `"identity"` or `"log"`) | `predict` |
 | `RANSACRegressor` (exported as its fitted `estimator_`, a model or a pipeline from this table) | `predict` |
 | `LogisticRegressionCV` | `predict`, `predict_proba`, `decision_function` |
-| `RidgeClassifier`, `RidgeClassifierCV` (single-label), `Perceptron`, `PassiveAggressiveClassifier` (scikit-learn 1.6 to 1.9) | `predict`, `decision_function` |
+| `RidgeClassifier`, `RidgeClassifierCV` (multilabel below), `Perceptron`, `PassiveAggressiveClassifier` (scikit-learn 1.6 to 1.9) | `predict`, `decision_function` |
 | `SGDOneClassSVM` | `predict`, `decision_function`, `score_samples` |
 | `DummyClassifier` (`"most_frequent"`, `"prior"`, `"constant"`; one target) | `predict`, `predict_proba` |
 | `DummyRegressor` (every strategy; one target or several) | `predict` |
@@ -64,6 +65,7 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `MultiOutputClassifier`, and decision trees, random forests, extra trees and k-neighbours classifiers fitted on several class columns | `predict` (a label per output per row), `predict_proba` (each output's probabilities, side by side) |
 | `ClassifierChain` (any `chain_method`), `RegressorChain`, over numeric input | `predict` (a label or value per output per row); a classifier also `predict_proba`, `predict_log_proba` and `decision_function` (a value per output, as scikit-learn gives them) |
 | Multilabel `OneVsRestClassifier` and `MLPClassifier` (fitted on a 0/1 indicator per label) | `predict` (0 or 1 per label), `predict_proba` (each label's probability), `decision_function` (one-vs-rest, when its members have it); `MLPClassifier` also `predict_log_proba` |
+| Multilabel `RidgeClassifier`, `RidgeClassifierCV` | `predict` (0 or 1 per label), `decision_function` (one per label) |
 | `OutputCodeClassifier` | `predict` |
 | `LabelEncoder`, `LabelBinarizer`, `MultiLabelBinarizer` as the export's `target_encoder` (not pipeline steps) | the original labels in `classes` and `predict`, or each output's name in `outputNames` |
 | `MultiOutputRegressor`, and `LinearRegression`, `Ridge`, `Lasso`, `ElasticNet`, decision trees, random forests and extra trees fitted on several targets | `predict` (an array per row) |
@@ -89,6 +91,7 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `KBinsDiscretizer` (every strategy; `"ordinal"`, `"onehot"`, `"onehot-dense"`; `dtype` float64 or float32) | `transform`, `inverse_transform` |
 | `PolynomialFeatures` (`degree` a number or `(min, max)`, `interaction_only`, `include_bias`) | `transform` |
 | `PowerTransformer` (`"yeo-johnson"`, `"box-cox"`, with or without `standardize`) | `transform`, `inverse_transform` |
+| `FunctionTransformer` with an element-wise numpy function each way (`np.log1p`, `np.exp`, `np.sqrt`, ...; the list is in the model format), or none | `transform`, `inverse_transform` |
 | `PCA`, `IncrementalPCA` (with or without `whiten`), `TruncatedSVD` | `transform`, `inverse_transform` (`PCA` files from 0.11) |
 | `TargetEncoder` (binary, multiclass and continuous targets; string and number categories) | `transform` |
 | Feature selectors: `VarianceThreshold`, `SelectKBest`, `SelectPercentile`, `SelectFpr`, `SelectFdr`, `SelectFwe`, `GenericUnivariateSelect`, `SelectFromModel`, `RFE`, `RFECV`, `SequentialFeatureSelector` | `transform`, `inverse_transform` |
@@ -118,9 +121,10 @@ them. A string the model never saw follows the encoder's `handle_unknown`.
 An ensemble's members, and a stacking model's final estimator, can be
 whole pipelines of supported steps, other ensembles included.
 
-Not supported yet: `FunctionTransformer` with a function (never: it is
-arbitrary Python), multilabel `RidgeClassifier`,
-and `RandomTreesEmbedding.apply`. From XGBoost and
+Not supported yet: `FunctionTransformer` with any other function, or with
+`kw_args` (never: it is arbitrary Python), `MissingIndicator` on string
+columns (`SimpleImputer(add_indicator=True)` flags them), and
+`RandomTreesEmbedding.apply`. From XGBoost and
 LightGBM: categorical features read from pandas categories (encode them
 first, for example with `OrdinalEncoder`), several targets in an exported
 wrapper, multi-output trees, LightGBM linear trees, and custom objectives.

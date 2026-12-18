@@ -1374,6 +1374,73 @@ void testChains() {
   }
 }
 
+void testPreprocessing16() {
+  std::printf("v0.16 preprocessing\n");
+  // MissingIndicator: a 0/1 column per listed column.
+  const std::string indicator =
+      "[{\"type\": \"MissingIndicator\", \"missing_values\": null, \"features\": [1], \"error_on_new\": false}]";
+  auto mi = pipeline(2, indicator, kTransform);
+  check(sameValues(runRows(*mi, Method::Transform, {1, nan, nan, 2}), {1, 0}), "MissingIndicator flags its columns");
+  auto strict = pipeline(
+      2, "[{\"type\": \"MissingIndicator\", \"missing_values\": -1, \"features\": [0], \"error_on_new\": true}]",
+      kTransform);
+  check(sameValues(runRows(*strict, Method::Transform, {-1, 3, 2, 3}), {1, 0}), "MissingIndicator, a number");
+  throwsWith([&] { runRows(*strict, Method::Transform, {2, -1}); }, "saw no missing values there in training",
+             "MissingIndicator error_on_new");
+  throwsWith(
+      [&] {
+        pipeline(2,
+                 "[{\"type\": \"MissingIndicator\", \"missing_values\": null, \"features\": [2], "
+                 "\"error_on_new\": false}]",
+                 kTransform);
+      },
+      "features", "MissingIndicator column out of range");
+  throwsWith(
+      [&] {
+        pipeline(2,
+                 "[{\"type\": \"MissingIndicator\", \"missing_values\": null, \"features\": [], "
+                 "\"error_on_new\": false}]",
+                 kTransform);
+      },
+      "must list at least one column", "MissingIndicator with no columns");
+
+  // FunctionTransformer: numpy functions by name, each way.
+  auto square = pipeline(1, "[{\"type\": \"FunctionTransformer\", \"func\": \"square\", \"inverse_func\": \"sqrt\"}]",
+                         kTransform);
+  check(sameValues(runRows(*square, Method::Transform, {3, nan}), {9, nan}), "FunctionTransformer square");
+  check(sameValues(runRows(*square, Method::InverseTransform, {16}), {4}), "FunctionTransformer inverse sqrt");
+  auto identity =
+      pipeline(1, "[{\"type\": \"FunctionTransformer\", \"func\": null, \"inverse_func\": null}]", kTransform);
+  check(sameValues(runRows(*identity, Method::InverseTransform, {-2.5}), {-2.5}), "FunctionTransformer identity");
+  throwsWith(
+      [&] {
+        pipeline(1, "[{\"type\": \"FunctionTransformer\", \"func\": \"eval\", \"inverse_func\": null}]", kTransform);
+      },
+      "'steps[0].func' must be null or one of exp", "FunctionTransformer unknown function");
+
+  // Multilabel RidgeClassifier: a decision per label, two labels included.
+  const std::string v3 = "\"format\": \"learnkit\", \"schema_version\": 3";
+  const std::string features = "[{\"name\": \"x0\", \"type\": \"number\"}]";
+  const std::string labels =
+      "{\"task\": \"classification\", \"classes\": [[0, 1], [0, 1]], \"methods\": [\"predict\", "
+      "\"decision_function\"]}";
+  auto ridge = load(
+      doc(v3, features, "[{\"type\": \"RidgeClassifier\", \"coef\": [[1], [-1]], \"intercept\": [0, 0.5]}]", labels));
+  check(sameValues(runRows(*ridge, Method::Predict, {1.0, -1.0}), {1, 0, 0, 1}), "multilabel ridge predict");
+  check(sameValues(runRows(*ridge, Method::DecisionFunction, {1.0}), {1, -0.5}), "multilabel ridge decisions");
+  throwsWith(
+      [&] {
+        load(doc(v3, features, "[{\"type\": \"RidgeClassifier\", \"coef\": [[1]], \"intercept\": [0]}]", labels));
+      },
+      "'steps[0].coef' must be an array of 2 rows", "multilabel ridge needs a row per label");
+  throwsWith(
+      [&] {
+        load(doc(v3, features, "[{\"type\": \"LogisticRegression\", \"coef\": [[1], [-1]], \"intercept\": [0, 0]}]",
+                 labels));
+      },
+      "only a final MultiOutputClassifier", "multilabel logistic regression refused");
+}
+
 void testMultilabel() {
   std::printf("multilabel\n");
   const std::string v3 = "\"format\": \"learnkit\", \"schema_version\": 3";
@@ -3432,6 +3499,7 @@ int main(int argc, char** argv) {
       testMultiOutputClassifier();
       testChains();
       testMultilabel();
+      testPreprocessing16();
       testOutputCode();
       testErrors();
       testIntegrity();

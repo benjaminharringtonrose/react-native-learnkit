@@ -333,14 +333,20 @@ def _sample(estimator, X, methods, feature_names, features):
             out = out.toarray()
         if isinstance(out, list):  # predict_proba of several outputs: each output's, side by side
             out = np.hstack([np.asarray(o, dtype=float) for o in out])
+        if np.asarray(out).dtype == bool:  # MissingIndicator's mask: 0 and 1 in the file
+            out = np.asarray(out, dtype=float)
         outputs[m] = _plain(np.asarray(out))
     return {"inputs": inputs, "outputs": outputs}
 
 
+MULTILABEL = ("OneVsRestClassifier", "MLPClassifier", "RidgeClassifier", "RidgeClassifierCV")
+
+
 def _multilabel(final):
-    """A OneVsRestClassifier or MLPClassifier fitted on a 0/1 indicator per label."""
+    """A OneVsRestClassifier, MLPClassifier or RidgeClassifier fitted on a 0/1
+    indicator per label."""
     binarizer = getattr(final, "label_binarizer_", None) or getattr(final, "_label_binarizer", None)
-    return type(final).__name__ in ("OneVsRestClassifier", "MLPClassifier") and getattr(
+    return type(final).__name__ in MULTILABEL and getattr(
         binarizer, "y_type_", None
     ) == "multilabel-indicator"
 

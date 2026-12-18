@@ -74,6 +74,7 @@ const std::vector<StepKind>& stepKinds() {
       {"MaxAbsScaler", Role::Transformer, makeMaxAbsScaler, nullptr},
       {"RobustScaler", Role::Transformer, makeRobustScaler, nullptr},
       {"SimpleImputer", Role::Transformer, makeSimpleImputer, nullptr},
+      {"MissingIndicator", Role::Transformer, makeMissingIndicator, nullptr},
       {"OneHotEncoder", Role::Transformer, makeOneHotEncoder, nullptr},
       {"CountVectorizer", Role::Transformer, makeCountVectorizer, nullptr},
       {"TfidfVectorizer", Role::Transformer, makeTfidfVectorizer, nullptr},
@@ -87,6 +88,7 @@ const std::vector<StepKind>& stepKinds() {
       {"KBinsDiscretizer", Role::Transformer, makeKBinsDiscretizer, nullptr},
       {"PolynomialFeatures", Role::Transformer, makePolynomialFeatures, nullptr},
       {"PowerTransformer", Role::Transformer, makePowerTransformer, nullptr},
+      {"FunctionTransformer", Role::Transformer, makeFunctionTransformer, nullptr},
       {"PCA", Role::Transformer, makePCA, nullptr},
       {"IncrementalPCA", Role::Transformer, makePCA, nullptr},
       {"TruncatedSVD", Role::Transformer, makeTruncatedSVD, nullptr},
@@ -352,7 +354,7 @@ Chain readChain(const Value& parent, const std::string& path, const std::string&
       const Value* pre = json.find("preprocessor");
       if (pre && !pre->isNull()) {
         if (!pre->isObject()) fail("'" + stepPath + "preprocessor' must be an object or null");
-        StepInput pin{*pre, stepPath + "preprocessor.", label + ", categorical encoding", names, kinds, strings, 0};
+        StepInput pin{*pre, stepPath + "preprocessor.", label + ", categorical encoding", names, kinds, strings, 0, {}};
         auto t = makeTransformer("ColumnTransformer", pin);
         in.names = t->outputNames();
         in.kinds = t->outputKinds();
@@ -377,10 +379,11 @@ void readSteps(const Value& root, Model& m) {
   std::vector<size_t> outputClasses;
   for (const auto& c : m.outputClasses) outputClasses.push_back(c.size());
   if (!outputClasses.empty()) {
-    // Only these final steps read classes per output (OneVsRestClassifier
-    // and MLPClassifier fitted on a label indicator).
-    static const std::unordered_set<std::string> multiOutput = {"MultiOutputClassifier", "ClassifierChain",
-                                                                "OneVsRestClassifier", "MLPClassifier"};
+    // Only these final steps read classes per output (OneVsRestClassifier,
+    // MLPClassifier and RidgeClassifier fitted on a label indicator).
+    static const std::unordered_set<std::string> multiOutput = {
+        "MultiOutputClassifier", "ClassifierChain", "OneVsRestClassifier", "MLPClassifier",
+        "RidgeClassifier",       "RidgeClassifierCV"};
     const Value& steps = requireArray(root, "steps", "");
     const Value* type = steps.size() > 0 && elementIsObject(steps, steps.size() - 1)
                             ? steps.at(steps.size() - 1).find("type")
@@ -388,7 +391,7 @@ void readSteps(const Value& root, Model& m) {
     if (!type || !type->isString() || !multiOutput.count(type->string())) {
       fail(
           "'output.classes' lists classes per output, which only a final MultiOutputClassifier, ClassifierChain, "
-          "OneVsRestClassifier or MLPClassifier step predicts");
+          "OneVsRestClassifier, MLPClassifier or RidgeClassifier step predicts");
     }
   }
   Chain chain = readChain(root, "", "", names, kinds, m.strings, m.classes.size(), m.task,

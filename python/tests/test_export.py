@@ -1314,13 +1314,17 @@ def test_dummy_classifier_refuses_random_strategies():
     assert doc["steps"][0] == {"type": "DummyClassifier", "proba": [0.0, 1.0, 0.0], "predict": 1}
 
 
-def test_ridge_classifier_refuses_multilabel():
+def test_ridge_classifier_multilabel():
     from sklearn.linear_model import RidgeClassifier
 
     X, y = iris_frame()
-    Y = np.column_stack([y == 0, y == 1, y == 2]).astype(int)
-    with pytest.raises(ExportError, match="multilabel"):
-        export(RidgeClassifier().fit(X, Y))
+    Y = np.column_stack([y == 0, X.iloc[:, 0] > 5.8]).astype(int)  # two labels: a decision each
+    model = RidgeClassifier().fit(X, Y)
+    doc = build_document(model, sample=X.iloc[:4])
+    assert doc["schema_version"] == 3
+    assert doc["output"]["classes"] == [[0, 1], [0, 1]]
+    assert len(doc["steps"][0]["coef"]) == 2
+    assert doc["sample"]["outputs"]["predict"] == model.predict(X.iloc[:4]).tolist()
 
 
 def test_ransac_is_written_as_its_estimator():

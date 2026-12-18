@@ -50,7 +50,7 @@ from sklearn.compose import ColumnTransformer, TransformedTargetRegressor, make_
 from sklearn.cluster import KMeans, MiniBatchKMeans
 from sklearn.decomposition import PCA, IncrementalPCA, TruncatedSVD
 from sklearn.feature_extraction.text import CountVectorizer, HashingVectorizer, TfidfTransformer, TfidfVectorizer
-from sklearn.impute import SimpleImputer
+from sklearn.impute import MissingIndicator, SimpleImputer
 from sklearn.feature_selection import (
     RFE,
     GenericUnivariateSelect,
@@ -114,6 +114,7 @@ from sklearn.neighbors import (
 )
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import (
+    FunctionTransformer,
     LabelBinarizer,
     LabelEncoder,
     MultiLabelBinarizer,
@@ -515,6 +516,24 @@ def fixtures():
     add("simple_imputer_median", SimpleImputer(strategy="median"), with_missing())
     add("simple_imputer_most_frequent", SimpleImputer(strategy="most_frequent"), with_missing())
     add("simple_imputer_constant", SimpleImputer(strategy="constant", fill_value=-7.5), with_missing())
+    # FunctionTransformer with numpy functions (each way, for inverse_transform).
+    add("function_log1p", FunctionTransformer(np.log1p, inverse_func=np.expm1), cancer())
+    add("function_sqrt_missing", FunctionTransformer(np.sqrt), with_missing())
+    add("function_exact", make_pipeline(FunctionTransformer(np.rint), FunctionTransformer(np.square, inverse_func=np.sqrt)),
+        diabetes())
+    add("function_log_logistic", make_pipeline(FunctionTransformer(np.log1p), StandardScaler(), LogisticRegression()),
+        cancer())
+    add("function_in_columns",
+        make_pipeline(make_column_transformer((FunctionTransformer(np.tanh), slice(0, 4)), remainder="passthrough"),
+                      Ridge()), diabetes())
+
+    # MissingIndicator alone: a 0/1 column per column it flags.
+    add("missing_indicator", MissingIndicator(), with_missing())
+    add("missing_indicator_all", MissingIndicator(features="all"), with_missing())
+    add("missing_indicator_sentinel", MissingIndicator(missing_values=-1.0, error_on_new=False), with_sentinel())
+    add("missing_indicator_columns",
+        make_pipeline(make_column_transformer((SimpleImputer(), slice(0, 6)), (MissingIndicator(), slice(0, 6))),
+                      LogisticRegression(max_iter=1000)), with_missing())
     add("simple_imputer_drops_empty", SimpleImputer(strategy="mean", add_indicator=True), with_empty_column())
     add("simple_imputer_keeps_empty", SimpleImputer(strategy="mean", keep_empty_features=True), with_empty_column())
     add("simple_imputer_sentinel", SimpleImputer(missing_values=-1.0, strategy="median"), with_sentinel())
@@ -1270,6 +1289,8 @@ def fixtures():
         multilabel())
     add("ovr_multilabel_svc", OneVsRestClassifier(LinearSVC()), multilabel())
     add("ovr_multilabel_nb", OneVsRestClassifier(GaussianNB()), multilabel())
+    add("ridge_multilabel", make_pipeline(StandardScaler(), RidgeClassifier()), multilabel())
+    add("ridge_cv_multilabel_two", RidgeClassifierCV(), multilabel(labels=2))
     add("mlp_multilabel", make_pipeline(StandardScaler(), MLPClassifier(hidden_layer_sizes=(12,), max_iter=400,
                                                                         random_state=0)), multilabel())
     # Output codes: the class whose code is nearest the members' scores.

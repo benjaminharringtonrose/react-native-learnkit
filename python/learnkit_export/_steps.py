@@ -484,6 +484,38 @@ def _is_nan(value):
         return False
 
 
+def _missing_values(missing, owner):
+    """An imputer's missing_values as the file holds it: null for NaN (or
+    None in an object column), a number or a string."""
+    if missing is None or _is_nan(missing):
+        return None
+    if isinstance(missing, str):
+        return missing
+    if isinstance(missing, (numbers.Real, np.number)) and not isinstance(missing, (bool, np.bool_)):
+        return _float(missing, f"{owner}.missing_values")
+    raise ExportError(f"{owner} missing_values={missing!r} isn't supported: use NaN, a number or a string")
+
+
+@register("MissingIndicator")
+def _missing_indicator(step):
+    # features_: the columns it flags (those with missing values in fit, or
+    # all of them with features="all").
+    if isinstance(step.missing_values, str):
+        raise ExportError(
+            "MissingIndicator on string columns isn't supported: use SimpleImputer(add_indicator=True), which flags "
+            "them too"
+        )
+    features = [int(i) for i in step.features_]
+    if not features:
+        raise ExportError("MissingIndicator found no missing values in training, so it outputs no columns")
+    return {
+        "type": "MissingIndicator",
+        "missing_values": _missing_values(step.missing_values, "MissingIndicator"),
+        "features": features,
+        "error_on_new": bool(step.features == "missing-only" and step.error_on_new),
+    }
+
+
 @register("SimpleImputer")
 def _simple_imputer(step):
     stats = np.asarray(step.statistics_)
@@ -498,21 +530,12 @@ def _simple_imputer(step):
         statistics = [_category_value(v, f"SimpleImputer.statistics_[{j}]") for j, v in enumerate(stats)]
     else:
         statistics = _floats(stats, "SimpleImputer.statistics_")
-    missing = step.missing_values
-    if missing is None or _is_nan(missing):
-        missing = None  # NaN (or None in an object column), written as null
-    elif isinstance(missing, str):
-        pass
-    elif isinstance(missing, (numbers.Real, np.number)) and not isinstance(missing, (bool, np.bool_)):
-        missing = _float(missing, "SimpleImputer.missing_values")
-    else:
-        raise ExportError(f"SimpleImputer missing_values={missing!r} isn't supported: use NaN, a number or a string")
     indicator = None
     if step.add_indicator:
         indicator = [int(i) for i in step.indicator_.features_]
     return {
         "type": "SimpleImputer",
-        "missing_values": missing,
+        "missing_values": _missing_values(step.missing_values, "SimpleImputer"),
         "statistics": statistics,
         "keep_empty_features": bool(getattr(step, "keep_empty_features", False)),
         "indicator": indicator,
@@ -672,11 +695,12 @@ def _logistic_proba(step):
     return "logistic" if ovr else "softmax"
 
 
-def _classifier(step, proba):
+def _classifier(step, proba, multilabel=False):
     name = type(step).__name__
     coef = _coef_matrix(step)
     n_classes = len(step.classes_)
-    rows = 1 if n_classes == 2 else n_classes
+    # A multilabel model has a decision per label, two labels included.
+    rows = n_classes if multilabel or n_classes != 2 else 1
     if coef.shape[0] != rows:
         raise ExportError(f"{name}.coef_ has {coef.shape[0]} rows; expected {rows} for {n_classes} classes")
     intercept = np.broadcast_to(np.asarray(step.intercept_, dtype=np.float64), (rows,))
@@ -713,10 +737,10 @@ def _linear_svc(step):
 
 @register("RidgeClassifier", "RidgeClassifierCV")
 def _ridge_classifier(step):
+    # Fitted on a 0/1 indicator per label, it is multilabel (_multilabel in
+    # _export.py): a decision per label, each label 1 above 0.
     binarizer = getattr(step, "_label_binarizer", None)
-    if getattr(binarizer, "y_type_", None) == "multilabel-indicator":
-        raise ExportError(f"{type(step).__name__} was fitted on multilabel targets, which aren't supported")
-    return _classifier(step, None)
+    return _classifier(step, None, getattr(binarizer, "y_type_", None) == "multilabel-indicator")
 
 
 @register("SGDOneClassSVM")
@@ -1303,6 +1327,41 @@ def _calibrated_classifier(step):
             ]
         folds.append(doc)
     return {"type": "CalibratedClassifierCV", "method": step.calibrated_classifiers_[0].method, "calibrated": folds}
+
+
+# The element-wise numpy functions a FunctionTransformer may use, by the
+# name the file gives them (cpp/Preprocessing.cpp, unaryNames()).
+NUMPY_FUNCTIONS = {
+    np.exp: "exp", np.expm1: "expm1", np.exp2: "exp2", np.log: "log", np.log1p: "log1p", np.log2: "log2",
+    np.log10: "log10", np.sqrt: "sqrt", np.cbrt: "cbrt", np.square: "square", np.abs: "abs",
+    np.negative: "negative", np.sign: "sign", np.floor: "floor", np.ceil: "ceil", np.trunc: "trunc",
+    np.rint: "rint", np.sinh: "sinh", np.cosh: "cosh", np.tanh: "tanh", np.sin: "sin", np.cos: "cos",
+    np.tan: "tan", np.arcsinh: "arcsinh", np.arctan: "arctan",
+}
+
+
+def _numpy_function(fn, what):
+    if fn is None:
+        return None
+    for f, name in NUMPY_FUNCTIONS.items():
+        if fn is f:
+            return name
+    raise ExportError(
+        f"{what} {getattr(fn, '__name__', fn)!r} is Python code the runtime can't run; supported: None or an "
+        "element-wise numpy function: " + ", ".join(f"np.{v}" for v in NUMPY_FUNCTIONS.values())
+    )
+
+
+@register("FunctionTransformer")
+def _function_transformer(step):
+    # Only identity FunctionTransformers are dropped before this (is_identity).
+    if step.kw_args or step.inv_kw_args:
+        raise ExportError("FunctionTransformer with kw_args or inv_kw_args isn't supported")
+    return {
+        "type": "FunctionTransformer",
+        "func": _numpy_function(step.func, "FunctionTransformer func"),
+        "inverse_func": _numpy_function(step.inverse_func, "FunctionTransformer inverse_func"),
+    }
 
 
 def _target_inverse(t):

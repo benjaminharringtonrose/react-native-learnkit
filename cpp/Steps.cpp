@@ -330,6 +330,60 @@ class SimpleImputer : public Transformer {
 };
 
 // ---------------------------------------------------------------------------
+// MissingIndicator
+// ---------------------------------------------------------------------------
+
+// A 0/1 column per entry of `features` (features_): 1 where the value is
+// missing_values (NaN or a number; numeric columns only). With
+// `error_on_new` (features="missing-only" and error_on_new=True), a missing
+// value in any other column is a ValueError, as scikit-learn raises one.
+class MissingIndicator : public Transformer {
+ public:
+  explicit MissingIndicator(const StepInput& in) : Transformer(in) {
+    const Value& json = in.json;
+    const size_t width = in.width();
+    const std::string& path = in.path;
+    missing_ = number(json, "missing_values", path);
+    missingIsNaN_ = std::isnan(missing_);
+    const std::vector<int64_t> features = integers(json, "features", path, 0, 0, static_cast<int64_t>(width) - 1);
+    if (features.empty()) fail("'" + path + "features' must list at least one column");
+    std::vector<bool> listed(width, false);
+    for (int64_t j : features) {
+      features_.push_back(static_cast<size_t>(j));
+      listed[j] = true;
+      outputNames_.push_back("missingindicator_" + in.names[j]);
+      outputKinds_.push_back(ColumnKind::Number);
+    }
+    if (boolean(json, "error_on_new", path)) {
+      for (size_t j = 0; j < width; ++j) {
+        if (!listed[j]) unlisted_.push_back(j);
+      }
+    }
+  }
+
+  bool acceptsMissing() const override { return missingIsNaN_; }
+
+  void transform(const double* in, double* out) const override {
+    for (size_t j : unlisted_) {
+      if (isMissing(j, in[j])) {
+        throw ValueError("'" + inputNames()[j] + "' is missing, but " + label() +
+                         " saw no missing values there in training (error_on_new)");
+      }
+    }
+    size_t k = 0;
+    for (size_t j : features_) out[k++] = isMissing(j, in[j]) ? 1.0 : 0.0;
+  }
+
+ private:
+  bool isMissing(size_t, double v) const { return missingIsNaN_ ? std::isnan(v) : v == missing_; }
+
+  double missing_ = 0;
+  bool missingIsNaN_ = true;
+  std::vector<size_t> features_;
+  std::vector<size_t> unlisted_;  // error_on_new: columns that must not be missing
+};
+
+// ---------------------------------------------------------------------------
 // Linear models
 // ---------------------------------------------------------------------------
 
@@ -477,6 +531,17 @@ class LinearClassifier : public LinearModel {
     const size_t numClasses = in.numClasses;
     numClasses_ = numClasses;
     nOut_ = numClasses == 2 ? 1 : numClasses;
+    // Multilabel (RidgeClassifier fitted on a label indicator): a decision
+    // per label, and each label 1 where it is above 0.
+    multilabel_ = !in.outputClasses.empty();
+    if (multilabel_) {
+      for (size_t k = 0; k < in.outputClasses.size(); ++k) {
+        if (in.outputClasses[k] != 2) {
+          fail(in.label + " is multilabel, so 'output.classes[" + std::to_string(k) + "]' must have two classes");
+        }
+      }
+      nOut_ = in.outputClasses.size();
+    }
     const Value& coef = member(json, "coef", path);
     if (!coef.isArray() || coef.type() != Value::Type::Array || coef.size() != nOut_) {
       fail("'" + path + "coef' must be an array of " + std::to_string(nOut_) + " rows for " +
@@ -500,6 +565,7 @@ class LinearClassifier : public LinearModel {
       } else {
         fail("'" + path + "proba' must be logistic, softmax or modified_huber (got '" + kind + "')");
       }
+      if (multilabel_) fail("'" + path + "proba' must be null for a multilabel model");
     }
   }
 
@@ -513,12 +579,16 @@ class LinearClassifier : public LinearModel {
   size_t width(Method m) const override {
     if (m == Method::PredictProba) return numClasses_;
     if (m == Method::DecisionFunction) return nOut_;
-    return 1;
+    return multilabel_ ? nOut_ : 1;
   }
 
   void compute(Method m, const double* x, double* out) const override {
     switch (m) {
       case Method::Predict:
+        if (multilabel_) {
+          for (size_t k = 0; k < nOut_; ++k) out[k] = decision(k, x) > 0 ? 1 : 0;
+          return;
+        }
         out[0] = static_cast<double>(predictIndex(x));
         return;
       case Method::DecisionFunction:
@@ -624,6 +694,7 @@ class LinearClassifier : public LinearModel {
 
   size_t numClasses_ = 0;
   Proba proba_ = Proba::None;
+  bool multilabel_ = false;
 };
 
 // The Dummy models' deterministic strategies: the same answer for every row,
@@ -917,6 +988,10 @@ std::unique_ptr<Transformer> makeMaxAbsScaler(const StepInput& in) {
 
 std::unique_ptr<Transformer> makeRobustScaler(const StepInput& in) {
   return std::make_unique<RobustScaler>(in);
+}
+
+std::unique_ptr<Transformer> makeMissingIndicator(const StepInput& in) {
+  return std::make_unique<MissingIndicator>(in);
 }
 
 std::unique_ptr<Transformer> makeSimpleImputer(const StepInput& in) {

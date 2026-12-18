@@ -471,7 +471,7 @@ class ColumnTransformer : public Transformer {
         StepInput inner{
             sj,    sp + ".", in.label + ", '" + branch.name + "' step " + std::to_string(k) + " (" + type + ")",
             names, kinds,    in.strings,
-            0};
+            0,     {}};
         auto t = makeTransformer(type, inner);
         names = t->outputNames();
         kinds = t->outputKinds();
