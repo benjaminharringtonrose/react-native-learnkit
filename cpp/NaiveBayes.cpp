@@ -31,13 +31,18 @@ class NaiveBayes : public Estimator {
 
   bool isClassifier() const override { return true; }
   bool supports(Method m) const override {
-    return m == Method::Predict || m == Method::PredictProba || m == Method::PredictLogProba;
+    return m == Method::Predict || m == Method::PredictProba || m == Method::PredictLogProba ||
+           m == Method::PredictJointLogProba;
   }
   size_t width(Method m) const override { return m == Method::Predict ? 1 : numClasses_; }
 
   void compute(Method m, const double* x, double* out) const override {
     std::vector<double> jll(numClasses_);
     jointLogLikelihood(x, jll.data());
+    if (m == Method::PredictJointLogProba) {
+      std::copy(jll.begin(), jll.end(), out);
+      return;
+    }
     if (m == Method::Predict) {
       size_t best = 0;
       for (size_t k = 1; k < numClasses_; ++k) {
@@ -197,10 +202,89 @@ class DiscreteNB : public NaiveBayes {
 
 thread_local const SparseRow* DiscreteNB::sparseRow_ = nullptr;
 
+// CategoricalNB: x_j is truncated to a whole number (sklearn's int cast),
+// which must be at least 0 and below the feature's number of categories;
+// jll_k = sum_j feature_log_prob[j][k][x_j], from feature 0 on, plus
+// class_log_prior_k.
+class CategoricalNB : public NaiveBayes {
+ public:
+  explicit CategoricalNB(const StepInput& in) : NaiveBayes(in) {
+    const size_t w = in.width();
+    logPrior_ = numbersOf(member(in.json, "class_log_prior", in.path), in.path + "class_log_prior", numClasses_,
+                          "the model has classes:");
+    const Value& list = array(in.json, "feature_log_prob", in.path);
+    if (list.size() != w) {
+      fail("'" + in.path + "feature_log_prob' must have " + std::to_string(w) + " entries, one per input column");
+    }
+    for (size_t j = 0; j < w; ++j) {
+      const std::string path = in.path + "feature_log_prob[" + std::to_string(j) + "]";
+      const Value& rows = list.at(j);
+      if (!rows.isArray() || rows.size() != numClasses_ || !rows.at(0).isArray() || rows.at(0).size() == 0) {
+        fail("'" + path + "' must be a list of " + std::to_string(numClasses_) + " non-empty lists, one per class");
+      }
+      const size_t n = rows.at(0).size();
+      Feature f;
+      f.categories = n;
+      for (size_t k = 0; k < numClasses_; ++k) {
+        const std::vector<double> row =
+            numbersOf(rows.at(k), path + "[" + std::to_string(k) + "]", n, "the feature has categories:");
+        f.logProb.insert(f.logProb.end(), row.begin(), row.end());
+      }
+      features_.push_back(std::move(f));
+    }
+  }
+
+  double magnitude(const double* x) const override {
+    double best = 0;
+    for (size_t k = 0; k < numClasses_; ++k) {
+      double s = std::fabs(logPrior_[k]);
+      for (size_t j = 0; j < features_.size(); ++j) {
+        s += std::fabs(features_[j].logProb[k * features_[j].categories + category(x, j)]);
+      }
+      best = std::fmax(best, s);
+    }
+    return best;
+  }
+
+ protected:
+  void jointLogLikelihood(const double* x, double* jll) const override {
+    std::vector<size_t> c(features_.size());
+    for (size_t j = 0; j < features_.size(); ++j) c[j] = category(x, j);
+    for (size_t k = 0; k < numClasses_; ++k) {
+      double s = 0;
+      for (size_t j = 0; j < features_.size(); ++j) s += features_[j].logProb[k * features_[j].categories + c[j]];
+      jll[k] = s + logPrior_[k];
+    }
+  }
+
+ private:
+  struct Feature {
+    size_t categories = 0;
+    std::vector<double> logProb;  // class by category
+  };
+
+  size_t category(const double* x, size_t j) const {
+    const double t = std::trunc(x[j]);
+    if (!(t >= 0 && t < static_cast<double>(features_[j].categories))) {
+      throw ValueError("'" + inputNames()[j] + "' has category " + formatDouble(x[j]) + ", which " + label() +
+                       " doesn't know: it takes whole numbers from 0 to " +
+                       std::to_string(features_[j].categories - 1));
+    }
+    return static_cast<size_t>(t);
+  }
+
+  std::vector<double> logPrior_;
+  std::vector<Feature> features_;
+};
+
 }  // namespace
 
 std::unique_ptr<Estimator> makeGaussianNB(const StepInput& in) {
   return std::make_unique<GaussianNB>(in);
+}
+
+std::unique_ptr<Estimator> makeCategoricalNB(const StepInput& in) {
+  return std::make_unique<CategoricalNB>(in);
 }
 
 std::unique_ptr<Estimator> makeDiscreteNB(const StepInput& in) {

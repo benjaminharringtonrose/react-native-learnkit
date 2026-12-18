@@ -26,6 +26,11 @@ import numpy as np
 import pandas as pd
 from sklearn.datasets import load_breast_cancer, load_diabetes, load_iris
 from sklearn.ensemble import (
+    RandomTreesEmbedding,
+    AdaBoostClassifier,
+    AdaBoostRegressor,
+    BaggingClassifier,
+    BaggingRegressor,
     ExtraTreesClassifier,
     ExtraTreesRegressor,
     GradientBoostingClassifier,
@@ -96,8 +101,10 @@ from sklearn.linear_model import (
     TweedieRegressor,
 )
 from sklearn.neural_network import MLPClassifier, MLPRegressor
-from sklearn.naive_bayes import BernoulliNB, ComplementNB, GaussianNB, MultinomialNB
+from sklearn.isotonic import IsotonicRegression
+from sklearn.naive_bayes import BernoulliNB, CategoricalNB, ComplementNB, GaussianNB, MultinomialNB
 from sklearn.neighbors import (
+    NearestCentroid,
     KNeighborsClassifier,
     KNeighborsRegressor,
     LocalOutlierFactor,
@@ -1082,6 +1089,84 @@ def fixtures():
             TunedThresholdClassifierCV(GaussianNB(), scoring=make_scorer(f1_score, pos_label="malignant"), cv=3),
             cancer_named())
 
+    # AdaBoost (SAMME; staged methods) and bagging (members on column subsets).
+    add("adaboost_classifier", AdaBoostClassifier(n_estimators=30, random_state=0), iris())
+    add("adaboost_binary", AdaBoostClassifier(n_estimators=60, learning_rate=0.5, random_state=0), cancer())
+    add("adaboost_logistic_strings",
+        make_pipeline(StandardScaler(), AdaBoostClassifier(LogisticRegression(max_iter=1000), n_estimators=8,
+                                                           random_state=0)), iris_named())
+    add("adaboost_regressor", AdaBoostRegressor(n_estimators=25, random_state=0), diabetes())
+    add("adaboost_regressor_square",
+        AdaBoostRegressor(DecisionTreeRegressor(max_depth=4), n_estimators=15, loss="square", random_state=0),
+        diabetes())
+    add("bagging_classifier", BaggingClassifier(n_estimators=12, max_features=0.6, random_state=0), iris(),
+        extra=with_nan)
+    add("bagging_svc_votes",
+        BaggingClassifier(make_pipeline(StandardScaler(), SVC()), n_estimators=6, max_samples=0.3, random_state=0),
+        cancer())
+    # Members that can't take sample_weight (a pipeline, k-neighbours) are
+    # fitted on their draw alone, so some miss a class.
+    add("bagging_nb_missing_classes",
+        BaggingClassifier(make_pipeline(StandardScaler(), GaussianNB()), n_estimators=8, max_samples=6,
+                          bootstrap_features=True, random_state=0),
+        iris_named())
+    add("bagging_knn_missing_classes",
+        BaggingClassifier(KNeighborsClassifier(n_neighbors=1), n_estimators=8, max_samples=6, random_state=0), iris())
+    add("bagging_logistic_decision",
+        BaggingClassifier(make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000)), n_estimators=5,
+                          max_features=0.5, random_state=0), cancer())
+    add("bagging_regressor", BaggingRegressor(Ridge(), n_estimators=7, max_features=5, random_state=0), diabetes())
+    add("bagging_regressor_trees",
+        BaggingRegressor(n_estimators=6, bootstrap_features=True, random_state=0), diabetes(), extra=with_nan)
+
+    # RandomTreesEmbedding: leaves one-hot encoded, alone (transform), dense
+    # into a linear model, sparse into naive Bayes.
+    add("random_trees_embedding", RandomTreesEmbedding(n_estimators=10, max_depth=3, random_state=0), iris())
+    add("random_trees_embedding_logistic",
+        make_pipeline(RandomTreesEmbedding(n_estimators=20, sparse_output=False, random_state=0),
+                      LogisticRegression(max_iter=2000)), cancer())
+    add("random_trees_embedding_nb",
+        make_pipeline(RandomTreesEmbedding(n_estimators=15, max_depth=4, random_state=1), BernoulliNB()), iris_named())
+
+    # NearestCentroid: uniform priors (predict by the plain distance),
+    # empirical ones (by the scores), the Manhattan metric (predict only).
+    add("nearest_centroid", NearestCentroid(), iris())
+    add("nearest_centroid_priors", NearestCentroid(priors="empirical"), cancer())
+    add("nearest_centroid_manhattan_shrink", NearestCentroid(metric="manhattan", shrink_threshold=0.3), iris())
+    add("nearest_centroid_scaled_strings",
+        make_pipeline(StandardScaler(), NearestCentroid(shrink_threshold=0.2, priors=[0.3, 0.7])), cancer_named())
+
+    # IsotonicRegression on one column. Extra rows fall outside the fitted
+    # range (clipped, or NaN).
+    X, y = diabetes()
+    bmi = X[["bmi"]]
+    outside = pd.DataFrame({"bmi": [-0.2, 0.3, float(bmi["bmi"].min()), float(bmi["bmi"].max())]})
+    add("isotonic_regression", IsotonicRegression(), (bmi, y), extra=lambda X: outside)
+    add("isotonic_nan_decreasing", IsotonicRegression(out_of_bounds="nan", increasing=False, y_min=60), (bmi, y),
+        extra=lambda X: outside)
+    add("isotonic_raise_auto", IsotonicRegression(out_of_bounds="raise", increasing="auto"), (X[["s5"]], y))
+
+    # CategoricalNB on category codes, alone and after encoders.
+    rng = np.random.default_rng(14)
+    codes = pd.DataFrame(rng.integers(0, 5, size=(300, 4)), columns=["a", "b", "c", "d"])
+    labels = np.where(codes["a"] + codes["b"] > 4, "high", np.where(codes["c"] == 4, "odd", "low"))
+    add("categorical_nb", CategoricalNB(alpha=0.5), (codes, labels))
+    add("categorical_nb_min_categories", CategoricalNB(min_categories=[5, 7, 5, 6], fit_prior=False),
+        (codes.clip(upper=3), labels), extra=lambda X: codes.iloc[:6])
+    add("categorical_nb_churn",
+        make_pipeline(
+            ColumnTransformer(
+                [
+                    ("cat", make_pipeline(SimpleImputer(strategy="most_frequent"), OrdinalEncoder()),
+                     ["plan", "region", "device"]),
+                    ("num", make_pipeline(SimpleImputer(), KBinsDiscretizer(n_bins=4, encode="ordinal")),
+                     ["age", "spend", "visits"]),
+                ]
+            ),
+            CategoricalNB(),
+        ),
+        churn())
+
     # Single extremely randomized trees.
     add("extra_tree_classifier", ExtraTreeClassifier(max_depth=6, random_state=0), iris())
     add("extra_tree_regressor", ExtraTreeRegressor(max_depth=8, random_state=0), diabetes())
@@ -1449,6 +1534,7 @@ def fixtures():
 # fixture, which test/cpp adds to the sample. JSON as Python writes it:
 # -Infinity for log(0), NaN as null.
 EXTRA_METHODS = ("predict_log_proba",)
+NAIVE_BAYES = ("GaussianNB", "MultinomialNB", "BernoulliNB", "ComplementNB", "CategoricalNB")
 
 
 def _cell(v):
@@ -1521,11 +1607,16 @@ def expected_outputs(model, rows, doc):
         out["kneighbors"] = kneighbors_output(model, rows).tolist()
     if doc["steps"][-1]["type"] in ("RadiusNeighborsClassifier", "RadiusNeighborsRegressor", "NearestNeighbors"):
         out["radius_neighbors"] = radius_neighbors_output(model, rows)
-    if "GradientBoosting" in doc["steps"][-1]["type"]:
+    if "GradientBoosting" in doc["steps"][-1]["type"] or doc["steps"][-1]["type"].startswith("AdaBoost"):
         final = _final_and_input(model, rows)[0]
         for method in STAGED_METHODS:
             if hasattr(final, method):
                 out[method] = staged_output(model, rows, method)
+    if doc["steps"][-1]["type"] in NAIVE_BAYES:
+        # Pipelines don't pass predict_joint_log_proba on; the runtime does.
+        final, Xt = _final_and_input(model, rows)
+        values = np.asarray(final.predict_joint_log_proba(Xt), dtype=float)
+        out["predict_joint_log_proba"] = [[None if np.isnan(v) else float(v) for v in row] for row in values]
     for method in EXTRA_METHODS:
         if hasattr(model, method):
             values = np.asarray(getattr(model, method)(rows), dtype=float)

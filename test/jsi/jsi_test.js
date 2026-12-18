@@ -611,6 +611,25 @@ function matrixOf(rows, names) {
     /^\[react-native-learnkit\] this model has no predict_log_proba \(it supports: predict\)/,
     'a regressor has no predictLogProba');
 
+  // predict_joint_log_proba (naive Bayes), from the .expected.json, in a
+  // pipeline too; sync and async alike.
+  ['gaussian_nb', 'categorical_nb_churn', 'hashing_unsigned_nb'].forEach(function (name) {
+    var doc = JSON.parse(readText(FIXTURES + '/../fixtures/' + name + '.lk.json'));
+    var want = flatten(JSON.parse(readText(FIXTURES + '/../fixtures/' + name + '.expected.json')).predict_joint_log_proba);
+    var m = api.loadModel(doc);
+    var jll = m.predictJointLogProba(doc.sample.inputs);
+    check(m.methods.indexOf('predict_joint_log_proba') >= 0 && Array.isArray(jll[0]) &&
+      jll[0].length === m.classes.length && closeTo(want, flatten(jll)),
+      name + ': predictJointLogProba matches scikit-learn');
+    asyncTests.push(m.predictJointLogProbaAsync(doc.sample.inputs).then(function (a) {
+      check(sameBits(flatten(a), flatten(jll)), name + ': predictJointLogProbaAsync: same bits as sync');
+    }));
+  });
+  throws(function () {
+    api.loadModel(JSON.parse(readText(FIXTURES + '/../fixtures/decision_tree_classifier.lk.json')))
+      .predictJointLogProba([{}]);
+  }, /^\[react-native-learnkit\] this model has no predict_joint_log_proba/, 'a tree has no predictJointLogProba');
+
   // inverse_transform, which files don't carry either: scikit-learn's
   // output for the sample's transform output is in the .expected.json, a
   // category feature's value as its string.
@@ -1217,12 +1236,12 @@ function matrixOf(rows, names) {
   var moduleSource = readText(LIB + '/../module/worklet.js');
   var declared = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{/g) || [];
   var marked = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{\s*'worklet';/g) || [];
-  check(declared.length === 24 && marked.length === declared.length,
+  check(declared.length === 25 && marked.length === declared.length,
     'every worklet.ts function is a worklet (' + marked.length + ' of ' + declared.length + ')');
   ['workletPredict', 'workletPredictProba', 'workletDecisionFunction', 'workletTransform', 'workletScoreSamples',
     'workletApply', 'workletPredictLogProba', 'workletInverseTransform', 'workletDecisionPath', 'workletKNeighbors',
     'workletRadiusNeighbors', 'workletStagedPredict', 'workletStagedPredictProba',
-    'workletStagedDecisionFunction'].forEach(function (name) {
+    'workletStagedDecisionFunction', 'workletPredictJointLogProba'].forEach(function (name) {
     check(typeof api[name] === 'function', name + ' is exported');
   });
 
@@ -1281,6 +1300,9 @@ function matrixOf(rows, names) {
     bin.model.predictLogProba(bin.rows));
   compare('workletDecisionFunction (binary)', bin.model, 'W.workletDecisionFunction(model, ' + binJson + ')',
     bin.model.decisionFunction(bin.rows));
+  var nb = fixture('gaussian_nb');
+  compare('workletPredictJointLogProba', nb.model,
+    'W.workletPredictJointLogProba(model, ' + JSON.stringify(nb.rows) + ')', nb.model.predictJointLogProba(nb.rows));
 
   // Multiclass: a decision score per class.
   var multi = fixture('logistic_multinomial');

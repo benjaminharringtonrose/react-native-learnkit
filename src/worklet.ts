@@ -317,6 +317,15 @@ export function workletPredictLogProba(model: WorkletModel, input: Rows): number
   return shapeRows(input, model.predictLogProba(input), false) as number[][] | Float64Array;
 }
 
+/** `predictJointLogProba` inside a worklet, shaped as `LearnkitModel.predictJointLogProba`. */
+export function workletPredictJointLogProba(model: WorkletModel, rows: ReadonlyArray<Row>): number[][];
+export function workletPredictJointLogProba(model: WorkletModel, matrix: Float64Array): Float64Array;
+export function workletPredictJointLogProba(model: WorkletModel, input: Rows): number[][] | Float64Array;
+export function workletPredictJointLogProba(model: WorkletModel, input: Rows): number[][] | Float64Array {
+  'worklet';
+  return shapeRows(input, model.predictJointLogProba(input), false) as number[][] | Float64Array;
+}
+
 /** `decisionFunction` inside a worklet, shaped as `LearnkitModel.decisionFunction`. */
 export function workletDecisionFunction(model: WorkletModel, rows: ReadonlyArray<Row>): DecisionValues;
 export function workletDecisionFunction(model: WorkletModel, matrix: Float64Array): Float64Array;

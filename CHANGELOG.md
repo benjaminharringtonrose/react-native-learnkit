@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+- AdaBoost: `AdaBoostClassifier` (SAMME; `predict`, `predict_proba`,
+  `decision_function`, `predict_log_proba`, and `staged_predict`,
+  `staged_predict_proba`, `staged_decision_function`) and
+  `AdaBoostRegressor` (the weighted median; `predict`, `staged_predict`).
+- Bagging: `BaggingClassifier` and `BaggingRegressor` with any supported
+  member, `max_samples`, `max_features` and `bootstrap_features`. Members
+  read their own column subsets, and a classifier member that missed a
+  class in its draw is combined as scikit-learn combines it
+  (`predict_proba`, `predict_log_proba` through `logaddexp`,
+  `decision_function`).
+- `RandomTreesEmbedding`: `transform`, each tree's leaf one-hot encoded,
+  written as a sparse row into the next step (a linear model or naive
+  Bayes reads it as it is). Not `apply` yet.
+- `CategoricalNB` (`predict`, `predict_proba`, `predict_log_proba`), and
+  `predict_joint_log_proba` (`predictJointLogProba`, with `One`, `Async` and
+  a worklet form) for every naive Bayes model, after any other steps.
+  Like `predict_log_proba`, files don't list it, so files from earlier
+  exporters get it too.
+- `NearestCentroid`: `predict` for both metrics, and `predict_proba`,
+  `predict_log_proba` and `decision_function` for the Euclidean one,
+  with `shrink_threshold` and any `priors`.
+- `IsotonicRegression` on its own: `predict` and `transform`, with every
+  `out_of_bounds`.
+- An error a model's final step raises for a row now names the row
+  (`row 3: ...`), as the other steps' errors do.
+
 ## 0.13.1
 
 A fix to the exporter; the runtime is unchanged. Files written for 0.13.0

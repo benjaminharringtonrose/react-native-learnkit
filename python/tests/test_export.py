@@ -1327,3 +1327,64 @@ def test_fixed_threshold_document():
     assert {k: step[k] for k in ("type", "response", "threshold", "pos_label")} == {
         "type": "FixedThresholdClassifier", "response": "decision_function", "threshold": 0.25, "pos_label": 0}
     assert [s["type"] for s in step["estimator"]["steps"]] == ["StandardScaler", "LinearSVC"]
+
+
+def test_adaboost_document():
+    from sklearn.ensemble import AdaBoostClassifier
+
+    X, y = load_iris(return_X_y=True)
+    model = AdaBoostClassifier(n_estimators=7, random_state=0).fit(X, y)
+    step = build_document(model)["steps"][0]
+    assert step["type"] == "AdaBoostClassifier" and len(step["estimators"]) == len(model.estimators_)
+    assert step["weights"] == model.estimator_weights_[: len(model.estimators_)].tolist()
+    assert step["norm"] == float(model.estimator_weights_.sum())
+
+
+def test_bagging_members_keep_their_features_and_classes():
+    from sklearn.ensemble import BaggingClassifier
+    from sklearn.naive_bayes import GaussianNB
+
+    X, y = load_iris(return_X_y=True)
+    # A pipeline doesn't take sample_weight, so each member is fitted on its
+    # draw alone and can miss a class.
+    model = BaggingClassifier(make_pipeline(StandardScaler(), GaussianNB()), n_estimators=8, max_samples=6,
+                              max_features=0.5, random_state=0)
+    model.fit(X, y)
+    step = build_document(model)["steps"][0]
+    for member, est, features in zip(step["estimators"], model.estimators_, model.estimators_features_):
+        assert member["features"] == list(features)
+        assert member["classes"] == est[-1].classes_.tolist()
+    assert any(len(m["classes"]) < 3 for m in step["estimators"])  # a bootstrap that missed a class
+    assert step["log_proba"] == "members"
+
+
+def test_nearest_centroid_records_how_predict_decides():
+    from sklearn.neighbors import NearestCentroid
+
+    X, y = load_breast_cancer(return_X_y=True)
+    assert build_document(NearestCentroid().fit(X, y))["steps"][0]["uniform"] is True
+    assert build_document(NearestCentroid(priors="empirical").fit(X, y))["steps"][0]["uniform"] is False
+
+
+def test_isotonic_regression_refuses_float32():
+    from sklearn.isotonic import IsotonicRegression
+
+    x = np.linspace(0, 1, 20)
+    model = IsotonicRegression().fit(x.astype(np.float32).reshape(-1, 1), x ** 2)
+    with pytest.raises(ExportError, match="float32"):
+        build_document(model)
+    doc = build_document(IsotonicRegression(out_of_bounds="nan").fit(x.reshape(-1, 1), x ** 2))
+    assert doc["input"]["features"] == [{"name": "x0", "type": "number"}]
+    assert "low" not in doc["steps"][0] and doc["output"]["methods"] == ["predict", "transform"]
+
+
+def test_random_trees_embedding_lists_the_encoders_leaves():
+    from sklearn.ensemble import RandomTreesEmbedding
+
+    X, _ = load_iris(return_X_y=True)
+    model = RandomTreesEmbedding(n_estimators=4, max_depth=3, random_state=0).fit(X)
+    doc = build_document(model)
+    step = doc["steps"][0]
+    assert step["leaves"] == [c.tolist() for c in model.one_hot_encoder_.categories_]
+    assert all(t["value"] == [] for t in step["trees"])
+    assert doc["output"] == {**doc["output"], "task": "transform", "methods": ["transform"]}

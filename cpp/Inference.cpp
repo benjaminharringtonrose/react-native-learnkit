@@ -165,6 +165,15 @@ void computeModel(const Model& m, Method method, const RowRef& z, double* out) {
   compute(*m.estimator, method, z, out);
 }
 
+// computeModel() for row `row` of a call: a step's ValueError gets "row R: ".
+void computeRow(const Model& m, Method method, const RowRef& z, size_t row, double* out) {
+  try {
+    computeModel(m, method, z, out);
+  } catch (const ValueError& e) {
+    fail("row " + std::to_string(row) + ": " + e.what());
+  }
+}
+
 // inverse_transform on one row: the transformers' inverses, last step
 // first, through sc's buffers into `out`. A step's ValueError gets "row R: ".
 void inverseRow(const Model& m, const double* x, size_t row, Scratch& sc, double* out) {
@@ -298,7 +307,7 @@ void runRows(const Model& m, Method method, const double* X, size_t begin, size_
     if (method == Method::Transform && !m.estimator) {
       std::copy(z.dense, z.dense + width, o);
     } else {
-      computeModel(m, method, z, o);
+      computeRow(m, method, z, r, o);
     }
   }
 }
@@ -312,7 +321,7 @@ void runRaggedRows(const Model& m, Method method, const double* X, size_t begin,
   Scratch sc(maxWidth(m));
   std::vector<double> row(outputWidth(m, method));
   for (size_t r = begin; r < end; ++r) {
-    computeModel(m, method, forward(m, X + r * nf, r, sc), row.data());
+    computeRow(m, method, forward(m, X + r * nf, r, sc), r, row.data());
     out.insert(out.end(), row.begin(), row.begin() + static_cast<std::ptrdiff_t>(raggedLength(row.data())));
   }
 }

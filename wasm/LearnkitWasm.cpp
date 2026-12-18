@@ -49,7 +49,7 @@ constexpr Method kMethods[] = {Method::Predict,      Method::PredictProba, Metho
                                Method::ScoreSamples, Method::Apply,        Method::PredictLogProba,
                                Method::InverseTransform, Method::DecisionPath,
                                Method::KNeighbors, Method::RadiusNeighbors, Method::StagedPredict,
-                               Method::StagedPredictProba, Method::StagedDecisionFunction};
+                               Method::StagedPredictProba, Method::StagedDecisionFunction, Method::PredictJointLogProba};
 
 const char* give(std::string s) {
   g_text = std::move(s);

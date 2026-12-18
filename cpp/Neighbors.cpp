@@ -629,7 +629,177 @@ class NearestNeighbors : public Neighbors {
   bool sameAnswer(size_t, size_t) const override { return true; }
 };
 
+// NearestCentroid. The decision for class k is -d^2 + 2 log(prior_k), d the
+// distance from x to centroid k with both divided by "std" (the within-class
+// standard deviations, where not 0), as _decision_function computes it;
+// predict_log_proba is its log-softmax and predict_proba that exp'd. predict
+// is the argmax of the decision, except with uniform priors ("uniform", which
+// the exporter decides with np.isclose as predict does), where scikit-learn
+// takes the nearest centroid by the plain distance. Euclidean distances are
+// computed directly, the exact value sklearn's BLAS form approximates.
+class NearestCentroid : public Estimator {
+ public:
+  explicit NearestCentroid(const StepInput& in) : Estimator(in), k_(in.numClasses) {
+    const size_t w = in.width();
+    const std::string& metric = string(in.json, "metric", in.path);
+    if (metric != "euclidean" && metric != "manhattan") {
+      fail("'" + in.path + "metric' must be 'euclidean' or 'manhattan' (got '" + metric + "')");
+    }
+    manhattan_ = metric == "manhattan";
+    centroids_ = matrix(in.json, "centroids", in.path, k_, w);
+    std_ = numbersOf(member(in.json, "std", in.path), in.path + "std", w, "the step has input columns:");
+    prior_ = numbersOf(member(in.json, "class_prior", in.path), in.path + "class_prior", k_, "the model has classes:");
+    for (size_t i = 0; i < w; ++i) {
+      if (!std::isfinite(std_[i]) || std_[i] < 0) fail("'" + in.path + "std' must hold finite numbers, none below 0");
+    }
+    for (size_t k = 0; k < k_; ++k) {
+      if (!(prior_[k] > 0 && prior_[k] <= 1)) fail("'" + in.path + "class_prior' must hold numbers in (0, 1]");
+      logPrior_.push_back(2.0 * std::log(prior_[k]));
+    }
+    for (double c : centroids_) {
+      if (!std::isfinite(c)) fail("'" + in.path + "centroids' must hold finite numbers");
+    }
+    uniform_ = boolean(in.json, "uniform", in.path);
+  }
+
+  bool isClassifier() const override { return true; }
+  // scikit-learn offers the scores' methods for the Euclidean metric only.
+  bool supports(Method m) const override {
+    return m == Method::Predict || (!manhattan_ && (m == Method::PredictProba || m == Method::PredictLogProba ||
+                                                    m == Method::DecisionFunction));
+  }
+  size_t width(Method m) const override {
+    if (m == Method::Predict) return 1;
+    if (m == Method::DecisionFunction && k_ == 2) return 1;
+    return k_;
+  }
+
+  void compute(Method m, const double* x, double* out) const override {
+    if (m == Method::Predict) {
+      out[0] = static_cast<double>(uniform_ ? nearest(x).first : best(x).first);
+      return;
+    }
+    std::vector<double> s(k_);
+    scores(x, s.data());
+    if (m == Method::DecisionFunction) {
+      if (k_ == 2) {
+        out[0] = s[1] - s[0];
+      } else {
+        std::copy(s.begin(), s.end(), out);
+      }
+      return;
+    }
+    // DiscriminantAnalysisPredictionMixin.predict_log_proba.
+    double max = s[0];
+    for (size_t k = 1; k < k_; ++k) max = std::fmax(max, s[k]);
+    std::vector<double> e(k_);
+    for (size_t k = 0; k < k_; ++k) {
+      s[k] = s[k] - max;
+      e[k] = std::exp(s[k]);
+    }
+    const double logSum = std::log(numpySum(e.data(), k_));
+    for (size_t k = 0; k < k_; ++k) {
+      out[k] = s[k] - logSum;
+      if (m == Method::PredictProba) out[k] = std::exp(out[k]);
+    }
+  }
+
+  double magnitude(const double* x) const override {
+    const size_t w = inputWidth();
+    double best = 1;
+    for (size_t k = 0; k < k_; ++k) {
+      double s = std::fabs(logPrior_[k]);
+      for (size_t j = 0; j < w; ++j) {
+        const double d = std_[j] != 0 ? std_[j] : 1;
+        const double a = std::fabs(x[j]) / d, c = std::fabs(centroids_[k * w + j]) / d;
+        s += manhattan_ ? a + c : a * a + c * c;
+        if (uniform_) {  // predict: the plain distances
+          const double pa = std::fabs(x[j]), pc = std::fabs(centroids_[k * w + j]);
+          s += manhattan_ ? pa + pc : pa * pa + pc * pc;
+        }
+      }
+      best = std::fmax(best, s);
+    }
+    return best;
+  }
+
+  // The two nearest centroids (or best scores) too close for sklearn's
+  // rounding to settle.
+  bool unsettled(const double* x) const override {
+    const double tolerance = 1e-9 * magnitude(x);
+    const auto r = uniform_ ? nearest(x) : best(x);
+    return r.second <= tolerance;
+  }
+
+ private:
+  // The reduced distance (Euclidean: squared) from x to centroid k, both
+  // divided by `scale` where `divide`.
+  double distance(const double* x, size_t k, bool divide) const {
+    const size_t w = inputWidth();
+    double s = 0;
+    for (size_t j = 0; j < w; ++j) {
+      double a = x[j], c = centroids_[k * w + j];
+      if (divide && std_[j] != 0) {
+        a /= std_[j];
+        c /= std_[j];
+      }
+      const double d = a - c;
+      s += manhattan_ ? std::fabs(d) : d * d;
+    }
+    return s;
+  }
+
+  void scores(const double* x, double* s) const {
+    for (size_t k = 0; k < k_; ++k) {
+      double d = distance(x, k, true);
+      if (manhattan_) d = d * d;  // distances **= 2
+      s[k] = -d + logPrior_[k];
+    }
+  }
+
+  // The nearest centroid by the plain distance, and its lead over the next.
+  std::pair<size_t, double> nearest(const double* x) const {
+    size_t bestK = 0;
+    double first = INFINITY, second = INFINITY;
+    for (size_t k = 0; k < k_; ++k) {
+      const double d = distance(x, k, false);
+      if (d < first) {
+        second = first;
+        first = d;
+        bestK = k;
+      } else if (d < second) {
+        second = d;
+      }
+    }
+    return {bestK, second - first};
+  }
+
+  // The class with the largest score (the first of equals), and its lead.
+  std::pair<size_t, double> best(const double* x) const {
+    std::vector<double> s(k_);
+    scores(x, s.data());
+    size_t bestK = 0;
+    for (size_t k = 1; k < k_; ++k) {
+      if (s[k] > s[bestK]) bestK = k;
+    }
+    double lead = INFINITY;
+    for (size_t k = 0; k < k_; ++k) {
+      if (k != bestK) lead = std::fmin(lead, s[bestK] - s[k]);
+    }
+    return {bestK, lead};
+  }
+
+  size_t k_;
+  bool manhattan_ = false;
+  bool uniform_ = true;
+  std::vector<double> centroids_, std_, prior_, logPrior_;
+};
+
 }  // namespace
+
+std::unique_ptr<Estimator> makeNearestCentroid(const StepInput& in) {
+  return std::make_unique<NearestCentroid>(in);
+}
 
 std::unique_ptr<Estimator> makeLocalOutlierFactor(const StepInput& in) {
   return std::make_unique<LocalOutlierFactor>(in);

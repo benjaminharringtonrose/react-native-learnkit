@@ -74,6 +74,8 @@ def _input_schema(estimator, steps, text_feature):
         names = [text_feature]  # a vectorizer first: the input is a list of strings
     if names is None:
         n = getattr(estimator, "n_features_in_", None)
+        if n is None and type(steps[0]).__name__ == "IsotonicRegression":
+            n = 1  # fitted on one column, which it doesn't record
         if n is None:
             raise ExportError("can't tell the model's input columns: it has no n_features_in_")
         names = [f"x{i}" for i in range(n)]

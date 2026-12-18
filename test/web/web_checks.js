@@ -56,6 +56,7 @@ async function runChecks(api, files, cold) {
   var names = files.list();
   var tested = 0;
   var expectedTested = 0;
+  var jointTested = 0;
   var inverseTested = 0;
   var pathsTested = 0;
   var neighborsTested = 0;
@@ -203,6 +204,21 @@ async function runChecks(api, files, cold) {
       check(bad === 0, name + ': predictLogProba matches scikit-learn (' + bad + ' values differ)');
       expectedTested++;
     }
+    if (expectedDoc.predict_joint_log_proba) {
+      var jInputs = JSON.parse(files.text('fixtures/' + name)).sample.inputs;
+      var jll = model.predictJointLogProba(jInputs);
+      var jllAsync = await model.predictJointLogProbaAsync(jInputs);
+      var jBad = 0;
+      expectedDoc.predict_joint_log_proba.forEach(function (row, r) {
+        row.forEach(function (want, k) {
+          var got = jll[r][k];
+          if (!(Math.abs(want - got) <= 1e-9 * Math.max(Math.abs(want), Math.abs(got)) + 1e-9)) jBad++;
+        });
+      });
+      check(jBad === 0 && JSON.stringify(jllAsync) === JSON.stringify(jll),
+        name + ': predictJointLogProba matches scikit-learn, sync and async (' + jBad + ' values differ)');
+      jointTested++;
+    }
 
     // The library's own file gives the same bits as the export.
     var nativeName = names.filter(function (n) {
@@ -227,6 +243,7 @@ async function runChecks(api, files, cold) {
   }
   check(tested > 200, 'ran the fixtures (' + tested + ')');
   check(expectedTested >= 60, 'checked predictLogProba on the fixtures that have it (' + expectedTested + ')');
+  check(jointTested >= 15, 'checked predictJointLogProba on the fixtures that have it (' + jointTested + ')');
   check(neighborsTested >= 12, 'checked kneighbors on the fixtures that have it (' + neighborsTested + ')');
   check(stagedTested >= 30, 'checked the staged methods on the fixtures that have them (' + stagedTested + ')');
   check(radiusTested >= 12, 'checked radiusNeighbors on the fixtures that have it (' + radiusTested + ')');

@@ -160,6 +160,7 @@ const std::vector<StepKind>& stepKinds() {
       {"LGBMClassifier", Role::Classifier, nullptr, makeLGBMClassifier},
       {"LGBMRegressor", Role::Regressor, nullptr, makeLGBMRegressor},
       {"IsolationForest", Role::AnomalyDetector, nullptr, makeIsolationForest},
+      {"RandomTreesEmbedding", Role::Transformer, makeRandomTreesEmbedding, nullptr},
       {"KMeans", Role::Clusterer, nullptr, makeKMeans},
       {"MiniBatchKMeans", Role::Clusterer, nullptr, makeKMeans},
       {"VotingClassifier", Role::Classifier, nullptr, makeVotingClassifier},
@@ -171,6 +172,13 @@ const std::vector<StepKind>& stepKinds() {
       {"CalibratedClassifierCV", Role::Classifier, nullptr, makeCalibratedClassifierCV},
       {"FixedThresholdClassifier", Role::Classifier, nullptr, makeThresholdClassifier},
       {"TunedThresholdClassifierCV", Role::Classifier, nullptr, makeThresholdClassifier},
+      {"IsotonicRegression", Role::Regressor, nullptr, makeIsotonicRegression},
+      {"NearestCentroid", Role::Classifier, nullptr, makeNearestCentroid},
+      {"CategoricalNB", Role::Classifier, nullptr, makeCategoricalNB},
+      {"AdaBoostClassifier", Role::Classifier, nullptr, makeAdaBoostClassifier},
+      {"AdaBoostRegressor", Role::Regressor, nullptr, makeAdaBoostRegressor},
+      {"BaggingClassifier", Role::Classifier, nullptr, makeBaggingClassifier},
+      {"BaggingRegressor", Role::Regressor, nullptr, makeBaggingRegressor},
       {"TransformedTargetRegressor", Role::Regressor, nullptr, makeTransformedTargetRegressor},
       {"MultiOutputRegressor", Role::Regressor, nullptr, makeMultiOutputRegressor},
       {"GaussianNB", Role::Classifier, nullptr, makeGaussianNB},
@@ -410,7 +418,8 @@ void checkMethods(const Model& m) {
 // inverse_transform for a pipeline of transformers that all have one;
 // decision_path where the final step is a tree or a forest of them;
 // kneighbors for the k-neighbours models (NearestNeighbors lists it);
-// radius_neighbors for the radius models and NearestNeighbors.
+// radius_neighbors for the radius models and NearestNeighbors;
+// predict_joint_log_proba for naive Bayes.
 void deriveMethods(Model& m) {
   if (!m.estimator && !m.transformers.empty()) {
     bool all = true;
@@ -431,6 +440,9 @@ void deriveMethods(Model& m) {
   }
   if (hasDecisionPath(m.steps.back().type)) m.methods.push_back(methodName(Method::DecisionPath));
   if (hasKNeighbors(m.steps.back().type)) m.methods.push_back(methodName(Method::KNeighbors));
+  if (hasJointLogProba(m.steps.back().type) && m.estimator->supports(Method::PredictJointLogProba)) {
+    m.methods.push_back(methodName(Method::PredictJointLogProba));
+  }
   if (hasRadiusNeighbors(m.steps.back().type)) m.methods.push_back(methodName(Method::RadiusNeighbors));
   for (Method staged : stagedMethods(m.steps.back().type)) {
     if (m.estimator->supports(staged)) m.methods.push_back(methodName(staged));
@@ -794,6 +806,11 @@ bool hasDecisionPath(const std::string& finalType) {
   return kind && (kind->estimator == makeForestClassifier || kind->estimator == makeForestRegressor);
 }
 
+bool hasJointLogProba(const std::string& finalType) {
+  return finalType == "GaussianNB" || finalType == "MultinomialNB" || finalType == "BernoulliNB" ||
+         finalType == "ComplementNB" || finalType == "CategoricalNB";
+}
+
 bool hasKNeighbors(const std::string& finalType) {
   const StepKind* kind = findStepKind(finalType);
   return kind && (kind->estimator == makeKNeighborsClassifier || kind->estimator == makeKNeighborsRegressor ||
@@ -809,10 +826,12 @@ bool hasRadiusNeighbors(const std::string& finalType) {
 std::vector<Method> stagedMethods(const std::string& finalType) {
   const StepKind* kind = findStepKind(finalType);
   if (!kind) return {};
-  if (kind->estimator == makeGradientBoostingClassifier || kind->estimator == makeHistGradientBoostingClassifier) {
+  if (kind->estimator == makeGradientBoostingClassifier || kind->estimator == makeHistGradientBoostingClassifier ||
+      kind->estimator == makeAdaBoostClassifier) {
     return {Method::StagedPredict, Method::StagedPredictProba, Method::StagedDecisionFunction};
   }
-  if (kind->estimator == makeGradientBoostingRegressor || kind->estimator == makeHistGradientBoostingRegressor) {
+  if (kind->estimator == makeGradientBoostingRegressor || kind->estimator == makeHistGradientBoostingRegressor ||
+      kind->estimator == makeAdaBoostRegressor) {
     return {Method::StagedPredict};
   }
   return {};
@@ -822,6 +841,7 @@ Model::LogProba logProbaFor(const std::string& finalType) {
   static const std::unordered_set<std::string> logOfProba = {"LogisticRegression",
                                                              "LogisticRegressionCV",
                                                              "DummyClassifier",
+                                                             "AdaBoostClassifier",
                                                              "SGDClassifier",
                                                              "DecisionTreeClassifier",
                                                              "ExtraTreeClassifier",
@@ -837,7 +857,10 @@ Model::LogProba logProbaFor(const std::string& finalType) {
                                                       "MultinomialNB",
                                                       "BernoulliNB",
                                                       "ComplementNB",
+                                                      "CategoricalNB",
+                                                      "NearestCentroid",
                                                       "FixedThresholdClassifier",
+                                                      "BaggingClassifier",
                                                       "TunedThresholdClassifierCV"};
   if (logOfProba.count(finalType)) return Model::LogProba::LogOfProba;
   if (own.count(finalType)) return Model::LogProba::Own;
