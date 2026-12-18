@@ -1,8 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.18.0
 
 Solver-based transforms.
+
+The file format is unchanged: files written for 0.17 load in 0.18.0. Files
+with the new steps need 0.18.0; older runtimes refuse them by the step's
+name. learnkit-export 0.18.0 exports the new steps, and scores NMF samples
+one row at a time.
 
 - `NMF` (`cd` and `mu`, every `beta_loss`) and `MiniBatchNMF`: `transform`
   repeats scikit-learn's solver on each row, and `inverse_transform`.
