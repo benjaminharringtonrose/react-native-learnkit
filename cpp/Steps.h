@@ -278,6 +278,15 @@ class Transformer : public StepBase {
   // own order of operations depends on the machine (SIMD or BLAS sums): the
   // output then matches within the parity tolerance.
   virtual bool exact() const { return true; }
+  // Whether scikit-learn's own rounding decides this row's output (as
+  // Estimator::unsettled: KNNImputer's donors tied at the cut-off), so
+  // selfTest() doesn't compare the row.
+  virtual bool unsettled(const double* in) const {
+    (void)in;
+    return false;
+  }
+  // Whether unsettled() can ever say true (so selfTest() asks it).
+  virtual bool mayBeUnsettled() const { return false; }
   // For an inexact transform: the size of the terms summed for the outputs
   // of row `in` (as Estimator::magnitude), which scales the parity tolerance.
   // 1 for the rest.
@@ -395,6 +404,7 @@ std::unique_ptr<Transformer> makeMaxAbsScaler(const StepInput& in);
 std::unique_ptr<Transformer> makeRobustScaler(const StepInput& in);
 std::unique_ptr<Transformer> makeSimpleImputer(const StepInput& in);
 std::unique_ptr<Transformer> makeMissingIndicator(const StepInput& in);
+std::unique_ptr<Transformer> makeKNNImputer(const StepInput& in);
 
 // Encoders.cpp
 std::unique_ptr<Transformer> makeOneHotEncoder(const StepInput& in);

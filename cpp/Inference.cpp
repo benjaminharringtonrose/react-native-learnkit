@@ -222,6 +222,19 @@ double transformMagnitude(const Model& m, const double* x, std::vector<double>& 
   return 1.0;
 }
 
+// Whether a transformer's own rounding in scikit-learn decides row `x`
+// (Transformer::unsettled). Runs the steps densely, in `a` and `b`.
+bool transformUnsettled(const Model& m, const double* x, std::vector<double>& a, std::vector<double>& b) {
+  const double* cur = x;
+  for (const auto& t : m.transformers) {
+    if (t->unsettled(cur)) return true;
+    double* out = cur == a.data() ? b.data() : a.data();
+    t->transform(cur, out);
+    cur = out;
+  }
+  return false;
+}
+
 // Row `z` written out densely in `buffer` if it is sparse.
 const double* denseRow(const RowRef& z, std::vector<double>& buffer) {
   if (!z.sparse) return z.dense;
@@ -475,6 +488,10 @@ SelfTestResult selfTest(const Model& m) {
     }
   };
 
+  // Transformers that may leave a row to scikit-learn's rounding: only
+  // those rows' steps are run twice.
+  bool anyUnsettled = false;
+  for (const auto& t : m.transformers) anyUnsettled = anyUnsettled || t->mayBeUnsettled();
   for (const SampleOutput& o : s.outputs) {
     result.methods.push_back(methodName(o.method));
     std::vector<double> actual(o.width);
@@ -498,6 +515,13 @@ SelfTestResult selfTest(const Model& m) {
       continue;
     }
     for (size_t r = 0; r < s.rows; ++r) {
+      // A transformer's rounding in scikit-learn may decide the row too
+      // (before forward(): this reuses a and b).
+      if (anyUnsettled) {
+        sc.a.overwrite(sc.width);
+        sc.b.overwrite(sc.width);
+        if (transformUnsettled(m, &s.inputs[r * nf], sc.a.v, sc.b.v)) continue;
+      }
       // The same path as a call's rows, sparse rows included.
       const RowRef zr = forward(m, &s.inputs[r * nf], r, sc);
       if (o.method == Method::Transform && !m.estimator) {

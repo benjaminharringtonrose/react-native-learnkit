@@ -520,6 +520,35 @@ def _missing_values(missing, owner):
     raise ExportError(f"{owner} missing_values={missing!r} isn't supported: use NaN, a number or a string")
 
 
+@register("KNNImputer")
+def _knn_imputer(step):
+    if step.metric != "nan_euclidean":
+        raise ExportError("KNNImputer with a custom metric is Python code the runtime can't run: use 'nan_euclidean'")
+    if step.weights not in ("uniform", "distance"):
+        raise ExportError("KNNImputer with a weights function is Python code the runtime can't run")
+    if isinstance(step.missing_values, str):
+        raise ExportError("KNNImputer on string columns isn't supported")
+    fit = np.array(step._fit_X, dtype=np.float64)
+    mask = np.asarray(step._mask_fit_X)
+    fit[mask] = np.nan  # written as null
+    # Each column's mean over the rows that have it, as transform computes it
+    # for a row that shares no column with any donor.
+    means = [
+        np.ma.array(step._fit_X[:, j], mask=mask[:, j]).mean() if not mask[:, j].all() else np.nan
+        for j in range(fit.shape[1])
+    ]
+    return {
+        "type": "KNNImputer",
+        "missing_values": _missing_values(step.missing_values, "KNNImputer"),
+        "n_neighbors": int(step.n_neighbors),
+        "weights": step.weights,
+        "fit_X": [_floats(row, "KNNImputer._fit_X") for row in fit],
+        "means": _floats(np.array(means, dtype=np.float64), "KNNImputer means"),
+        "keep_empty_features": bool(getattr(step, "keep_empty_features", False)),
+        "indicator": [int(i) for i in step.indicator_.features_] if step.add_indicator else None,
+    }
+
+
 @register("MissingIndicator")
 def _missing_indicator(step):
     # features_: the columns it flags (those with missing values in fit, or

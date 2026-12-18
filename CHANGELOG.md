@@ -12,6 +12,8 @@ The rest of preprocessing.
   and a decision per label.
 - `QuantileTransformer` (`"uniform"` and `"normal"`), `inverse_transform`
   included.
+- `KNNImputer` (`weights` `"uniform"` or `"distance"`, `add_indicator`,
+  `keep_empty_features`).
 - `FeatureUnion`, with `transformer_weights`.
 - Fix: a `ColumnTransformer` with `transformer_weights` was exported without
   its weights, so the app's outputs were unweighted. Its branches now carry

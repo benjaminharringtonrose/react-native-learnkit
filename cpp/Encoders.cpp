@@ -508,6 +508,28 @@ class ColumnTransformer : public Transformer {
   bool acceptsInfinite() const override { return true; }  // the branches check their own inputs
   bool acceptsStrings() const override { return true; }
   bool acceptsText() const override { return true; }
+  bool mayBeUnsettled() const override {
+    for (const Branch& branch : branches_) {
+      for (const auto& t : branch.steps) {
+        if (t->mayBeUnsettled()) return true;
+      }
+    }
+    return false;
+  }
+  bool unsettled(const double* in) const override {
+    std::vector<double> a(maxWidth_), b(maxWidth_);
+    for (const Branch& branch : branches_) {
+      for (size_t c = 0; c < branch.columns.size(); ++c) a[c] = in[branch.columns[c]];
+      const double* cur = a.data();
+      for (const auto& t : branch.steps) {
+        if (t->unsettled(cur)) return true;
+        double* next = cur == a.data() ? b.data() : a.data();
+        t->transform(cur, next);
+        cur = next;
+      }
+    }
+    return false;
+  }
   bool exact() const override {
     for (const Branch& branch : branches_) {
       for (const auto& t : branch.steps) {

@@ -1457,6 +1457,35 @@ void testPreprocessing16() {
       },
       "output_distribution", "QuantileTransformer distribution");
 
+  // KNNImputer: the nearest stored rows that have the column.
+  const std::string knn =
+      "[{\"type\": \"KNNImputer\", \"missing_values\": null, \"n_neighbors\": 2, \"weights\": \"uniform\", "
+      "\"fit_X\": [[0, 10], [1, 20], [5, null], [9, 40]], \"means\": [3.75, 23.333333333333332], "
+      "\"keep_empty_features\": false, \"indicator\": [1]}]";
+  auto ki = pipeline(2, knn, kTransform);
+  check(sameValues(runRows(*ki, Method::Transform, {0.4, nan, nan, 20, 7, 3}), {0.4, 15, 1, 0.5, 20, 0, 7, 3, 0}),
+        "KNNImputer: nearest donors that have the column, then the indicator");
+  check(sameValues(runRows(*ki, Method::Transform, {nan, nan}), {3.75, 23.333333333333332, 1}),
+        "KNNImputer: no shared column, the training mean");
+  throwsWith(
+      [&] {
+        pipeline(2,
+                 "[{\"type\": \"KNNImputer\", \"missing_values\": null, \"n_neighbors\": 5, "
+                 "\"weights\": \"uniform\", \"fit_X\": [[0, 1]], \"means\": [0, 1], "
+                 "\"keep_empty_features\": false, \"indicator\": null}]",
+                 kTransform);
+      },
+      "n_neighbors", "KNNImputer: more neighbours than stored rows");
+  throwsWith(
+      [&] {
+        pipeline(2,
+                 "[{\"type\": \"KNNImputer\", \"missing_values\": null, \"n_neighbors\": 1, "
+                 "\"weights\": \"uniform\", \"fit_X\": [[0, 1, 2]], \"means\": [0, 1], "
+                 "\"keep_empty_features\": false, \"indicator\": null}]",
+                 kTransform);
+      },
+      "fit_X", "KNNImputer: rows of the wrong width");
+
   // A ColumnTransformer branch's weight; FeatureUnion reads every column.
   auto weighted = pipeline(2,
                            "[{\"type\": \"ColumnTransformer\", \"transformers\": [{\"name\": \"a\", \"columns\": [1], "

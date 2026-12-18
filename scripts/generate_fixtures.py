@@ -50,7 +50,7 @@ from sklearn.compose import ColumnTransformer, TransformedTargetRegressor, make_
 from sklearn.cluster import KMeans, MiniBatchKMeans
 from sklearn.decomposition import PCA, IncrementalPCA, TruncatedSVD
 from sklearn.feature_extraction.text import CountVectorizer, HashingVectorizer, TfidfTransformer, TfidfVectorizer
-from sklearn.impute import MissingIndicator, SimpleImputer
+from sklearn.impute import KNNImputer, MissingIndicator, SimpleImputer
 from sklearn.feature_selection import (
     RFE,
     GenericUnivariateSelect,
@@ -570,6 +570,16 @@ def fixtures():
     add("column_transformer_weights",
         make_pipeline(ColumnTransformer([("a", StandardScaler(), slice(0, 5)), ("b", "passthrough", slice(5, 8))],
                                         transformer_weights={"a": 3.0, "b": -0.25}), Ridge()), diabetes())
+
+    # KNNImputer: the k nearest stored rows by nan_euclidean distance.
+    add("knn_imputer", KNNImputer(), with_missing())
+    add("knn_imputer_distance", KNNImputer(n_neighbors=3, weights="distance"), with_missing(seed=4))
+    add("knn_imputer_indicator", make_pipeline(KNNImputer(n_neighbors=7, add_indicator=True), StandardScaler(),
+                                               LogisticRegression(max_iter=2000)), with_missing(seed=5))
+    add("knn_imputer_empty", KNNImputer(keep_empty_features=True), with_empty_column())
+    add("knn_imputer_drops_empty", KNNImputer(n_neighbors=2), with_empty_column())
+    add("knn_imputer_sentinel", KNNImputer(missing_values=-1.0, n_neighbors=4), with_sentinel())
+    add("knn_imputer_sparse_rows", KNNImputer(n_neighbors=10), with_missing(rate=0.6))
 
     # MissingIndicator alone: a 0/1 column per column it flags.
     add("missing_indicator", MissingIndicator(), with_missing())
