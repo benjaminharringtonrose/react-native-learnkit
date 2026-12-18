@@ -50,6 +50,17 @@ class StandardScaler : public Transformer {
     }
   }
 
+  // A sparse row (with_mean=False; scikit-learn refuses to centre one):
+  // scikit-learn multiplies its stored values by 1 / scale_
+  // (inplace_column_scale), which can differ from the division in the last
+  // bit.
+  bool sparseInput() const override { return mean_.empty(); }
+  void transformSparse(const SparseRow& in, SparseRow& out) const override {
+    out = in;
+    if (scale_.empty()) return;
+    for (size_t k = 0; k < out.index.size(); ++k) out.value[k] *= 1.0 / scale_[out.index[k]];
+  }
+
   // X *= scale_; X += mean_.
   bool hasInverse() const override { return true; }
   InverseInput inverseInput() const override { return InverseInput::AllowNaN; }
@@ -152,6 +163,23 @@ class MaxAbsScaler : public Transformer {
     }
   }
 
+  // A sparse row: its stored values times 1 / scale_, as StandardScaler's.
+  bool sparseInput() const override { return true; }
+  void transformSparse(const SparseRow& in, SparseRow& out) const override {
+    out = in;
+    for (size_t k = 0; k < out.index.size(); ++k) {
+      double v = out.value[k] * (1.0 / scale_[out.index[k]]);
+      if (clip_) {
+        if (v < -1.0) {
+          v = -1.0;
+        } else if (v > 1.0) {
+          v = 1.0;
+        }
+      }
+      out.value[k] = v;
+    }
+  }
+
   // X *= scale_.
   bool hasInverse() const override { return true; }
   InverseInput inverseInput() const override { return InverseInput::AllowNaN; }
@@ -184,6 +212,15 @@ class RobustScaler : public Transformer {
       if (!scale_.empty()) v /= scale_[j];
       out[j] = v;
     }
+  }
+
+  // A sparse row (with_centering=False): its stored values times
+  // 1 / scale_, as StandardScaler's.
+  bool sparseInput() const override { return center_.empty(); }
+  void transformSparse(const SparseRow& in, SparseRow& out) const override {
+    out = in;
+    if (scale_.empty()) return;
+    for (size_t k = 0; k < out.index.size(); ++k) out.value[k] *= 1.0 / scale_[out.index[k]];
   }
 
   // X *= scale_; X += center_.

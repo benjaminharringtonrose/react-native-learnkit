@@ -323,7 +323,8 @@ class Transformer : public StepBase {
   // with sparseOutput() and writes it with transformToSparse(). A step that
   // can read one (sparseInput(); such a step also writes one) does so in
   // transformSparse(). Both must give the bits that transform() gives on the
-  // same row written out densely. The runtime writes a sparse row out
+  // same row written out densely, unless scikit-learn's own arithmetic
+  // differs for a sparse matrix (the scalers multiply by 1 / scale_). The runtime writes a sparse row out
   // densely before any other step.
   virtual bool sparseOutput() const { return false; }
   virtual void transformToSparse(const double* in, SparseRow& out) const;

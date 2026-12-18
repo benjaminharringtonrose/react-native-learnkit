@@ -3924,6 +3924,18 @@ void testBinaryFiles() {
              "asks for more values than the buffer holds from offset 0 (2 f64)", "a shape past the buffer");
   throwsWith([&] { loadBytes(linear("{\"raw\": \"f64\", \"shape\": [1], \"offset\": 16}", f64)); },
              "asks for more values than the buffer holds from offset 16", "an array at the buffer's end");
+  // Arrays may not share the buffer's bytes: a small file could otherwise
+  // unpack to any size.
+  throwsWith(
+      [&] {
+        loadBytes(binaryFile(
+            doc(kHeader, features,
+                "[{\"type\": \"StandardScaler\", \"mean\": {\"raw\": \"f64\", \"shape\": [2], \"offset\": 0}, "
+                "\"scale\": {\"raw\": \"f64\", \"shape\": [2], \"offset\": 0}}]",
+                "{\"task\": \"transform\", \"methods\": [\"transform\"]}"),
+            f64));
+      },
+      "ask for more bytes than the buffer holds (16): each array has bytes of its own", "two arrays over the same bytes");
   throwsWith([&] { loadBytes(linear("{\"raw\": \"f64\", \"shape\": [1], \"offset\": 24}", f64)); },
              "offset' must be a whole number from 0 to 16", "an offset past the buffer");
   throwsWith([&] { loadBytes(linear("{\"raw\": \"f64\", \"shape\": [1], \"offset\": 4}", f64)); },

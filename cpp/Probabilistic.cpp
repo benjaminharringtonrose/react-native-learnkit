@@ -617,6 +617,29 @@ class KernelDensity : public Estimator {
     }
     logN_ = std::log(total);
     logNorm_ = logKernelNorm();
+
+    // The tree's root: a box around the points (kd_tree), or a ball around
+    // their mean (ball_tree). "tree" (from 0.19) says which; without it
+    // farFromData() takes the nearer.
+    if (const Value* tree = in.json.find("tree"); tree && !tree->isNull()) {
+      const std::string& name = string(in.json, "tree", path);
+      if (name != "kd_tree" && name != "ball_tree") fail("'" + path + "tree' must be kd_tree or ball_tree");
+      box_ = name == "kd_tree";
+      ball_ = !box_;
+    }
+    low_.assign(d_, kInf);
+    high_.assign(d_, -kInf);
+    centre_.assign(d_, 0.0);
+    for (size_t i = 0; i < n_; ++i) {
+      for (size_t j = 0; j < d_; ++j) {
+        const double v = points_[i * d_ + j];
+        low_[j] = std::fmin(low_[j], v);
+        high_[j] = std::fmax(high_[j], v);
+        centre_[j] += v;
+      }
+    }
+    for (double& v : centre_) v /= static_cast<double>(n_);
+    for (size_t i = 0; i < n_; ++i) radius_ = std::fmax(radius_, between(centre_.data(), &points_[i * d_]));
   }
 
   bool isClassifier() const override { return false; }
@@ -631,8 +654,10 @@ class KernelDensity : public Estimator {
     return size;
   }
 
-  // A point at the bandwidth of a compact kernel: in or out by rounding.
+  // A row far from the data (farFromData()), or a point at the bandwidth of
+  // a compact kernel: in or out by rounding.
   bool unsettled(const double* x) const override {
+    if (farFromData(x)) return true;
     if (kernel_ == DensityKernel::Gaussian || kernel_ == DensityKernel::Exponential) return false;
     for (size_t i = 0; i < n_; ++i) {
       if (std::fabs(distance(x, i) - h_) <= 1e-12 * h_) return true;
@@ -641,8 +666,32 @@ class KernelDensity : public Estimator {
   }
 
  private:
-  double distance(const double* x, size_t i) const {
-    const double* p = &points_[i * d_];
+  // scikit-learn sums the kernels through a tree: it starts from the bounds
+  // of the root (every point at the root's nearest and farthest distance)
+  // and replaces them node by node, subtracting each bound as it goes. Its
+  // result so carries an error of about the root's upper bound times the
+  // machine epsilon, which swamps a density far below that bound: a row
+  // well outside the data, whose nearest points are much farther than the
+  // root's edge. Measured against the exact sum, scikit-learn is within
+  // 1e-10 of it while the density is above e^-12 of the bound, and off by
+  // whole units of the log density below e^-36. The runtime sums exactly,
+  // so selfTest() leaves those rows out.
+  bool farFromData(const double* x) const {
+    double nearest = kInf;
+    if (box_) {
+      std::vector<double> edge(d_);
+      for (size_t j = 0; j < d_; ++j) edge[j] = std::fmin(std::fmax(x[j], low_[j]), high_[j]);
+      nearest = std::fmin(nearest, between(x, edge.data()));
+    }
+    if (ball_) nearest = std::fmin(nearest, std::fmax(0.0, between(x, centre_.data()) - radius_));
+    const double bound = logKernel(nearest) + logN_;
+    const double sum = density(x, nullptr) - logNorm_ + logN_;
+    return std::isfinite(bound) && std::isfinite(sum) && sum < bound - 12.0;
+  }
+
+  double distance(const double* x, size_t i) const { return between(x, &points_[i * d_]); }
+
+  double between(const double* x, const double* p) const {
     double s = 0;
     switch (metric_) {
       case DensityMetric::Euclidean:
@@ -743,6 +792,10 @@ class KernelDensity : public Estimator {
   size_t d_, n_ = 0;
   std::vector<double> points_, logWeights_;
   double h_ = 1, p_ = 2, logN_ = 0, logNorm_ = 0;
+  // The root of scikit-learn's tree (farFromData()).
+  bool box_ = true, ball_ = true;
+  std::vector<double> low_, high_, centre_;
+  double radius_ = 0;
   DensityKernel kernel_ = DensityKernel::Gaussian;
   DensityMetric metric_ = DensityMetric::Euclidean;
 };

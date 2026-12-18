@@ -17,7 +17,7 @@ doc = export(pipeline, "churn.lk.json", sample=X_test[:50])
 
 - `estimator`: a fitted estimator, or a `Pipeline` whose steps are all [supported](supported-models.md). Nested pipelines are flattened, and `"passthrough"` steps are dropped.
 - `path`: where to write the file. With `path=None` nothing is written, and you get the document back as a dict. A path ending in `.lkb` writes a [binary file](loading-models.md#binary-files-for-large-models).
-- `sample`: optional input rows, a DataFrame or a 2-D array. The file stores them with the scikit-learn output for every method, so the app can check itself with [`selfTest()`](checking-parity.md). 20 to 100 held-out rows is plenty.
+- `sample`: optional input rows, a DataFrame or a 2-D array. The file stores them with the scikit-learn output for every method, so the app can check itself with [`selfTest()`](checking-parity.md). 20 to 100 held-out rows is plenty. Whole-number columns are scored as floats, since the app passes JavaScript numbers.
 - `metadata`: an optional dict of your own fields, such as a model version, the training date or metrics. The app reads it as `model.metadata`. It must be plain JSON: string keys, and strings, finite numbers, booleans, `None`, lists and dicts. Anything else, such as NaN, a `datetime` or a numpy integer, is refused rather than converted.
 
 - `text_feature`: the name of the input of a pipeline that starts with a text vectorizer and was fitted on a list of strings (`"text"` by default). The app's rows hold the text under that name: `{ text: "Where is my order?" }`. Its sample is a list of strings too. A vectorizer inside a `ColumnTransformer` reads a named DataFrame column instead.

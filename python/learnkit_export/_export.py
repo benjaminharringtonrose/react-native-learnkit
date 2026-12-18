@@ -300,6 +300,76 @@ def _float64_sample(X, pd):
     return X
 
 
+def _scored_sample(X, pd):
+    """X as scikit-learn scores it for the sample's outputs: whole-number
+    columns as float64. The app passes JavaScript numbers, which are
+    doubles, and some of scikit-learn computes in the input's type: an
+    integer input is truncated by AdditiveChi2Sampler and by the Gaussian
+    mixtures' score_samples. The sample's inputs keep X's values."""
+    if pd is not None and isinstance(X, pd.DataFrame):
+        whole = [c for c in X.columns if isinstance(X[c].dtype, np.dtype) and X[c].dtype.kind in "iu"]
+        return X.astype({c: np.float64 for c in whole}) if whole else X
+    if isinstance(X, np.ndarray):
+        return X.astype(np.float64) if X.dtype.kind in "iu" else X
+    if isinstance(X, (list, tuple)) and X and all(isinstance(row, (list, tuple, np.ndarray)) for row in X):
+        try:
+            arr = np.asarray(X)
+        except ValueError:  # rows of different lengths: scikit-learn says so
+            return X
+        return arr.astype(np.float64) if arr.dtype.kind in "iu" else X
+    return X
+
+
+def _count_sketch_dead_columns(step):
+    """A PolynomialCountSketch's output columns that are 0 for every input:
+    those no sum of one hashed index per degree reaches."""
+    n = int(step.n_components)
+    reached = {0}
+    for hashed in np.asarray(step.indexHash_):
+        reached = {(r + int(h)) % n for r in reached for h in set(hashed.tolist())}
+    return [j for j in range(n) if j not in reached]
+
+
+def _check_count_sketch(estimator, X, methods):
+    """Refuses a pipeline whose steps after a PolynomialCountSketch read its
+    always-zero columns' rounding noise. scikit-learn computes the sketch by
+    FFT, which leaves about 1e-16 there, not 0, and a step fitted on that
+    (a scaler dividing by its spread, a tree splitting on its sign) gives
+    outputs no other implementation can repeat. Checked on the sample: the
+    steps after the sketch must give the same outputs with those columns 0."""
+    steps = getattr(estimator, "steps", None)
+    if not steps:
+        return
+    for i, (_, step) in enumerate(steps[:-1]):
+        if type(step).__name__ != "PolynomialCountSketch":
+            continue
+        dead = _count_sketch_dead_columns(step)
+        if not dead:
+            continue
+        noisy = np.asarray(estimator[: i + 1].transform(X), dtype=np.float64)
+        clean = noisy.copy()
+        clean[:, dead] = 0.0
+        rest = estimator[i + 1:]
+        for m in methods:
+            if not hasattr(rest, m):
+                continue
+            a, b = getattr(rest, m)(noisy), getattr(rest, m)(clean)
+            a = a.toarray() if hasattr(a, "toarray") else np.asarray(a)
+            b = b.toarray() if hasattr(b, "toarray") else np.asarray(b)
+            same = np.array_equal(a, b) if a.dtype.kind not in "fc" else np.allclose(
+                a, b, rtol=1e-9, atol=1e-12, equal_nan=True)
+            if not same:
+                shown = ", ".join(str(j) for j in dead[:5]) + (", ..." if len(dead) > 5 else "")
+                raise ExportError(
+                    f"step {i} (PolynomialCountSketch): its output column{'s' if len(dead) > 1 else ''} {shown} "
+                    f"{'are' if len(dead) > 1 else 'is'} 0 for every input (no hashed index reaches "
+                    f"{'them' if len(dead) > 1 else 'it'}), but scikit-learn leaves rounding noise of about 1e-16 "
+                    f"there, and the steps after it were fitted on that noise: their {m} changes when the noise "
+                    "is removed, so the runtime can't repeat it. Refit with fewer n_components (or another "
+                    "random_state) so every column is used"
+                )
+
+
 def _sample(estimator, X, methods, feature_names, features):
     try:
         import pandas as pd
@@ -377,24 +447,26 @@ def _sample(estimator, X, methods, feature_names, features):
         return _plain(v)
 
     inputs = [{str(k): cell(str(k), v) for k, v in row.items() if str(k) in keep} for row in rows]
+    scored = _scored_sample(X, pd)
+    _check_count_sketch(estimator, scored, methods)
     outputs = {}
     for m in methods:
-        out = _booster_output(estimator, m, X)
+        out = _booster_output(estimator, m, scored)
         if out is None and m == "kneighbors":
-            out = kneighbors_output(estimator, X)
+            out = kneighbors_output(estimator, scored)
         if out is None and _row_by_row(estimator):
-            out = _each_row(estimator, m, X)
+            out = _each_row(estimator, m, scored)
         if out is None and m == "mahalanobis" and not hasattr(estimator, m):
             *front, last = estimator.steps if hasattr(estimator, "steps") else [(None, estimator)]
-            Z = X
+            Z = scored
             for _, t in front:
                 if t is not None and t != "passthrough":
                     Z = t.transform(Z)
             out = last[1].mahalanobis(Z)
         if out is None and _gpc_factor_needs_cleaning(estimator):
-            out = getattr(_clean_gpc(estimator), m)(X)  # one-vs-rest predict takes predict_proba too
+            out = getattr(_clean_gpc(estimator), m)(scored)  # one-vs-rest predict takes predict_proba too
         if out is None:
-            out = getattr(estimator, m)(X)
+            out = getattr(estimator, m)(scored)
         if hasattr(out, "toarray"):  # a sparse transform output
             out = out.toarray()
         if isinstance(out, list):  # predict_proba of several outputs: each output's, side by side
@@ -406,11 +478,34 @@ def _sample(estimator, X, methods, feature_names, features):
 
 
 def _gpc_models(estimator):
-    last = estimator.steps[-1][1] if hasattr(estimator, "steps") else estimator
-    if type(last).__name__ != "GaussianProcessClassifier" or not hasattr(last, "base_estimator_"):
-        return []
-    base = last.base_estimator_
-    return list(getattr(base, "estimators_", [base]))
+    """Every fitted binary Gaussian process classifier (the Laplace models)
+    in `estimator`: a GaussianProcessClassifier's own, wherever it sits (the
+    last step, or inside a wrapper such as OneVsRestClassifier or a
+    BaggingClassifier)."""
+    found, seen = [], set()
+
+    def walk(node):
+        if id(node) in seen:
+            return
+        seen.add(id(node))
+        if isinstance(node, (list, tuple)):
+            for item in node:
+                walk(item)
+        elif isinstance(node, dict):
+            for item in node.values():
+                walk(item)
+        elif isinstance(node, np.ndarray):
+            if node.dtype == object:  # an array of fitted estimators
+                for item in node.ravel():
+                    walk(item)
+        elif type(node).__module__.startswith("sklearn.") and hasattr(node, "__dict__"):
+            if type(node).__name__ == "_BinaryGaussianProcessClassifierLaplace" and hasattr(node, "L_"):
+                found.append(node)
+            for item in vars(node).values():
+                walk(item)
+
+    walk(estimator)
+    return found
 
 
 def _gpc_factor_needs_cleaning(estimator):
