@@ -6,6 +6,9 @@ import type {
   KNeighbors,
   NativeTransformOutput,
   Prediction,
+  PredictOptions,
+  PredictionWithCov,
+  PredictionWithStd,
   Row,
   Rows,
   TransformValue,
@@ -309,9 +312,76 @@ export function neighborsOf(out: Float64Array, rows: number): KNeighbors {
  * `predict` inside a worklet: a class label per row for a classifier, a
  * value per row for a regressor. `model` is `LearnkitModel.worklet`.
  */
-export function workletPredict<P = Prediction>(model: WorkletModel, input: Rows): P[] {
+export function workletPredict<P = Prediction>(model: WorkletModel, input: Rows): P[];
+export function workletPredict<P = number>(
+  model: WorkletModel,
+  input: Rows,
+  options: { returnStd: true },
+): PredictionWithStd<P>;
+export function workletPredict<P = number, C = number[][]>(
+  model: WorkletModel,
+  input: Rows,
+  options: { returnCov: true },
+): PredictionWithCov<P, C>;
+export function workletPredict<P = Prediction>(
+  model: WorkletModel,
+  input: Rows,
+  options?: PredictOptions,
+): P[] | PredictionWithStd<P> | PredictionWithCov<P, unknown>;
+export function workletPredict<P = Prediction>(
+  model: WorkletModel,
+  input: Rows,
+  options?: PredictOptions,
+): P[] | PredictionWithStd<P> | PredictionWithCov<P, unknown> {
   'worklet';
-  return labelsOf(model.predict(input), model.classes ?? [], model.targets ?? 1, model.outputClasses) as unknown as P[];
+  checkPredictOptions(options);
+  const targets = model.targets ?? 1;
+  const mean = labelsOf(model.predict(input), model.classes ?? [], targets, model.outputClasses) as unknown as P[];
+  if (options && options.returnStd) {
+    return { mean: mean, std: labelsOf(model.predictStd(input), [], targets) as unknown as P[] };
+  }
+  if (options && options.returnCov) return { mean: mean, cov: covarianceOf(model.predictCov(input), mean.length, targets) };
+  return mean;
+}
+
+/** @internal scikit-learn refuses both at once, and so does `predict`. */
+export function checkPredictOptions(options: PredictOptions | undefined): void {
+  'worklet';
+  if (options && options.returnStd && options.returnCov) {
+    throw new Error('[react-native-learnkit] predict: at most one of returnStd and returnCov can be requested');
+  }
+}
+
+/**
+ * @internal `predictCov`'s rows x rows x targets values as scikit-learn's
+ * array: `cov[i][j]`, or `cov[i][j][t]` for several targets.
+ */
+export function covarianceOf(out: Float64Array, rows: number, targets: number): number[][] | number[][][] {
+  'worklet';
+  const cov: (number[] | number[][])[] = new Array(rows);
+  for (let i = 0; i < rows; i++) {
+    if (targets === 1) {
+      cov[i] = toArray(out, i * rows, (i + 1) * rows);
+    } else {
+      const row: number[][] = new Array(rows);
+      for (let j = 0; j < rows; j++) row[j] = toArray(out, (i * rows + j) * targets, (i * rows + j + 1) * targets);
+      cov[i] = row;
+    }
+  }
+  return cov as number[][] | number[][][];
+}
+
+/**
+ * `mahalanobis` inside a worklet: the squared Mahalanobis distance of each
+ * row (the covariance estimators, `EllipticEnvelope`).
+ */
+export function workletMahalanobis(model: WorkletModel, rows: ReadonlyArray<Row>): number[];
+export function workletMahalanobis(model: WorkletModel, matrix: Float64Array): Float64Array;
+export function workletMahalanobis(model: WorkletModel, input: Rows): number[] | Float64Array;
+export function workletMahalanobis(model: WorkletModel, input: Rows): number[] | Float64Array {
+  'worklet';
+  const out = model.mahalanobis(input);
+  return input instanceof Float64Array ? out : toArray(out);
 }
 
 /**

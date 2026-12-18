@@ -426,22 +426,33 @@ class QuadraticDiscriminantAnalysis : public Estimator {
 // else -1.
 // ---------------------------------------------------------------------------
 
+// The covariance estimators (EmpiricalCovariance, ShrunkCovariance,
+// LedoitWolf, OAS, MinCovDet, GraphicalLasso, GraphicalLassoCV; task
+// covariance) are the same without "offset": mahalanobis only, which
+// EllipticEnvelope has too.
 class EllipticEnvelope : public Estimator {
  public:
-  explicit EllipticEnvelope(const StepInput& in) : Estimator(in), d_(in.width()) {
+  EllipticEnvelope(const StepInput& in, bool detector) : Estimator(in), d_(in.width()), detector_(detector) {
     location_ = finiteNumbers(in.json, "location", in.path, d_);
     precision_ = finiteMatrix(in.json, "precision", in.path, d_, d_);
-    offset_ = number(in.json, "offset", in.path);
-    if (!std::isfinite(offset_)) fail("'" + in.path + "offset' must be a finite number");
+    if (detector_) {
+      offset_ = number(in.json, "offset", in.path);
+      if (!std::isfinite(offset_)) fail("'" + in.path + "offset' must be a finite number");
+    }
   }
 
   bool isClassifier() const override { return false; }
   bool supports(Method m) const override {
-    return m == Method::Predict || m == Method::DecisionFunction || m == Method::ScoreSamples;
+    if (m == Method::Mahalanobis) return true;
+    return detector_ && (m == Method::Predict || m == Method::DecisionFunction || m == Method::ScoreSamples);
   }
   size_t width(Method) const override { return 1; }
 
   void compute(Method m, const double* x, double* out) const override {
+    if (m == Method::Mahalanobis) {
+      out[0] = distance(x, nullptr);
+      return;
+    }
     const double score = -distance(x, nullptr);
     if (m == Method::ScoreSamples) {
       out[0] = score;
@@ -459,6 +470,7 @@ class EllipticEnvelope : public Estimator {
 
   // predict where the decision is within the tolerance of 0.
   bool unsettled(const double* x) const override {
+    if (!detector_) return false;
     const double dec = -distance(x, nullptr) - offset_;
     return std::fabs(dec) <= 1e-9 * magnitude(x);
   }
@@ -483,6 +495,7 @@ class EllipticEnvelope : public Estimator {
   }
 
   size_t d_;
+  bool detector_;
   std::vector<double> location_, precision_;
   double offset_ = 0;
 };
@@ -831,7 +844,10 @@ std::unique_ptr<Estimator> makeQuadraticDiscriminantAnalysis(const StepInput& in
   return std::make_unique<QuadraticDiscriminantAnalysis>(in);
 }
 std::unique_ptr<Estimator> makeEllipticEnvelope(const StepInput& in) {
-  return std::make_unique<EllipticEnvelope>(in);
+  return std::make_unique<EllipticEnvelope>(in, true);
+}
+std::unique_ptr<Estimator> makeCovarianceEstimator(const StepInput& in) {
+  return std::make_unique<EllipticEnvelope>(in, false);
 }
 std::unique_ptr<Estimator> makeKernelRidge(const StepInput& in) {
   return std::make_unique<KernelRidge>(in);

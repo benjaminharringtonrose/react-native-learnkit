@@ -12,6 +12,9 @@ import type {
   NativeLearnkitModel,
   NativeTransformOutput,
   Prediction,
+  PredictOptions,
+  PredictionWithCov,
+  PredictionWithStd,
   Row,
   Rows,
   SelfTestResult,
@@ -21,6 +24,8 @@ import type {
   WorkletModel,
 } from './types';
 import {
+  checkPredictOptions,
+  covarianceOf,
   inverseInput,
   inverseRows,
   labelsOf,
@@ -269,8 +274,28 @@ export class LearnkitModel {
    * multi-output regressor (or labels, one per output, for a multi-output
    * classifier); name that type to get it: `model.predict<number[]>(rows)`.
    */
-  predict<P = Prediction>(input: Rows): P[] {
-    return this.labels(this.live().predict(input)) as unknown as P[];
+  predict<P = Prediction>(input: Rows): P[];
+  /**
+   * With `{ returnStd: true }`, scikit-learn's `predict(X, return_std=True)`:
+   * `{ mean, std }`, the standard deviation shaped as the predictions
+   * (Gaussian process regression, `BayesianRidge`, `ARDRegression`).
+   */
+  predict<P = number>(input: Rows, options: { returnStd: true }): PredictionWithStd<P>;
+  /**
+   * With `{ returnCov: true }`, `predict(X, return_cov=True)` (Gaussian
+   * process regression): `{ mean, cov }`, the covariance between every pair
+   * of the call's rows (`cov[i][j]`; `cov[i][j][t]` for several targets,
+   * typed with `C`). It depends on all the rows passed together.
+   */
+  predict<P = number, C = number[][]>(input: Rows, options: { returnCov: true }): PredictionWithCov<P, C>;
+  predict<P = Prediction>(input: Rows, options?: PredictOptions): P[] | PredictionWithStd<P> | PredictionWithCov<P, unknown>;
+  predict<P = Prediction>(input: Rows, options?: PredictOptions): P[] | PredictionWithStd<P> | PredictionWithCov<P, unknown> {
+    checkPredictOptions(options);
+    const native = this.live();
+    const mean = this.labels(native.predict(input)) as unknown as P[];
+    if (options?.returnStd) return { mean, std: labelsOf(native.predictStd(input), [], this.targetCount) as unknown as P[] };
+    if (options?.returnCov) return { mean, cov: covarianceOf(native.predictCov(input), mean.length, this.targetCount) };
+    return mean;
   }
 
   /** `predict` for one row. */
@@ -279,8 +304,36 @@ export class LearnkitModel {
   }
 
   /** `predict` off the JS thread; see "Async calls" above. */
-  async predictAsync<P = Prediction>(input: Rows): Promise<P[]> {
-    return this.runAsync('predict', input, (_, out) => this.labels(out as Float64Array)) as unknown as Promise<P[]>;
+  predictAsync<P = Prediction>(input: Rows): Promise<P[]>;
+  predictAsync<P = number>(input: Rows, options: { returnStd: true }): Promise<PredictionWithStd<P>>;
+  predictAsync<P = number, C = number[][]>(input: Rows, options: { returnCov: true }): Promise<PredictionWithCov<P, C>>;
+  predictAsync<P = Prediction>(
+    input: Rows,
+    options?: PredictOptions,
+  ): Promise<P[] | PredictionWithStd<P> | PredictionWithCov<P, unknown>>;
+  async predictAsync<P = Prediction>(
+    input: Rows,
+    options?: PredictOptions,
+  ): Promise<P[] | PredictionWithStd<P> | PredictionWithCov<P, unknown>> {
+    checkPredictOptions(options);
+    if (options?.returnCov) {
+      // Every pair of rows: one call, never in chunks.
+      return this.track(async (native) => {
+        const [mean, cov] = await Promise.all([
+          native.predictAsync ? native.predictAsync(input) : Promise.resolve(native.predict(input)),
+          native.predictCovAsync ? native.predictCovAsync(input) : Promise.resolve(native.predictCov(input)),
+        ]);
+        const labels = this.labels(mean) as unknown as P[];
+        return { mean: labels, cov: covarianceOf(cov, labels.length, this.targetCount) };
+      });
+    }
+    const mean = this.runAsync('predict', input, (_, out) => this.labels(out as Float64Array)) as unknown as Promise<P[]>;
+    if (!options?.returnStd) return mean;
+    const std = this.runAsync('predictStd', input, (_, out) =>
+      labelsOf(out as Float64Array, [], this.targetCount),
+    ) as unknown as Promise<P[]>;
+    const [m, sd] = await Promise.all([mean, std]);
+    return { mean: m, std: sd };
   }
 
   // --- predict_proba ---------------------------------------------------------
@@ -637,6 +690,37 @@ export class LearnkitModel {
   scoreSamplesAsync(input: Rows): Promise<number[] | Float64Array>;
   async scoreSamplesAsync(input: Rows): Promise<number[] | Float64Array> {
     return this.runAsync('scoreSamples', input, (part, out) =>
+      part instanceof Float64Array ? (out as Float64Array) : toArray(out as Float64Array),
+    );
+  }
+
+  // --- mahalanobis -----------------------------------------------------------
+
+  /**
+   * scikit-learn's `mahalanobis` (the covariance estimators, such as
+   * `EmpiricalCovariance` and `LedoitWolf`, and `EllipticEnvelope`): each
+   * row's squared Mahalanobis distance from the fitted location. A
+   * `Float64Array` input gives a `Float64Array`.
+   */
+  mahalanobis(rows: ReadonlyArray<Row>): number[];
+  mahalanobis(matrix: Float64Array): Float64Array;
+  mahalanobis(input: Rows): number[] | Float64Array;
+  mahalanobis(input: Rows): number[] | Float64Array {
+    const out = this.live().mahalanobis(input);
+    return input instanceof Float64Array ? out : toArray(out);
+  }
+
+  /** `mahalanobis` for one row. */
+  mahalanobisOne(row: Row): number {
+    return this.mahalanobis([row])[0] as number;
+  }
+
+  /** `mahalanobis` off the JS thread; see "Async calls" above. */
+  mahalanobisAsync(rows: ReadonlyArray<Row>): Promise<number[]>;
+  mahalanobisAsync(matrix: Float64Array): Promise<Float64Array>;
+  mahalanobisAsync(input: Rows): Promise<number[] | Float64Array>;
+  async mahalanobisAsync(input: Rows): Promise<number[] | Float64Array> {
+    return this.runAsync('mahalanobis', input, (part, out) =>
       part instanceof Float64Array ? (out as Float64Array) : toArray(out as Float64Array),
     );
   }

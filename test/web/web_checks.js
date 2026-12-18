@@ -57,6 +57,8 @@ async function runChecks(api, files, cold) {
   var tested = 0;
   var expectedTested = 0;
   var jointTested = 0;
+  var stdTested = 0;
+  var covTested = 0;
   var inverseTested = 0;
   var pathsTested = 0;
   var neighborsTested = 0;
@@ -219,6 +221,34 @@ async function runChecks(api, files, cold) {
         name + ': predictJointLogProba matches scikit-learn, sync and async (' + jBad + ' values differ)');
       jointTested++;
     }
+    // predict(rows, { returnStd }) and { returnCov } (0.19), sync and async.
+    var near = function (want, got) {
+      return Math.abs(want - got) <= 1e-9 * Math.max(Math.abs(want), Math.abs(got)) + 1e-9;
+    };
+    var flat = function (v) { return Array.isArray(v) ? [].concat.apply([], v.map(flat)) : [v]; };
+    if (expectedDoc.predict_std) {
+      var sInputs = JSON.parse(files.text('fixtures/' + name)).sample.inputs;
+      var withStd = model.predict(sInputs, { returnStd: true });
+      var stdAsync = await model.predictAsync(sInputs, { returnStd: true });
+      var wantStd = flat(expectedDoc.predict_std);
+      var gotStd = flat(withStd.std);
+      check(wantStd.length === gotStd.length && wantStd.every(function (w, k) { return near(w, gotStd[k]); }) &&
+        JSON.stringify(stdAsync) === JSON.stringify(withStd),
+        name + ': predict({ returnStd }) matches scikit-learn, sync and async');
+      stdTested++;
+    }
+    if (expectedDoc.predict_cov) {
+      var cInputs = JSON.parse(files.text('fixtures/' + name)).sample.inputs;
+      var withCov = model.predict(cInputs, { returnCov: true });
+      var covAsync = await model.predictAsync(cInputs, { returnCov: true });
+      var wantCov = flat(expectedDoc.predict_cov);
+      var gotCov = flat(withCov.cov);
+      check(withCov.cov.length === cInputs.length && wantCov.length === gotCov.length &&
+        wantCov.every(function (w, k) { return near(w, gotCov[k]); }) &&
+        JSON.stringify(covAsync) === JSON.stringify(withCov),
+        name + ': predict({ returnCov }) matches scikit-learn, sync and async');
+      covTested++;
+    }
 
     // The library's own file gives the same bits as the export.
     var nativeName = names.filter(function (n) {
@@ -244,6 +274,8 @@ async function runChecks(api, files, cold) {
   check(tested > 200, 'ran the fixtures (' + tested + ')');
   check(expectedTested >= 60, 'checked predictLogProba on the fixtures that have it (' + expectedTested + ')');
   check(jointTested >= 15, 'checked predictJointLogProba on the fixtures that have it (' + jointTested + ')');
+  check(stdTested >= 11, 'checked predict({ returnStd }) on the fixtures that have it (' + stdTested + ')');
+  check(covTested >= 9, 'checked predict({ returnCov }) on the fixtures that have it (' + covTested + ')');
   check(neighborsTested >= 12, 'checked kneighbors on the fixtures that have it (' + neighborsTested + ')');
   check(stagedTested >= 30, 'checked the staged methods on the fixtures that have them (' + stagedTested + ')');
   check(radiusTested >= 12, 'checked radiusNeighbors on the fixtures that have it (' + radiusTested + ')');
@@ -324,6 +356,27 @@ async function runChecks(api, files, cold) {
     },
     /^\[react-native-learnkit\] this model has no inverse_transform \(it supports: /,
     'inverseTransform where there is none',
+  );
+  throws(
+    function () {
+      churn.predict(rows, { returnStd: true });
+    },
+    /^\[react-native-learnkit\] this model has no predict_std \(it supports: /,
+    'returnStd where there is none',
+  );
+  throws(
+    function () {
+      churn.predict(rows, { returnStd: true, returnCov: true });
+    },
+    /^\[react-native-learnkit\] predict: at most one of returnStd and returnCov can be requested$/,
+    'returnStd and returnCov together',
+  );
+  var lw = api.loadModel(files.text('fixtures/ledoit_wolf.lk.json'));
+  var lwDoc = JSON.parse(files.text('fixtures/ledoit_wolf.lk.json'));
+  check(
+    lw.task === 'covariance' &&
+      JSON.stringify(await lw.mahalanobisAsync(lwDoc.sample.inputs)) === JSON.stringify(lw.mahalanobis(lwDoc.sample.inputs)),
+    'mahalanobis on a covariance estimator, sync and async',
   );
   var scaler = api.loadModel(files.text('fixtures/standard_scaler.lk.json'));
   throws(

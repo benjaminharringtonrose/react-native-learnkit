@@ -58,7 +58,7 @@ bool elementIsObject(const Value& arr, size_t i) {
 // docs/supported-models.md.
 // ---------------------------------------------------------------------------
 
-enum class Role { Transformer, Regressor, Classifier, AnomalyDetector, Clusterer, Neighbors, Density };
+enum class Role { Transformer, Regressor, Classifier, AnomalyDetector, Clusterer, Neighbors, Density, Covariance };
 
 struct StepKind {
   const char* type;
@@ -250,6 +250,15 @@ const std::vector<StepKind>& stepKinds() {
       {"KernelDensity", Role::Density, nullptr, makeKernelDensity},
       {"LabelPropagation", Role::Classifier, nullptr, makeLabelPropagation},
       {"LabelSpreading", Role::Classifier, nullptr, makeLabelPropagation},
+      {"EmpiricalCovariance", Role::Covariance, nullptr, makeCovarianceEstimator},
+      {"ShrunkCovariance", Role::Covariance, nullptr, makeCovarianceEstimator},
+      {"LedoitWolf", Role::Covariance, nullptr, makeCovarianceEstimator},
+      {"OAS", Role::Covariance, nullptr, makeCovarianceEstimator},
+      {"MinCovDet", Role::Covariance, nullptr, makeCovarianceEstimator},
+      {"GraphicalLasso", Role::Covariance, nullptr, makeCovarianceEstimator},
+      {"GraphicalLassoCV", Role::Covariance, nullptr, makeCovarianceEstimator},
+      {"GaussianProcessRegressor", Role::Regressor, nullptr, makeGaussianProcessRegressor},
+      {"GaussianProcessClassifier", Role::Classifier, nullptr, makeGaussianProcessClassifier},
   };
   return kinds;
 }
@@ -269,9 +278,10 @@ Task parseTask(const std::string& s) {
   if (s == "clustering") return Task::Clustering;
   if (s == "neighbors") return Task::Neighbors;
   if (s == "density") return Task::Density;
+  if (s == "covariance") return Task::Covariance;
   fail(
       "'output.task' must be one of classification, regression, anomaly_detection, transform, clustering, neighbors, "
-      "density (got '" +
+      "density, covariance (got '" +
       s + "')");
 }
 
@@ -396,12 +406,13 @@ Chain readChain(const Value& parent, const std::string& path, const std::string&
       kinds = t->outputKinds();
       chain.transformers.push_back(std::move(t));
     } else {
-      const Task expected = kind->role == Role::Classifier  ? Task::Classification
-                            : kind->role == Role::Regressor ? Task::Regression
-                            : kind->role == Role::Clusterer ? Task::Clustering
-                            : kind->role == Role::Neighbors ? Task::Neighbors
-                            : kind->role == Role::Density   ? Task::Density
-                                                            : Task::AnomalyDetection;
+      const Task expected = kind->role == Role::Classifier   ? Task::Classification
+                            : kind->role == Role::Regressor  ? Task::Regression
+                            : kind->role == Role::Clusterer  ? Task::Clustering
+                            : kind->role == Role::Neighbors  ? Task::Neighbors
+                            : kind->role == Role::Density    ? Task::Density
+                            : kind->role == Role::Covariance ? Task::Covariance
+                                                             : Task::AnomalyDetection;
       if (task != expected) fail(label + " is for " + taskName(expected) + " but " + need);
       // A model that encodes its own categorical features (sklearn's
       // `_preprocessor`) carries that ColumnTransformer as "preprocessor". It
@@ -527,6 +538,10 @@ void deriveMethods(Model& m) {
   if (hasRadiusNeighbors(m.steps.back().type)) m.methods.push_back(methodName(Method::RadiusNeighbors));
   for (Method staged : stagedMethods(m.steps.back().type)) {
     if (m.estimator->supports(staged)) m.methods.push_back(methodName(staged));
+  }
+  // predict(return_std=True), predict(return_cov=True) (0.19).
+  for (Method m2 : {Method::PredictStd, Method::PredictCov}) {
+    if (m.estimator->supports(m2)) m.methods.push_back(methodName(m2));
   }
 }
 
@@ -791,6 +806,8 @@ const char* taskName(Task t) {
       return "neighbors";
     case Task::Density:
       return "density";
+    case Task::Covariance:
+      return "covariance";
   }
   return "unknown";
 }
@@ -871,8 +888,9 @@ std::unique_ptr<Estimator> readNestedPipeline(const Value& json, const std::stri
 }
 
 const std::unordered_set<std::string>& knownMethods() {
-  static const std::unordered_set<std::string> methods = {
-      "predict", "predict_proba", "decision_function", "transform", "score_samples", "apply", "kneighbors"};
+  static const std::unordered_set<std::string> methods = {"predict",    "predict_proba", "decision_function",
+                                                          "transform",  "score_samples", "apply",
+                                                          "kneighbors", "mahalanobis"};
   return methods;
 }
 

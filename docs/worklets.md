@@ -41,6 +41,7 @@ function SwipePad() {
 | Function | Same as |
 |---|---|
 | `workletPredict(native, rows)` | `model.predict(rows)` |
+| `workletPredict(native, rows, { returnStd: true })` | `model.predict(rows, { returnStd: true })` (and `returnCov`) |
 | `workletPredictProba(native, rows)` | `model.predictProba(rows)` |
 | `workletPredictLogProba(native, rows)` | `model.predictLogProba(rows)` |
 | `workletPredictJointLogProba(native, rows)` | `model.predictJointLogProba(rows)` |
@@ -48,6 +49,7 @@ function SwipePad() {
 | `workletTransform(native, rows)` | `model.transform(rows)` |
 | `workletInverseTransform(native, rows)` | `model.inverseTransform(rows)` |
 | `workletScoreSamples(native, rows)` | `model.scoreSamples(rows)` |
+| `workletMahalanobis(native, rows)` | `model.mahalanobis(rows)` |
 | `workletApply(native, rows)` | `model.apply(rows)` |
 | `workletDecisionPath(native, rows)` | `model.decisionPath(rows)` |
 | `workletKNeighbors(native, rows)` | `model.kneighbors(rows)` |

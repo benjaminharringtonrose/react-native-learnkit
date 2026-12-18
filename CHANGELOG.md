@@ -16,6 +16,26 @@ Probabilistic models.
   weights.
 - `LabelPropagation` and `LabelSpreading` (`rbf` and `knn` kernels):
   `predict` and `predict_proba`.
+- `predict(rows, { returnStd: true })` and `predict(rows, { returnCov:
+  true })`, as scikit-learn's `predict(X, return_std=True)` and
+  `return_cov=True`: `{ mean, std }` or `{ mean, cov }`, sync, async and in
+  worklets (`workletPredict(model, rows, options)`).
+- `GaussianProcessRegressor` (one target or several) with `returnStd` and
+  `returnCov`, and `GaussianProcessClassifier` (the Laplace approximation;
+  two classes or one-vs-rest): `predict` and `predict_proba`. Kernels
+  `RBF`, `Matern` (`nu` 0.5, 1.5, 2.5 or infinity), `RationalQuadratic`,
+  `ExpSineSquared`, `DotProduct`, `ConstantKernel`, `WhiteKernel`, and
+  their sums, products and powers.
+- `BayesianRidge` and `ARDRegression`: `returnStd`.
+- The covariance estimators, a new task `covariance`: `EmpiricalCovariance`,
+  `ShrunkCovariance`, `LedoitWolf`, `OAS`, `MinCovDet`, `GraphicalLasso`
+  and `GraphicalLassoCV`, with a new method `mahalanobis` (`EllipticEnvelope`
+  has it too).
+- With SciPy 1.18, scikit-learn's `GaussianProcessClassifier.predict_proba`
+  is wrong from 33 training points up (often NaN): it solves with the whole
+  of `L_`, and SciPy's `cholesky(lower=True)` leaves values above the
+  diagonal. The runtime uses the lower triangle, and the exporter scores a
+  sample on a copy with `L_` cleaned.
 
 ## 0.18.0
 

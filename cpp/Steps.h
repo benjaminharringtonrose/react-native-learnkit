@@ -43,6 +43,14 @@ class Value;
 // the stages one after another: width() is stages * the method's width.
 // PredictJointLogProba (never in a file's output.methods; naive Bayes) writes
 // each class's joint log likelihood, log P(x, class), before normalizing.
+// PredictStd and PredictCov (never in a file's output.methods; 0.19) are
+// scikit-learn's predict(X, return_std=True) and return_cov=True: the
+// standard deviation of each target's prediction, and the covariance of
+// the predictions of every pair of the call's rows. PredictCov is the one
+// method whose rows depend on each other: its width() is the targets of a
+// pair, and a call of n rows gives n * n pairs, row-major (runPacked()).
+// Mahalanobis (the covariance estimators; 0.19) is the squared Mahalanobis
+// distance from the fitted location.
 enum class Method {
   Predict,
   PredictProba,
@@ -58,7 +66,10 @@ enum class Method {
   StagedPredict,
   StagedPredictProba,
   StagedDecisionFunction,
-  PredictJointLogProba
+  PredictJointLogProba,
+  PredictStd,
+  PredictCov,
+  Mahalanobis
 };
 
 // The method a staged method gives after each stage (Predict for
@@ -86,6 +97,12 @@ inline bool isRagged(Method m) {
 }
 inline size_t raggedLength(const double* row) {
   return 1 + 2 * static_cast<size_t>(row[0]);
+}
+
+// Whether a call's output isn't rows of one width each: a ragged method's,
+// or PredictCov's pairs. runPacked() computes these.
+inline bool isPacked(Method m) {
+  return isRagged(m) || m == Method::PredictCov;
 }
 
 // scikit-learn's name for `m`, e.g. "predict_proba".
@@ -388,6 +405,26 @@ class Estimator : public StepBase {
   // scikit-learn's own arithmetic allows (a neighbour's distance through
   // BLAS, neighbours tied at a distance listed in another order).
   virtual void alignOutput(Method, const double* /*x*/, const double* /*expected*/, double* /*actual*/) const {}
+  // The tolerance scale for method `m`'s outputs on row x: transformMagnitude()
+  // for Transform and magnitude() for the rest, unless a method's outputs
+  // have a scale of their own (PredictStd).
+  virtual double scaleFor(Method m, const double* x) const {
+    return m == Method::Transform ? transformMagnitude(x) : magnitude(x);
+  }
+  // PredictCov (an estimator that supports it): covarianceTerms() values
+  // computed from each row alone (a Gaussian process's L^-1 k(x, X_train)),
+  // then covariance() for a pair of rows from their inputs and terms
+  // (`same`: the pair is a row with itself, where scikit-learn's WhiteKernel
+  // adds its noise), width(PredictCov) values; covarianceScale() its
+  // tolerance scale.
+  virtual size_t covarianceTerms() const { return 0; }
+  virtual void covarianceRow(const double* /*x*/, double* /*terms*/) const {}
+  virtual void covariance(const double* /*xi*/, const double* /*ti*/, const double* /*xj*/, const double* /*tj*/,
+                          bool /*same*/, double* /*out*/) const {}
+  virtual double covarianceScale(const double* /*xi*/, const double* /*ti*/, const double* /*xj*/,
+                                 const double* /*tj*/) const {
+    return 1;
+  }
 };
 
 // The double nearest the float32 that numpy's astype(np.float32) gives
@@ -607,6 +644,12 @@ std::unique_ptr<Estimator> makeEllipticEnvelope(const StepInput& in);
 std::unique_ptr<Estimator> makeKernelRidge(const StepInput& in);
 std::unique_ptr<Estimator> makeKernelDensity(const StepInput& in);
 std::unique_ptr<Estimator> makeLabelPropagation(const StepInput& in);
+// The covariance estimators (task covariance): mahalanobis.
+std::unique_ptr<Estimator> makeCovarianceEstimator(const StepInput& in);
+// GaussianProcess.cpp (0.19): GaussianProcessRegressor (predict, and
+// PredictStd and PredictCov), GaussianProcessClassifier (Laplace).
+std::unique_ptr<Estimator> makeGaussianProcessRegressor(const StepInput& in);
+std::unique_ptr<Estimator> makeGaussianProcessClassifier(const StepInput& in);
 
 // Transforms that run a solver on each row (Solvers.cpp): NMF and
 // MiniBatchNMF; SparseCoder and the dictionary learners; and

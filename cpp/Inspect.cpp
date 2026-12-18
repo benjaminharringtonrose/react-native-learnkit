@@ -22,6 +22,7 @@ constexpr int kMaxDepth = 256;  // as the parser
 // input (with `error` set) rather than throwing, and never reads past `end`.
 class Scanner {
  public:
+  bool lastHasStd = false;  // the last top-level step has a "std" object
   Scanner(const char* data, size_t size) : start_(data), p_(data), end_(data + size) {}
 
   std::string error;
@@ -147,7 +148,10 @@ class Scanner {
         std::vector<std::string> nested;
         if (!stepObject(depth + 1, &type, nested)) return false;
         all.push_back(type);
-        if (top) top->push_back(type);
+        if (top) {
+          top->push_back(type);
+          lastHasStd = sawStd_;
+        }
         all.insert(all.end(), nested.begin(), nested.end());
       } else if (!value(depth + 1)) {
         return false;
@@ -165,6 +169,8 @@ class Scanner {
     std::vector<std::pair<std::string, std::vector<std::string>>> candidates;
     std::set<std::string> keys;
     bool typed = false;
+    sawStd_ = false;
+    bool std = false;
     if (!peek('}')) {
       do {
         std::string key;
@@ -185,10 +191,14 @@ class Scanner {
           if (!ok) return false;
           continue;
         }
+        // A linear regressor's predict(return_std=True) (0.19), when the
+        // file has it.
+        if (first && key == "std" && !peek('n')) std = true;
         if (!value(depth + 1)) return false;
       } while (comma());
     }
     if (!expect('}')) return false;
+    sawStd_ = std;
     if (!typed) type->clear();
     for (auto& [key, found] : candidates) {
       if (readsNested(*type, key)) nested.insert(nested.end(), found.begin(), found.end());
@@ -259,6 +269,7 @@ class Scanner {
   }
 
  private:
+  bool sawStd_ = false;
   bool bad(const std::string& what) {
     if (error.empty()) error = what + " at byte " + std::to_string(p_ - start_);
     return false;
@@ -300,7 +311,7 @@ bool parseField(const std::string& name, const char* begin, const char* end, Val
 
 bool knownTask(const std::string& t) {
   for (Task k : {Task::Classification, Task::Regression, Task::AnomalyDetection, Task::Transform, Task::Clustering,
-                 Task::Neighbors, Task::Density}) {
+                 Task::Neighbors, Task::Density, Task::Covariance}) {
     if (t == taskName(k)) return true;
   }
   return false;
@@ -342,6 +353,7 @@ ModelInfo inspectModel(const char* data, size_t size) {
   const auto* bytes = reinterpret_cast<const unsigned char*>(data);
   const size_t bom = size >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
   Scanner scan(data + bom, size - bom);
+  bool scanStd = false;
   bool sawFormat = false, sawSteps = false, sawOutput = false;
   std::set<std::string> keys;  // a repeated key is skipped: the loader reads the first
   std::vector<std::string> allTypes;
@@ -386,6 +398,7 @@ ModelInfo inspectModel(const char* data, size_t size) {
       if (key == "steps" && first) {
         sawSteps = true;
         ok = scan.stepList(1, allTypes, &info.steps);
+        scanStd = scan.lastHasStd;
       } else if (!first) {
         ok = scan.value(1);  // the loader reads the first
       } else {
@@ -454,6 +467,12 @@ ModelInfo inspectModel(const char* data, size_t size) {
   }
   if (!info.steps.empty()) {
     for (Method staged : stagedMethods(info.steps.back())) info.methods.push_back(methodName(staged));
+  }
+  if (!info.steps.empty() &&
+      (info.steps.back() == "GaussianProcessRegressor" ||
+       (scanStd && (info.steps.back() == "BayesianRidge" || info.steps.back() == "ARDRegression")))) {
+    info.methods.push_back(methodName(Method::PredictStd));
+    if (info.steps.back() == "GaussianProcessRegressor") info.methods.push_back(methodName(Method::PredictCov));
   }
   const auto& supported = supportedSteps();
   const std::unordered_set<std::string> known(supported.begin(), supported.end());

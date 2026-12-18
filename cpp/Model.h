@@ -58,7 +58,7 @@ inline double absentValue(const Feature& f) {
   return f.type == FeatureType::Number ? 0.0 : kUnknownString;
 }
 
-enum class Task { Classification, Regression, AnomalyDetection, Transform, Clustering, Neighbors, Density };
+enum class Task { Classification, Regression, AnomalyDetection, Transform, Clustering, Neighbors, Density, Covariance };
 
 // A class label as sklearn stores it in classes_: a string or a number.
 struct Label {

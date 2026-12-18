@@ -1451,6 +1451,110 @@ bool nearValues(const std::vector<double>& a, const std::vector<double>& b, doub
   return true;
 }
 
+// Gaussian processes, predict_std and predict_cov, and the covariance
+// estimators' mahalanobis (0.19 part 2).
+void testGaussianProcess19() {
+  std::printf("v0.19 Gaussian processes\n");
+  const std::string regression = "{\"task\": \"regression\", \"methods\": [\"predict\"]}";
+  // One point at 0; k = RBF(1) + White(0.5); L = [[2]] (K + alpha = 4);
+  // alpha = [[1]]; y = 2 * f + 10.
+  auto gpr = [&](const std::string& kernel, const std::string& L, const std::string& alpha) {
+    return pipeline(1,
+                    "[{\"type\": \"GaussianProcessRegressor\", \"kernel\": " + kernel +
+                        ", \"points\": [[0]], \"alpha\": " + alpha + ", \"L\": " + L +
+                        ", \"y_mean\": [10], \"y_std\": [2]}]",
+                    regression);
+  };
+  const std::string kernel =
+      "{\"kind\": \"sum\", \"k1\": {\"kind\": \"rbf\", \"length_scale\": [1]}, \"k2\": {\"kind\": \"white\", "
+      "\"noise_level\": 0.5}}";
+  auto m = gpr(kernel, "[[2]]", "[[1]]");
+  const double e = std::exp(-0.5);
+  check(nearValues(runRows(*m, Method::Predict, {0, 1}), {12, 2 * e + 10}),
+        "GaussianProcessRegressor: predict (no white noise between a row and a point)");
+  check(m->methods == std::vector<std::string>{"predict", "predict_std", "predict_cov"},
+        "GaussianProcessRegressor: the runtime adds predict_std and predict_cov");
+  check(nearValues(runRows(*m, Method::PredictStd, {0}), {std::sqrt(5.0)}),
+        "GaussianProcessRegressor: predict_std = sqrt((k(x, x) - |L^-1 k|^2) * y_std^2)");
+  const std::vector<double> X = {0, 1};
+  check(nearValues(runPacked(*m, Method::PredictCov, X.data(), 2), {5, 3 * e, 3 * e, 6 - std::exp(-1.0)}),
+        "GaussianProcessRegressor: predict_cov pairs the rows (white noise on the diagonal only)");
+  std::vector<double> out(4);
+  throwsWith([&] { run(*m, Method::PredictCov, X.data(), 2, out.data()); }, "",
+             "run() refuses predict_cov, which pairs rows");
+  throwsWith([&] { gpr("{\"kind\": \"laplacian\"}", "[[2]]", "[[1]]"); }, "kind' must be sum, product",
+             "an unknown kernel kind");
+  throwsWith([&] { gpr("{\"kind\": \"matern\", \"length_scale\": [1], \"nu\": 1}", "[[2]]", "[[1]]"); },
+             "must be 0.5, 1.5, 2.5 or null", "Matern's nu without a closed form");
+  throwsWith([&] { gpr("{\"kind\": \"rbf\", \"length_scale\": [1, 1]}", "[[2]]", "[[1]]"); },
+             "1 value or 1 (one per column)", "RBF's length scales per column");
+  throwsWith([&] { gpr(kernel, "[[2, 0]]", "[[1]]"); }, "must have 1 values (row i: i + 1)",
+             "L's rows are its lower triangle");
+  throwsWith([&] { gpr(kernel, "[[0]]", "[[1]]"); }, "(the diagonal) must not be 0", "L's diagonal");
+  throwsWith([&] { gpr(kernel, "[[2]]", "[1]"); }, "must be an array of 1 rows", "alpha per point");
+  std::string deep = "{\"kind\": \"constant\", \"constant_value\": 1}";
+  for (int i = 0; i < 40; ++i) deep = "{\"kind\": \"exponentiation\", \"exponent\": 1, \"kernel\": " + deep + "}";
+  throwsWith([&] { gpr(deep, "[[2]]", "[[1]]"); }, "nests kernels more than 32 deep", "a kernel nested too deep");
+  // The other kernels at distance 1 from the point (length scale 1).
+  auto at1 = [&](const std::string& k) {
+    return (runRows(*gpr(k, "[[2]]", "[[1]]"), Method::Predict, {1})[0] - 10) / 2;
+  };
+  const double r3 = std::sqrt(3.0), r5 = std::sqrt(5.0);
+  check(nearValues({at1("{\"kind\": \"matern\", \"length_scale\": [1], \"nu\": 0.5}"),
+                    at1("{\"kind\": \"matern\", \"length_scale\": [1], \"nu\": 1.5}"),
+                    at1("{\"kind\": \"matern\", \"length_scale\": [1], \"nu\": 2.5}"),
+                    at1("{\"kind\": \"matern\", \"length_scale\": [1], \"nu\": null}"),
+                    at1("{\"kind\": \"rational_quadratic\", \"length_scale\": [1], \"alpha\": 2}"),
+                    at1("{\"kind\": \"exp_sine_squared\", \"length_scale\": [1], \"periodicity\": 4}"),
+                    at1("{\"kind\": \"dot_product\", \"sigma_0\": 2}"),
+                    at1("{\"kind\": \"product\", \"k1\": {\"kind\": \"constant\", \"constant_value\": 3}, \"k2\": "
+                        "{\"kind\": \"exponentiation\", \"exponent\": 2, \"kernel\": {\"kind\": \"rbf\", "
+                        "\"length_scale\": [1]}}}")},
+                   {std::exp(-1.0), (1 + r3) * std::exp(-r3), (1 + r5 + 5.0 / 3) * std::exp(-r5), e,
+                    std::pow(1.25, -2.0), std::exp(-2 * 0.5), 4, 3 * std::exp(-1.0)},
+                   1e-12),
+        "GP kernels: Matern 0.5, 1.5, 2.5, inf, RationalQuadratic, ExpSineSquared, DotProduct, product, power");
+
+  // GaussianProcessClassifier: f = 0.
+  auto gpc = [&](const std::string& estimators) {
+    return pipeline(
+        1, "[{\"type\": \"GaussianProcessClassifier\", \"estimators\": " + estimators + "}]",
+        "{\"task\": \"classification\", \"methods\": [\"predict\", \"predict_proba\"], \"classes\": [0, 1]}");
+  };
+  const std::string laplace =
+      "{\"kernel\": {\"kind\": \"rbf\", \"length_scale\": [1]}, \"points\": [[0]], \"f_weights\": [0], "
+      "\"W_sr\": [0.5], \"L\": [[1.25]]}";
+  auto c = gpc("[" + laplace + "]");
+  // scikit-learn's five coefficients sum to 0.99999999, not 1.
+  const double half = 0.5 * (-1854.8214151 + 3516.89893646 + 221.29346712 + 128.12323805 + -2010.49422654);
+  check(nearValues(runRows(*c, Method::PredictProba, {0.3}), {1 - half, half}, 1e-12) &&
+            sameValues(runRows(*c, Method::Predict, {0.3}), {0}),
+        "GaussianProcessClassifier: f = 0 gives half the coefficients' sum");
+  throwsWith([&] { gpc("[" + laplace + ", " + laplace + "]"); }, "must have 1 entries for 2 classes",
+             "GaussianProcessClassifier's binary models");
+
+  // The covariance estimators, EllipticEnvelope and BayesianRidge's std.
+  auto cov = pipeline(1, "[{\"type\": \"LedoitWolf\", \"location\": [1], \"precision\": [[4]]}]",
+                      "{\"task\": \"covariance\", \"methods\": [\"mahalanobis\"]}");
+  check(nearValues(runRows(*cov, Method::Mahalanobis, {2, 0.5}), {4, 1}), "LedoitWolf: mahalanobis");
+  auto envelope = pipeline(1,
+                           "[{\"type\": \"EllipticEnvelope\", \"location\": [1], \"precision\": [[4]], "
+                           "\"offset\": -2}]",
+                           "{\"task\": \"anomaly_detection\", \"methods\": [\"predict\", \"mahalanobis\"]}");
+  check(nearValues(runRows(*envelope, Method::Mahalanobis, {2}), {4}), "EllipticEnvelope: mahalanobis");
+  auto bayes = [&](const std::string& std) {
+    return pipeline(1, "[{\"type\": \"BayesianRidge\", \"coef\": [2], \"intercept\": 1, \"std\": " + std + "}]",
+                    regression);
+  };
+  auto b = bayes("{\"sigma\": [[0.5]], \"alpha\": 4, \"columns\": null, \"center\": [1]}");
+  check(nearValues(runRows(*b, Method::PredictStd, {3}), {1.5}) &&
+            b->methods == std::vector<std::string>{"predict", "predict_std"},
+        "BayesianRidge: predict_std = sqrt(xs sigma xs + 1 / alpha), xs centred");
+  check(bayes("null")->methods == std::vector<std::string>{"predict"}, "BayesianRidge without std: predict only");
+  throwsWith([&] { bayes("{\"sigma\": [[0.5]], \"alpha\": 0, \"columns\": null, \"center\": null}"); },
+             "alpha' must be a positive number", "BayesianRidge's std alpha");
+}
+
 void testProbabilistic19() {
   std::printf("v0.19 probabilistic models\n");
   const double logHalf = std::log(0.5);
@@ -2596,6 +2700,8 @@ std::set<std::string> addExpectedOutputs(const std::string& path, Model& m) {
     SampleOutput o;
     if (!methodFromName(name, &o.method)) throw std::runtime_error(expectedPath + ": unknown method " + name);
     o.width = outputWidth(m, o.method);
+    // predict_cov: row i holds its covariance with every row, targets last.
+    if (o.method == Method::PredictCov) o.width *= m.sample.rows;
     if (rows.size() != m.sample.rows) throw std::runtime_error(expectedPath + ": " + name + " rows");
     for (size_t r = 0; r < rows.size(); ++r) {
       const Value& row = rows.at(r);
@@ -2674,7 +2780,9 @@ void checkFixture(const std::string& path, bool generated) {
         {Method::StagedPredict, supports(*m, Method::StagedPredict)},
         {Method::StagedPredictProba, supports(*m, Method::StagedPredictProba)},
         {Method::StagedDecisionFunction, supports(*m, Method::StagedDecisionFunction)},
-        {Method::PredictJointLogProba, supports(*m, Method::PredictJointLogProba)}}) {
+        {Method::PredictJointLogProba, supports(*m, Method::PredictJointLogProba)},
+        {Method::PredictStd, supports(*m, Method::PredictStd)},
+        {Method::PredictCov, supports(*m, Method::PredictCov)}}) {
     const bool has = expected.count(methodName(method)) > 0;
     if (offered && !has) ++uncovered;
     if (!generated) continue;
@@ -2745,6 +2853,21 @@ void checkFixture(const std::string& path, bool generated) {
     if (o.method == Method::Transform) transformed = &o;
   }
   for (const SampleOutput& o : s.outputs) {
+    if (o.method == Method::PredictCov) {
+      // Pairs of rows: the same bits on one thread or four, and a row's
+      // pair with itself is the same alone as in the batch.
+      const std::vector<double> all = runPacked(*m, o.method, s.inputs.data(), s.rows);
+      check(sameBits(runPacked(*m, o.method, s.inputs.data(), s.rows, nullptr, &fixturePool()), all),
+            name + ": predict_cov over 4 threads is bit-identical");
+      const size_t w = outputWidth(*m, o.method), nf = m->numFeatures();
+      bool diagonal = true;
+      for (size_t r = 0; r < s.rows; ++r) {
+        const std::vector<double> one = runPacked(*m, o.method, &s.inputs[r * nf], 1);
+        for (size_t k = 0; k < w; ++k) diagonal = diagonal && sameBits({one[k]}, {all[(r * s.rows + r) * w + k]});
+      }
+      check(diagonal, name + ": predict_cov of a row alone is its pair with itself in the batch");
+      continue;
+    }
     // inverse_transform reads scikit-learn's transform output.
     const std::vector<double>& inputs = o.method == Method::InverseTransform ? transformed->values : s.inputs;
     const size_t nf = inputWidth(*m, o.method);
@@ -2887,10 +3010,10 @@ void testInspect() {
   const ModelInfo future = inspect(doc(
       kHeader, "[{\"name\": \"x\", \"type\": \"number\"}]",
       "[{\"type\": \"FutureTransformer\", \"quantiles\": [[0, 1]]}, {\"type\": \"VotingRegressor\", \"estimators\": "
-      "[{\"name\": \"a\", \"steps\": [{\"type\": \"GaussianProcessRegressor\", \"fit_X\": [[1]]}]}]}]"));
+      "[{\"name\": \"a\", \"steps\": [{\"type\": \"SpectralBiclustering\", \"fit_X\": [[1]]}]}]}]"));
   check(!future.supported() && future.steps == std::vector<std::string>{"FutureTransformer", "VotingRegressor"} &&
-            future.unsupportedSteps == std::vector<std::string>{"FutureTransformer", "GaussianProcessRegressor"} &&
-            has(future, "this runtime can't run FutureTransformer, GaussianProcessRegressor; upgrade"),
+            future.unsupportedSteps == std::vector<std::string>{"FutureTransformer", "SpectralBiclustering"} &&
+            has(future, "this runtime can't run FutureTransformer, SpectralBiclustering; upgrade"),
         "inspect names unsupported steps, nested ones too");
   check(has(inspect(doc("\"format\": \"learnkit\", \"schema_version\": 99")),
             "schema_version 99 but this runtime reads up to"),
@@ -4099,6 +4222,7 @@ int main(int argc, char** argv) {
       testKernels17();
       testSolvers18();
       testProbabilistic19();
+      testGaussianProcess19();
       testOutputCode();
       testErrors();
       testIntegrity();

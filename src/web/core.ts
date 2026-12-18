@@ -52,8 +52,8 @@ export function coreRun(
     encoded.push(encoder.encode(strings[i] as string));
     total += (encoded[i] as Uint8Array).length;
   }
-  // A ragged method (radius_neighbors) gives rows of their own lengths,
-  // which the module keeps for lk_packed().
+  // A packed method (radius_neighbors' rows of their own lengths,
+  // predict_cov's pairs of rows) gives what the module keeps for lk_packed().
   var ragged = lk._lk_ragged(method) === 1;
   var out = new Float64Array(ragged ? 0 : rows * width);
   var pX = lk._malloc((X.length > 0 ? X.length : 1) * 8);

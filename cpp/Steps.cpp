@@ -465,18 +465,87 @@ class LinearRegressor : public LinearModel {
         fail("'" + path + "link' must be identity or log (got '" + kind + "')");
       }
     }
+    readStd(json, path, width);
   }
 
   bool isClassifier() const override { return false; }
-  bool supports(Method m) const override { return m == Method::Predict; }
+  bool supports(Method m) const override { return m == Method::Predict || (m == Method::PredictStd && hasStd_); }
   size_t width(Method) const override { return 1; }
-  void compute(Method, const double* x, double* out) const override {
+  void compute(Method m, const double* x, double* out) const override {
+    if (m == Method::PredictStd) {
+      out[0] = std::sqrt(variance(x, nullptr));
+      return;
+    }
     const double eta = decision(0, x);
     out[0] = logLink_ ? std::exp(eta) : eta;
   }
+  double scaleFor(Method m, const double* x) const override {
+    if (m != Method::PredictStd) return magnitude(x);
+    // The variance's terms, over its square root (a value near 0 has the
+    // largest relative error).
+    double size = 0;
+    const double sd = std::sqrt(variance(x, &size));
+    return size / std::fmax(sd, std::sqrt(DBL_EPSILON * size));
+  }
 
  private:
+  // BayesianRidge, ARDRegression ("std": {"sigma", "alpha", "columns",
+  // "center"}): predict(return_std=True)'s variance, (X @ sigma * X).sum(1)
+  // + 1 / alpha over the kept columns, less "center" where scikit-learn
+  // subtracts X_offset_ (from 1.9).
+  void readStd(const Value& json, const std::string& path, size_t width) {
+    const Value* std = json.find("std");
+    if (!std || std->isNull()) return;
+    if (!std->isObject()) fail("'" + path + "std' must be an object or null");
+    const std::string sp = path + "std.";
+    const Value* cols = std->find("columns");
+    if (cols && !cols->isNull()) {
+      for (int64_t c : integers(*std, "columns", sp, 0, 0, static_cast<int64_t>(width) - 1)) {
+        stdColumns_.push_back(static_cast<size_t>(c));
+      }
+    } else {
+      for (size_t j = 0; j < width; ++j) stdColumns_.push_back(j);
+    }
+    const size_t k = stdColumns_.size();
+    sigma_ = matrix(*std, "sigma", sp, k, k);
+    for (double v : sigma_) {
+      if (!std::isfinite(v)) fail("'" + sp + "sigma' must hold finite numbers");
+    }
+    alpha_ = number(*std, "alpha", sp);
+    if (!(alpha_ > 0) || !std::isfinite(alpha_)) fail("'" + sp + "alpha' must be a positive number");
+    stdCenter_ = optionalColumns(*std, "center", sp, width);
+    hasStd_ = true;
+  }
+
+  double variance(const double* x, double* size) const {
+    const size_t k = stdColumns_.size();
+    std::vector<double> xs(k);
+    std::vector<double> xa(k);
+    for (size_t i = 0; i < k; ++i) {
+      const size_t c = stdColumns_[i];
+      xs[i] = stdCenter_.empty() ? x[c] : x[c] - stdCenter_[c];
+      xa[i] = stdCenter_.empty() ? std::fabs(x[c]) : std::fabs(x[c]) + std::fabs(stdCenter_[c]);
+    }
+    double q = 0, qs = 0;
+    for (size_t l = 0; l < k; ++l) {
+      double t = 0, ts = 0;
+      for (size_t j = 0; j < k; ++j) {
+        t += xs[j] * sigma_[j * k + l];
+        ts += xa[j] * std::fabs(sigma_[j * k + l]);
+      }
+      q += t * xs[l];
+      qs += ts * xa[l];
+    }
+    const double noise = 1.0 / alpha_;
+    if (size) *size = qs + noise;
+    return q + noise;
+  }
+
   bool logLink_ = false;
+  bool hasStd_ = false;
+  std::vector<size_t> stdColumns_;
+  std::vector<double> sigma_, stdCenter_;
+  double alpha_ = 1;
 };
 
 // SGDOneClassSVM: "coef": [n_features], "offset": number.
@@ -778,15 +847,22 @@ const char* methodName(Method m) {
       return "staged_decision_function";
     case Method::PredictJointLogProba:
       return "predict_joint_log_proba";
+    case Method::PredictStd:
+      return "predict_std";
+    case Method::PredictCov:
+      return "predict_cov";
+    case Method::Mahalanobis:
+      return "mahalanobis";
   }
   return "unknown";
 }
 
 bool methodFromName(const std::string& name, Method* out) {
-  for (Method m : {Method::Predict, Method::PredictProba, Method::DecisionFunction, Method::Transform,
-                   Method::ScoreSamples, Method::Apply, Method::PredictLogProba, Method::InverseTransform,
-                   Method::DecisionPath, Method::KNeighbors, Method::RadiusNeighbors, Method::StagedPredict,
-                   Method::StagedPredictProba, Method::StagedDecisionFunction, Method::PredictJointLogProba}) {
+  for (Method m :
+       {Method::Predict, Method::PredictProba, Method::DecisionFunction, Method::Transform, Method::ScoreSamples,
+        Method::Apply, Method::PredictLogProba, Method::InverseTransform, Method::DecisionPath, Method::KNeighbors,
+        Method::RadiusNeighbors, Method::StagedPredict, Method::StagedPredictProba, Method::StagedDecisionFunction,
+        Method::PredictJointLogProba, Method::PredictStd, Method::PredictCov, Method::Mahalanobis}) {
     if (name == methodName(m)) {
       *out = m;
       return true;

@@ -73,7 +73,26 @@ from sklearn.kernel_approximation import (
     RBFSampler,
     SkewedChi2Sampler,
 )
-from sklearn.covariance import EllipticEnvelope
+from sklearn.covariance import (
+    OAS,
+    EllipticEnvelope,
+    EmpiricalCovariance,
+    GraphicalLasso,
+    GraphicalLassoCV,
+    LedoitWolf,
+    MinCovDet,
+    ShrunkCovariance,
+)
+from sklearn.gaussian_process import GaussianProcessClassifier, GaussianProcessRegressor
+from sklearn.gaussian_process.kernels import (
+    RBF,
+    ConstantKernel,
+    DotProduct,
+    ExpSineSquared,
+    Matern,
+    RationalQuadratic,
+    WhiteKernel,
+)
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis, QuadraticDiscriminantAnalysis
 from sklearn.kernel_ridge import KernelRidge
 from sklearn.mixture import BayesianGaussianMixture, GaussianMixture
@@ -1328,6 +1347,46 @@ def fixtures():
     add("label_spreading_knn", LabelSpreading(kernel="knn", n_neighbors=6, alpha=0.3), partly_labelled_iris(),
         extra=nudged)
 
+    # v0.19's Gaussian processes, predict(return_std=True) and
+    # return_cov=True, and the covariance estimators (mahalanobis).
+    def bmi_only(data):
+        return data[0][["bmi"]], data[1]
+
+    def few(data, step=5):
+        X, y = data
+        return X.iloc[::step], (y[::step] if isinstance(y, np.ndarray) else y.iloc[::step])
+
+    add("gaussian_process_regressor", GaussianProcessRegressor(
+        ConstantKernel() * RBF() + WhiteKernel(), normalize_y=True, random_state=0), few(diabetes()))
+    add("gaussian_process_regressor_default", make_pipeline(StandardScaler(), GaussianProcessRegressor(
+        alpha=0.5)), few(diabetes(), 9), extra=lambda X: X.iloc[:4] * 2)
+    for nu in (0.5, 1.5, 2.5, np.inf):
+        name = "inf" if np.isinf(nu) else str(nu).replace(".", "")
+        add(f"gaussian_process_matern_{name}", make_pipeline(StandardScaler(), GaussianProcessRegressor(
+            ConstantKernel() * Matern(length_scale=np.ones(10), nu=nu) + WhiteKernel(), normalize_y=True,
+            random_state=0)), few(diabetes(), 7))
+    add("gaussian_process_rational_quadratic", make_pipeline(StandardScaler(), GaussianProcessRegressor(
+        RationalQuadratic() + WhiteKernel(), normalize_y=True, random_state=0)), few(diabetes(), 7))
+    add("gaussian_process_periodic_dot", make_pipeline(StandardScaler(), GaussianProcessRegressor(
+        ExpSineSquared(length_scale=2.0, periodicity=3.0) + ConstantKernel(0.1) * DotProduct() ** 2
+        + WhiteKernel(0.5), alpha=0.1, normalize_y=True, optimizer=None)),
+        bmi_only(few(diabetes(), 7)))  # periodic in one dimension: positive definite only there
+    add("gaussian_process_two_targets", make_pipeline(StandardScaler(), GaussianProcessRegressor(
+        RBF() + WhiteKernel(), normalize_y=True, random_state=0)), few(two_targets(), 7))
+    add("gaussian_process_classifier", make_pipeline(StandardScaler(), GaussianProcessClassifier(
+        1.0 * RBF(), random_state=0)), few(cancer(), 6), packed=True)
+    add("gaussian_process_classifier_iris", make_pipeline(StandardScaler(), GaussianProcessClassifier(
+        1.0 * RBF(), random_state=0)), few(iris_named(), 2), packed=True)
+    add("gaussian_process_classifier_matern", make_pipeline(StandardScaler(), GaussianProcessClassifier(
+        Matern(nu=2.5), random_state=0)), few(iris(), 5))
+    add("empirical_covariance", EmpiricalCovariance(), iris(), extra=nudged)
+    add("shrunk_covariance", ShrunkCovariance(shrinkage=0.2), diabetes())
+    add("ledoit_wolf", make_pipeline(StandardScaler(), LedoitWolf()), diabetes())
+    add("oas", OAS(assume_centered=True), iris())
+    add("min_cov_det", MinCovDet(random_state=0), iris(), extra=lambda X: X.iloc[:4] * 1.5)
+    add("graphical_lasso", make_pipeline(StandardScaler(), GraphicalLasso(alpha=0.2)), diabetes())
+    add("graphical_lasso_cv", GraphicalLassoCV(cv=3), iris())
+
     # Ensembles: members are whole pipelines.
     def scaled_logistic():
         return make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000))
@@ -2129,6 +2188,16 @@ def expected_outputs(model, rows, doc):
         final, Xt = _final_and_input(model, rows)
         values = np.asarray(final.predict_joint_log_proba(Xt), dtype=float)
         out["predict_joint_log_proba"] = [[None if np.isnan(v) else float(v) for v in row] for row in values]
+    # predict(return_std=True) and return_cov=True (a pipeline passes them
+    # to its last step), which the runtime offers as predict_std and
+    # predict_cov; predict_cov's row i is its covariance with each row.
+    last = doc["steps"][-1]
+    if last["type"] == "GaussianProcessRegressor" or (last["type"] in ("BayesianRidge", "ARDRegression") and last.get("std")):
+        std = np.asarray(model.predict(rows, return_std=True)[1], dtype=float)
+        out["predict_std"] = std.reshape(len(std), -1).tolist()
+        if last["type"] == "GaussianProcessRegressor":
+            cov = np.asarray(model.predict(rows, return_cov=True)[1], dtype=float)
+            out["predict_cov"] = cov.reshape(len(cov), -1).tolist()
     # A MultiOutputClassifier runs predict and predict_proba only. A
     # ClassifierChain has predict_log_proba, np.log(predict_proba), when its
     # members have predict_proba (scikit-learn offers it either way).

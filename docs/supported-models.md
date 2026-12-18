@@ -33,7 +33,7 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `LinearRegression`, `Ridge`, `Lasso`, `ElasticNet` (single target) | `predict` |
 | `LogisticRegression` (binary, multinomial, one-vs-rest) | `predict`, `predict_proba`, `decision_function` |
 | `SGDClassifier`, `SGDRegressor`, `LinearSVC` | `predict`, `decision_function`, `predict_proba` where scikit-learn has it |
-| The rest of the linear regressors: `RidgeCV`, `LassoCV`, `ElasticNetCV`, `Lars`, `LarsCV`, `LassoLars`, `LassoLarsCV`, `LassoLarsIC`, `OrthogonalMatchingPursuit`, `OrthogonalMatchingPursuitCV`, `HuberRegressor`, `QuantileRegressor`, `TheilSenRegressor`, `ARDRegression`, `BayesianRidge` (without `return_std`), `LinearSVR`, `PassiveAggressiveRegressor` (scikit-learn 1.6 to 1.9) | `predict` |
+| The rest of the linear regressors: `RidgeCV`, `LassoCV`, `ElasticNetCV`, `Lars`, `LarsCV`, `LassoLars`, `LassoLarsCV`, `LassoLarsIC`, `OrthogonalMatchingPursuit`, `OrthogonalMatchingPursuitCV`, `HuberRegressor`, `QuantileRegressor`, `TheilSenRegressor`, `ARDRegression`, `BayesianRidge` (with `predict(rows, { returnStd: true })` from v0.19), `LinearSVR`, `PassiveAggressiveRegressor` (scikit-learn 1.6 to 1.9) | `predict` |
 | `MultiTaskLasso`, `MultiTaskElasticNet`, `MultiTaskLassoCV`, `MultiTaskElasticNetCV` | `predict` (an array per row) |
 | `PoissonRegressor`, `GammaRegressor`, `TweedieRegressor` (`link` `"auto"`, `"identity"` or `"log"`) | `predict` |
 | `RANSACRegressor` (exported as its fitted `estimator_`, a model or a pipeline from this table) | `predict` |
@@ -51,7 +51,9 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `LocalOutlierFactor` with `novelty=True` (the neighbours' metrics; fitted on dense float64 data) | `predict`, `score_samples`, `decision_function`, `kneighbors` |
 | `KMeans`, `MiniBatchKMeans` (task `clustering`) | `predict` (the cluster number), `transform` (the distance to each centre) |
 | `GaussianMixture`, `BayesianGaussianMixture` (task `clustering`; every `covariance_type` and `weight_concentration_prior_type`; from v0.19) | `predict` (the component), `predict_proba`, `score_samples` |
-| `EllipticEnvelope` (from v0.19) | `predict`, `score_samples`, `decision_function` |
+| `EllipticEnvelope` (from v0.19) | `predict`, `score_samples`, `decision_function`, `mahalanobis` |
+| `EmpiricalCovariance`, `ShrunkCovariance`, `LedoitWolf`, `OAS`, `MinCovDet`, `GraphicalLasso`, `GraphicalLassoCV` (task `covariance`; from v0.19) | `mahalanobis` |
+| `GaussianProcessRegressor` (kernels `RBF`, `Matern` with `nu` 0.5, 1.5, 2.5 or inf, `RationalQuadratic`, `ExpSineSquared`, `DotProduct`, `ConstantKernel`, `WhiteKernel`, and their sums, products and powers; several targets; from v0.19) | `predict`, `predict(rows, { returnStd: true })`, `predict(rows, { returnCov: true })` |
 | `KernelDensity` (task `density`; every kernel; metrics `euclidean`, `manhattan`, `chebyshev`, `minkowski`; `sample_weight`; `rtol` and `atol` 0, the defaults; from v0.19) | `score_samples` |
 | `VotingClassifier` (soft and hard, with weights) | `predict`, `predict_proba` (soft), `transform` |
 | `VotingRegressor` | `predict`, `transform` |
@@ -105,6 +107,7 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `FastICA` (whitened or not), `GaussianRandomProjection`, `SparseRandomProjection` (from v0.17) | `transform`, `inverse_transform` |
 | `FactorAnalysis` (any `rotation`), `NeighborhoodComponentsAnalysis`, `PLSSVD` (from v0.17) | `transform` |
 | `QuadraticDiscriminantAnalysis` (`priors`, `reg_param`; from v0.19) | `predict`, `predict_proba`, `predict_log_proba`, `decision_function` |
+| `GaussianProcessClassifier` (the kernels `GaussianProcessRegressor` takes; two classes, or `multi_class="one_vs_rest"`; not `one_vs_one`, which has no `predict_proba`; from v0.19) | `predict`, `predict_proba` |
 | `KernelRidge` (kernels `linear`, `poly`, `rbf`, `sigmoid`, `cosine`, `laplacian`; one target or several; from v0.19) | `predict` |
 | `LabelPropagation`, `LabelSpreading` (kernels `rbf` and `knn`; from v0.19) | `predict`, `predict_proba` |
 | `LinearDiscriminantAnalysis` (every `solver` and `shrinkage`; from v0.17) | `predict`, `predict_proba`, `predict_log_proba`, `decision_function`, `transform` (not with `"lsqr"`); before the final step, `transform` |
