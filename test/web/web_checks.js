@@ -428,6 +428,38 @@ async function runChecks(api, files, cold) {
     'transform gives category strings back',
   );
 
+  // Binary files (.lkb, 0.19): each fixture's twin, bit for bit, sync and
+  // async (the Web Worker).
+  var binaries = names.filter(function (n) {
+    return /\.lkb$/.test(n);
+  });
+  for (var bi = 0; bi < binaries.length; bi++) {
+    var bname = binaries[bi];
+    var jsonName = bname.replace(/\.lkb$/, '.lk.json');
+    var bin = await api.loadModelAsync(files.bytes('fixtures/' + bname));
+    var ref = api.loadModel(files.text('fixtures/' + jsonName));
+    var bRows = JSON.parse(files.text('fixtures/' + jsonName)).sample.inputs;
+    var bt = bin.selfTest();
+    // The wrapper's call for each method (predict_std and predict_cov are
+    // predict's options).
+    var callOf = function (model, method) {
+      if (method === 'predict_std') return model.predict(bRows, { returnStd: true });
+      if (method === 'predict_cov') return model.predict(bRows, { returnCov: true });
+      var fn = method.replace(/_(\w)/g, function (_, c) {
+        return c.toUpperCase();
+      });
+      return model[fn](bRows);
+    };
+    var sameMethods = ref.methods.every(function (method) {
+      return method === 'inverse_transform' || JSON.stringify(callOf(bin, method)) === JSON.stringify(callOf(ref, method));
+    });
+    var asyncSame =
+      JSON.stringify(await bin[ref.methods[0].replace(/_(\w)/g, function (_, c) { return c.toUpperCase(); }) + 'Async'](bRows)) ===
+      JSON.stringify(ref[ref.methods[0].replace(/_(\w)/g, function (_, c) { return c.toUpperCase(); })](bRows));
+    check(bt.passed && sameMethods && asyncSame, bname + ': selfTest, and every method as ' + jsonName + ', sync and async');
+  }
+  check(binaries.length >= 19, 'checked the binary fixtures (' + binaries.length + ')');
+
   // Bytes, Uint8Array, iterationRange, dispose, files.
   var ubj = files.bytes('fixtures/xgb_classifier_multiclass.model.ubj');
   var fromBuffer = api.loadModel(ubj);

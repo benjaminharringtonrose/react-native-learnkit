@@ -249,6 +249,7 @@ def write(out_dir):
     out_dir = Path(out_dir)
     version = learnkit_export.__version__
     packs = "packed" in inspect.signature(export).parameters
+    binary = hasattr(learnkit_export, "to_binary")  # .lkb files, from 0.19
     written, skipped = [], []
     for name, model, X, y in models():
         model.fit(X, y) if y is not None else model.fit(X)
@@ -260,8 +261,12 @@ def write(out_dir):
             variants.append((name + "_packed", {"packed": True}))
         for file_name, options in variants:
             try:
-                export(model, out_dir / f"{file_name}.lk.json", sample=sample, **options)
+                doc = export(model, out_dir / f"{file_name}.lk.json", sample=sample, **options)
                 written.append(file_name)
+                # The binary twin, checked against the JSON file bit for bit.
+                if binary and name in ("iris_random_forest", "iris_knn") and not options:
+                    (out_dir / f"{file_name}.lkb").write_bytes(learnkit_export.to_binary(doc))
+                    written.append(file_name + ".lkb")
             except Exception as e:  # what this version can't export
                 skipped.append(f"{file_name} ({type(e).__name__})")
     print(f"learnkit-export {version}: wrote {len(written)}, skipped {len(skipped)}: {', '.join(skipped) or '-'}")

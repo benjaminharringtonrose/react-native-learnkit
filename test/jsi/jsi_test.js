@@ -181,6 +181,32 @@ function matrixOf(rows, names) {
   packed.dispose();
   fromFile.dispose();
 
+  // Binary files (.lkb, 0.19): from bytes and from a file, each method's
+  // bits as the JSON file's; inspectModelFile reads the header.
+  ['random_forest_classifier', 'gaussian_process_regressor', 'tfidf_logistic'].forEach(function (name) {
+    var lkb = FIXTURES + '/../fixtures/' + name + '.lkb';
+    var json = lk.loadModel(readText(FIXTURES + '/../fixtures/' + name + '.lk.json'));
+    var fromBytes = lk.loadModel(readBytes(lkb));
+    var fromPath = lk.loadModelFromFile(lkb);
+    var t = fromBytes.selfTest();
+    var rows = JSON.parse(readText(FIXTURES + '/../fixtures/' + name + '.lk.json')).sample.inputs;
+    var same = json.methods.every(function (method) {
+      var fn = method.replace(/_(\w)/g, function (_, c) { return c.toUpperCase(); });
+      if (fn === 'inverseTransform') return true;
+      var a = fromBytes[fn](rows), b = json[fn](rows), c = fromPath[fn](rows);
+      return sameBits(a, b) && sameBits(c, b);
+    });
+    var info = lk.inspectModelFile(lkb);
+    check(t.passed && t.values > 0 && same && info.supported && info.task === json.task,
+      name + '.lkb: loads from bytes and a file, every method as the JSON file');
+  });
+  asyncTests.push(lk.loadModelFromFileAsync(FIXTURES + '/../fixtures/kmeans.lkb').then(function (m) {
+    check(m.selfTest().passed, 'loadModelFromFileAsync reads a binary file');
+  }));
+  throws(function () { lk.loadModel(new Uint8Array([76, 75, 66, 50, 0, 0, 0, 0]).buffer); },
+    /^\[react-native-learnkit\] binary model file version '2' isn't one this runtime reads/,
+    'a later binary version');
+
   // XGBoost's and LightGBM's own files: UBJSON bytes, LightGBM text, a JSON
   // file. Each predicts as its exported fixture.
   var fx = FIXTURES + '/../fixtures/';

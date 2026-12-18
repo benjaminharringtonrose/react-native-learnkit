@@ -5,7 +5,7 @@ group: Guides
 
 # Exporting models
 
-`learnkit-export` turns a fitted estimator or `Pipeline` into a `.lk.json` file. It reads the fitted attributes in Python and writes plain JSON; the app never sees a pickle.
+`learnkit-export` turns a fitted estimator or `Pipeline` into a `.lk.json` file, or a binary `.lkb` file for large models. It reads the fitted attributes in Python and writes plain JSON; the app never sees a pickle.
 
 ## `export`
 
@@ -16,13 +16,15 @@ doc = export(pipeline, "churn.lk.json", sample=X_test[:50])
 ```
 
 - `estimator`: a fitted estimator, or a `Pipeline` whose steps are all [supported](supported-models.md). Nested pipelines are flattened, and `"passthrough"` steps are dropped.
-- `path`: where to write the file. With `path=None` nothing is written, and you get the document back as a dict.
+- `path`: where to write the file. With `path=None` nothing is written, and you get the document back as a dict. A path ending in `.lkb` writes a [binary file](loading-models.md#binary-files-for-large-models).
 - `sample`: optional input rows, a DataFrame or a 2-D array. The file stores them with the scikit-learn output for every method, so the app can check itself with [`selfTest()`](checking-parity.md). 20 to 100 held-out rows is plenty.
 - `metadata`: an optional dict of your own fields, such as a model version, the training date or metrics. The app reads it as `model.metadata`. It must be plain JSON: string keys, and strings, finite numbers, booleans, `None`, lists and dicts. Anything else, such as NaN, a `datetime` or a numpy integer, is refused rather than converted.
 
 - `text_feature`: the name of the input of a pipeline that starts with a text vectorizer and was fitted on a list of strings (`"text"` by default). The app's rows hold the text under that name: `{ text: "Where is my order?" }`. Its sample is a list of strings too. A vectorizer inside a `ColumnTransformer` reads a named DataFrame column instead.
 
 - `packed`: `True` writes long lists of numbers as base64 of their binary values ([packed arrays](model-format.md#packed-arrays)). Models made mostly of float arrays, such as linear models on many features, TF-IDF classifiers, neighbours and networks, come out about 45% smaller and load faster; tree models change little. A packed file needs react-native-learnkit 0.8 or later; older versions refuse it and say to upgrade.
+
+- `binary`: `True` writes a binary file whatever the path's extension, `False` writes JSON. By default, a path ending in `.lkb` is binary. A binary file loads several times faster than JSON for a large model and needs react-native-learnkit 0.19 or later; `to_binary(document)` gives its bytes from a document.
 
 - `target_encoder`: the fitted `LabelEncoder`, `LabelBinarizer` or `MultiLabelBinarizer` that encoded `y` before the classifier was fitted, so the app gets the original labels rather than the codes. It isn't a pipeline step: it only renames the classes in the file.
 

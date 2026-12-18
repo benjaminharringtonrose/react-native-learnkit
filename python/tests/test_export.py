@@ -1710,3 +1710,49 @@ def test_gaussian_process_classifier_sample_uses_the_lower_triangle(tmp_path):
     export(model, tmp_path / "gpc.lk.json", sample=X.iloc[::10])
     result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_binary_files_hold_each_list_in_its_narrowest_type(tmp_path):
+    from learnkit_export import to_binary
+
+    X, y = load_breast_cancer(return_X_y=True, as_frame=True)  # trees with lists past RAW_MIN
+    model = RandomForestClassifier(n_estimators=3, random_state=0).fit(X, y)
+    path = tmp_path / "forest.lkb"
+    doc = export(model, path, sample=X.iloc[:5])
+    data = path.read_bytes()
+    assert data == to_binary(doc) and data[:4] == b"LKB1"
+    length = int.from_bytes(data[4:8], "little")
+    header = json.loads(data[8 : 8 + length])
+    assert header["schema_version"] >= 2 and header["sample"] == doc["sample"]
+    tree = header["steps"][0]["trees"][0]
+    assert tree["feature"]["raw"] == "i8" and tree["threshold"]["raw"] in ("f32", "f64")
+    assert all(ref["offset"] % 8 == 0 for ref in tree.values() if isinstance(ref, dict))
+    assert (8 + length + (-(8 + length)) % 8) % 8 == 0
+    # .lk.json stays JSON; binary=True writes binary to any path.
+    export(model, tmp_path / "forest.lk.json")
+    assert (tmp_path / "forest.lk.json").read_bytes()[:1] == b"{"
+    export(model, tmp_path / "forest.bin", binary=True)
+    assert (tmp_path / "forest.bin").read_bytes()[:4] == b"LKB1"
+
+
+def test_every_fixture_as_a_binary_file_matches_its_json(tmp_path):
+    """Converts every parity fixture (packed ones too) and checks each against
+    its JSON in learnkit_test, bit for bit."""
+    import shutil
+
+    from learnkit_export import to_binary
+
+    binary = ROOT / "build" / "test" / "learnkit_test"
+    if not binary.exists():
+        pytest.skip("run `npm run test:cpp` first to build the C++ tests")
+    fixtures = sorted((ROOT / "test" / "fixtures").glob("*.lk.json"))
+    for f in fixtures:
+        shutil.copy(f, tmp_path / f.name)
+        expected = f.with_name(f.name.replace(".lk.json", ".expected.json"))
+        if expected.exists():
+            shutil.copy(expected, tmp_path / expected.name)
+        doc = json.loads(f.read_text())
+        (tmp_path / f.name.replace(".lk.json", ".lkb")).write_bytes(to_binary(doc))
+    result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-2000:]
+    assert f"{len(fixtures)} as binary files" in result.stdout

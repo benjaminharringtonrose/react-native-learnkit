@@ -1,8 +1,10 @@
 // Core file: C++17.
 #include "Packed.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 
 #include "Params.h"
@@ -22,10 +24,21 @@ struct Base64Table {
 };
 constexpr Base64Table kBase64{};
 
-enum class Element { F64, F32, I32 };
+enum class Element { F64, F32, I32, I16, I8 };
 
 size_t sizeOf(Element e) {
-  return e == Element::F64 ? 8 : 4;
+  switch (e) {
+    case Element::F64:
+      return 8;
+    case Element::F32:
+    case Element::I32:
+      return 4;
+    case Element::I16:
+      return 2;
+    case Element::I8:
+      return 1;
+  }
+  return 8;
 }
 
 // Element i of little-endian `bytes`, built from bytes so the host's byte
@@ -39,6 +52,14 @@ double element(const unsigned char* bytes, size_t i, Element e) {
     std::memcpy(&d, &u, sizeof d);
     return d;
   }
+  if (e == Element::I8) return static_cast<double>(static_cast<int8_t>(bytes[i]));
+  if (e == Element::I16) {
+    const unsigned char* p = bytes + i * 2;
+    const uint16_t u = static_cast<uint16_t>(p[0] | (p[1] << 8));
+    int16_t s;
+    std::memcpy(&s, &u, sizeof s);
+    return static_cast<double>(s);
+  }
   const unsigned char* p = bytes + i * 4;
   const uint32_t u = static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
                      (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
@@ -50,6 +71,48 @@ double element(const unsigned char* bytes, size_t i, Element e) {
   int32_t s;
   std::memcpy(&s, &u, sizeof s);
   return static_cast<double>(s);
+}
+
+// The array's dimensions (1 or 2, each from 1 to `dimLimit`) in `dims`, and
+// their product, or `limit + 1` when that is past `limit`.
+size_t shapeOf(const Value& obj, const std::string& path, size_t limit, int64_t dimLimit, size_t dims[2]) {
+  const Value& shape = params::member(obj, "shape", path + ".");
+  if (!shape.isArray() || shape.size() < 1 || shape.size() > 2) {
+    params::fail("'" + path + ".shape' must be [length] or [rows, columns]");
+  }
+  const std::vector<double> sizes = params::numberArray(shape, path + ".shape");
+  dims[0] = 0;
+  dims[1] = 1;
+  size_t product = 1;
+  for (size_t k = 0; k < sizes.size(); ++k) {
+    const std::string name = path + ".shape[" + std::to_string(k) + "]";
+    dims[k] = static_cast<size_t>(params::wholeNumber(sizes[k], name, 1, dimLimit));
+    if (dims[k] > limit / product) return limit + 1;  // checked before multiplying: no overflow
+    product *= dims[k];
+  }
+  return product;
+}
+
+std::string shapeText(const Value& obj, const size_t dims[2]) {
+  return obj["shape"].size() == 1 ? std::to_string(dims[0]) : std::to_string(dims[0]) + " x " + std::to_string(dims[1]);
+}
+
+// What parsing the plain JSON would have given: an array of numbers, or an
+// array of rows.
+Value build(const unsigned char* data, const size_t dims[2], const Value& obj, Element e) {
+  if (obj["shape"].size() == 1) {
+    std::vector<double> values(dims[0]);
+    for (size_t i = 0; i < dims[0]; ++i) values[i] = element(data, i, e);
+    return Value::makeNumberArray(std::move(values));
+  }
+  Value rows = Value::makeArray();
+  rows.mutableArray().reserve(dims[0]);
+  for (size_t r = 0; r < dims[0]; ++r) {
+    std::vector<double> row(dims[1]);
+    for (size_t c = 0; c < dims[1]; ++c) row[c] = element(data, r * dims[1] + c, e);
+    rows.mutableArray().push_back(Value::makeNumberArray(std::move(row)));
+  }
+  return rows;
 }
 
 // The array a packed object stands for.
@@ -84,42 +147,61 @@ Value unpack(const Value& obj, const std::string& path) {
   }
   const size_t count = bytes.size() / sizeOf(e);
 
-  // Every dimension is at least 1 and their product is the decoded count, so
-  // the shape can't ask for more than the data holds.
-  const Value& shape = params::member(obj, "shape", path + ".");
-  if (!shape.isArray() || shape.size() < 1 || shape.size() > 2) {
-    params::fail("'" + path + ".shape' must be [length] or [rows, columns]");
-  }
-  const std::vector<double> sizes = params::numberArray(shape, path + ".shape");
   size_t dims[2] = {0, 1};
-  size_t product = 1;
-  for (size_t k = 0; k < sizes.size(); ++k) {
-    const std::string name = path + ".shape[" + std::to_string(k) + "]";
-    dims[k] = static_cast<size_t>(params::wholeNumber(sizes[k], name, 1, static_cast<int64_t>(count == 0 ? 1 : count)));
-    product *= dims[k];
-    if (product > count) break;
-  }
+  // A dimension past the count can't fit.
+  const size_t product = shapeOf(obj, path, count, static_cast<int64_t>(count == 0 ? 1 : count), dims);
   if (product != count) {
-    params::fail(
-        "'" + path + "' has " + std::to_string(count) + " values but its shape asks for " +
-        (shape.size() == 1 ? std::to_string(dims[0]) : std::to_string(dims[0]) + " x " + std::to_string(dims[1])));
+    params::fail("'" + path + "' has " + std::to_string(count) + " values but its shape asks for " +
+                 shapeText(obj, dims));
   }
-
-  if (shape.size() == 1) {
-    std::vector<double> values(count);
-    for (size_t i = 0; i < count; ++i) values[i] = element(bytes.data(), i, e);
-    return Value::makeNumberArray(std::move(values));
-  }
-  Value rows = Value::makeArray();
-  rows.mutableArray().reserve(dims[0]);
-  for (size_t r = 0; r < dims[0]; ++r) {
-    std::vector<double> row(dims[1]);
-    for (size_t c = 0; c < dims[1]; ++c) row[c] = element(bytes.data(), r * dims[1] + c, e);
-    rows.mutableArray().push_back(Value::makeNumberArray(std::move(row)));
-  }
-  return rows;
+  return build(bytes.data(), dims, obj, e);
 }
 
+// The array a binary file's raw array stands for: `{"raw", "shape",
+// "offset"}`, its values in the buffer from `offset`.
+Value unpackRaw(const Value& obj, const std::string& path, const BinaryFile* binary) {
+  if (!binary) {
+    params::fail("'" + path + "' is a binary array ('raw'), which only a binary model file (.lkb) can hold");
+  }
+  for (const auto& [key, value] : obj.members()) {
+    if (key != "raw" && key != "shape" && key != "offset") {
+      params::fail("'" + path + "' is a binary array, which has only 'raw', 'shape' and 'offset' (found '" + key +
+                   "')");
+    }
+  }
+  const std::string& kind = params::string(obj, "raw", path + ".");
+  Element e;
+  if (kind == "f64") {
+    e = Element::F64;
+  } else if (kind == "f32") {
+    e = Element::F32;
+  } else if (kind == "i32") {
+    e = Element::I32;
+  } else if (kind == "i16") {
+    e = Element::I16;
+  } else if (kind == "i8") {
+    e = Element::I8;
+  } else {
+    params::fail("'" + path + ".raw' must be 'f64', 'f32', 'i32', 'i16' or 'i8' (got '" + kind + "')");
+  }
+  const size_t size = sizeOf(e);
+  const size_t offset = static_cast<size_t>(params::wholeNumber(
+      params::number(obj, "offset", path + "."), path + ".offset", 0, static_cast<int64_t>(binary->bufferSize)));
+  if (offset % size != 0) {
+    params::fail("'" + path + ".offset' must be a multiple of " + std::to_string(size) + " (the size of " + kind + ")");
+  }
+  const size_t available = (binary->bufferSize - offset) / size;
+  size_t dims[2] = {0, 1};
+  // Any dimension a size_t holds (32 bits in WebAssembly); the product is
+  // checked against the buffer.
+  const int64_t anyDim =
+      static_cast<int64_t>(std::min<uint64_t>(uint64_t(1) << 53, std::numeric_limits<size_t>::max()));
+  if (shapeOf(obj, path, available, anyDim, dims) > available) {
+    params::fail("'" + path + "' asks for more values than the buffer holds from offset " + std::to_string(offset) +
+                 " (" + std::to_string(available) + " " + kind + ")");
+  }
+  return build(binary->buffer + offset, dims, obj, e);
+}
 }  // namespace
 
 std::vector<unsigned char> decodeBase64(const std::string& text) {
@@ -162,29 +244,52 @@ bool canHold(const Value& v) {
 
 }  // namespace
 
-void unpackArrays(Value& v, const std::string& path) {
+void unpackArrays(Value& v, const std::string& path, const BinaryFile* binary) {
+  const auto replace = [&](Value& item, const std::string& name) {
+    if (item.isObject() && item.find("packed")) {
+      item = unpack(item, name);
+    } else if (item.isObject() && item.find("raw")) {
+      item = unpackRaw(item, name, binary);
+    } else {
+      unpackArrays(item, name, binary);
+    }
+  };
   if (v.isObject()) {
     for (auto& [key, member] : v.mutableObject()) {
-      if (!canHold(member)) continue;
-      const std::string name = path + "." + key;
-      if (member.isObject() && member.find("packed")) {
-        member = unpack(member, name);
-      } else {
-        unpackArrays(member, name);
-      }
+      if (canHold(member)) replace(member, path + "." + key);
     }
   } else if (v.type() == Value::Type::Array) {
     auto& items = v.mutableArray();
     for (size_t i = 0; i < items.size(); ++i) {
-      if (!canHold(items[i])) continue;
-      const std::string name = path + "[" + std::to_string(i) + "]";
-      if (items[i].isObject() && items[i].find("packed")) {
-        items[i] = unpack(items[i], name);
-      } else {
-        unpackArrays(items[i], name);
-      }
+      if (canHold(items[i])) replace(items[i], path + "[" + std::to_string(i) + "]");
     }
   }
+}
+
+bool readBinaryFile(const char* data, size_t size, BinaryFile* out) {
+  if (size < 3 || std::memcmp(data, "LKB", 3) != 0) return false;
+  if (size < 8) params::fail("binary model file is " + std::to_string(size) + " bytes, shorter than its 8-byte start");
+  if (data[3] != '1') {
+    const unsigned char v = static_cast<unsigned char>(data[3]);
+    params::fail(std::string("binary model file version '") + (v >= 0x20 && v < 0x7f ? std::string(1, data[3]) : "?") +
+                 "' isn't one this runtime reads (1): upgrade react-native-learnkit");
+  }
+  const auto* b = reinterpret_cast<const unsigned char*>(data);
+  const size_t headerSize = static_cast<size_t>(b[4]) | (static_cast<size_t>(b[5]) << 8) |
+                            (static_cast<size_t>(b[6]) << 16) | (static_cast<size_t>(b[7]) << 24);
+  if (headerSize > size - 8) {
+    params::fail("binary model file's header is " + std::to_string(headerSize) + " bytes, but only " +
+                 std::to_string(size - 8) + " follow");
+  }
+  const size_t end = 8 + headerSize;  // at most size: no overflow
+  const size_t padding = (8 - end % 8) % 8;
+  if (padding > size - end) params::fail("binary model file ends inside the padding after its header");
+  const size_t start = end + padding;
+  out->header = data + 8;
+  out->headerSize = headerSize;
+  out->buffer = b + start;
+  out->bufferSize = size - start;
+  return true;
 }
 
 }  // namespace learnkit

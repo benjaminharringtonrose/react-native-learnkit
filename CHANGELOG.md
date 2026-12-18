@@ -36,6 +36,14 @@ Probabilistic models.
   of `L_`, and SciPy's `cholesky(lower=True)` leaves values above the
   diagonal. The runtime uses the lower triangle, and the exporter scores a
   sample on a copy with `L_` cleaned.
+- Binary model files (`.lkb`): the document as a JSON header, its lists of
+  numbers stored raw after it, each in the narrowest type that holds it
+  exactly (int8 to float64). `export(model, "forest.lkb")` or
+  `binary=True` writes one, and `to_binary(document)` gives the bytes. They
+  load from a file or bytes like any model, with the same bits. A 400-tree
+  forest of 2.2 million nodes loads in 69 ms instead of 283 ms (Mac), from a
+  file 13% smaller. `inspectModel*` reads their header. Runtimes before 0.19
+  refuse them. JSON files are unchanged.
 
 ## 0.18.0
 

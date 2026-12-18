@@ -1039,13 +1039,18 @@ Model::LogProba logProbaFor(const std::string& finalType) {
 std::shared_ptr<Model> loadModel(const char* data, size_t size, const std::string& expectedSha256) {
   checkSha256(data, size, expectedSha256);
   if (size == 0) fail("model file is empty");
-  Value root = parseModelDocument(data, size);
-  if (!root.isObject()) fail("model file must be a JSON object");
+  // A binary file (.lkb): a learnkit document as its header, its raw arrays
+  // in the buffer after it.
+  BinaryFile binary;
+  const bool isBinary = readBinaryFile(data, size, &binary);
+  Value root = isBinary ? parseJson(binary.header, binary.headerSize) : parseModelDocument(data, size);
+  if (!root.isObject())
+    fail(isBinary ? "binary model file's header must be a JSON object" : "model file must be a JSON object");
   auto m = std::make_shared<Model>();
   readHeader(root, *m);
-  if (m->schemaVersion >= kPackedSchemaVersion) {
+  if (isBinary || m->schemaVersion >= kPackedSchemaVersion) {
     for (auto& [key, value] : root.mutableObject()) {
-      if (key == "steps") unpackArrays(value, "steps");
+      if (key == "steps") unpackArrays(value, "steps", isBinary ? &binary : nullptr);
     }
   }
   readInput(root, *m);

@@ -203,7 +203,7 @@ from sklearn.multioutput import ClassifierChain, MultiOutputClassifier, MultiOut
 from sklearn.svm import SVC, SVR, LinearSVC, LinearSVR, NuSVC, NuSVR, OneClassSVM
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
-from learnkit_export import export
+from learnkit_export import export, to_binary
 from learnkit_export._export import STAGED_METHODS, _final_and_input, kneighbors_output, radius_neighbors_output, staged_output
 
 # XGBoost and LightGBM are optional: without them their fixtures are left out.
@@ -2243,9 +2243,37 @@ def expected_outputs(model, rows, doc):
     return out
 
 
+# Fixtures also written as binary files (<name>.lkb, 0.19), one of each kind
+# of model (trees, boosters, neighbours, a packed file, text, nested and
+# 3-D arrays): learnkit_test checks each against its JSON, bit for bit. The
+# Python tests convert every fixture, in a temporary folder.
+BINARY = (
+    "random_forest_classifier",
+    "random_forest_missing",
+    "random_forest_string_labels",
+    "extra_trees_regressor",
+    "gradient_boosting_multiclass",
+    "hist_gradient_boosting_categorical",
+    "xgb_classifier_multiclass",
+    "lgbm_classifier_multiclass",
+    "mlp_classifier_relu",
+    "svc_rbf_probability",
+    "tfidf_logistic",
+    "column_transformer_ordinal_forest",
+    "knn_classifier",
+    "nearest_neighbors_brute_raw",
+    "gaussian_mixture_full",
+    "gaussian_process_regressor",
+    "gaussian_process_classifier",
+    "kmeans",
+    "one_hot_encoder_infrequent",
+)
+
+
 def generate(out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
-    for old in [*out_dir.glob("*.lk.json"), *out_dir.glob("*.model.*"), *out_dir.glob("*.expected.json")]:
+    for old in [*out_dir.glob("*.lk.json"), *out_dir.glob("*.lkb"), *out_dir.glob("*.model.*"),
+                *out_dir.glob("*.expected.json")]:
         old.unlink()
     names = []
     with warnings.catch_warnings():
@@ -2262,6 +2290,8 @@ def generate(out_dir):
             rows = sample_rows(model, X, extra(X) if extra else None,
                                spread=not getattr(extra, "replaces_sample", False))
             doc = export(model, out_dir / f"{name}.lk.json", sample=rows, packed=packed, target_encoder=target)
+            if name in BINARY:
+                (out_dir / f"{name}.lkb").write_bytes(to_binary(doc))
             expected = expected_outputs(model, rows, doc)
             if expected:
                 (out_dir / f"{name}.expected.json").write_text(json.dumps(expected, separators=(",", ":")) + "\n")
@@ -2272,6 +2302,10 @@ def generate(out_dir):
                 booster = final.booster_ if hasattr(final, "booster_") else final.get_booster()
                 booster.save_model(path)
             names.append(name)
+    # XGBoost's and LightGBM's fixtures are skipped where they aren't installed.
+    missing = {n for n in set(BINARY) - set(names) if not n.startswith(("xgb_", "lgbm_"))}
+    if missing:
+        raise SystemExit(f"BINARY names fixtures that don't exist: {sorted(missing)}")
     return names
 
 

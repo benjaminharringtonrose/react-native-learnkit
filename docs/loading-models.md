@@ -83,6 +83,17 @@ const model = await loadModelFromFileAsync(asset.localUri!);
 
 The file is read and parsed in native code, off the JS thread, and its text never becomes a JavaScript string.
 
+## Binary files for large models
+
+For a large model, mostly a big tree ensemble, export a [binary file](model-format.md#binary-files) instead: `export(model, "forest.lkb")`. Its lists of numbers are stored as raw values, so loading copies them rather than parsing text: a 400-tree forest of 2.2 million nodes loads in 69 ms instead of 283 ms on a Mac (the phone numbers are in proportion). It loads the same way as JSON from a file or from bytes, `loadModelFromFile*` or `loadModel*` with an `ArrayBuffer` or `Uint8Array`, and gives the same bits. It can't be imported as an object: bundle it as an asset (add `'lkb'` to `resolver.assetExts` in `metro.config.js`), or download it.
+
+```ts
+const [asset] = await Asset.loadAsync(require('./models/forest.lkb'));
+const model = await loadModelFromFileAsync(asset.localUri!);
+```
+
+It needs react-native-learnkit 0.19 or later; an older version refuses it with a parse error, so ship it with an app update rather than to installed apps. On the web, fetch it as bytes: `loadModelAsync(await (await fetch(url)).arrayBuffer())`.
+
 ## Downloading at runtime
 
 A model can come from your server, which lets you update it without an app release. Download it to a file and load the file; the download is also kept for the next launch:
