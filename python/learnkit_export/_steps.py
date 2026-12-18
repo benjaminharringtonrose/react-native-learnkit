@@ -1188,8 +1188,8 @@ def _one_vs_rest(step):
     # One binary member per class (one for two classes), each fitted on 0/1.
     # sklearn scores with decision_function when the member has one, else
     # predict_proba[:, 1] (multiclass._predict_binary).
-    if step.label_binarizer_.y_type_ not in ("multiclass", "binary"):
-        raise ExportError("OneVsRestClassifier: multilabel targets aren't supported")
+    # Multilabel: a member per label, each thresholded on its own (classes_
+    # are the labels' numbers).
     members = []
     for name, est in zip([str(c) for c in step.classes_], step.estimators_):
         if type(est).__name__ == "_ConstantPredictor":
@@ -2173,7 +2173,8 @@ def _mlp(step):
 
 @register("MLPClassifier")
 def _mlp_classifier(step):
-    if step._label_binarizer.y_type_ not in ("binary", "multiclass"):
+    # Multilabel: a logistic unit per label (output.classes per label).
+    if step._label_binarizer.y_type_ not in ("binary", "multiclass", "multilabel-indicator"):
         raise ExportError(
             f"MLPClassifier fitted on {step._label_binarizer.y_type_} targets is not supported: "
             "fit it on one column of class labels"

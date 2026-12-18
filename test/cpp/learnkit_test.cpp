@@ -1285,7 +1285,7 @@ void testMultiOutputClassifier() {
         load(doc(v3, features, "[" + lr("1") + "]",
                  "{\"task\": \"classification\", \"classes\": [[0, 1], [0, 1]], \"methods\": [\"predict\"]}"));
       },
-      "which only a final MultiOutputClassifier or ClassifierChain step", "a single-output model");
+      "which only a final MultiOutputClassifier, ClassifierChain", "a single-output model");
   // The sample: a label per output, each one of that output's classes.
   auto sample = [](const char* predict) {
     return std::string(", \"sample\": {\"inputs\": [{\"x0\": 2}], \"outputs\": {\"predict\": [") + predict + "]}}";
@@ -1371,6 +1371,52 @@ void testChains() {
     auto m = load(doc(kHeader, features, r, "{\"task\": \"regression\", \"targets\": 2, \"methods\": [\"predict\"]}"));
     const auto p = runRows(*m, Method::Predict, {1.0});
     check(p.size() == 2 && p[0] == 3 && p[1] == 9, "regressor chain: the second reads the first");
+  }
+}
+
+void testMultilabel() {
+  std::printf("multilabel\n");
+  const std::string v3 = "\"format\": \"learnkit\", \"schema_version\": 3";
+  const std::string features = "[{\"name\": \"x0\", \"type\": \"number\"}]";
+  auto member = [](const char* name) {
+    return std::string("{\"name\": \"") + name +
+           "\", \"steps\": [{\"type\": \"LogisticRegression\", \"coef\": [[1]], \"intercept\": [0], \"proba\": "
+           "\"logistic\"}]}";
+  };
+  const std::string ovr =
+      "[{\"type\": \"OneVsRestClassifier\", \"response\": \"decision_function\", \"estimators\": [" + member("0") +
+      ", " + member("1") + "]}]";
+  const std::string two = "{\"task\": \"classification\", \"classes\": [[0, 1], [0, 1]], \"methods\": [\"predict\"]}";
+  {
+    auto m = load(doc(v3, features, ovr, two));
+    const auto p = runRows(*m, Method::Predict, {1.0, -1.0});
+    check(p.size() == 4 && p[0] == 1 && p[1] == 1 && p[2] == 0 && p[3] == 0,
+          "multilabel one-vs-rest: 0 or 1 per label");
+  }
+  throwsWith(
+      [&] {
+        load(doc(v3, features, ovr,
+                 "{\"task\": \"classification\", \"classes\": [[0, 1], [0, 1, 2]], \"methods\": [\"predict\"]}"));
+      },
+      "is multilabel, so 'output.classes[1]' must have two classes", "a multilabel label with three classes");
+  throwsWith(
+      [&] {
+        load(doc(v3, features, ovr,
+                 "{\"task\": \"classification\", \"classes\": [[0, 1], [0, 1], [0, 1]], \"methods\": [\"predict\"]}"));
+      },
+      "'steps[0].estimators' must have 3 entries", "a member per label");
+  const std::string mlp =
+      "[{\"type\": \"MLPClassifier\", \"activation\": \"relu\", \"out_activation\": \"logistic\", \"layers\": "
+      "[{\"coef\": [[1, -1, 2]], \"intercept\": [0, 0, 0]}]}]";
+  throwsWith([&] { load(doc(v3, features, mlp, two)); }, "a multilabel model needs a logistic unit per label (2)",
+             "multilabel MLP units");
+  {
+    auto m =
+        load(doc(v3, features, mlp,
+                 "{\"task\": \"classification\", \"classes\": [[0, 1], [0, 1], [0, 1]], \"methods\": [\"predict\", "
+                 "\"predict_proba\"]}"));
+    const auto p = runRows(*m, Method::Predict, {1.0});
+    check(p.size() == 3 && p[0] == 1 && p[1] == 0 && p[2] == 1, "multilabel MLP: a unit per label");
   }
 }
 
@@ -3339,6 +3385,7 @@ int main(int argc, char** argv) {
       testV014Steps();
       testMultiOutputClassifier();
       testChains();
+      testMultilabel();
       testErrors();
       testIntegrity();
       testInspect();

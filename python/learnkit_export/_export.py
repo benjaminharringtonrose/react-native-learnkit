@@ -336,8 +336,18 @@ def _sample(estimator, X, methods, feature_names, features):
     return {"inputs": inputs, "outputs": outputs}
 
 
+def _multilabel(final):
+    """A OneVsRestClassifier or MLPClassifier fitted on a 0/1 indicator per label."""
+    binarizer = getattr(final, "label_binarizer_", None) or getattr(final, "_label_binarizer", None)
+    return type(final).__name__ in ("OneVsRestClassifier", "MLPClassifier") and getattr(
+        binarizer, "y_type_", None
+    ) == "multilabel-indicator"
+
+
 def _classes_per_output(final):
     """Each output's classes_ of a classifier with several outputs."""
+    if _multilabel(final):  # an indicator per label
+        return [np.array([0, 1])] * len(final.classes_)
     if type(final).__name__ == "MultiOutputClassifier":
         return [_unfrozen(e).classes_ for e in final.estimators_]
     if type(final).__name__ == "ClassifierChain":  # classes_ is in chain order
@@ -447,7 +457,7 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
         targets = len(exported[-1]["layers"][-1]["intercept"])  # one output unit per target
     if targets > 1:
         methods = ["predict"]  # the runtime predicts several targets; apply etc. stay single-target
-    multi_output = exported[-1]["type"] in ("MultiOutputClassifier", "ClassifierChain")
+    multi_output = exported[-1]["type"] in ("MultiOutputClassifier", "ClassifierChain") or _multilabel(final)
     if multi_output:
         # A label per output; trees, forests and k-neighbours fitted on several
         # class columns are written as one copy per output, without their

@@ -1251,6 +1251,13 @@ def fixtures():
     add("classifier_chain_tree", ClassifierChain(DecisionTreeClassifier(max_depth=4, random_state=0)), multilabel())
     add("classifier_chain_scaled", make_pipeline(StandardScaler(), ClassifierChain(SVC(probability=True, random_state=0))),
         multilabel(n=120))
+    # Multilabel: a 0/1 indicator per label.
+    add("ovr_multilabel_logistic", OneVsRestClassifier(make_pipeline(StandardScaler(), LogisticRegression())),
+        multilabel())
+    add("ovr_multilabel_svc", OneVsRestClassifier(LinearSVC()), multilabel())
+    add("ovr_multilabel_nb", OneVsRestClassifier(GaussianNB()), multilabel())
+    add("mlp_multilabel", make_pipeline(StandardScaler(), MLPClassifier(hidden_layer_sizes=(12,), max_iter=400,
+                                                                        random_state=0)), multilabel())
     add("regressor_chain_ridge", RegressorChain(Ridge(), order=[1, 0]), two_targets())
     add("regressor_chain_forest", RegressorChain(RandomForestRegressor(n_estimators=8, max_depth=4, random_state=0)),
         two_targets())

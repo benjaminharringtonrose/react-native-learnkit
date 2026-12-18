@@ -454,10 +454,22 @@ class OneVsRest : public Estimator {
       }
       zeroSumNaN_ = zero->string() == "nan";
     }
+    // Multilabel (output.classes per output, each [0, 1]): a member per
+    // label, each label 1 where its member's score passes the threshold.
+    multilabel_ = !in.outputClasses.empty();
+    if (multilabel_) {
+      for (size_t k = 0; k < in.outputClasses.size(); ++k) {
+        if (in.outputClasses[k] != 2) {
+          fail(in.label + " is multilabel, so 'output.classes[" + std::to_string(k) + "]' must have two classes");
+        }
+      }
+      classes_ = in.outputClasses.size();
+    }
     StepInput binary = in;
     binary.numClasses = 2;
+    binary.outputClasses.clear();
     members_ = readMembers(binary, Task::Classification, "OneVsRestClassifier");
-    const size_t expected = classes_ == 2 ? 1 : classes_;
+    const size_t expected = classes_ == 2 && !multilabel_ ? 1 : classes_;
     if (members_.size() != expected) {
       fail("'" + in.path + "estimators' must have " + std::to_string(expected) + " entries (one per class" +
            (classes_ == 2 ? ", one for two classes)" : ")"));
@@ -481,7 +493,7 @@ class OneVsRest : public Estimator {
            (m == Method::DecisionFunction && decisionFunction_);
   }
   size_t width(Method m) const override {
-    if (m == Method::Predict) return 1;
+    if (m == Method::Predict) return multilabel_ ? classes_ : 1;
     if (m == Method::DecisionFunction) return members_.size();
     return classes_;
   }
@@ -489,6 +501,21 @@ class OneVsRest : public Estimator {
   void compute(Method m, const double* x, double* out) const override {
     if (m == Method::DecisionFunction) {
       for (size_t i = 0; i < members_.size(); ++i) members_[i].pipeline->compute(m, x, &out[i]);
+      return;
+    }
+    if (multilabel_) {
+      // Each member's own answer: predict_proba its second probability, not
+      // divided by the row's sum; predict 1 above the threshold.
+      if (m == Method::PredictProba) {
+        std::vector<double> p(2);
+        for (size_t i = 0; i < members_.size(); ++i) {
+          members_[i].pipeline->compute(Method::PredictProba, x, p.data());
+          out[i] = p[1];
+        }
+        return;
+      }
+      const std::vector<double> scores = scoresOf(x);
+      for (size_t i = 0; i < scores.size(); ++i) out[i] = scores[i] > (decision_ ? 0.0 : 0.5) ? 1 : 0;
       return;
     }
     if (m == Method::PredictProba) {
@@ -531,6 +558,7 @@ class OneVsRest : public Estimator {
   bool unsettled(const double* x) const override { return anyUnsettled(members_, x); }
 
   bool predictScores(const double* x, std::vector<double>& out) const override {
+    if (multilabel_) return false;
     out = scoresOf(x);
     if (out.size() == 1 && !decision_) out[0] -= 0.5;
     return true;
@@ -557,6 +585,7 @@ class OneVsRest : public Estimator {
   bool decisionFunction_ = true;
   bool lastTie_ = false;     // "ties": "last"
   bool zeroSumNaN_ = false;  // "zero_sum": "nan"
+  bool multilabel_ = false;  // output.classes per label
   std::vector<Member> members_;
 };
 

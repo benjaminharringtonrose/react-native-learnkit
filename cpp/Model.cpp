@@ -376,16 +376,18 @@ void readSteps(const Value& root, Model& m) {
   std::vector<size_t> outputClasses;
   for (const auto& c : m.outputClasses) outputClasses.push_back(c.size());
   if (!outputClasses.empty()) {
-    // Only a MultiOutputClassifier reads classes per output.
+    // Only these final steps read classes per output (OneVsRestClassifier
+    // and MLPClassifier fitted on a label indicator).
+    static const std::unordered_set<std::string> multiOutput = {"MultiOutputClassifier", "ClassifierChain",
+                                                                 "OneVsRestClassifier", "MLPClassifier"};
     const Value& steps = requireArray(root, "steps", "");
     const Value* type = steps.size() > 0 && elementIsObject(steps, steps.size() - 1)
                             ? steps.at(steps.size() - 1).find("type")
                             : nullptr;
-    if (!type || !type->isString() ||
-        (type->string() != "MultiOutputClassifier" && type->string() != "ClassifierChain")) {
+    if (!type || !type->isString() || !multiOutput.count(type->string())) {
       fail(
-          "'output.classes' lists classes per output, which only a final MultiOutputClassifier or ClassifierChain step "
-          "predicts");
+          "'output.classes' lists classes per output, which only a final MultiOutputClassifier, ClassifierChain, "
+          "OneVsRestClassifier or MLPClassifier step predicts");
     }
   }
   Chain chain = readChain(root, "", "", names, kinds, m.strings, m.classes.size(), m.task,

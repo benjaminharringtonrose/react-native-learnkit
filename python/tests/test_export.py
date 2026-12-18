@@ -302,6 +302,23 @@ def test_chains_record_their_order_and_what_they_feed_on():
     assert reg["output"]["targets"] == 2 and reg["steps"][0]["order"] == [1, 0] and reg["schema_version"] == 1
 
 
+def test_multilabel_one_vs_rest_and_mlp():
+    from sklearn.datasets import make_multilabel_classification
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.multiclass import OneVsRestClassifier
+    from sklearn.neural_network import MLPClassifier
+
+    X, Y = make_multilabel_classification(n_samples=80, n_classes=3, random_state=0)
+    model = OneVsRestClassifier(LogisticRegression()).fit(X, Y)
+    ovr = build_document(model, sample=X[:4])
+    assert ovr["schema_version"] == 3 and ovr["output"]["classes"] == [[0, 1]] * 3
+    assert len(ovr["steps"][0]["estimators"]) == 3
+    assert ovr["sample"]["outputs"]["predict"] == model.predict(X[:4]).tolist()  # a 0/1 row per sample
+    assert np.array(ovr["sample"]["outputs"]["predict_proba"]).shape == (4, 3)
+    mlp = build_document(MLPClassifier(hidden_layer_sizes=(4,), max_iter=50, random_state=0).fit(X, Y))
+    assert mlp["output"]["classes"] == [[0, 1]] * 3 and mlp["steps"][0]["out_activation"] == "logistic"
+
+
 def test_hist_gradient_boosting_links():
     from sklearn.ensemble import HistGradientBoostingRegressor
 
@@ -588,13 +605,15 @@ def test_temperature_calibration_document():
         assert "calibrators" not in fold and fold["classes"] == [0, 1, 2]
 
 
-def test_refuses_multilabel_one_vs_rest():
+def test_multilabel_one_vs_rest_refuses_a_constant_label():
     from sklearn.multiclass import OneVsRestClassifier
 
     X, _ = iris_frame()
-    Y = np.stack([(X.iloc[:, 0] > 5.8).astype(int), (X.iloc[:, 2] > 4).astype(int)], axis=1)
-    model = OneVsRestClassifier(LogisticRegression(max_iter=1000)).fit(X, Y)
-    with pytest.raises(ExportError, match="multilabel"):
+    Y = np.stack([(X.iloc[:, 0] > 5.8).astype(int), np.ones(len(X), dtype=int)], axis=1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # "Label 1 is present in all training examples"
+        model = OneVsRestClassifier(LogisticRegression(max_iter=1000)).fit(X, Y)
+    with pytest.raises(ExportError, match="class '1' was constant in training"):
         build_document(model)
 
 
@@ -1013,10 +1032,7 @@ def test_mlp_refusals():
     X, y = load_iris(return_X_y=True)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        multilabel = MLPClassifier(max_iter=5, random_state=0).fit(X, np.column_stack([y == 0, y == 1]))
         float32 = MLPRegressor(max_iter=5, random_state=0).fit(X.astype(np.float32), y.astype(np.float32))
-    with pytest.raises(ExportError, match="multilabel-indicator targets"):
-        build_document(multilabel)
     with pytest.raises(ExportError, match="float32"):
         build_document(float32)
 
