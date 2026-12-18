@@ -363,6 +363,7 @@ async function runChecks(api, files, cold) {
     /^\[react-native-learnkit\] row 0 has no '/,
     'a missing feature',
   );
+  check(churn.numFeatures === churn.featureNames.length && churn.numFeatures > 0, 'numFeatures');
   throws(
     function () {
       churn.predict(new Float64Array(churn.featureNames.length));

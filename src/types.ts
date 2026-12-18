@@ -307,6 +307,8 @@ export interface NativeLearnkitModel {
   readonly outputNames: ClassLabel[] | undefined;
   /** Values `predict` gives per row: more than 1 for a multi-output model. */
   readonly targets: number;
+  /** The input columns: `featureNames.length`, without building the names. */
+  readonly numFeatures: number;
   readonly featureNames: string[];
   readonly featureTypes: FeatureType[];
   /** Each category feature's known strings, by feature name. */
@@ -421,6 +423,7 @@ export type WorkletModel = Pick<
   | 'outputClasses'
   | 'outputNames'
   | 'targets'
+  | 'numFeatures'
   | 'featureNames'
   | 'featureTypes'
   | 'featureCategories'

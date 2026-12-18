@@ -99,7 +99,8 @@ function matrixOf(rows, names) {
   check(lk.supportedSteps.indexOf('LogisticRegression') >= 0, 'supportedSteps lists the linear models');
   check(m.hasSample === true && m.sklearnVersion === '1.10.0', 'sample, sklearnVersion');
   var keys = Object.keys(m);
-  ['featureNames', 'outputClasses', 'outputNames', 'dispose', 'predict', 'predictProba', 'decisionFunction',
+  check(m.numFeatures === 3 && m.numFeatures === m.featureNames.length, 'numFeatures');
+  ['numFeatures', 'featureNames', 'outputClasses', 'outputNames', 'dispose', 'predict', 'predictProba', 'decisionFunction',
     'predictAsync', 'selfTest', 'selfTestAsync', 'score', 'scoreAsync'].forEach(function (k) { check(keys.indexOf(k) >= 0, 'getPropertyNames lists ' + k); });
 
   // Methods on row objects and on a Float64Array.
@@ -163,10 +164,55 @@ function matrixOf(rows, names) {
   asyncTests.push(rejects(lk.loadModelAsync(42), /must be a string or an ArrayBuffer/, 'loadModelAsync rejects bad source'));
   throws(function () { m.task = 'x'; }, /^\[react-native-learnkit\] model is read-only/, 'read-only');
 
+  // A Float64Array that lies about its length or offset is refused: the
+  // check divides, so no product wraps past it.
+  [Math.pow(2, 61) + 3, Math.pow(2, 64), 1e300, Infinity, NaN, -3, 4.5, 6].forEach(function (length) {
+    var lying = new Float64Array(3);
+    Object.defineProperty(lying, 'length', { value: length });
+    throws(function () { m.predict(lying); }, /^\[react-native-learnkit\] Float64Array is out of bounds of its buffer/,
+      'a Float64Array claiming length ' + length);
+  });
+  [Math.pow(2, 64), 32, -8, NaN, 0.5].forEach(function (offset) {
+    var lying = new Float64Array(3);
+    Object.defineProperty(lying, 'byteOffset', { value: offset });
+    throws(function () { m.predict(lying); }, /Float64Array is out of bounds of its buffer/,
+      'a Float64Array claiming byteOffset ' + offset);
+  });
+  var lyingY = new Float64Array(1);
+  Object.defineProperty(lyingY, 'length', { value: Math.pow(2, 61) + 1 });
+  throws(function () { m.score(matrix.subarray(0, 3), lyingY); }, /y is out of bounds of its buffer/, 'score: a lying y');
+  check(m.predict(new Float64Array(new ArrayBuffer(64), 16, 3)).length === 1, 'a Float64Array at an offset in its buffer');
+
+  // Many async calls at once: they queue on a fixed set of threads (a
+  // thread each, before 0.20), and every one settles with the sync answer.
+  var burstExpected = m.predictProba(matrix);
+  var burst = [];
+  for (var bi = 0; bi < 300; ++bi) {
+    burst.push(bi % 10 === 0 ? lk.loadModelAsync(classifierText).then(function (loaded) { return loaded.predictProbaAsync(matrix); })
+      : bi % 10 === 1 ? m.selfTestAsync().then(function (t) { return t.passed ? burstExpected : null; })
+        : m.predictProbaAsync(matrix));
+  }
+  asyncTests.push(Promise.all(burst).then(function (all) {
+    check(all.length === 300 && all.every(function (p) { return p !== null && sameBits(p, burstExpected); }),
+      '300 async calls at once all settle with the sync bits');
+  }));
+
   var r = lk.loadModel(readBytes(FIXTURES + '/regression_minimal.lk.json'));
   check(r.task === 'regression' && r.classes === undefined, 'ArrayBuffer source, no classes');
   r.dispose();
   check(r.isDisposed === true && r.task === undefined, 'dispose');
+
+  // The collector is told a model's size (its file's), and gets it back on
+  // dispose(): to it a host object is otherwise a few bytes.
+  if (typeof externalBytes === 'function' && externalBytes() !== undefined) {
+    var bigText = readText(FIXTURES + '/../fixtures/random_forest_classifier.lk.json');
+    var before = externalBytes();
+    var big = lk.loadModel(bigText);
+    var held = externalBytes() - before;
+    check(held >= bigText.length * 0.9 && held <= bigText.length * 4 + 1024, 'a loaded model counts as its file\'s size to the collector (' + held + ' for ' + bigText.length + ')');
+    big.dispose();
+    check(externalBytes() - before < bigText.length * 0.1, 'dispose() gives the size back');
+  }
 
   // Packed arrays (schema_version 2) load from text and from a file.
   var packedPath = FIXTURES + '/../fixtures/packed_tfidf_logistic.lk.json';

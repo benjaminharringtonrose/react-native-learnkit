@@ -151,7 +151,7 @@ Point it back at the previous file to roll back. Exporting with a `sample` is wh
 
 ## Swapping and freeing models
 
-Native memory is freed when the model object is garbage-collected. Call `dispose()` to free it at once, for example when swapping a large model for a new version:
+Native memory is freed when the model object is garbage-collected. The collector is told each model's size (its file's), so models an app drops are collected as their memory adds up, not only as the JavaScript heap grows. Call `dispose()` to free it at once, for example when swapping a large model for a new version:
 
 ```ts
 const next = await loadModelAsync(newText);

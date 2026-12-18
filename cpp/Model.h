@@ -112,6 +112,7 @@ struct Model {
   std::vector<Label> outputNames;
   size_t targets = 1;                // values predict gives per row: targets, or outputClasses.size()
   std::vector<std::string> methods;  // sklearn method names, e.g. "predict_proba"
+  size_t sourceBytes = 0;            // the size of the file it was read from
   bool hasSample = false;            // a parity sample is embedded
   Sample sample;
 

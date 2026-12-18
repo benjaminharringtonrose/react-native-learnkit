@@ -1058,6 +1058,7 @@ std::shared_ptr<Model> loadModel(const char* data, size_t size, const std::strin
   if (!root.isObject())
     fail(isBinary ? "binary model file's header must be a JSON object" : "model file must be a JSON object");
   auto m = std::make_shared<Model>();
+  m->sourceBytes = size;
   readHeader(root, *m);
   if (isBinary || m->schemaVersion >= kPackedSchemaVersion) {
     for (auto& [key, value] : root.mutableObject()) {

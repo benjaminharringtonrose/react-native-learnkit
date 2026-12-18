@@ -181,6 +181,11 @@ export class LearnkitModel {
     return this.live().featureNames;
   }
 
+  /** How many input columns: `featureNames.length`. */
+  get numFeatures(): number {
+    return this.live().numFeatures;
+  }
+
   /** Type of each input column, aligned with `featureNames`. */
   get featureTypes(): FeatureType[] {
     return this.live().featureTypes;
@@ -909,7 +914,7 @@ export class LearnkitModel {
   }
 
   private rowCount(input: Rows): number {
-    return input instanceof Float64Array ? input.length / this.native.featureNames.length : input.length;
+    return input instanceof Float64Array ? input.length / this.native.numFeatures : input.length;
   }
 
   // A classifier's native predict gives class indices.
