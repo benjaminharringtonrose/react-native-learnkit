@@ -1589,3 +1589,26 @@ def test_pls_with_several_targets_predicts_each():
     Y = np.column_stack([X.iloc[:, 0] * 2, X.iloc[:, 1] - 1])
     doc = build_document(PLSRegression(n_components=2).fit(X.iloc[:, 2:], Y))
     assert doc["output"]["targets"] == 2 and doc["output"]["methods"] == ["predict"]
+
+
+def test_kernel_steps_refuse_what_the_runtime_cant_compute():
+    from sklearn.cluster import FeatureAgglomeration
+    from sklearn.decomposition import KernelPCA
+    from sklearn.kernel_approximation import Nystroem
+
+    X, _ = iris_frame()
+    with pytest.raises(ExportError, match="KernelPCA\\(kernel='precomputed'\\) is not supported"):
+        K = X.to_numpy() @ X.to_numpy().T
+        build_document(KernelPCA(n_components=2, kernel="precomputed").fit(K))
+    with pytest.raises(ExportError, match="kernel_params"):
+        build_document(Nystroem(kernel="poly", kernel_params={"degree": 2}, n_components=5, random_state=0).fit(X))
+    with pytest.raises(ExportError, match="pooling_func='var'"):
+        build_document(FeatureAgglomeration(n_clusters=2, pooling_func=np.var).fit(X))
+
+
+def test_feature_agglomeration_is_a_transformer():
+    from sklearn.cluster import FeatureAgglomeration
+
+    X, y = iris_frame()
+    doc = build_document(make_pipeline(FeatureAgglomeration(n_clusters=2), LogisticRegression()).fit(X, y))
+    assert [s["type"] for s in doc["steps"]] == ["FeatureAgglomeration", "LogisticRegression"]

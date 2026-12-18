@@ -103,6 +103,9 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `FactorAnalysis` (any `rotation`), `NeighborhoodComponentsAnalysis`, `PLSSVD` (from v0.17) | `transform` |
 | `LinearDiscriminantAnalysis` (every `solver` and `shrinkage`; from v0.17) | `predict`, `predict_proba`, `predict_log_proba`, `decision_function`, `transform` (not with `"lsqr"`); before the final step, `transform` |
 | `PLSRegression`, `PLSCanonical`, `CCA` (one target or several; from v0.17) | `predict`, `transform` (one target) |
+| `KernelPCA` (kernels `linear`, `poly`, `rbf`, `sigmoid`, `cosine`; from v0.17) | `transform`, `inverse_transform` (with `fit_inverse_transform=True`) |
+| `Nystroem` (kernels `linear`, `poly`, `rbf`, `sigmoid`, `cosine`, `laplacian`), `RBFSampler`, `SkewedChi2Sampler`, `AdditiveChi2Sampler`, `PolynomialCountSketch`, `BernoulliRBM` (from v0.17) | `transform` |
+| `FeatureAgglomeration` (`pooling_func` `np.mean`, `np.max`, `np.min` or `np.median`; from v0.17) | `transform`, `inverse_transform` |
 | `TargetEncoder` (binary, multiclass and continuous targets; string and number categories) | `transform` |
 | Feature selectors: `VarianceThreshold`, `SelectKBest`, `SelectPercentile`, `SelectFpr`, `SelectFdr`, `SelectFwe`, `GenericUnivariateSelect`, `SelectFromModel`, `RFE`, `RFECV`, `SequentialFeatureSelector` | `transform`, `inverse_transform` |
 

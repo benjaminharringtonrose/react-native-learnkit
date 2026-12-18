@@ -640,6 +640,139 @@ def _lda(step):
     return doc
 
 
+@register("BernoulliRBM")
+def _bernoulli_rbm(step):
+    # transform: expit(X @ components_.T + intercept_hidden_)
+    doc = _projection("BernoulliRBM", [(step.components_, step.intercept_hidden_)])
+    return {"type": "BernoulliRBM", **doc, "activation": "logistic"}
+
+
+KERNELS = ("linear", "poly", "rbf", "sigmoid", "cosine", "laplacian")
+
+
+def _kernel(name, kernel, gamma, degree, coef0, points):
+    if not isinstance(kernel, str) or kernel not in KERNELS:
+        raise ExportError(
+            f"{name}(kernel={kernel!r}) is not supported; use one of {', '.join(KERNELS)} (callable and precomputed "
+            "kernels can't be written to a file)"
+        )
+    if sp.issparse(points):
+        raise ExportError(f"{name} was fitted on sparse data; the runtime takes dense rows")
+    return {
+        "kernel": kernel,
+        "gamma": _float(gamma, f"{name} gamma"),
+        "degree": _float(degree, f"{name} degree"),
+        "coef0": _float(coef0, f"{name} coef0"),
+        "points": _matrix(points, f"{name} points", name),
+    }
+
+
+@register("KernelPCA")
+def _kernel_pca(step):
+    # transform: K = kernel(X, X_fit_), centred by KernelCenterer (K -
+    # K_fit_rows_ - mean(K) + K_fit_all_), @ eigenvectors_ / sqrt(eigenvalues_)
+    # (0 where an eigenvalue is 0). inverse_transform, when fitted:
+    # kernel(X, X_transformed_fit_) @ dual_coef_.
+    params = (step.kernel, step.gamma_, step.degree, step.coef0)
+    non_zeros = np.flatnonzero(step.eigenvalues_)
+    scaled = np.zeros_like(step.eigenvectors_)
+    scaled[:, non_zeros] = step.eigenvectors_[:, non_zeros] / np.sqrt(step.eigenvalues_[non_zeros])
+    doc = {
+        "type": "KernelPCA",
+        **_kernel("KernelPCA", *params, step.X_fit_),
+        "center": {
+            "fit_rows": _floats(step._centerer.K_fit_rows_, "KernelPCA K_fit_rows_"),
+            "fit_all": _float(step._centerer.K_fit_all_, "KernelPCA K_fit_all_"),
+        },
+        "maps": [{"weights": _matrix(scaled.T, "KernelPCA eigenvectors_", "KernelPCA"), "offset": None}],
+        "inverse": None,
+    }
+    if step.fit_inverse_transform:
+        doc["inverse"] = {
+            **_kernel("KernelPCA", *params, step.X_transformed_fit_),
+            "maps": [{"weights": _matrix(np.asarray(step.dual_coef_).T, "KernelPCA.dual_coef_", "KernelPCA"),
+                      "offset": None}],
+        }
+    return doc
+
+
+@register("Nystroem")
+def _nystroem(step):
+    # transform: kernel(X, components_) @ normalization_.T, with
+    # pairwise_kernels' defaults for the parameters left as None.
+    if step.kernel_params:
+        raise ExportError("Nystroem(kernel_params=...) is not supported; pass gamma, degree and coef0")
+    gamma = 1.0 / step.n_features_in_ if step.gamma is None else step.gamma
+    degree = 3 if step.degree is None else step.degree
+    coef0 = 1 if step.coef0 is None else step.coef0
+    return {
+        "type": "Nystroem",
+        **_kernel("Nystroem", step.kernel, gamma, degree, coef0, step.components_),
+        "maps": [{"weights": _matrix(step.normalization_, "Nystroem.normalization_", "Nystroem"), "offset": None}],
+    }
+
+
+@register("RBFSampler", "SkewedChi2Sampler")
+def _sampler(step):
+    # RBFSampler: cos(X @ random_weights_ + random_offset_) * (2 / n) ** 0.5;
+    # SkewedChi2Sampler: X + skewedness, log, then the same with
+    # sqrt(2) / sqrt(n).
+    name = type(step).__name__
+    if name == "RBFSampler":
+        factor, skew = (2.0 / step.n_components) ** 0.5, None
+    else:
+        factor, skew = float(np.sqrt(2.0) / np.sqrt(step.n_components)), _float(step.skewedness, f"{name}.skewedness")
+    return {
+        "type": name,
+        "weights": _matrix(np.asarray(step.random_weights_).T, f"{name}.random_weights_", name),
+        "offset": _floats(step.random_offset_, f"{name}.random_offset_"),
+        "factor": factor,
+        "skewedness": skew,
+    }
+
+
+@register("AdditiveChi2Sampler")
+def _additive_chi2_sampler(step):
+    interval = step.sample_interval
+    if interval is None:
+        defaults = {1: 0.8, 2: 0.5, 3: 0.4}
+        if step.sample_steps not in defaults:
+            raise ExportError("AdditiveChi2Sampler needs sample_interval when sample_steps isn't 1, 2 or 3")
+        interval = defaults[step.sample_steps]
+    return {"type": "AdditiveChi2Sampler", "sample_steps": int(step.sample_steps),
+            "sample_interval": _float(interval, "AdditiveChi2Sampler sample_interval")}
+
+
+@register("PolynomialCountSketch")
+def _polynomial_count_sketch(step):
+    return {
+        "type": "PolynomialCountSketch",
+        "gamma": _float(step.gamma, "PolynomialCountSketch.gamma"),
+        "coef0": _float(step.coef0, "PolynomialCountSketch.coef0"),
+        "n_components": int(step.n_components),
+        "index_hash": np.asarray(step.indexHash_).astype(int).tolist(),
+        "bit_hash": np.asarray(step.bitHash_).astype(int).tolist(),
+    }
+
+
+@register("FeatureAgglomeration")
+def _feature_agglomeration(step):
+    # transform: each cluster's columns pooled (np.mean as np.bincount sums
+    # them); inverse_transform: X[..., inverse].
+    pooling = {np.mean: "mean", np.max: "max", np.amax: "max", np.min: "min", np.amin: "min",
+               np.median: "median"}.get(step.pooling_func)
+    if pooling is None:
+        raise ExportError(
+            f"FeatureAgglomeration(pooling_func={getattr(step.pooling_func, '__name__', step.pooling_func)!r}) is "
+            "not supported; use np.mean, np.max, np.min or np.median"
+        )
+    labels = np.asarray(step.labels_)
+    unique, inverse = np.unique(labels, return_inverse=True)
+    if not np.array_equal(unique, np.arange(len(unique))):
+        raise ExportError("FeatureAgglomeration.labels_ must number the clusters 0 to n - 1")
+    return {"type": "FeatureAgglomeration", "labels": inverse.astype(int).tolist(), "pooling": pooling}
+
+
 # Estimators that the runtime runs as a transformer (their transform) when
 # they aren't the final step.
 TRANSFORMING_ESTIMATORS = ("LinearDiscriminantAnalysis",)

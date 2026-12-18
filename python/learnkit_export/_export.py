@@ -151,6 +151,8 @@ def _renumber_columns(step_doc, dropped):
 
 
 def _task(final):
+    if type(final).__name__ == "FeatureAgglomeration":
+        return "transform"  # a clusterer of columns: its transform pools them
     if is_classifier(final):
         return "classification"
     if is_regressor(final):
