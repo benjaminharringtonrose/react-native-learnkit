@@ -346,6 +346,10 @@ class IterativeImputer : public Transformer {
       StepInput sub{entry, sp, in.label, names, kinds, in.strings, 0, {}};
       imp.estimator = readNestedPipeline(entry, sp, in.label + ", estimator " + std::to_string(s), sub,
                                          Task::Regression, "IterativeImputer");
+      // One value a row: the imputed one.
+      if (!imp.estimator->supports(Method::Predict) || imp.estimator->width(Method::Predict) != 1) {
+        fail("'" + sp + "steps' must predict one value a row");
+      }
       sequence_.push_back(std::move(imp));
     }
 
