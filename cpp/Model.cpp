@@ -98,6 +98,12 @@ const std::vector<StepKind>& stepKinds() {
       {"PCA", Role::Transformer, makePCA, nullptr},
       {"IncrementalPCA", Role::Transformer, makePCA, nullptr},
       {"TruncatedSVD", Role::Transformer, makeTruncatedSVD, nullptr},
+      {"FastICA", Role::Transformer, makeProjection, nullptr},
+      {"FactorAnalysis", Role::Transformer, makeProjection, nullptr},
+      {"GaussianRandomProjection", Role::Transformer, makeProjection, nullptr},
+      {"SparseRandomProjection", Role::Transformer, makeProjection, nullptr},
+      {"NeighborhoodComponentsAnalysis", Role::Transformer, makeProjection, nullptr},
+      {"PLSSVD", Role::Transformer, makeProjection, nullptr},
       {"VarianceThreshold", Role::Transformer, makeFeatureSelector, nullptr},
       {"SelectKBest", Role::Transformer, makeFeatureSelector, nullptr},
       {"SelectPercentile", Role::Transformer, makeFeatureSelector, nullptr},
@@ -110,6 +116,12 @@ const std::vector<StepKind>& stepKinds() {
       {"RFECV", Role::Transformer, makeFeatureSelector, nullptr},
       {"SequentialFeatureSelector", Role::Transformer, makeFeatureSelector, nullptr},
       {"LinearRegression", Role::Regressor, nullptr, makeLinearRegressor},
+      {"PLSRegression", Role::Regressor, nullptr, makePlsRegressor},
+      {"PLSCanonical", Role::Regressor, nullptr, makePlsRegressor},
+      {"CCA", Role::Regressor, nullptr, makePlsRegressor},
+      // An estimator with a transformer factory runs as one (its
+      // transform) before the final step.
+      {"LinearDiscriminantAnalysis", Role::Classifier, makeProjectionOfEstimator, makeLinearDiscriminantAnalysis},
       {"Ridge", Role::Regressor, nullptr, makeLinearRegressor},
       {"Lasso", Role::Regressor, nullptr, makeLinearRegressor},
       {"ElasticNet", Role::Regressor, nullptr, makeLinearRegressor},
@@ -348,7 +360,7 @@ Chain readChain(const Value& parent, const std::string& path, const std::string&
     if (!kind) fail(label + " is not supported by this version of react-native-learnkit; see docs/supported-models.md");
     if (chain.estimator) fail(label + " comes after the final estimator (" + chain.types.back() + ")");
     StepInput in{json, stepPath, label, names, kinds, strings, numClasses, outputClasses};
-    if (kind->role == Role::Transformer) {
+    if (kind->role == Role::Transformer || (kind->transformer && i + 1 < steps.size())) {
       auto t = kind->transformer(in);
       checkKinds(*t);
       names = t->outputNames();
@@ -802,7 +814,7 @@ std::unique_ptr<Transformer> makeTransformer(const std::string& type, const Step
   const StepKind* kind = findStepKind(type);
   if (!kind)
     fail(in.label + " is not supported by this version of react-native-learnkit; see docs/supported-models.md");
-  if (kind->role != Role::Transformer) fail(in.label + " is not a transformer");
+  if (!kind->transformer) fail(in.label + " is not a transformer");
   auto t = kind->transformer(in);
   checkKinds(*t);
   return t;
@@ -961,6 +973,7 @@ Model::LogProba logProbaFor(const std::string& finalType) {
                                                       "ComplementNB",
                                                       "CategoricalNB",
                                                       "NearestCentroid",
+                                                      "LinearDiscriminantAnalysis",
                                                       "FixedThresholdClassifier",
                                                       "BaggingClassifier",
                                                       "TunedThresholdClassifierCV"};

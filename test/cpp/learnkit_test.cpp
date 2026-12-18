@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cfloat>
 #include <clocale>
 #include <cmath>
 #include <cstdio>
@@ -437,8 +438,8 @@ void testSteps() {
              "member not an object");
   throwsWith([&] { load(votingDoc("[" + member + "]", "[1, 2]")); },
              "'steps[0].weights' has 2 values but 'estimators' has 1", "weights per member");
-  throwsWith([&] { load(votingDoc("[{\"name\": \"a\", \"steps\": [{\"type\": \"FastICA\"}]}]")); },
-             "step 0 (VotingRegressor), estimator 'a': step 0 (FastICA) is not supported", "unsupported member step");
+  throwsWith([&] { load(votingDoc("[{\"name\": \"a\", \"steps\": [{\"type\": \"Isomap\"}]}]")); },
+             "step 0 (VotingRegressor), estimator 'a': step 0 (Isomap) is not supported", "unsupported member step");
   throwsWith([&] { load(votingDoc("[{\"name\": \"a\", \"steps\": [" + lr + "[[1]]}]}]")); },
              "estimator 'a': step 0 (LogisticRegression) is for classification but VotingRegressor needs regression",
              "member for the wrong task");
@@ -1374,6 +1375,73 @@ void testChains() {
   }
 }
 
+void testProjections17() {
+  std::printf("v0.17 projections\n");
+  // x - mean, / scale, then each map: [[1, 2], [0, -1]] then [[1, 1]] + 10.
+  const std::string proj =
+      "[{\"type\": \"FastICA\", \"mean\": [1, 2], \"scale\": [2, 1], \"maps\": ["
+      "{\"weights\": [[1, 2], [0, -1]], \"offset\": null}, {\"weights\": [[1, 1]], \"offset\": [10]}], "
+      "\"inverse\": {\"maps\": [{\"weights\": [[2], [4]], \"offset\": null}]}}]";
+  auto ica = pipeline(2, proj, kTransform);
+  // (5 - 1) / 2 = 2, (4 - 2) / 1 = 2; [2 + 4, -2] = [6, -2]; 6 - 2 + 10 = 14.
+  check(sameValues(runRows(*ica, Method::Transform, {5, 4}), {14}), "a projection's mean, scale and maps");
+  check(transformNames(*ica) == std::vector<std::string>{"fastica0"}, "a projection's output names");
+  // inverse: [2 * 3, 4 * 3] = [6, 12], * scale [12, 12], + mean [13, 14].
+  check(sameValues(runRows(*ica, Method::InverseTransform, {3}), {13, 14}), "a projection's inverse");
+  throwsWith([&] { runRows(*ica, Method::Transform, {nan, 1}); }, "NaN", "a projection refuses NaN");
+
+  auto bad = [&](const std::string& fields, const std::string& message, const std::string& what) {
+    throwsWith([&] { pipeline(2, "[{\"type\": \"PLSSVD\", " + fields + "}]", kTransform); }, message, what);
+  };
+  bad("\"maps\": []", "must not be empty", "no maps");
+  bad("\"maps\": [{\"weights\": [[1, 2, 3]]}]", "must have 2 values", "weights wider than the input");
+  bad("\"maps\": [{\"weights\": [[1, 2]]}, {\"weights\": [[1, 2]]}]", "must have 1 values", "maps that don't chain");
+  bad("\"maps\": [{\"weights\": [[1, null]]}]", "must be a finite number", "a missing weight");
+  bad("\"scale\": [1, 0], \"maps\": [{\"weights\": [[1, 2]]}]", "must not be 0", "a zero scale");
+  bad("\"mean\": [1], \"maps\": [{\"weights\": [[1, 2]]}]", "'steps[0].mean' has 1 values", "a short mean");
+  bad("\"maps\": [{\"weights\": [[1, 2]], \"offset\": [1, 2]}]", "'steps[0].maps[0].offset' has 2 values",
+      "an offset per output");
+  bad("\"maps\": [{\"weights\": [[1, 2]]}], \"inverse\": {\"maps\": [{\"weights\": [[1]]}]}", "must end with 2 outputs",
+      "an inverse to the wrong width");
+
+  // LinearDiscriminantAnalysis: a linear classifier with its own
+  // predict_log_proba and a transform; before the final step, its transform.
+  const std::string classes3 = "\"classes\": [\"a\", \"b\", \"c\"]";
+  const std::string lda =
+      "{\"type\": \"LinearDiscriminantAnalysis\", \"coef\": [[1, 0], [0, 1], [-800, -800]], \"intercept\": [0, 0, 0], "
+      "\"proba\": \"softmax\", \"transform\": {\"mean\": [1, 1], \"scale\": null, \"maps\": [{\"weights\": [[1, "
+      "-1]]}]}}";
+  auto m = pipeline(2, "[" + lda + "]",
+                    "{\"task\": \"classification\", " + classes3 +
+                        ", \"methods\": [\"predict\", \"predict_proba\", \"decision_function\", \"transform\"]}");
+  check(sameValues(runRows(*m, Method::Transform, {3, 1}), {2}), "LDA transform");
+  const std::vector<double> logp = runRows(*m, Method::PredictLogProba, {1, 1});
+  check(logp.size() == 3 && logp[2] == std::log(DBL_MIN), "LDA log proba raises 0 to the smallest normal");
+  check(std::find(m->methods.begin(), m->methods.end(), "predict_log_proba") != m->methods.end(),
+        "LDA offers predict_log_proba");
+  auto mid = pipeline(2, "[" + lda + ", {\"type\": \"StandardScaler\", \"mean\": [0], \"scale\": [2]}]", kTransform);
+  check(sameValues(runRows(*mid, Method::Transform, {3, 1}), {1}), "LDA before the final step is its transform");
+  throwsWith(
+      [&] {
+        pipeline(2,
+                 "[{\"type\": \"LinearDiscriminantAnalysis\", \"coef\": [[1, 0]], \"intercept\": [0], \"proba\": "
+                 "\"logistic\", \"transform\": null}, {\"type\": \"StandardScaler\", \"mean\": [0], \"scale\": [1]}]",
+                 kTransform);
+      },
+      "has no transform", "LDA without a transform can't come first");
+
+  // PLSRegression: predict and transform, each a projection.
+  const std::string pls =
+      "[{\"type\": \"PLSRegression\", \"predict\": {\"mean\": [1, 1], \"maps\": [{\"weights\": [[2, 3], [1, 0]], "
+      "\"offset\": [5, 6]}]}, \"transform\": {\"mean\": [1, 1], \"scale\": [2, 2], \"maps\": [{\"weights\": [[1, "
+      "1]]}]}}]";
+  auto plsTwo = pipeline(2, pls, "{\"task\": \"regression\", \"targets\": 2, \"methods\": [\"predict\"]}");
+  // (x - 1) = [1, 2]: [2 + 6 + 5, 1 + 6] = [13, 7].
+  check(sameValues(runRows(*plsTwo, Method::Predict, {2, 3}), {13, 7}), "PLS predicts each target");
+  throwsWith([&] { pipeline(2, pls, "{\"task\": \"regression\", \"methods\": [\"predict\"]}"); },
+             "'output.targets' is 1 but the model predicts 2", "PLS targets must agree");
+}
+
 void testPreprocessing16() {
   std::printf("v0.16 preprocessing\n");
   // MissingIndicator: a 0/1 column per listed column.
@@ -1987,7 +2055,7 @@ void testErrors() {
       "increasing order", "selector columns out of order");
   throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"RFE\", \"support\": [0]}]")); }, "missing 'steps[0].allow_nan'",
              "selector without allow_nan");
-  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"FastICA\"}]")); }, "step 0 (FastICA) is not supported",
+  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"Isomap\"}]")); }, "step 0 (Isomap) is not supported",
              "unsupported step");
   throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"StandardScaler\", \"mean\": [0, 1], \"scale\": null}]")); },
              "'steps[0].mean' has 2 values but the step receives columns: 1", "parameter width");
@@ -3685,6 +3753,7 @@ int main(int argc, char** argv) {
       testChains();
       testMultilabel();
       testPreprocessing16();
+      testProjections17();
       testOutputCode();
       testErrors();
       testIntegrity();

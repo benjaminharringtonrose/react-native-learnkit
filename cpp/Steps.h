@@ -445,6 +445,15 @@ std::unique_ptr<Transformer> makeFunctionTransformer(const StepInput& in);
 // Decomposition.cpp: PCA and IncrementalPCA, TruncatedSVD.
 std::unique_ptr<Transformer> makePCA(const StepInput& in);
 std::unique_ptr<Transformer> makeTruncatedSVD(const StepInput& in);
+
+// Projections.cpp: FastICA, FactorAnalysis, the random projections,
+// NeighborhoodComponentsAnalysis, PLSSVD (makeProjection); the PLS
+// regressors; LinearDiscriminantAnalysis, and its transform run as a
+// transformer before the final step (makeProjectionOfEstimator).
+std::unique_ptr<Transformer> makeProjection(const StepInput& in);
+std::unique_ptr<Transformer> makeProjectionOfEstimator(const StepInput& in);
+std::unique_ptr<Estimator> makePlsRegressor(const StepInput& in);
+std::unique_ptr<Estimator> makeLinearDiscriminantAnalysis(const StepInput& in);
 // VarianceThreshold, SelectKBest, SelectFromModel, RFE and the other
 // fitted selectors: the columns they keep.
 std::unique_ptr<Transformer> makeFeatureSelector(const StepInput& in);
