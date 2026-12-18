@@ -1864,9 +1864,21 @@ class ChainEstimator : public Estimator {
           readNestedPipeline(list.at(i), path, label, sub, classifier ? Task::Classification : Task::Regression, owner);
       const Estimator& p = *m.pipeline;
       if (!classifier && p.width(Method::Predict) != 1) fail(label + " must predict one value per row");
+      // predict_log_proba as the member's class computes it: its own, or
+      // np.log(predict_proba) (logProbaFor).
+      Model::LogProba logKind = Model::LogProba::None;
+      {
+        const Value& steps = array(list.at(i), "steps", path);
+        const Value& last = steps.at(steps.size() - 1);
+        const Value* type = last.isObject() ? last.find("type") : nullptr;
+        if (type && type->isString()) logKind = logProbaFor(type->string());
+      }
+      const bool derivedLog = feed_ == Method::PredictLogProba && logKind == Model::LogProba::LogOfProba &&
+                              p.supports(Method::PredictProba);
+      logOfProba_.push_back(derivedLog);
       if (classifier) {
         const bool binary = sub.numClasses == 2;
-        if (feed_ != Method::Predict && (!binary || !p.supports(feed_))) {
+        if (feed_ != Method::Predict && (!binary || !(p.supports(feed_) || derivedLog))) {
           fail(label + " must be a binary classifier with " + std::string(methodName(feed_)) +
                " (the chain's chain_method)");
         }
@@ -1932,6 +1944,10 @@ class ChainEstimator : public Estimator {
       p.compute(Method::DecisionFunction, row, buf);
       return buf[0];
     }
+    if (logOfProba_[i]) {
+      p.compute(Method::PredictProba, row, buf);
+      return std::log(buf[1]);
+    }
     p.compute(feed_, row, buf);  // a probability or log probability per class
     return buf[1];
   }
@@ -1949,6 +1965,7 @@ class ChainEstimator : public Estimator {
   std::vector<Member> members_;
   std::vector<size_t> order_;
   Method feed_ = Method::Predict;
+  std::vector<bool> logOfProba_;  // per member: predict_log_proba as np.log(predict_proba)
   bool proba_ = false;
   bool decision_ = false;
   size_t inputs_ = 0;

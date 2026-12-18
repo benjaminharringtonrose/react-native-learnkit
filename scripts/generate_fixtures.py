@@ -54,6 +54,7 @@ from sklearn.experimental import enable_iterative_imputer  # noqa: F401
 from sklearn.impute import IterativeImputer, KNNImputer, MissingIndicator, SimpleImputer
 from sklearn.feature_selection import (
     RFE,
+    RFECV,
     GenericUnivariateSelect,
     SelectFromModel,
     SelectKBest,
@@ -540,6 +541,11 @@ def fixtures():
     add("simple_imputer_median", SimpleImputer(strategy="median"), with_missing())
     add("simple_imputer_most_frequent", SimpleImputer(strategy="most_frequent"), with_missing())
     add("simple_imputer_constant", SimpleImputer(strategy="constant", fill_value=-7.5), with_missing())
+    # RFE and RFECV as the last step: their estimator_ on the columns kept.
+    add("rfe_final", RFE(Ridge(), n_features_to_select=4), diabetes())
+    add("rfecv_final_pipeline", make_pipeline(StandardScaler(), RFECV(LogisticRegression(max_iter=2000), cv=3)),
+        cancer())
+
     # QuantileTransformer, both distributions; rows past the quantiles clip.
     def wide(X):
         return X * 3 - X.mean()
@@ -1391,6 +1397,18 @@ def fixtures():
         multilabel())
     add("classifier_chain_log_proba", ClassifierChain(GaussianNB(), chain_method="predict_log_proba", order=[3, 1, 0, 2]),
         multilabel())
+    # A single target column, as a column (scikit-learn's predict gives (n, 1)).
+    def one_column():
+        X, Y = multilabel()
+        return X, Y[:, :1]
+    add("multi_output_classifier_one", MultiOutputClassifier(LogisticRegression(max_iter=1000)), one_column())
+    add("classifier_chain_one", ClassifierChain(GaussianNB()), one_column())
+    # predict_log_proba as np.log(predict_proba) (LogisticRegression, SVC).
+    add("classifier_chain_log_proba_logistic",
+        ClassifierChain(LogisticRegression(max_iter=1000), chain_method="predict_log_proba"), multilabel())
+    add("classifier_chain_log_proba_svc",
+        ClassifierChain(SVC(probability=True, random_state=0), chain_method="predict_log_proba", order=[2, 0, 3, 1]),
+        multilabel())
     add("classifier_chain_decision", ClassifierChain(LinearSVC(), chain_method="decision_function"), multilabel())
     add("classifier_chain_tree", ClassifierChain(DecisionTreeClassifier(max_depth=4, random_state=0)), multilabel())
     add("classifier_chain_scaled", make_pipeline(StandardScaler(), ClassifierChain(SVC(probability=True, random_state=0))),
@@ -1871,7 +1889,8 @@ def expected_outputs(model, rows, doc):
             out[method] = [[None if np.isnan(v) else float(v) for v in row] for row in values.reshape(len(values), -1)]
     # inverse_transform, of scikit-learn's transform output for the sample.
     # SimpleImputer has the method but raises without add_indicator.
-    if hasattr(model, "inverse_transform") and hasattr(model, "transform"):
+    # Only a model of transformers has it in the runtime.
+    if hasattr(model, "inverse_transform") and hasattr(model, "transform") and doc["output"]["task"] == "transform":
         Xt = _inverse_input(model, rows)
         if Xt is not None:
             try:

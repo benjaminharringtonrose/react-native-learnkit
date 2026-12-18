@@ -25,7 +25,7 @@ from ._format import (
 )
 from ._packed import pack_arrays
 from ._targets import decode
-from ._steps import SELECTORS, _unfrozen, exporter_for, input_categories, input_kinds, is_identity, unwrapped
+from ._steps import SELECTORS, _unfrozen, exporter_for, input_categories, input_kinds, is_identity, unwrapped, with_final_estimator
 from .errors import ExportError, UnsupportedStepError
 
 
@@ -61,6 +61,11 @@ def _check_sklearn_version(version):
     )
 
 
+def _ends_in_rfe(estimator):
+    steps = _steps_of(estimator)
+    return bool(steps) and type(steps[-1]).__name__ in ("RFE", "RFECV")
+
+
 def _steps_of(estimator):
     """The pipeline's steps in order, with nested pipelines flattened and
     wrappers (RANSACRegressor) replaced by what they run."""
@@ -86,7 +91,10 @@ def _input_schema(estimator, steps, text_feature):
         if n is None and type(steps[0]).__name__ == "IsotonicRegression":
             n = 1  # fitted on one column, which it doesn't record
         if n is None:
-            raise ExportError("can't tell the model's input columns: it has no n_features_in_")
+            raise ExportError(
+                "can't tell the model's input columns: it has no n_features_in_ (an IsotonicRegression inside a "
+                "wrapper doesn't record it; export it on its own)"
+            )
         names = [f"x{i}" for i in range(n)]
     # The first step decides what each column holds: strings for a column an
     # encoder (or a string imputer) reads first, nothing for one a
@@ -442,7 +450,7 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
             raise ExportError(f"the model is not fitted: {e}") from e
 
     _check_sklearn_version(sklearn.__version__)
-    steps = _steps_of(estimator)
+    steps = with_final_estimator(_steps_of(estimator))
     if not steps:
         raise ExportError("the pipeline has no steps")
     exported = []
@@ -469,6 +477,10 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
     final = steps[-1]
     task = _task(final)
     methods = [m for m in METHODS if m != "kneighbors" and hasattr(estimator, m)]
+    if final is not unwrapped(estimator) and not hasattr(final, "transform"):
+        # An RFE that ends the model has transform; the file's last step,
+        # its estimator_, doesn't.
+        methods = [m for m in methods if m != "transform" or not _ends_in_rfe(estimator)]
     if task == "neighbors":
         methods = ["kneighbors"]
     if task == "transform":

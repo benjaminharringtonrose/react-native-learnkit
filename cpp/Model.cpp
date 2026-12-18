@@ -504,10 +504,11 @@ void readOutput(const Value& root, Model& m) {
 
   const Value* classes = output.find("classes");
   if (m.task == Task::Classification) {
-    if (!classes || !classes->isArray() || classes->size() < 2) {
+    if (!classes || !classes->isArray() || classes->size() == 0) {
       fail("'output.classes' must list at least two classes for a classifier");
     }
-    // A list per output: a classifier with several outputs (schema 3).
+    // A list per output: a classifier with several outputs (schema 3), or
+    // one fitted on a single target column.
     if (classes->type() == Value::Type::Array && classes->at(0).isArray()) {
       if (m.schemaVersion < kMultiOutputSchemaVersion) {
         fail("'output.classes' lists classes per output, which needs schema_version " +
@@ -522,6 +523,7 @@ void readOutput(const Value& root, Model& m) {
       }
       m.targets = m.outputClasses.size();
     } else {
+      if (classes->size() < 2) fail("'output.classes' must list at least two classes for a classifier");
       m.classes = readLabels(*classes, "output.classes");
     }
   } else if (classes) {
@@ -799,6 +801,12 @@ std::unique_ptr<Estimator> readNestedPipeline(const Value& json, const std::stri
   Chain chain = readChain(json, path, label + ": ", in.names, in.kinds, in.strings, in.numClasses, task,
                           owner + " needs " + taskName(task), in.outputClasses);
   if (!chain.estimator) fail(label + " has no final estimator");
+  // Every wrapper of regressors holds one value a member: a member that
+  // predicts several would write past it.
+  if (task == Task::Regression &&
+      (!chain.estimator->supports(Method::Predict) || chain.estimator->width(Method::Predict) != 1)) {
+    fail(label + " must predict one value per row");
+  }
   StepInput self{json, path, label, in.names, in.kinds, in.strings, in.numClasses, in.outputClasses};
   return makePipelineEstimator(self, std::move(chain.transformers), std::move(chain.estimator));
 }

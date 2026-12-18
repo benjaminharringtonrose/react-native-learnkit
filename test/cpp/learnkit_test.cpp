@@ -1531,6 +1531,19 @@ void testPreprocessing16() {
       },
       "must have at least 4 knots", "SplineTransformer: too few knots");
 
+  // A wrapper of regressors refuses a member that predicts several values.
+  throwsWith(
+      [&] {
+        pipeline(1,
+                 "[{\"type\": \"VotingRegressor\", \"weights\": null, \"estimators\": [{\"name\": "
+                 "\"a\", \"steps\": [{\"type\": \"MultiOutputRegressor\", \"estimators\": "
+                 "[{\"name\": \"0\", \"steps\": [{\"type\": \"LinearRegression\", \"coef\": [1], "
+                 "\"intercept\": 0}]}, {\"name\": \"1\", \"steps\": [{\"type\": "
+                 "\"LinearRegression\", \"coef\": [2], \"intercept\": 0}]}]}]}]}]",
+                 "{\"task\": \"regression\", \"methods\": [\"predict\"]}");
+      },
+      "must predict one value per row", "a member of a regressor wrapper predicts one value");
+
   // A ColumnTransformer branch's weight; FeatureUnion reads every column.
   auto weighted = pipeline(2,
                            "[{\"type\": \"ColumnTransformer\", \"transformers\": [{\"name\": \"a\", \"columns\": [1], "

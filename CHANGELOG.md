@@ -23,6 +23,21 @@ The rest of preprocessing.
 - `apply` on a model whose last step is a `RandomTreesEmbedding` (carried
   over from 0.14): each tree's leaf. The runtime adds the method, so files
   already exported have it too.
+- Fix: a regressor wrapper (`BaggingRegressor`, `AdaBoostRegressor`,
+  `VotingRegressor`, `TransformedTargetRegressor`) whose member predicted
+  several values wrote past a buffer. The loader now refuses such a member,
+  and the exporter refuses a `BaggingRegressor` fitted on several targets.
+- Fix: `ClassifierChain(chain_method="predict_log_proba")` loads with
+  members whose `predict_log_proba` is `np.log(predict_proba)`
+  (`LogisticRegression`, `SVC`, ...), not only those with their own.
+- Fix: `RFE` or `RFECV` as the last step is exported as its kept columns and
+  its fitted estimator; the file didn't load before.
+- Fix: a `MultiOutputClassifier` or `ClassifierChain` fitted on one target
+  column loads.
+- Fix: `PowerTransformer` and the neighbours regressors fitted on float32
+  data (or a float32 target) are refused, as other float32 fits are:
+  scikit-learn computes them in float32. `MultiOutputRegressor` of
+  `IsotonicRegression` gets an error message rather than a crash.
 - Fix: a `ColumnTransformer` with `transformer_weights` was exported without
   its weights, so the app's outputs were unweighted. Its branches now carry
   a `weight`, in a file of `schema_version` 4, which needs

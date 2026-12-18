@@ -144,6 +144,8 @@ def input_kinds(step, after=()):
     if name in ENSEMBLES:
         # Every member reads every column; a column is a category if any
         # member's first step reads it as one.
+        if not hasattr(step, "n_features_in_"):
+            return None  # members that don't record it (IsotonicRegression): the export says so
         kinds = ["number"] * step.n_features_in_
         for _, member in ensemble_members(step):
             steps = flatten(member)
@@ -421,6 +423,7 @@ def _power_transformer(step):
     # transform: scipy's Yeo-Johnson or Box-Cox with lambdas_, then the
     # internal StandardScaler when standardize=True.
     scaler = step._scaler if step.standardize else None
+    _float64_coef(step, np.asarray(step.lambdas_))  # scipy computes in float32 with float32 lambdas
     return {
         "type": "PowerTransformer",
         "method": step.method,
@@ -484,6 +487,15 @@ SELECTORS = (
     "RFECV",
     "SequentialFeatureSelector",
 )
+
+
+def with_final_estimator(steps):
+    """A model's steps, with an RFE or RFECV that ends them followed by its
+    fitted estimator_: its predict (and the other methods) is estimator_'s on
+    the columns it keeps."""
+    if steps and type(steps[-1]).__name__ in ("RFE", "RFECV"):
+        return list(steps) + flatten(steps[-1].estimator_)
+    return list(steps)
 
 
 def selector_support(step):
@@ -1234,7 +1246,7 @@ def _nested_pipeline(owner, name, est, task, classes=None, labels=None):
     from sklearn.base import is_classifier, is_regressor
 
     est = _unfrozen(est)
-    steps = flatten(est)
+    steps = with_final_estimator(flatten(est))
     if not steps:
         raise ExportError(f"{owner} estimator {name!r} has no steps")
     docs = []
@@ -1608,6 +1620,14 @@ def _bagging(step):
     classifier = name == "BaggingClassifier"
     if len(step.estimators_) != step.n_estimators:
         raise ExportError(f"{name} has {len(step.estimators_)} estimators but n_estimators={step.n_estimators}")
+    if not classifier:
+        final = flatten(_unfrozen(step.estimators_[0]))[-1]
+        coef = getattr(final, "coef_", None)
+        if getattr(final, "n_outputs_", 1) > 1 or (coef is not None and np.ndim(coef) == 2 and len(coef) > 1):
+            raise ExportError(
+                "BaggingRegressor fitted on several target columns isn't supported yet: export one model per target, "
+                "or wrap it in MultiOutputRegressor"
+            )
     members = []
     for i, (est, features) in enumerate(zip(step.estimators_, step.estimators_features_)):
         if classifier:
@@ -2341,6 +2361,7 @@ def _neighbors_regressor(step):
     y = np.asarray(step._y)
     if y.ndim > 1:
         raise ExportError(f"{name} fitted on several targets (or a 2-D y) is not supported: fit it on a 1-D y")
+    _float64_coef(step, y)  # a float32 y: scikit-learn averages in float32
     doc = _neighbors_base(step)
     doc["targets"] = _floats(y, f"{name} training targets")
     return doc
