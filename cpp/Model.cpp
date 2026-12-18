@@ -183,6 +183,7 @@ const std::vector<StepKind>& stepKinds() {
       {"MultiOutputRegressor", Role::Regressor, nullptr, makeMultiOutputRegressor},
       {"MultiOutputClassifier", Role::Classifier, nullptr, makeMultiOutputClassifier},
       {"ClassifierChain", Role::Classifier, nullptr, makeClassifierChain},
+      {"OutputCodeClassifier", Role::Classifier, nullptr, makeOutputCodeClassifier},
       {"RegressorChain", Role::Regressor, nullptr, makeRegressorChain},
       {"GaussianNB", Role::Classifier, nullptr, makeGaussianNB},
       {"MultinomialNB", Role::Classifier, nullptr, makeDiscreteNB},

@@ -1048,6 +1048,7 @@ ENSEMBLES = (
     "MultiOutputClassifier",
     "ClassifierChain",
     "RegressorChain",
+    "OutputCodeClassifier",
     "FixedThresholdClassifier",
     "TunedThresholdClassifierCV",
 )
@@ -1076,7 +1077,7 @@ def ensemble_members(step):
         return [(str(k), cc.estimator) for k, cc in enumerate(step.calibrated_classifiers_)]
     if name == "TransformedTargetRegressor":
         return [("regressor", step.regressor_)]
-    if name in ("MultiOutputRegressor", "MultiOutputClassifier", "ClassifierChain", "RegressorChain"):
+    if name in ("MultiOutputRegressor", "MultiOutputClassifier", "ClassifierChain", "RegressorChain", "OutputCodeClassifier"):
         return [(str(t), e) for t, e in enumerate(step.estimators_)]
     if name in ("FixedThresholdClassifier", "TunedThresholdClassifierCV"):
         return [("estimator", getattr(step, "estimator_", None) or step.estimator)]
@@ -1204,6 +1205,22 @@ def _one_vs_rest(step):
     if _sklearn_before(1, 7):
         doc["zero_sum"] = "nan"
     return doc
+
+
+@register("OutputCodeClassifier")
+def _output_code(step):
+    # A binary member per code-book column, fitted on that column's values
+    # (0/1, or -1/1 for members with decision_function), scored as
+    # multiclass._predict_binary scores it.
+    members = []
+    for i, est in enumerate(step.estimators_):
+        if type(est).__name__ == "_ConstantPredictor":
+            raise ExportError(f"OutputCodeClassifier: code-book column {i} was constant in training; it has no model to export")
+        labels = np.asarray(_unfrozen(est).classes_)
+        members.append(_nested_pipeline("OutputCodeClassifier", str(i), est, "classification", 2, labels=labels))
+    response = "decision_function" if hasattr(step.estimators_[0], "decision_function") else "predict_proba"
+    code_book = [_floats(row, "OutputCodeClassifier.code_book_") for row in step.code_book_]
+    return {"type": "OutputCodeClassifier", "response": response, "code_book": code_book, "estimators": members}
 
 
 def _calibrator(cal, method, what):

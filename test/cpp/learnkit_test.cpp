@@ -1420,6 +1420,32 @@ void testMultilabel() {
   }
 }
 
+void testOutputCode() {
+  std::printf("output codes\n");
+  const std::string cls =
+      "{\"task\": \"classification\", \"classes\": [\"a\", \"b\", \"c\"], \"methods\": [\"predict\"]}";
+  auto member = [](const char* name, const char* coef) {
+    return std::string("{\"name\": \"") + name + "\", \"steps\": [{\"type\": \"LogisticRegression\", \"coef\": [[" +
+           coef + "]], \"intercept\": [0], \"proba\": \"logistic\"}]}";
+  };
+  auto step = [&](const std::string& book) {
+    return "[{\"type\": \"OutputCodeClassifier\", \"response\": \"decision_function\", \"estimators\": [" +
+           member("0", "1") + ", " + member("1", "-1") + "], \"code_book\": " + book + "}]";
+  };
+  {
+    auto m = pipeline(1, step("[[1, -1], [-1, 1], [1, 1]]"), cls);
+    const auto p = runRows(*m, Method::Predict, {3.0, -3.0, 0.0});
+    // Scores (3, -3) are nearest a; (-3, 3) nearest b; (0, 0) ties all three: the first.
+    check(p.size() == 3 && p[0] == 0 && p[1] == 1 && p[2] == 0, "output code: the nearest code-book row");
+  }
+  throwsWith([&] { pipeline(1, step("[[1, -1], [-1, 1]]"), cls); },
+             "'steps[0].code_book' must have one row per class (3)", "a code-book row per class");
+  throwsWith([&] { pipeline(1, step("[[1, -1], [-1, 1], [1]]"), cls); }, "steps[0].code_book[2]",
+             "a code per estimator");
+  throwsWith([&] { pipeline(1, step("[[1, -1], [-1, 1], [1, null]]"), cls); },
+             "'steps[0].code_book[2][1]' must be a finite number", "a finite code");
+}
+
 void testV014Steps() {
   std::printf("v0.14 steps\n");
   const std::string cls = "{\"task\": \"classification\", \"classes\": [0, 1], \"methods\": [\"predict\"]}";
@@ -3386,6 +3412,7 @@ int main(int argc, char** argv) {
       testMultiOutputClassifier();
       testChains();
       testMultilabel();
+      testOutputCode();
       testErrors();
       testIntegrity();
       testInspect();

@@ -319,6 +319,22 @@ def test_multilabel_one_vs_rest_and_mlp():
     assert mlp["output"]["classes"] == [[0, 1]] * 3 and mlp["steps"][0]["out_activation"] == "logistic"
 
 
+def test_output_code_writes_its_code_book():
+    from sklearn.multiclass import OutputCodeClassifier
+    from sklearn.naive_bayes import GaussianNB
+
+    X, y = iris_frame()
+    model = OutputCodeClassifier(LogisticRegression(max_iter=1000), code_size=2, random_state=3).fit(X, y)
+    doc = build_document(model)["steps"][0]
+    assert doc["response"] == "decision_function" and doc["code_book"] == model.code_book_.tolist()
+    assert len(doc["estimators"]) == 6 and {v for row in doc["code_book"] for v in row} == {-1.0, 1.0}
+    nb = build_document(OutputCodeClassifier(GaussianNB(), code_size=2, random_state=3).fit(X, y))["steps"][0]
+    assert nb["response"] == "predict_proba" and {v for row in nb["code_book"] for v in row} == {0.0, 1.0}
+    constant = OutputCodeClassifier(GaussianNB(), code_size=2, random_state=0).fit(X, y)
+    with pytest.raises(ExportError, match="was constant in training"):
+        build_document(constant)
+
+
 def test_hist_gradient_boosting_links():
     from sklearn.ensemble import HistGradientBoostingRegressor
 

@@ -14,6 +14,8 @@
 - Multilabel `OneVsRestClassifier` and `MLPClassifier` (fitted on a 0/1
   indicator per label): `predict` gives 0 or 1 per label, `predict_proba`
   each label's probability.
+- `OutputCodeClassifier`: `predict`, the class whose code is nearest the
+  members' scores.
 - Format: `schema_version` 3, for these files only (`output.classes` a list
   per output). Other files are written as before and load in earlier
   runtimes; a 0.14 runtime refuses a version 3 file and says to upgrade.

@@ -127,7 +127,7 @@ from sklearn.preprocessing import (
     StandardScaler,
     TargetEncoder,
 )
-from sklearn.multiclass import OneVsOneClassifier, OneVsRestClassifier
+from sklearn.multiclass import OutputCodeClassifier, OneVsOneClassifier, OneVsRestClassifier
 from sklearn.experimental import enable_halving_search_cv  # noqa: F401
 from sklearn.metrics import f1_score, make_scorer
 from sklearn.model_selection import GridSearchCV, HalvingRandomSearchCV, RandomizedSearchCV
@@ -1258,6 +1258,13 @@ def fixtures():
     add("ovr_multilabel_nb", OneVsRestClassifier(GaussianNB()), multilabel())
     add("mlp_multilabel", make_pipeline(StandardScaler(), MLPClassifier(hidden_layer_sizes=(12,), max_iter=400,
                                                                         random_state=0)), multilabel())
+    # Output codes: the class whose code is nearest the members' scores.
+    add("output_code_logistic", OutputCodeClassifier(LogisticRegression(max_iter=1000), code_size=2, random_state=3),
+        iris())
+    add("output_code_proba", OutputCodeClassifier(GaussianNB(), code_size=3, random_state=1), grid_classes())
+    add("output_code_strings",
+        make_pipeline(churn_columns(), OutputCodeClassifier(LinearSVC(), code_size=4, random_state=9)), churn_three(),
+        extra=unseen)
     add("regressor_chain_ridge", RegressorChain(Ridge(), order=[1, 0]), two_targets())
     add("regressor_chain_forest", RegressorChain(RandomForestRegressor(n_estimators=8, max_depth=4, random_state=0)),
         two_targets())

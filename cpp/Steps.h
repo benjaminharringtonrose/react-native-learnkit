@@ -496,6 +496,8 @@ std::unique_ptr<Estimator> makeMultiOutputRegressor(const StepInput& in);
 std::unique_ptr<Estimator> makeMultiOutputClassifier(const StepInput& in);
 // ClassifierChain, RegressorChain: each estimator also reads the earlier ones' values.
 std::unique_ptr<Estimator> makeClassifierChain(const StepInput& in);
+// OutputCodeClassifier: the class whose code-book row is nearest the members' scores.
+std::unique_ptr<Estimator> makeOutputCodeClassifier(const StepInput& in);
 std::unique_ptr<Estimator> makeRegressorChain(const StepInput& in);
 std::unique_ptr<Estimator> makeOneVsOneClassifier(const StepInput& in);
 

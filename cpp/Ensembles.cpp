@@ -589,6 +589,110 @@ class OneVsRest : public Estimator {
   std::vector<Member> members_;
 };
 
+// OutputCodeClassifier: a binary estimator per code-book column, each
+// scored as multiclass._predict_binary scores it ("response":
+// decision_function, or predict_proba's second column); predict is the class
+// whose code-book row ("code_book", one per class) is nearest in Euclidean
+// distance, the first on a tie (pairwise_distances_argmin).
+class OutputCode : public Estimator {
+ public:
+  explicit OutputCode(const StepInput& in) : Estimator(in), classes_(in.numClasses) {
+    const std::string& response = string(in.json, "response", in.path);
+    if (response != "decision_function" && response != "predict_proba") {
+      fail("'" + in.path + "response' must be \"decision_function\" or \"predict_proba\"");
+    }
+    decision_ = response == "decision_function";
+    StepInput binary = in;
+    binary.numClasses = 2;
+    members_ = readMembers(binary, Task::Classification, "OutputCodeClassifier");
+    for (const auto& m : members_) {
+      if (!m.pipeline->supports(decision_ ? Method::DecisionFunction : Method::PredictProba)) {
+        fail(in.label + ", estimator '" + m.name + "' has no " + response);
+      }
+    }
+    const Value& book = array(in.json, "code_book", in.path);
+    if (book.size() != classes_) {
+      fail("'" + in.path + "code_book' must have one row per class (" + std::to_string(classes_) + ")");
+    }
+    for (size_t c = 0; c < classes_; ++c) {
+      const std::string key = in.path + "code_book[" + std::to_string(c) + "]";
+      const std::vector<double> row = numbersOf(book.at(c), key, members_.size(), "'estimators' has");
+      for (size_t j = 0; j < row.size(); ++j) {
+        if (!std::isfinite(row[j])) fail("'" + key + "[" + std::to_string(j) + "]' must be a finite number");
+      }
+      book_.insert(book_.end(), row.begin(), row.end());
+    }
+  }
+
+  bool acceptsMissing() const override { return true; }
+  bool acceptsInfinite() const override { return true; }
+  bool acceptsStrings() const override { return true; }
+  bool acceptsText() const override { return true; }
+  bool isClassifier() const override { return true; }
+  bool supports(Method m) const override { return m == Method::Predict; }
+  size_t width(Method) const override { return 1; }
+
+  void compute(Method, const double* x, double* out) const override {
+    out[0] = static_cast<double>(nearest(scores(x)).first);
+  }
+
+  double magnitude(const double* x) const override {
+    // Distances are sums of squares of the scores and code values.
+    double m = largestMagnitude(members_, x);
+    for (double s : scores(x)) m = std::fmax(m, s * s);
+    for (double c : book_) m = std::fmax(m, c * c);
+    return m;
+  }
+  // A row whose two nearest rows are within rounding of each other: scikit-learn
+  // finds the nearest by ||y||^2 - 2 y.c + ||c||^2, whose rounding decides it.
+  bool unsettled(const double* x) const override {
+    if (anyUnsettled(members_, x)) return true;
+    const std::vector<double> y = scores(x);
+    return nearest(y).second <= 1e-9 * magnitude(x) * static_cast<double>(members_.size());
+  }
+
+ private:
+  std::vector<double> scores(const double* x) const {
+    std::vector<double> s(members_.size()), p(2);
+    for (size_t i = 0; i < members_.size(); ++i) {
+      if (decision_) {
+        members_[i].pipeline->compute(Method::DecisionFunction, x, &s[i]);
+      } else {
+        members_[i].pipeline->compute(Method::PredictProba, x, p.data());
+        s[i] = p[1];
+      }
+    }
+    return s;
+  }
+
+  // The nearest class, and its lead over the next (squared distances).
+  std::pair<size_t, double> nearest(const std::vector<double>& y) const {
+    const size_t n = members_.size();
+    size_t best = 0;
+    double d1 = INFINITY, d2 = INFINITY;
+    for (size_t c = 0; c < classes_; ++c) {
+      double d = 0;
+      for (size_t j = 0; j < n; ++j) {
+        const double diff = y[j] - book_[c * n + j];
+        d += diff * diff;
+      }
+      if (d < d1) {
+        d2 = d1;
+        d1 = d;
+        best = c;
+      } else if (d < d2) {
+        d2 = d;
+      }
+    }
+    return {best, d2 - d1};
+  }
+
+  size_t classes_;
+  bool decision_ = true;
+  std::vector<Member> members_;
+  std::vector<double> book_;  // classes x estimators
+};
+
 // CalibratedClassifierCV with method "sigmoid", "isotonic" or "temperature":
 // the mean over "calibrated" (one per fold) of each fold's calibrated
 // probabilities. A temperature fold has no calibrators but "beta" and, for
@@ -1856,6 +1960,10 @@ class ChainEstimator : public Estimator {
 
 std::unique_ptr<Estimator> makeMultiOutputClassifier(const StepInput& in) {
   return std::make_unique<MultiOutputClassifier>(in);
+}
+
+std::unique_ptr<Estimator> makeOutputCodeClassifier(const StepInput& in) {
+  return std::make_unique<OutputCode>(in);
 }
 
 std::unique_ptr<Estimator> makeClassifierChain(const StepInput& in) {
