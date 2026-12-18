@@ -47,6 +47,13 @@ Every model.
   builds differ (the platform's `logf` and `expf`, and the Linux build's
   sums for multi-output trees): two at the row's scale for margins, that
   error carried through the transform for probabilities.
+- Every scikit-learn estimator is accounted for: a test walks
+  `all_estimators()` on scikit-learn 1.6 to 1.10 and fails on any that is
+  neither supported nor listed, with its reason, as won't be supported (13:
+  the clusterers and embeddings with no `predict` or `transform` for new
+  rows, `KernelCenterer`, `PatchExtractor`) or planned for later
+  (`FeatureHasher`). Supported models lists them, and exporting one raises
+  `UnsupportedStepError` with the reason.
 
 ## 0.19.0
 

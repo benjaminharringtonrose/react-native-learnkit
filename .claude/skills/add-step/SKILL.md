@@ -151,7 +151,10 @@ tolerances are part of the format's promise (`docs/model-format.md`,
 - `npm run test:python` (after test:cpp, so the cross-checks run).
   `test_registry_matches_the_runtime` checks that `stepKinds()` and the
   exporter list the same names, and reads `docs/supported-models.md` too,
-  so do step 5's docs before expecting it to pass.
+  so do step 5's docs before expecting it to pass. `tests/test_coverage.py`
+  checks every scikit-learn estimator is registered or listed: a class
+  that was on `LATER` or `WONT_SUPPORT` in `_steps.py` (and in the tables at
+  the end of `docs/supported-models.md`) comes off both.
   `test_refuses_unsupported_steps_by_name` uses `PCA` as its example of an
   unsupported step: when adding PCA, switch it to a class that's still
   unsupported.
