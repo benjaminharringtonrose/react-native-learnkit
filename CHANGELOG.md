@@ -1,8 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.17.0
 
 Closed-form projections.
+
+The file format is unchanged: files written for 0.16 load in 0.17.0. Files
+with the new steps need 0.17.0; older runtimes refuse them by the step's
+name. learnkit-export 0.17.0 exports the new steps.
 
 - `FastICA`, `FactorAnalysis`, `GaussianRandomProjection`,
   `SparseRandomProjection`, `NeighborhoodComponentsAnalysis` and `PLSSVD`:
