@@ -405,6 +405,7 @@ std::unique_ptr<Transformer> makeRobustScaler(const StepInput& in);
 std::unique_ptr<Transformer> makeSimpleImputer(const StepInput& in);
 std::unique_ptr<Transformer> makeMissingIndicator(const StepInput& in);
 std::unique_ptr<Transformer> makeKNNImputer(const StepInput& in);
+std::unique_ptr<Transformer> makeIterativeImputer(const StepInput& in);
 
 // Encoders.cpp
 std::unique_ptr<Transformer> makeOneHotEncoder(const StepInput& in);

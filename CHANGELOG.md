@@ -12,6 +12,9 @@ The rest of preprocessing.
   and a decision per label.
 - `QuantileTransformer` (`"uniform"` and `"normal"`), `inverse_transform`
   included.
+- `IterativeImputer`, with any supported regressor as its estimator
+  (`BayesianRidge` by default) and every option but `sample_posterior`,
+  which draws at random.
 - `KNNImputer` (`weights` `"uniform"` or `"distance"`, `add_indicator`,
   `keep_empty_features`).
 - `FeatureUnion`, with `transformer_weights`.

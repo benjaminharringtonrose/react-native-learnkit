@@ -50,7 +50,8 @@ from sklearn.compose import ColumnTransformer, TransformedTargetRegressor, make_
 from sklearn.cluster import KMeans, MiniBatchKMeans
 from sklearn.decomposition import PCA, IncrementalPCA, TruncatedSVD
 from sklearn.feature_extraction.text import CountVectorizer, HashingVectorizer, TfidfTransformer, TfidfVectorizer
-from sklearn.impute import KNNImputer, MissingIndicator, SimpleImputer
+from sklearn.experimental import enable_iterative_imputer  # noqa: F401
+from sklearn.impute import IterativeImputer, KNNImputer, MissingIndicator, SimpleImputer
 from sklearn.feature_selection import (
     RFE,
     GenericUnivariateSelect,
@@ -580,6 +581,22 @@ def fixtures():
     add("knn_imputer_drops_empty", KNNImputer(n_neighbors=2), with_empty_column())
     add("knn_imputer_sentinel", KNNImputer(missing_values=-1.0, n_neighbors=4), with_sentinel())
     add("knn_imputer_sparse_rows", KNNImputer(n_neighbors=10), with_missing(rate=0.6))
+
+    # IterativeImputer: each feature's estimator in order, every round.
+    add("iterative_imputer", IterativeImputer(max_iter=5, random_state=0), with_missing())
+    add("iterative_imputer_options",
+        IterativeImputer(max_iter=4, n_nearest_features=5, imputation_order="random", initial_strategy="median",
+                         min_value=-1.0, max_value=40.0, add_indicator=True, random_state=2), with_missing(seed=7))
+    add("iterative_imputer_forest",
+        make_pipeline(IterativeImputer(estimator=ExtraTreesRegressor(n_estimators=4, max_depth=4, random_state=0),
+                                       max_iter=2, random_state=0), LogisticRegression(max_iter=3000)),
+        with_missing(seed=8))
+    add("iterative_imputer_empty", IterativeImputer(max_iter=3, keep_empty_features=True, random_state=1),
+        with_empty_column())
+    add("iterative_imputer_drops_empty", IterativeImputer(max_iter=3, imputation_order="descending", random_state=1),
+        with_empty_column())
+    add("iterative_imputer_knn", IterativeImputer(estimator=KNeighborsRegressor(n_neighbors=4), max_iter=2,
+                                                  skip_complete=True, random_state=0), with_missing(seed=9))
 
     # MissingIndicator alone: a 0/1 column per column it flags.
     add("missing_indicator", MissingIndicator(), with_missing())

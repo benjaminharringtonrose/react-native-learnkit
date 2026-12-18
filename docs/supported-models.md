@@ -27,6 +27,7 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `StandardScaler`, `MinMaxScaler`, `RobustScaler`, `MaxAbsScaler` | `transform`, `inverse_transform` |
 | `SimpleImputer` (numeric and string columns; `add_indicator`, `keep_empty_features`) | `transform`, `inverse_transform` (with `add_indicator`) |
 | `MissingIndicator` (numeric columns; `features`, `error_on_new`) | `transform` |
+| `IterativeImputer` (any supported regressor as `estimator`, `BayesianRidge` by default; every `imputation_order`, `n_nearest_features`, `skip_complete`, `min_value`/`max_value`, `initial_strategy`, `add_indicator`, `keep_empty_features`; not `sample_posterior`) | `transform` |
 | `KNNImputer` (`nan_euclidean`; `weights` `"uniform"` or `"distance"`; `add_indicator`, `keep_empty_features`) | `transform` |
 | `Pipeline`, including nested pipelines | all |
 | `LinearRegression`, `Ridge`, `Lasso`, `ElasticNet` (single target) | `predict` |

@@ -76,6 +76,7 @@ const std::vector<StepKind>& stepKinds() {
       {"SimpleImputer", Role::Transformer, makeSimpleImputer, nullptr},
       {"MissingIndicator", Role::Transformer, makeMissingIndicator, nullptr},
       {"KNNImputer", Role::Transformer, makeKNNImputer, nullptr},
+      {"IterativeImputer", Role::Transformer, makeIterativeImputer, nullptr},
       {"OneHotEncoder", Role::Transformer, makeOneHotEncoder, nullptr},
       {"CountVectorizer", Role::Transformer, makeCountVectorizer, nullptr},
       {"TfidfVectorizer", Role::Transformer, makeTfidfVectorizer, nullptr},

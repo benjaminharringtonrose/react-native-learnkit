@@ -549,6 +549,50 @@ def _knn_imputer(step):
     }
 
 
+@register("IterativeImputer")
+def _iterative_imputer(step):
+    if step.sample_posterior:
+        raise ExportError("IterativeImputer(sample_posterior=True) draws at random, which no file can repeat")
+    if isinstance(step.missing_values, str):
+        raise ExportError("IterativeImputer on string columns isn't supported")
+    empty = np.asarray(step._is_empty_feature)
+    keep = bool(step.keep_empty_features)
+    work = int(empty.size if keep else (~empty).sum())
+    initial = _simple_imputer(step.initial_imputer_)
+    stats = initial["statistics"]
+    width = len(stats) if initial["keep_empty_features"] else sum(v is not None for v in stats)
+    if width != work:
+        raise ExportError(
+            f"IterativeImputer(initial_strategy={step.initial_strategy!r}) keeps {width} columns in its initial "
+            f"imputation but {work} after it: scikit-learn can't run it either"
+        )
+
+    def bounds(values, what):
+        v = np.broadcast_to(np.asarray(values, dtype=np.float64), (work,)).copy()
+        v[np.isinf(v)] = np.nan  # no bound: null
+        return _floats(v, what)
+
+    sequence = []
+    for s, triplet in enumerate(step.imputation_sequence_):
+        doc = _nested_pipeline("IterativeImputer", s, triplet.estimator, "regression")
+        sequence.append({
+            "feature": int(triplet.feat_idx),
+            "neighbors": [int(c) for c in triplet.neighbor_feat_idx],
+            "steps": doc["steps"],
+        })
+    return {
+        "type": "IterativeImputer",
+        "missing_values": _missing_values(step.missing_values, "IterativeImputer"),
+        "initial": initial,
+        "empty": [int(j) for j in np.flatnonzero(empty)],
+        "keep_empty_features": keep,
+        "min_value": bounds(step._min_value, "IterativeImputer.min_value"),
+        "max_value": bounds(step._max_value, "IterativeImputer.max_value"),
+        "sequence": sequence,
+        "indicator": [int(i) for i in step.indicator_.features_] if step.add_indicator else None,
+    }
+
+
 @register("MissingIndicator")
 def _missing_indicator(step):
     # features_: the columns it flags (those with missing values in fit, or

@@ -1486,6 +1486,30 @@ void testPreprocessing16() {
       },
       "fit_X", "KNNImputer: rows of the wrong width");
 
+  // IterativeImputer: the initial imputation, then each estimator in order.
+  const std::string iterative =
+      "[{\"type\": \"IterativeImputer\", \"missing_values\": null, \"initial\": {\"type\": \"SimpleImputer\", "
+      "\"missing_values\": null, \"statistics\": [1, 2], \"keep_empty_features\": false, \"indicator\": null}, "
+      "\"empty\": [], \"keep_empty_features\": false, \"min_value\": [null, null], \"max_value\": [null, 5], "
+      "\"sequence\": [{\"feature\": 1, \"neighbors\": [0], \"steps\": [{\"type\": \"LinearRegression\", "
+      "\"coef\": [3], \"intercept\": 0}]}, {\"feature\": 0, \"neighbors\": [1], \"steps\": "
+      "[{\"type\": \"LinearRegression\", \"coef\": [0.5], \"intercept\": 1}]}], \"indicator\": [0]}]";
+  auto it = pipeline(2, iterative, kTransform);
+  check(sameValues(runRows(*it, Method::Transform, {1.5, nan, nan, 1, nan, nan}), {1.5, 4.5, 0, 1.5, 1, 1, 1, 2, 1}),
+        "IterativeImputer: estimators in order, clipped; a row with nothing present keeps the initial imputation");
+  check(sameValues(runRows(*it, Method::Transform, {2, nan}), {2, 5, 0}), "IterativeImputer: max_value clips");
+  throwsWith(
+      [&] {
+        pipeline(2,
+                 "[{\"type\": \"IterativeImputer\", \"missing_values\": null, \"initial\": "
+                 "{\"type\": \"SimpleImputer\", \"missing_values\": null, \"statistics\": [1, 2], "
+                 "\"keep_empty_features\": false, \"indicator\": null}, \"empty\": [1], "
+                 "\"keep_empty_features\": false, \"min_value\": [null], \"max_value\": [null], "
+                 "\"sequence\": [], \"indicator\": null}]",
+                 kTransform);
+      },
+      "'steps[0].initial' outputs 2 columns but the step keeps 1", "IterativeImputer initial width");
+
   // A ColumnTransformer branch's weight; FeatureUnion reads every column.
   auto weighted = pipeline(2,
                            "[{\"type\": \"ColumnTransformer\", \"transformers\": [{\"name\": \"a\", \"columns\": [1], "
