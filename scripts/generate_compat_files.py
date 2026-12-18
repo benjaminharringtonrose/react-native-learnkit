@@ -58,12 +58,12 @@ def models():
     import pandas as pd
     from sklearn.compose import ColumnTransformer
     from sklearn.datasets import load_diabetes, load_iris
-    from sklearn.ensemble import (GradientBoostingRegressor, IsolationForest, RandomForestClassifier,
-                                  VotingClassifier)
+    from sklearn.ensemble import (AdaBoostClassifier, BaggingRegressor, GradientBoostingRegressor, IsolationForest,
+                                  RandomForestClassifier, VotingClassifier)
     from sklearn.feature_extraction.text import TfidfVectorizer
     from sklearn.impute import SimpleImputer
     from sklearn.linear_model import LogisticRegression, PoissonRegressor, RidgeClassifierCV
-    from sklearn.naive_bayes import GaussianNB
+    from sklearn.naive_bayes import CategoricalNB, GaussianNB
     from sklearn.neighbors import KNeighborsClassifier, NearestNeighbors
     from sklearn.neural_network import MLPClassifier
     from sklearn.pipeline import make_pipeline
@@ -131,6 +131,10 @@ def models():
         # From 0.13.
         ("diabetes_extra_tree", ExtraTreeRegressor(max_depth=6, random_state=0), Xd, yd),
         ("churn_fixed_threshold", fixed_threshold(churn_pipe), churn, yc),
+        # From 0.14.
+        ("iris_adaboost", AdaBoostClassifier(n_estimators=10, random_state=0), Xi, yi),
+        ("diabetes_bagging", BaggingRegressor(n_estimators=5, max_samples=0.8, random_state=0), Xd, yd),
+        ("iris_categorical_nb", CategoricalNB(), (Xi * 2).round().astype(int), yi),
     ]
     try:
         import lightgbm
