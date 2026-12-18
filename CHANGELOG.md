@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.13.0
+
+What training code hands you: export the object `fit` gave you (a
+search, a frozen or self-trained model, a threshold classifier) as it is,
+without digging out the model inside.
+
+Upgrading:
+
+- The file format is unchanged: files written for 0.12 load in 0.13.
+  Files with the threshold classifiers, temperature calibration or the
+  single `ExtraTree*` models need this runtime.
+- learnkit-export 0.13.0 has changes of its own: the models above.
 
 - **What training code hands you.** The exporter takes these as they are:
   - `GridSearchCV`, `RandomizedSearchCV`, `HalvingGridSearchCV` and
