@@ -26,6 +26,7 @@ add_executable(jsi_host
   ${LEARNKIT_CPP}/Decomposition.cpp
   ${LEARNKIT_CPP}/Projections.cpp
   ${LEARNKIT_CPP}/Solvers.cpp
+  ${LEARNKIT_CPP}/Probabilistic.cpp
   ${LEARNKIT_CPP}/Preprocessing.cpp
   ${LEARNKIT_CPP}/Steps.cpp
   ${LEARNKIT_CPP}/Trees.cpp

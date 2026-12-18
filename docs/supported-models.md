@@ -50,6 +50,9 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `RandomTreesEmbedding` (`sparse_output` either way) | `transform` (alone, or into a model); `apply` when it is the last step (from 0.16) |
 | `LocalOutlierFactor` with `novelty=True` (the neighbours' metrics; fitted on dense float64 data) | `predict`, `score_samples`, `decision_function`, `kneighbors` |
 | `KMeans`, `MiniBatchKMeans` (task `clustering`) | `predict` (the cluster number), `transform` (the distance to each centre) |
+| `GaussianMixture`, `BayesianGaussianMixture` (task `clustering`; every `covariance_type` and `weight_concentration_prior_type`; from v0.19) | `predict` (the component), `predict_proba`, `score_samples` |
+| `EllipticEnvelope` (from v0.19) | `predict`, `score_samples`, `decision_function` |
+| `KernelDensity` (task `density`; every kernel; metrics `euclidean`, `manhattan`, `chebyshev`, `minkowski`; `sample_weight`; `rtol` and `atol` 0, the defaults; from v0.19) | `score_samples` |
 | `VotingClassifier` (soft and hard, with weights) | `predict`, `predict_proba` (soft), `transform` |
 | `VotingRegressor` | `predict`, `transform` |
 | `StackingClassifier` (any `stack_method`, `passthrough`) | `predict`, `predict_proba`, `decision_function` (as the final estimator has them), `transform` |
@@ -101,6 +104,9 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `PCA`, `IncrementalPCA` (with or without `whiten`), `TruncatedSVD` | `transform`, `inverse_transform` (`PCA` files from 0.11) |
 | `FastICA` (whitened or not), `GaussianRandomProjection`, `SparseRandomProjection` (from v0.17) | `transform`, `inverse_transform` |
 | `FactorAnalysis` (any `rotation`), `NeighborhoodComponentsAnalysis`, `PLSSVD` (from v0.17) | `transform` |
+| `QuadraticDiscriminantAnalysis` (`priors`, `reg_param`; from v0.19) | `predict`, `predict_proba`, `predict_log_proba`, `decision_function` |
+| `KernelRidge` (kernels `linear`, `poly`, `rbf`, `sigmoid`, `cosine`, `laplacian`; one target or several; from v0.19) | `predict` |
+| `LabelPropagation`, `LabelSpreading` (kernels `rbf` and `knn`; from v0.19) | `predict`, `predict_proba` |
 | `LinearDiscriminantAnalysis` (every `solver` and `shrinkage`; from v0.17) | `predict`, `predict_proba`, `predict_log_proba`, `decision_function`, `transform` (not with `"lsqr"`); before the final step, `transform` |
 | `PLSRegression`, `PLSCanonical`, `CCA` (one target or several; from v0.17) | `predict`, `transform` (one target) |
 | `KernelPCA` (kernels `linear`, `poly`, `rbf`, `sigmoid`, `cosine`; from v0.17) | `transform`, `inverse_transform` (with `fit_inverse_transform=True`) |

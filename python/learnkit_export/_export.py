@@ -153,6 +153,10 @@ def _renumber_columns(step_doc, dropped):
 def _task(final):
     if type(final).__name__ == "FeatureAgglomeration":
         return "transform"  # a clusterer of columns: its transform pools them
+    if type(final).__name__ in ("GaussianMixture", "BayesianGaussianMixture"):
+        return "clustering"  # density models whose predict is a component
+    if type(final).__name__ == "KernelDensity":
+        return "density"
     if is_classifier(final):
         return "classification"
     if is_regressor(final):
@@ -573,6 +577,8 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
         targets = len(exported[-1]["estimators"])
     elif exported[-1]["type"] in ("PLSRegression", "PLSCanonical", "CCA"):
         targets = len(exported[-1]["predict"]["maps"][0]["weights"])
+    elif exported[-1]["type"] == "KernelRidge" and np.ndim(final.dual_coef_) == 2:
+        targets = len(exported[-1]["dual_coef"][0])
     elif exported[-1]["type"] == "MLPRegressor":
         targets = len(exported[-1]["layers"][-1]["intercept"])  # one output unit per target
     if targets > 1:

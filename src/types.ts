@@ -1,5 +1,12 @@
 /** What a model predicts, from `output.task` in the model file. */
-export type Task = 'classification' | 'regression' | 'anomaly_detection' | 'transform' | 'clustering' | 'neighbors';
+export type Task =
+  | 'classification'
+  | 'regression'
+  | 'anomaly_detection'
+  | 'transform'
+  | 'clustering'
+  | 'neighbors'
+  | 'density';
 
 /**
  * How an input column is read: `'number'` (a number or `null`),

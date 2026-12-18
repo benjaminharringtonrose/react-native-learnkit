@@ -11,6 +11,7 @@ add_library(react-native-learnkit STATIC
   ${CMAKE_CURRENT_LIST_DIR}/Decomposition.cpp
   ${CMAKE_CURRENT_LIST_DIR}/Projections.cpp
   ${CMAKE_CURRENT_LIST_DIR}/Solvers.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/Probabilistic.cpp
   ${CMAKE_CURRENT_LIST_DIR}/Preprocessing.cpp
   ${CMAKE_CURRENT_LIST_DIR}/Steps.cpp
   ${CMAKE_CURRENT_LIST_DIR}/Trees.cpp

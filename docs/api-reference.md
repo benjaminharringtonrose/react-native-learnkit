@@ -159,7 +159,7 @@ All read-only.
 
 | Property | Type | |
 |---|---|---|
-| `task` | `Task` | `'classification'`, `'regression'`, `'anomaly_detection'`, `'transform'`, `'clustering'` or `'neighbors'` |
+| `task` | `Task` | `'classification'`, `'regression'`, `'anomaly_detection'`, `'transform'`, `'clustering'`, `'neighbors'` or `'density'` (`KernelDensity`, from 0.19) |
 | `classes` | `ClassLabel[] \| undefined` | classifiers with one output only |
 | `outputClasses` | `ClassLabel[][] \| undefined` | a classifier with several outputs: each output's classes |
 | `outputNames` | `ClassLabel[] \| undefined` | each output's name, when the file has them (a multilabel model exported with a `MultiLabelBinarizer` as `target_encoder`) |
@@ -206,7 +206,7 @@ interface KNeighborsRow { distances: number[]; indices: number[] }
 type RadiusNeighbors = KNeighbors;       // a row's arrays may be empty
 type RadiusNeighborsRow = KNeighborsRow;
 
-type Task = 'classification' | 'regression' | 'anomaly_detection' | 'transform' | 'clustering' | 'neighbors';
+type Task = 'classification' | 'regression' | 'anomaly_detection' | 'transform' | 'clustering' | 'neighbors' | 'density';
 type FeatureType = 'number' | 'category' | 'text'; // text: a document, as a string
 type SklearnMethod =
   | 'predict' | 'predict_proba' | 'decision_function' | 'transform' | 'score_samples' | 'apply'

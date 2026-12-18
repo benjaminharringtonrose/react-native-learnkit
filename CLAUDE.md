@@ -6,7 +6,7 @@ a thin TypeScript wrapper in `src/` sits on top. Models reach the app as
 `.lk.json` files written by the Python exporter in `python/`. The C++ core has
 no dependencies and must match scikit-learn's outputs.
 
-Status: released (npm and PyPI, 0.16.0), working through the roadmap toward
+Status: released (npm and PyPI, 0.18.0), working through the roadmap toward
 "everything scikit-learn does" by 0.20: preprocessing, linear, tree,
 ensemble, neighbours, SVM, naive Bayes, MLP, clustering, decomposition,
 text, multi-output and XGBoost/LightGBM models run end to end (C++, JSI,
@@ -35,6 +35,7 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `cpp/Ensembles.cpp` | Steps that hold whole pipelines, each read by `readNestedPipeline()` (`Model.cpp`): voting, stacking, bagging, AdaBoost, the multi-output wrappers and chains, `TransformedTargetRegressor`; a nested regressor must predict one value per row |
 | `cpp/Clustering.cpp`, `cpp/Decomposition.cpp` | `KMeans`/`MiniBatchKMeans`; `PCA`, `IncrementalPCA`, `TruncatedSVD`. Through BLAS in sklearn, so `exact()` is false and they match within the tolerance (`magnitude()`) |
 | `cpp/Solvers.cpp` | Transforms that run a solver per row (0.18): `NMF`/`MiniBatchNMF` (cd, mu), sparse coding (`SparseCoder`, the dictionary learners: threshold, OMP, LARS, lasso LARS; not `lasso_cd`), `LatentDirichletAllocation`'s E-step. Within the solver tolerance (1e-6 of the row's largest output); a close call (a stop test near its threshold, near-tied atoms) is `unsettled()`. scikit-learn's NMF transform is batch-dependent, so the exporter scores NMF samples one row at a time (`ROW_BY_ROW`) |
+| `cpp/Probabilistic.cpp` | 0.19's probabilistic models: `GaussianMixture`/`BayesianGaussianMixture` (task `clustering`, no `transform`: their clusters are `predict_proba`'s width), `QuadraticDiscriminantAnalysis`, `EllipticEnvelope`, `KernelRidge` (on `PairwiseKernel`, `Projections.cpp`'s kernels), `KernelDensity` (task `density`: `score_samples` only), `LabelPropagation`/`LabelSpreading` (rbf kernel or `NeighbourSearch`). Within the parity tolerance |
 | `cpp/Projections.cpp` | Linear projections, PLS, LDA, the kernel maps and approximations (0.17); `Isomap` and `LocallyLinearEmbedding` (0.18), on `NeighbourSearch` (`Neighbors.cpp`, also behind `KNeighborsTransformer`/`RadiusNeighborsTransformer`) |
 | `cpp/Inspect.*` | `inspectModelFile`: a file's header, task, methods and steps, and whether this runtime can run it, without loading it (skips the large arrays) |
 | `cpp/Sha256.*` | SHA-256, for the optional expected hash `loadModel*` takes |

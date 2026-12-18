@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+Probabilistic models.
+
+- `GaussianMixture` and `BayesianGaussianMixture` (every
+  `covariance_type`): `predict` (the component), `predict_proba` and
+  `score_samples`.
+- `QuadraticDiscriminantAnalysis`: `predict`, `predict_proba`,
+  `predict_log_proba` and `decision_function`.
+- `EllipticEnvelope`: `predict`, `decision_function` and `score_samples`.
+- `KernelRidge` with the pairwise kernels, one target or several.
+- `KernelDensity`, a new task `density`: `score_samples` with every kernel,
+  the Euclidean, Manhattan, Chebyshev and Minkowski metrics, and sample
+  weights.
+- `LabelPropagation` and `LabelSpreading` (`rbf` and `knn` kernels):
+  `predict` and `predict_proba`.
+
 ## 0.18.0
 
 Solver-based transforms.
