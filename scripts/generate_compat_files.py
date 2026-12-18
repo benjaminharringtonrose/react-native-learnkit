@@ -62,7 +62,7 @@ def models():
                                   VotingClassifier)
     from sklearn.feature_extraction.text import TfidfVectorizer
     from sklearn.impute import SimpleImputer
-    from sklearn.linear_model import LogisticRegression
+    from sklearn.linear_model import LogisticRegression, PoissonRegressor, RidgeClassifierCV
     from sklearn.naive_bayes import GaussianNB
     from sklearn.neighbors import KNeighborsClassifier, NearestNeighbors
     from sklearn.neural_network import MLPClassifier
@@ -119,6 +119,9 @@ def models():
         # From 0.11 (older exporters refuse it).
         ("iris_nearest_neighbors", make_pipeline(StandardScaler(), NearestNeighbors(n_neighbors=5, radius=1.0)),
          Xi, None),
+        # From 0.12.
+        ("diabetes_poisson", make_pipeline(StandardScaler(), PoissonRegressor(alpha=0.1)), Xd, yd),
+        ("iris_ridge_classifier_cv", make_pipeline(StandardScaler(), RidgeClassifierCV()), Xi, yi),
     ]
     try:
         import lightgbm
