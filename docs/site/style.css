@@ -102,7 +102,7 @@ td code{white-space:nowrap}
 .nodes .leaf rect{fill:var(--bg)}
 .nodes .leaf.on rect{fill:var(--strip);stroke:var(--strip)}
 .nodes .leaf.on text{fill:#fff}
-.edge-l{font:500 13px Inter,sans-serif;fill:var(--accent)}
+.edge-l{font:500 13px Inter,sans-serif;fill:var(--accent);stroke:var(--zone);stroke-width:5px;paint-order:stroke;stroke-linejoin:round}
 .sum{font:600 17px var(--mono);fill:var(--accent);text-anchor:middle}
 .facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:0 calc(-1*clamp(16px,4vw,48px));border-bottom:1px solid var(--line)}
 .facts div{padding:22px clamp(16px,3vw,32px);border-right:1px solid var(--line)}
