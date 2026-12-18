@@ -155,20 +155,32 @@ def input_kinds(step, after=()):
     if name == "FeatureUnion":
         # Every branch reads every column; a column is a category or text
         # if a branch's first step reads it so, and must not be read as
-        # another kind by another.
-        kinds, read = ["number"] * step.n_features_in_, [None] * step.n_features_in_
-        for branch, steps in _feature_union_branches(step):
-            inner = input_kinds(steps[0], steps[1:]) if steps else None
+        # another kind by another. A column a branch leaves unused (its
+        # ColumnTransformer drops it) says nothing.
+        branches = [(b, input_kinds(s[0], s[1:]) if s else None) for b, s in _feature_union_branches(step)]
+        if any(inner == ["text"] for _, inner in branches):
+            # Text vectorizers (scikit-learn gives this union no
+            # n_features_in_): every branch reads the one text column.
+            for branch, inner in branches:
+                if inner != ["text"]:
+                    raise ExportError(
+                        f"FeatureUnion: {branch!r} doesn't read text, but other transformers do; the runtime "
+                        "takes one type per column"
+                    )
+            return ["text"]
+        read = [None] * step.n_features_in_
+        for branch, inner in branches:
             for c in range(step.n_features_in_):
-                kind = inner[c] if inner and inner[c] != "unused" else "number"
+                if inner is not None and inner[c] == "unused":
+                    continue
+                kind = inner[c] if inner is not None else "number"
                 if read[c] is not None and read[c][0] != kind:
                     raise ExportError(
                         f"FeatureUnion: column {c} is read as {read[c][0]} by {read[c][1]!r} and as {kind} by "
                         f"{branch!r}; the runtime takes one type per column"
                     )
                 read[c] = (kind, branch)
-                kinds[c] = kind
-        return kinds
+        return [r[0] if r else "number" for r in read]
     if name == "ColumnTransformer":
         # Each column as its branches read it: one that passes it through
         # gives it the kind the next step reads its output column as. Two
@@ -244,6 +256,8 @@ def input_categories(steps):
                     out[j] = cats
         return out if any(out) else None
     if name == "FeatureUnion":
+        if not hasattr(first, "n_features_in_"):
+            return None  # text: no categories
         out = [None] * first.n_features_in_
         for _, branch in _feature_union_branches(first):
             for c, cats in enumerate(input_categories(branch) or []):
@@ -1750,7 +1764,8 @@ def is_identity(step):
     func = getattr(func, "func", func)  # functools.partial
     from sklearn.utils.validation import check_array
 
-    return func is None or func is check_array
+    # An inverse_func makes inverse_transform do something, so the step stays.
+    return (func is None or func is check_array) and step.inverse_func is None
 
 
 SEARCHES = ("GridSearchCV", "RandomizedSearchCV", "HalvingGridSearchCV", "HalvingRandomSearchCV")
