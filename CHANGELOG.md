@@ -1,8 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.19.0
 
-Probabilistic models.
+Probabilistic models, and binary model files.
+
+The file format is unchanged for JSON files: files written for 0.18 load in
+0.19.0. Files with the new steps or the `mahalanobis` method need 0.19.0;
+older runtimes refuse them by name. Binary files (`.lkb`) are new and need
+0.19.0. learnkit-export 0.19.0 exports the new models, writes binary files,
+and fixes the issues listed at the end.
 
 - `GaussianMixture` and `BayesianGaussianMixture` (every
   `covariance_type`): `predict` (the component), `predict_proba` and
@@ -43,11 +49,9 @@ Probabilistic models.
   load from a file or bytes like any model, with the same bits. A 400-tree
   forest of 2.2 million nodes loads in 69 ms instead of 283 ms (Mac), from a
   file 13% smaller. `inspectModel*` reads their header. Runtimes before 0.19
-  refuse them. JSON files are unchanged.
-- A binary file's raw arrays may no longer share the buffer's bytes: together
-  they take at most the buffer's size, so a file can't unpack to more than
-  it holds. A 1 MB file with 3,000 references to one megabyte used to load
-  into 4.6 GB.
+  refuse them. JSON files are unchanged. A file's raw arrays can't share
+  the buffer's bytes (together they take at most its size), so a file can't
+  unpack to more than it holds.
 - `StandardScaler(with_mean=False)`, `MaxAbsScaler` and
   `RobustScaler(with_centering=False)` after a text vectorizer or a
   `DictVectorizer` are bit-identical again: scikit-learn multiplies a sparse
