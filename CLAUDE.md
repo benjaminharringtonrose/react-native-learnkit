@@ -6,15 +6,13 @@ a thin TypeScript wrapper in `src/` sits on top. Models reach the app as
 `.lk.json` files written by the Python exporter in `python/`. The C++ core has
 no dependencies and must match scikit-learn's outputs.
 
-Status: **M5 (release)**. v0.10 adds the web, as WebAssembly. Scalers, `SimpleImputer`, encoders,
-`ColumnTransformer`, `Pipeline`, the linear models, the tree models
-(including categorical splits), naive Bayes and `IsolationForest` run end to
-end (C++, JSI, TS): `predict`, `predictProba`, `decisionFunction`,
-`transform`, `scoreSamples`, `apply` (sync and `*Async`, object rows and
-`Float64Array`; string category values only in object rows) and `selfTest`.
-The example apps run on iOS, Android and an Expo development build. M5 is the
-release: the ONNX Runtime benchmark (done) and docs site are in; publishing
-to npm and PyPI is next.
+Status: released (npm and PyPI, 0.16.0), working through the roadmap toward
+"everything scikit-learn does" by 0.20: preprocessing, linear, tree,
+ensemble, neighbours, SVM, naive Bayes, MLP, clustering, decomposition,
+text, multi-output and XGBoost/LightGBM models run end to end (C++, JSI,
+TS, WebAssembly), sync and `*Async`, object rows and `Float64Array`. The
+roadmap (`ROADMAP.md`) is private: it's in `.git/info/exclude`, never commit
+it. `docs/supported-models.md` is the public list of what runs.
 
 The design comes from the sibling project react-native-forest (XGBoost and
 LightGBM); its patterns for layouts, parity testing and threading apply here.
@@ -29,9 +27,15 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `cpp/Steps.*` | Step interfaces (`StepInput`, `Transformer`, `Estimator`, `StringTable`, `ValueError`), scalers, `SimpleImputer`, linear models; `Steps.h` declares every factory. A transformer with scikit-learn's `inverse_transform` overrides `hasInverse()`, `inverseInput()` and `inverseTransform()`; `inverseRow()` in `Inference.cpp` runs them last step first |
 | `cpp/Params.h` | Shared readers for step parameters |
 | `cpp/Trees.cpp` | Tree estimators: flat per-estimator node arrays in sklearn's node numbering, numeric and categorical splits; gradient boosting's staged methods (`isStaged()` in `Steps.h`: stages × the method's width per row) |
-| `cpp/Encoders.cpp` | `OneHotEncoder`, `OrdinalEncoder`, `ColumnTransformer` (nested step chains) |
+| `cpp/Encoders.cpp` | `OneHotEncoder`, `OrdinalEncoder`, `ColumnTransformer` and `FeatureUnion` (nested step chains, branch weights), `DictVectorizer` (its keys are the model's optional features: `Feature::optional`, `absentValue()` in `Model.h`) |
 | `cpp/NaiveBayes.cpp` | `GaussianNB` and the discrete naive Bayes models |
 | `cpp/Neighbors.cpp` | `KNeighbors*`, `RadiusNeighbors*`, `LocalOutlierFactor` (novelty) and `NearestNeighbors` (task `neighbors`, `kneighbors` and `radius_neighbors`): brute force over the stored points, exact distances; `unsettled()` marks rows sklearn's BLAS rounding decides (ties at the cut-off), which `selfTest()` skips; `alignOutput()` accepts `kneighbors`' and `radius_neighbors`' BLAS distances, tied points in another order, and points on the radius. `radius_neighbors` is the one ragged method (`isRagged()` in `Steps.h`): its rows have their own lengths, padded to the width in `run()` and packed by `runRagged()`, which JSI, `lk_run` (`lk_packed()`) and the TS (`radiusNeighborsOf`) use |
+| `cpp/Preprocessing.cpp` | Transformers that aren't scaling or encoding: `Binarizer`, `Normalizer`, `KBinsDiscretizer`, `PolynomialFeatures`, `SplineTransformer`, `PowerTransformer`, `QuantileTransformer`, `FunctionTransformer`, the fitted feature selectors (`SelectKBest`, `RFE`, ...) |
+| `cpp/Imputers.cpp` | `KNNImputer`, `IterativeImputer` (any supported regressor as its estimator) |
+| `cpp/Ensembles.cpp` | Steps that hold whole pipelines, each read by `readNestedPipeline()` (`Model.cpp`): voting, stacking, bagging, AdaBoost, the multi-output wrappers and chains, `TransformedTargetRegressor`; a nested regressor must predict one value per row |
+| `cpp/Clustering.cpp`, `cpp/Decomposition.cpp` | `KMeans`/`MiniBatchKMeans`; `PCA`, `IncrementalPCA`, `TruncatedSVD`. Through BLAS in sklearn, so `exact()` is false and they match within the tolerance (`magnitude()`) |
+| `cpp/Inspect.*` | `inspectModelFile`: a file's header, task, methods and steps, and whether this runtime can run it, without loading it (skips the large arrays) |
+| `cpp/Sha256.*` | SHA-256, for the optional expected hash `loadModel*` takes |
 | `cpp/Mlp.cpp` | `MLPClassifier`, `MLPRegressor`: `_forward_pass_fast` per row, layer by layer |
 | `cpp/Boosters.cpp` | XGBoost and LightGBM (`XGB*`, `LGBM*`): the library's own model (XGBoost JSON object, LightGBM text) lowered into one node array, from react-native-forest's loader; XGBoost's arithmetic in float32 as XGBoost does it (the softmax sum in double; DART's tolerance allows for XGBoost's arm64 builds fusing `leaf * weight` and the add), LightGBM's in double |
 | `cpp/Svm.cpp` | Kernel SVMs (`SVC`, `NuSVC`, `SVR`, `NuSVR`, `OneClassSVM`) as libsvm predicts: kernels, pairwise decisions and votes, Platt probabilities with `multiclass_probability` |
@@ -45,7 +49,7 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `cpp/NativeLearnkitModule.*` | TurboModule shim: `install()` → `installLearnkit(rt, CallInvoker dispatcher)` |
 | `ios/LearnkitModuleProvider.*` | iOS module provider (wired by `codegenConfig.ios.modulesProvider`) |
 | `react-native.config.js` | Android autolinking of `cpp/CMakeLists.txt` as a pure C++ module |
-| `python/learnkit_export/` | Exporter: `build_document`/`export`, step registry in `_steps.py`, constants in `_format.py` |
+| `python/learnkit_export/` | Exporter: `build_document`/`export`, step registry in `_steps.py`, constants in `_format.py`, target decoders (`target_encoder=`: `LabelEncoder`, `LabelBinarizer`, `MultiLabelBinarizer`) in `_targets.py` |
 | `example/` | React Native 0.89 app (SPM on iOS); `scripts/train_models.py` writes its models; `learnkitexample://parity` (Android) or launch argument `-LearnkitParity YES` (iOS) runs `selfTest()` on every fixture |
 | `example-expo/` | Expo SDK 58 development build (CocoaPods); runs the parity check, the `loadModelFromFile` checks (an asset, a written file) and the worklet checks (UI and worker runtimes) on launch; a Worklets tab with a gesture and a VisionCamera frame-processor demo (`scripts/train_worklet_models.py` writes their models); a Messages tab with a text classifier scored as you type (`scripts/train_message_model.py`), also checked on launch; native folders come from `expo prebuild` and aren't committed. On the web (`npm run web`) Metro picks `App.web.tsx` (parity in the Web Worker, the web's checks, the Messages tab), and `npm run check:web` (CI) exports it and runs it in headless Chrome; `metro.config.js` resolves the library to `../src` on every platform |
 | `benchmark/` | Expo app comparing the churn pipeline with onnxruntime-react-native, plus the v0.1 targets and v0.7's (one message through a 20,000-term TF-IDF classifier); `npm run models` writes its models (not committed); results (Pixel 7, iPhone 17) in its README. ONNX Runtime is Android only (its CocoaPod's host has a bad TLS certificate); on iOS the ONNX measures are skipped, and results are also written to `Documents/learnkit-bench.json` |
@@ -65,9 +69,9 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 npm run test:cpp     # C++ core + parity fixtures (cmake + a C++17 compiler; seconds)
 npm run test:jsi     # needs npm install, ninja, CMake >= 3.21; builds Hermes into .hermes/ on first run (slow)
 npm run test:python  # exporter; needs pip install -e "python[test]"; run test:cpp first so the cross-checks run
-python scripts/generate_fixtures.py  # rewrite test/fixtures after changing a step or the generator
-# XGBoost and LightGBM fixtures need both installed; on macOS they need an OpenMP runtime:
-# DYLD_LIBRARY_PATH=.venv/lib/python3.12/site-packages/sklearn/.dylibs .venv/bin/python scripts/generate_fixtures.py
+scripts/regen-fixtures.sh            # rewrite test/fixtures (sets the OpenMP path XGBoost/LightGBM need on macOS),
+                                     # revert exporter_version-only and k-means noise, list new files to git add
+scripts/check-old-sklearn.sh [1.6 ...]  # fixtures from scikit-learn 1.6-1.9 (uv envs in ~/.cache/learnkit-sklearn), checked
 npm run test:web     # builds the WebAssembly module (sets up .emsdk/ on first run), then the web checks in Node and Chrome
 npm test             # C++, JSI and Python
 npm run typecheck    # tsc --noEmit
@@ -161,5 +165,5 @@ cmake -S test/fuzz -B build/fuzz && cmake --build build/fuzz -j && ASAN_OPTIONS=
   adds the row.
 - **Never load pickles.** The exporter reads fitted objects in Python and
   writes plain JSON; the runtime reads only that.
-- **Format:** `.clang-format` (Google, 120 cols). TS is `strict` with
+- **Format:** `.clang-format` (Google, 120 cols); `.clang-format-ignore` keeps it off `LearnkitJsi.cpp`, `LearnkitWasm.cpp` and the generated `UnicodeTables.h`, which are laid out by hand. TS is `strict` with
   `noUnusedLocals`/`noUnusedParameters`.

@@ -1,6 +1,6 @@
 ---
 name: release
-description: Release react-native-learnkit and learnkit-export (npm and PyPI) - version bump in all four places, changelog, release PR, tag after CI on main, npm stage approval, install check, plan doc. Use this whenever the user asks to release, publish, ship, cut, tag or bump a version (e.g. "release 0.3.0", "let's ship a patch", "publish to npm"), or when a milestone's work is merged and the next step is a release, even if they don't say the word "release".
+description: Release react-native-learnkit and learnkit-export (npm and PyPI) - version bump in all four places, changelog, release PR, tag, npm stage approval, install check, compatibility files, plan doc. Use this whenever the user asks to release, publish, ship, cut, tag or bump a version (e.g. "release 0.3.0", "let's ship a patch", "publish to npm"), or when a milestone's work is merged and the next step is a release, even if they don't say the word "release".
 ---
 
 # Releasing react-native-learnkit
@@ -29,6 +29,11 @@ fails before the tag.
 Branch from an up-to-date `main` (`git checkout main && git pull`), named
 `release-<version>`.
 
+First check that the previous version's compatibility files are on main
+(`ls test/compat`): if its compat PR hasn't merged, say so and wait. The
+Python tests want a folder for every released version, so tagging without
+it fails the release workflow.
+
 **The version lives in four places** (the release workflow refuses a tag
 that disagrees with any of them, and a Python test checks package.json
 against the exporter):
@@ -51,8 +56,17 @@ performance and tooling. Then say two things a user upgrading needs:
 
 - Is the file format unchanged? Compare `kSchemaVersion` in `cpp/Model.h`
   with the previous tag (`git diff v<previous> -- cpp/Model.h python/learnkit_export/_format.py`).
-  Unchanged: "files written for 0.x load in 0.y". Changed: say which files
-  need re-exporting.
+  - Unchanged: "files written for 0.x load in 0.y".
+  - Changed for every file: say which files need re-exporting.
+  - Changed only for some files (the usual case: the exporter writes the
+    new `schema_version` only when a file uses the new field, as with
+    multi-output classes in 0.15 and `transformer_weights` in 0.16): name
+    those files, say they need the new runtime and that an older one
+    refuses them with a message to upgrade, and that every other file is
+    written as before and still loads.
+- Files that use a step new in this release need the new runtime too:
+  older runtimes refuse them by the step's name, with no format change.
+  Say so in one line.
 - Did the exporter change? `git diff v<previous> --stat -- python/learnkit_export`.
   If only the version moved, say "learnkit-export <version> has no changes
   of its own: the two packages share a version".
@@ -62,20 +76,24 @@ and `npm run typecheck`, then commit ("Release <version>", with the
 session's attribution lines) and open the PR. Its body lists the four
 places, the changelog summary with PR numbers, and the flow after merge.
 
-## 3. After the user merges: wait for CI on main
+## 3. After the user merges: check main
 
 Merging is the user's step. Then:
 
 ```sh
 git checkout main && git pull
-gh run list --branch main --workflow CI --limit 1   # the run for the merge commit
-gh run watch <run-id> --exit-status
+gh run list --branch main --workflow CI --limit 2 --json databaseId,headSha,status,conclusion
 ```
 
-Make sure the run's head SHA is `git rev-parse HEAD`. A PR's own checks
-can show "failed" when a job was cancelled by the merge; main's run is the
-one that counts. Don't tag until it passes. If it fails, fix on a branch and
-start again; the version can stay as it is because nothing was published.
+The user has said not to wait for CI on main before tagging: GitHub's
+runners are sometimes unavailable for a long time, and the release
+workflow's first job runs the versions check and the tests itself, before
+anything is published. So tag once main has the release commit. If main's
+run for the release PR's base (the feature PR merged before it) has
+already *failed*, stop and fix that first. If the release workflow's test
+job fails, nothing was published: fix on a branch, delete the tag
+(`git push origin :v<version>; git tag -d v<version>`) and start again with
+the same version.
 
 ## 4. Tag
 
@@ -87,12 +105,14 @@ gh run list --workflow Release --limit 1
 gh run watch <run-id>
 ```
 
-The `npm` job stages the package and stops: tell the user it's ready for
-them to approve, with the commands, because approval needs their 2FA:
+Wait for the "Stage on npm" job (`gh run view <run-id> --json jobs`), then
+tell the user it's ready for them to approve, with the commands. Approval
+needs their 2FA, and this machine's npm login can't list stages (E401), so
+the user runs both; the `stage` command needs npm 12:
 
 ```sh
-npm stage list react-native-learnkit
-npm stage approve <stage-id>
+npx npm@12 stage list react-native-learnkit
+npx npm@12 stage approve <stage-id>
 ```
 
 The PyPI and GitHub release jobs finish on their own.
@@ -121,12 +141,15 @@ Once learnkit-export is on PyPI, export files with it into
 exporter writes (a Python test fails until the folder is there):
 
 ```sh
+git checkout main && git pull && git checkout -b compat-<version>
+uv cache clean learnkit-export   # else uv may reuse an index lookup from before the publish
 .venv/bin/python scripts/generate_compat_files.py <version>
 npm run test:cpp
 ```
 
-Commit the folder on a branch and open a small PR ("Compatibility files for
-<version>").
+Commit the folder and open a small PR ("Compatibility files for
+<version>"). It must merge before the next release is tagged (step 2
+checks).
 
 ## 6. Plan doc
 
