@@ -527,6 +527,13 @@ SelfTestResult selfTest(const Model& m) {
       }
       result.values += o.width;
       // Labels and clusters must match, unless the two are tied.
+      if (o.method == Method::Predict && !m.outputClasses.empty()) {
+        // A class per output: each must match.
+        for (size_t k = 0; k < o.width; ++k) {
+          if (expected[k] != actual[k]) record(o, r, k, expected[k], actual[k]);
+        }
+        continue;
+      }
       if (o.method == Method::Predict && (m.estimator->isClassifier() || m.task == Task::Clustering)) {
         const auto e = static_cast<size_t>(expected[0]);
         const auto got = static_cast<size_t>(actual[0]);

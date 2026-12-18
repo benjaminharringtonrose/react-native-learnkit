@@ -199,11 +199,18 @@ jsi::Value labelValue(jsi::Runtime& rt, const Label& c) {
   return jsi::String::createFromUtf8(rt, c.text);
 }
 
+jsi::Array labelArray(jsi::Runtime& rt, const std::vector<Label>& classes) {
+  jsi::Array arr(rt, classes.size());
+  for (size_t i = 0; i < classes.size(); ++i) arr.setValueAtIndex(rt, i, labelValue(rt, classes[i]));
+  return arr;
+}
+
 // A classifier's predict reports class indices; selfTest shows the labels.
 jsi::Value selfTestValue(jsi::Runtime& rt, const Model& m, const SelfTestFailure& f, double v) {
   if (f.method == "predict" && m.task == Task::Classification) {
     const auto i = static_cast<size_t>(v);
-    if (i < m.classes.size()) return labelValue(rt, m.classes[i]);
+    const auto& classes = m.outputClasses.empty() ? m.classes : m.outputClasses[f.column];
+    if (i < classes.size()) return labelValue(rt, classes[i]);
   }
   return jsi::Value(v);
 }
@@ -506,16 +513,17 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
       return stringArray(rt, types);
     }
     if (name == "classes") {
-      if (m->task != Task::Classification) return jsi::Value::undefined();
-      jsi::Array arr(rt, m->classes.size());
-      for (size_t i = 0; i < m->classes.size(); ++i) {
-        const Label& c = m->classes[i];
-        if (c.isNumber)
-          arr.setValueAtIndex(rt, i, jsi::Value(c.number));
-        else
-          arr.setValueAtIndex(rt, i, jsi::String::createFromUtf8(rt, c.text));
+      if (m->task != Task::Classification || !m->outputClasses.empty()) return jsi::Value::undefined();
+      return labelArray(rt, m->classes);
+    }
+    if (name == "outputClasses") {
+      // A classifier with several outputs: an array of classes per output.
+      if (m->outputClasses.empty()) return jsi::Value::undefined();
+      jsi::Array outputs(rt, m->outputClasses.size());
+      for (size_t k = 0; k < m->outputClasses.size(); ++k) {
+        outputs.setValueAtIndex(rt, k, labelArray(rt, m->outputClasses[k]));
       }
-      return arr;
+      return outputs;
     }
     return jsi::Value::undefined();
   }
@@ -526,7 +534,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
 
   std::vector<jsi::PropNameID> getPropertyNames(jsi::Runtime& rt) override {
     std::vector<jsi::PropNameID> names;
-    for (const char* n : {"schemaVersion", "exporterVersion", "sklearnVersion", "task", "classes", "targets",
+    for (const char* n : {"schemaVersion", "exporterVersion", "sklearnVersion", "task", "classes", "outputClasses", "targets",
                           "metadata", "featureNames", "featureTypes", "featureCategories", "featureNamesOut",
                           "featureTypesOut", "steps", "methods", "hasSample", "isDisposed", "dispose", "selfTest"}) {
       names.push_back(jsi::PropNameID::forAscii(rt, n));

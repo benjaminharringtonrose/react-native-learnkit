@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Classifiers with several outputs: `MultiOutputClassifier` with any
+  supported classifier, and decision trees, random forests, extra trees and
+  k-neighbours classifiers fitted on several class columns. `predict` gives
+  a label per output (`model.predict<string[]>(rows)`), `predictProba` each
+  output's probabilities side by side, and `outputClasses` (native, web and
+  worklets) each output's classes; `targets` is the number of outputs.
+- Format: `schema_version` 3, for these files only (`output.classes` a list
+  per output). Other files are written as before and load in earlier
+  runtimes; a 0.14 runtime refuses a version 3 file and says to upgrade.
+
 ## 0.14.0
 
 The remaining ensembles and classic classifiers.

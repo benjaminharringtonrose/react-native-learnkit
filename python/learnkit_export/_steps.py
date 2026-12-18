@@ -552,6 +552,27 @@ def _per_target(step, targets, export_one):
     }
 
 
+def _per_output(step, outputs, export_one):
+    """A classifier fitted on several class columns, written as a
+    MultiOutputClassifier of one single-output copy per output: each output's
+    arithmetic is independent (the same leaves or neighbours, that output's
+    classes), so the outputs are the same."""
+    return {
+        "type": "MultiOutputClassifier",
+        "estimators": [{"name": str(k), "steps": [export_one(step, k)]} for k in range(outputs)],
+    }
+
+
+@register("MultiOutputClassifier")
+def _multi_output_classifier(step):
+    members = []
+    for k, est in enumerate(step.estimators_):
+        classes = np.asarray(_unfrozen(est).classes_)
+        members.append(_nested_pipeline("MultiOutputClassifier", str(k), est, "classification", len(classes),
+                                        labels=classes))
+    return {"type": "MultiOutputClassifier", "estimators": members}
+
+
 # Regressors whose predict is X @ coef_ + intercept_ (sklearn's LinearModel),
 # fitted by different solvers. PassiveAggressiveRegressor left scikit-learn in
 # 1.10.
@@ -807,8 +828,8 @@ def _tree(tree, values, name, keep_missing=True, position=None):
     return doc
 
 
-def _class_tree(estimator, n_classes, name, **kw):
-    return _tree(estimator.tree_, estimator.tree_.value[:, 0, :n_classes], name, **kw)
+def _class_tree(estimator, n_classes, name, output=0, **kw):
+    return _tree(estimator.tree_, estimator.tree_.value[:, output, :n_classes], name, **kw)
 
 
 def _value_tree(estimator, name, target=0, **kw):
@@ -825,18 +846,20 @@ def _with_preprocessor(pre_doc, doc):
 
 
 @register("DecisionTreeClassifier", "ExtraTreeClassifier", "RandomForestClassifier", "ExtraTreesClassifier")
-def _forest_classifier(step):
+def _forest_classifier(step, output=None):
     name = type(step).__name__
-    _single_output(step)
+    if output is None and getattr(step, "n_outputs_", 1) > 1:
+        return _per_output(step, step.n_outputs_, _forest_classifier)
     pre_doc, position = _preprocessor_steps(step)
     trees = getattr(step, "estimators_", [step])
-    n = len(step.classes_)
+    k = output or 0
+    n = len(step.classes_[k]) if output is not None else len(step.classes_)
     return _with_preprocessor(
         pre_doc,
         {
             "type": name,
             **_input_flags(step),
-            "trees": [_class_tree(t, n, f"{name} tree {i}", position=position) for i, t in enumerate(trees)],
+            "trees": [_class_tree(t, n, f"{name} tree {i}", position=position, output=k) for i, t in enumerate(trees)],
         },
     )
 
@@ -989,6 +1012,7 @@ ENSEMBLES = (
     "CalibratedClassifierCV",
     "TransformedTargetRegressor",
     "MultiOutputRegressor",
+    "MultiOutputClassifier",
     "FixedThresholdClassifier",
     "TunedThresholdClassifierCV",
 )
@@ -1017,7 +1041,7 @@ def ensemble_members(step):
         return [(str(k), cc.estimator) for k, cc in enumerate(step.calibrated_classifiers_)]
     if name == "TransformedTargetRegressor":
         return [("regressor", step.regressor_)]
-    if name == "MultiOutputRegressor":
+    if name in ("MultiOutputRegressor", "MultiOutputClassifier"):
         return [(str(t), e) for t, e in enumerate(step.estimators_)]
     if name in ("FixedThresholdClassifier", "TunedThresholdClassifierCV"):
         return [("estimator", getattr(step, "estimator_", None) or step.estimator)]
@@ -1969,18 +1993,21 @@ def _nearest_centroid(step):
 
 
 @register("KNeighborsClassifier", "RadiusNeighborsClassifier")
-def _neighbors_classifier(step):
+def _neighbors_classifier(step, output=None):
     name = type(step).__name__
-    if step.outputs_2d_:
-        raise ExportError(f"{name} fitted on several targets is not supported: fit one model per target")
+    if output is None and step.outputs_2d_:
+        return _per_output(step, np.asarray(step._y).shape[1], _neighbors_classifier)
+    k = output or 0
+    classes = step.classes_[k] if output is not None else step.classes_
     doc = _neighbors_base(step)
-    doc["labels"] = [int(c) for c in np.asarray(step._y).reshape(-1)]
+    y = np.asarray(step._y)
+    doc["labels"] = [int(c) for c in (y[:, k] if output is not None else y.reshape(-1))]
     if name == "RadiusNeighborsClassifier":
-        outlier = step.outlier_label_[0] if step.outlier_label_ is not None else None
+        outlier = step.outlier_label_[k] if step.outlier_label_ is not None else None
         if outlier is None:
             doc["outlier_class"] = None
         else:
-            matches = np.flatnonzero(step.classes_ == outlier)
+            matches = np.flatnonzero(classes == outlier)
             if matches.size != 1:
                 raise ExportError(
                     f"{name}(outlier_label={step.outlier_label!r}) is not one of the classes: the runtime "

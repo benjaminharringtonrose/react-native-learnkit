@@ -59,6 +59,14 @@ A row takes a few microseconds, so these are fine to call on every keystroke or 
 
 A multi-output regressor (`targets` above 1) predicts several values per row. TypeScript can't know that from the file, so name the type: `model.predict<number[]>(rows)` gives `number[][]`, and `predictOne<number[]>(row)` gives `number[]`.
 
+A classifier with several outputs (`MultiOutputClassifier`, or a tree, forest or k-neighbours classifier fitted on several class columns) has `outputClasses`, each output's classes, in place of `classes`. `predict<string[]>(rows)` gives a label per output for each row. `predictProba` gives each output's probabilities one after another, where scikit-learn gives a list of arrays: the first `outputClasses[0].length` values are the first output's.
+
+```ts
+const [plan, risk] = model.predictOne<string[]>(row);
+const p = model.predictProbaOne(row);
+const planProba = p.slice(0, model.outputClasses![0].length);
+```
+
 The shapes follow scikit-learn. Calling a method the model doesn't have throws, naming the methods it does have: `this model has no predict_proba (it supports: predict, decision_function)`.
 
 ## `predictLogProba`

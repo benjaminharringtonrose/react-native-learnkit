@@ -101,7 +101,7 @@ The exporter would rather fail in Python than produce a file the app can't repro
 
 Export in the environment the model was fitted in, with scikit-learn 1.6 to 1.10. The file records both versions, and the app shows them as `model.sklearnVersion` and `model.exporterVersion`.
 
-A file's `schema_version` says which runtime can read it. A newer runtime reads older files; an older runtime refuses a newer file with a message that says to upgrade. Files are written with version 1, which every release reads, unless `packed=True` packed something (version 2, react-native-learnkit 0.8 and later).
+A file's `schema_version` says which runtime can read it. A newer runtime reads older files; an older runtime refuses a newer file with a message that says to upgrade. Files are written with version 1, which every release reads, unless `packed=True` packed something (version 2, react-native-learnkit 0.8 and later) or the model is a classifier with several outputs (version 3, react-native-learnkit 0.15 and later).
 
 ## Checking a file in Python
 

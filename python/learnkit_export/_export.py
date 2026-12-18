@@ -14,9 +14,16 @@ from sklearn.exceptions import NotFittedError
 from sklearn.pipeline import Pipeline
 from sklearn.utils.validation import check_is_fitted
 
-from ._format import FORMAT, METHODS, PACKED_SCHEMA_VERSION, PLAIN_SCHEMA_VERSION, SKLEARN_TESTED
+from ._format import (
+    FORMAT,
+    METHODS,
+    MULTI_OUTPUT_SCHEMA_VERSION,
+    PACKED_SCHEMA_VERSION,
+    PLAIN_SCHEMA_VERSION,
+    SKLEARN_TESTED,
+)
 from ._packed import pack_arrays
-from ._steps import SELECTORS, exporter_for, input_categories, input_kinds, is_identity, unwrapped
+from ._steps import SELECTORS, _unfrozen, exporter_for, input_categories, input_kinds, is_identity, unwrapped
 from .errors import ExportError, UnsupportedStepError
 
 
@@ -323,8 +330,27 @@ def _sample(estimator, X, methods, feature_names, features):
             out = getattr(estimator, m)(X)
         if hasattr(out, "toarray"):  # a sparse transform output
             out = out.toarray()
+        if isinstance(out, list):  # predict_proba of several outputs: each output's, side by side
+            out = np.hstack([np.asarray(o, dtype=float) for o in out])
         outputs[m] = _plain(np.asarray(out))
     return {"inputs": inputs, "outputs": outputs}
+
+
+def _classes_per_output(final):
+    """Each output's classes_ of a classifier with several outputs."""
+    if type(final).__name__ == "MultiOutputClassifier":
+        return [_unfrozen(e).classes_ for e in final.estimators_]
+    return list(final.classes_)
+
+
+def _output_classes(final, k, classes):
+    classes = _plain(np.asarray(classes))
+    if any(isinstance(c, bool) or not isinstance(c, (str, numbers.Number)) for c in classes):
+        raise ExportError(
+            f"{type(final).__name__}: output {k}'s classes must be strings or numbers (got {classes!r}); "
+            "encode boolean labels as 0/1 or strings"
+        )
+    return classes
 
 
 def _metadata(metadata):
@@ -416,10 +442,18 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
         targets = len(exported[-1]["layers"][-1]["intercept"])  # one output unit per target
     if targets > 1:
         methods = ["predict"]  # the runtime predicts several targets; apply etc. stay single-target
+    multi_output = exported[-1]["type"] == "MultiOutputClassifier"
+    if multi_output:
+        # A label per output; trees, forests and k-neighbours fitted on several
+        # class columns are written as one copy per output, without their
+        # other methods.
+        methods = [m for m in methods if m in ("predict", "predict_proba")]
     output = {"task": task, "methods": methods}
     if targets > 1:
         output["targets"] = targets
-    if task == "classification":
+    if multi_output:
+        output["classes"] = [_output_classes(final, k, c) for k, c in enumerate(_classes_per_output(final))]
+    elif task == "classification":
         classes = _plain(final.classes_)
         if any(isinstance(c, bool) or not isinstance(c, (str, numbers.Number)) for c in classes):
             raise ExportError(
@@ -439,7 +473,11 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
 
     doc = {
         "format": FORMAT,
-        "schema_version": PACKED_SCHEMA_VERSION if packed_count else PLAIN_SCHEMA_VERSION,
+        "schema_version": MULTI_OUTPUT_SCHEMA_VERSION
+        if multi_output
+        else PACKED_SCHEMA_VERSION
+        if packed_count
+        else PLAIN_SCHEMA_VERSION,
         "exporter_version": _exporter_version(),
         "sklearn_version": sklearn.__version__,
     }

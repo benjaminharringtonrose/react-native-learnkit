@@ -148,9 +148,18 @@ std::string info(const Model& m) {
   }
   o += ",\"steps\":" + strings(steps);
   if (m.task == Task::Classification) {
-    o += ",\"classes\":[";
-    for (size_t i = 0; i < m.classes.size(); ++i) o += (i ? "," : "") + label(m.classes[i]);
-    o += "]";
+    auto labels = [](const std::vector<Label>& classes) {
+      std::string s = "[";
+      for (size_t i = 0; i < classes.size(); ++i) s += (i ? "," : "") + label(classes[i]);
+      return s + "]";
+    };
+    if (m.outputClasses.empty()) {
+      o += ",\"classes\":" + labels(m.classes);
+    } else {  // a classifier with several outputs: an array of classes per output
+      o += ",\"outputClasses\":[";
+      for (size_t k = 0; k < m.outputClasses.size(); ++k) o += (k ? "," : "") + labels(m.outputClasses[k]);
+      o += "]";
+    }
   }
   return o + "}";
 }
@@ -159,7 +168,8 @@ std::string info(const Model& m) {
 std::string selfTestValue(const Model& m, const SelfTestFailure& f, double v) {
   if (f.method == "predict" && m.task == Task::Classification) {
     const auto i = static_cast<size_t>(v);
-    if (i < m.classes.size()) return label(m.classes[i]);
+    const auto& classes = m.outputClasses.empty() ? m.classes : m.outputClasses[f.column];
+    if (i < classes.size()) return label(classes[i]);
   }
   return number(v);
 }

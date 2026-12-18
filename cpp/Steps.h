@@ -218,13 +218,14 @@ class ColumnNames {
 
 // What a step's factory receives.
 struct StepInput {
-  const Value& json;              // the step's entry in the file
-  std::string path;               // its location for messages about the file, e.g. "steps[1]."
-  std::string label;              // its name for messages about values, e.g. "step 1 (OneHotEncoder)"
-  ColumnNames names;              // the columns it receives
-  std::vector<ColumnKind> kinds;  // what those columns hold
-  StringTable& strings;           // the model's category strings
-  size_t numClasses = 0;          // classifiers: the number of classes
+  const Value& json;                  // the step's entry in the file
+  std::string path;                   // its location for messages about the file, e.g. "steps[1]."
+  std::string label;                  // its name for messages about values, e.g. "step 1 (OneHotEncoder)"
+  ColumnNames names;                  // the columns it receives
+  std::vector<ColumnKind> kinds;      // what those columns hold
+  StringTable& strings;               // the model's category strings
+  size_t numClasses = 0;              // classifiers: the number of classes
+  std::vector<size_t> outputClasses;  // a classifier with several outputs: each one's number of classes
   size_t width() const { return names.size(); }
 };
 
@@ -491,6 +492,8 @@ std::unique_ptr<Estimator> makeBaggingClassifier(const StepInput& in);
 std::unique_ptr<Estimator> makeBaggingRegressor(const StepInput& in);
 std::unique_ptr<Estimator> makeTransformedTargetRegressor(const StepInput& in);
 std::unique_ptr<Estimator> makeMultiOutputRegressor(const StepInput& in);
+// MultiOutputClassifier: one classifier per output (in.outputClasses).
+std::unique_ptr<Estimator> makeMultiOutputClassifier(const StepInput& in);
 std::unique_ptr<Estimator> makeOneVsOneClassifier(const StepInput& in);
 
 // Clustering.cpp: KMeans, MiniBatchKMeans.

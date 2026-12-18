@@ -264,13 +264,23 @@ def test_refuses_custom_gradient_boosting_init():
         build_document(GradientBoostingRegressor(init=LinearRegression(), n_estimators=2).fit(X, y))
 
 
-def test_refuses_multi_output_classifiers():
+def test_multi_output_classifiers_list_classes_per_output():
     from sklearn.ensemble import RandomForestClassifier
+    from sklearn.multioutput import MultiOutputClassifier
+    from sklearn.svm import SVC
 
     X, y = iris_frame()
-    model = RandomForestClassifier(n_estimators=2).fit(X, np.c_[y, y])
-    with pytest.raises(ExportError, match="multi-output"):
-        build_document(model)
+    labels = np.c_[y, (y == 2).astype(int)]
+    forest = build_document(RandomForestClassifier(n_estimators=2, random_state=0).fit(X, labels), sample=X[:3])
+    assert forest["schema_version"] == 3
+    assert forest["output"]["classes"] == [[0, 1, 2], [0, 1]]
+    assert forest["output"]["methods"] == ["predict", "predict_proba"]  # no apply or decision_path
+    assert [m["name"] for m in forest["steps"][0]["estimators"]] == ["0", "1"]
+    assert np.array(forest["sample"]["outputs"]["predict_proba"]).shape == (3, 5)
+    svc = build_document(MultiOutputClassifier(SVC()).fit(X, labels))
+    assert svc["output"]["methods"] == ["predict"]
+    # Single-output files keep the oldest version that holds them.
+    assert build_document(RandomForestClassifier(n_estimators=2).fit(X, y))["schema_version"] == 1
 
 
 
@@ -850,8 +860,8 @@ def test_neighbors_refuse_float32_and_several_targets():
         build_document(KNeighborsRegressor().fit(X.astype(np.float32), y))
     with pytest.raises(ExportError, match="several targets"):
         build_document(KNeighborsRegressor().fit(X, np.column_stack([y, y])))
-    with pytest.raises(ExportError, match="several targets"):
-        build_document(KNeighborsClassifier().fit(X, np.column_stack([y, y])))
+    doc = build_document(KNeighborsClassifier().fit(X, np.column_stack([y, y % 2])))
+    assert doc["steps"][0]["type"] == "MultiOutputClassifier" and doc["output"]["classes"] == [[0, 1, 2], [0, 1]]
 
 
 def test_nearest_neighbors_document():

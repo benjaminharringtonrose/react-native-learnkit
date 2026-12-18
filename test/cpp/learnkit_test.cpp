@@ -1226,6 +1226,78 @@ void testRunErrors() {
 
 // v0.14's steps: the fields each constructor checks, and the values each
 // refuses at run time.
+void testMultiOutputClassifier() {
+  std::printf("multi-output classifiers\n");
+  const std::string v3 = "\"format\": \"learnkit\", \"schema_version\": 3";
+  const std::string features = "[{\"name\": \"x0\", \"type\": \"number\"}]";
+  auto lr = [](const char* coef) {
+    return std::string("{\"type\": \"LogisticRegression\", \"coef\": [[") + coef +
+           "]], \"intercept\": [0], \"proba\": \"logistic\"}";
+  };
+  const std::string lr3 =
+      "{\"type\": \"LogisticRegression\", \"coef\": [[1], [0], [-1]], \"intercept\": [0, 0, 0], \"proba\": "
+      "\"softmax\"}";
+  const std::string steps = "[{\"type\": \"MultiOutputClassifier\", \"estimators\": [{\"name\": \"0\", \"steps\": [" +
+                            lr("1") + "]}, {\"name\": \"1\", \"steps\": [" + lr3 + "]}]}]";
+  const std::string output =
+      "{\"task\": \"classification\", \"classes\": [[\"no\", \"yes\"], [1, 2, 3]], \"methods\": [\"predict\", "
+      "\"predict_proba\"]}";
+  {
+    auto m = load(doc(v3, features, steps, output));
+    check(m->outputClasses.size() == 2 && m->classes.empty() && m->targets == 2, "per-output classes");
+    const auto p = runRows(*m, Method::Predict, {2.0});
+    check(p.size() == 2 && p[0] == 1 && p[1] == 0, "predict: a class index per output");
+    const auto q = runRows(*m, Method::PredictProba, {2.0});
+    check(q.size() == 5 && std::fabs(q[0] + q[1] - 1) < 1e-15 && std::fabs(q[2] + q[3] + q[4] - 1) < 1e-15,
+          "predict_proba: each output's probabilities side by side");
+  }
+  throwsWith([&] { load(doc(kHeader, features, steps, output)); }, "needs schema_version 3",
+             "per-output classes in an older file");
+  throwsWith(
+      [&] {
+        load(doc(v3, features, steps,
+                 "{\"task\": \"classification\", \"classes\": [[\"no\", \"yes\"], []], \"methods\": [\"predict\"]}"));
+      },
+      "'output.classes[1]' must list the output's classes", "an output without classes");
+  throwsWith(
+      [&] {
+        load(doc(
+            v3, features, steps,
+            "{\"task\": \"classification\", \"classes\": [[\"no\", \"yes\"], [1, 2]], \"methods\": [\"predict\"]}"));
+      },
+      "'steps[0].estimators[1].steps[0].coef' must be an array of 1 rows for 2 classes",
+      "a member with another number of classes");
+  throwsWith(
+      [&] {
+        load(doc(v3, features, steps,
+                 "{\"task\": \"classification\", \"classes\": [[0, 1], [1, 2, 3], [0, 1]], \"methods\": "
+                 "[\"predict\"]}"));
+      },
+      "'steps[0].estimators' must have one estimator per output (3)", "estimators per output");
+  throwsWith(
+      [&] {
+        load(doc(v3, features, steps,
+                 "{\"task\": \"classification\", \"classes\": [\"no\", \"yes\"], \"methods\": [\"predict\"]}"));
+      },
+      "needs 'output.classes' to list classes per output", "MultiOutputClassifier with one list of classes");
+  throwsWith(
+      [&] {
+        load(doc(v3, features, "[" + lr("1") + "]",
+                 "{\"task\": \"classification\", \"classes\": [[0, 1], [0, 1]], \"methods\": [\"predict\"]}"));
+      },
+      "which only a final MultiOutputClassifier step predicts", "a single-output model");
+  // The sample: a label per output, each one of that output's classes.
+  auto sample = [](const char* predict) {
+    return std::string(", \"sample\": {\"inputs\": [{\"x0\": 2}], \"outputs\": {\"predict\": [") + predict + "]}}";
+  };
+  check(selfTest(*load(doc(v3, features, steps, output, sample("[\"yes\", 1]")))).passed,
+        "selfTest of labels per output");
+  throwsWith([&] { load(doc(v3, features, steps, output, sample("[\"yes\", \"no\"]"))); },
+             "'sample.outputs.predict[0][1]' is not one of 'output.classes[1]'", "a sample label from another output");
+  throwsWith([&] { load(doc(v3, features, steps, output, sample("\"yes\""))); },
+             "must hold a label for each of the 2 outputs", "a sample with one label");
+}
+
 void testV014Steps() {
   std::printf("v0.14 steps\n");
   const std::string cls = "{\"task\": \"classification\", \"classes\": [0, 1], \"methods\": [\"predict\"]}";
@@ -1385,7 +1457,7 @@ void testErrors() {
   throwsWith([] { load("[1, 2]"); }, "JSON object", "not an object");
   throwsWith([] { load(doc("\"format\": \"onnx\", \"schema_version\": 1")); }, "not a learnkit model file",
              "wrong format");
-  throwsWith([] { load(doc("\"format\": \"learnkit\", \"schema_version\": 3")); }, "upgrade react-native-learnkit",
+  throwsWith([] { load(doc("\"format\": \"learnkit\", \"schema_version\": 4")); }, "upgrade react-native-learnkit",
              "newer schema");
   throwsWith([] { load(doc("\"format\": \"learnkit\", \"schema_version\": 1.5")); }, "positive integer",
              "fractional schema");
@@ -3189,6 +3261,7 @@ int main(int argc, char** argv) {
       testInverse();
       testRunErrors();
       testV014Steps();
+      testMultiOutputClassifier();
       testErrors();
       testIntegrity();
       testInspect();

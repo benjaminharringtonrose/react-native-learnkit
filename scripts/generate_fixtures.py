@@ -138,7 +138,7 @@ try:
     from sklearn.model_selection import FixedThresholdClassifier, TunedThresholdClassifierCV
 except ImportError:
     FixedThresholdClassifier = TunedThresholdClassifierCV = None
-from sklearn.multioutput import MultiOutputRegressor
+from sklearn.multioutput import MultiOutputClassifier, MultiOutputRegressor
 from sklearn.svm import SVC, SVR, LinearSVC, LinearSVR, NuSVC, NuSVR, OneClassSVM
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
@@ -182,6 +182,26 @@ def two_targets():
     """diabetes with a second target: progression and a blood-serum mix."""
     X, y = diabetes()
     return X, np.column_stack([y, 100 * X["s1"] - 50 * X["s5"] + 3])
+
+
+def two_labels(numbers=False):
+    """iris with two class columns: the species and a size from the sepals,
+    as strings (scikit-learn wants every column of the same kind), or with
+    `numbers` as 0, 1, 2."""
+    X, y = iris_named()
+    length = X["sepal length (cm)"]
+    size = np.where(length < 5.4, 0, np.where(length < 6.3, 1, 2))
+    if numbers:
+        return X, np.column_stack([y.map({"setosa": 0, "versicolor": 1, "virginica": 2}).to_numpy(), size])
+    return X, np.column_stack([y.to_numpy(), np.array(["small", "medium", "large"])[size]]).astype(object)
+
+
+def churn_two_labels():
+    """churn with two class columns: whether they left, and whether they visit
+    often."""
+    X, y = churn()
+    often = np.where(X["visits"] > 4, "often", "seldom")
+    return X, np.column_stack([np.asarray(y), often]).astype(object)
 
 
 def halves(data):
@@ -1192,6 +1212,25 @@ def fixtures():
     add("multi_output_regressor_gb",
         MultiOutputRegressor(GradientBoostingRegressor(n_estimators=20, max_depth=2, random_state=0)), two_targets())
 
+    # Multi-output classification: a label per output, each with its own
+    # classes; predict_proba each output's probabilities side by side.
+    add("multi_output_classifier_logistic", MultiOutputClassifier(make_pipeline(StandardScaler(), LogisticRegression())),
+        two_labels())
+    add("multi_output_classifier_svc", MultiOutputClassifier(SVC()), two_labels())
+    add("multi_output_classifier_churn",
+        MultiOutputClassifier(make_pipeline(churn_columns(), LogisticRegression(max_iter=1000))), churn_two_labels(),
+        extra=unseen)
+    add("multi_output_classifier_tree", DecisionTreeClassifier(max_depth=4, random_state=0), two_labels())
+    add("multi_output_classifier_tree_numbers", DecisionTreeClassifier(max_depth=4, random_state=0),
+        two_labels(numbers=True))
+    add("multi_output_classifier_forest", RandomForestClassifier(n_estimators=8, max_depth=4, random_state=0),
+        two_labels())
+    add("multi_output_classifier_extra_trees", ExtraTreesClassifier(n_estimators=8, random_state=0), two_labels())
+    add("multi_output_classifier_knn", make_pipeline(StandardScaler(), KNeighborsClassifier(n_neighbors=7)),
+        two_labels())
+    add("multi_output_classifier_radius", RadiusNeighborsClassifier(radius=1.0, outlier_label="most_frequent"),
+        two_labels())
+
     # Clustering: predict (the nearest centre) and transform (distances).
     # Extra rows sit on a centre and halfway between two.
     def on_centers(model_X):
@@ -1617,8 +1656,10 @@ def expected_outputs(model, rows, doc):
         final, Xt = _final_and_input(model, rows)
         values = np.asarray(final.predict_joint_log_proba(Xt), dtype=float)
         out["predict_joint_log_proba"] = [[None if np.isnan(v) else float(v) for v in row] for row in values]
+    # A classifier with several outputs runs predict and predict_proba only.
+    multi_output = doc["steps"][-1]["type"] == "MultiOutputClassifier"
     for method in EXTRA_METHODS:
-        if hasattr(model, method):
+        if hasattr(model, method) and not multi_output:
             values = np.asarray(getattr(model, method)(rows), dtype=float)
             out[method] = [[None if np.isnan(v) else float(v) for v in row] for row in values.reshape(len(values), -1)]
     # inverse_transform, of scikit-learn's transform output for the sample.

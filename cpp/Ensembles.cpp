@@ -1608,7 +1608,71 @@ class MultiOutputRegressor : public Estimator {
   std::vector<Member> members_;
 };
 
+// MultiOutputClassifier: one classifier per output, in order, each fitted on
+// its output's labels (in.outputClasses). predict: each one's class index;
+// predict_proba: each one's probabilities, one output after another. The
+// exporter also writes a tree, forest or k-neighbours classifier fitted on
+// several class columns this way, one copy per output.
+class MultiOutputClassifier : public Estimator {
+ public:
+  explicit MultiOutputClassifier(const StepInput& in) : Estimator(in) {
+    if (in.outputClasses.empty()) fail(in.label + " needs 'output.classes' to list classes per output");
+    const Value& list = array(in.json, "estimators", in.path);
+    if (list.size() != in.outputClasses.size()) {
+      fail("'" + in.path + "estimators' must have one estimator per output (" +
+           std::to_string(in.outputClasses.size()) + ")");
+    }
+    proba_ = true;
+    for (size_t i = 0; i < list.size(); ++i) {
+      const std::string path = in.path + "estimators[" + std::to_string(i) + "].";
+      if (!list.at(i).isObject()) fail("'" + in.path + "estimators[" + std::to_string(i) + "]' must be an object");
+      StepInput sub = in;
+      sub.numClasses = in.outputClasses[i];
+      sub.outputClasses.clear();
+      Member m;
+      m.name = string(list.at(i), "name", path);
+      m.pipeline = readNestedPipeline(list.at(i), path, in.label + ", estimator '" + m.name + "'", sub,
+                                      Task::Classification, "MultiOutputClassifier");
+      proba_ = proba_ && m.pipeline->supports(Method::PredictProba);
+      members_.push_back(std::move(m));
+      classes_.push_back(in.outputClasses[i]);
+    }
+  }
+
+  bool acceptsMissing() const override { return true; }
+  bool acceptsInfinite() const override { return true; }
+  bool acceptsStrings() const override { return true; }
+  bool acceptsText() const override { return true; }
+  bool isClassifier() const override { return true; }
+  bool supports(Method m) const override { return m == Method::Predict || (m == Method::PredictProba && proba_); }
+  size_t width(Method m) const override {
+    if (m == Method::Predict) return members_.size();
+    size_t w = 0;
+    for (size_t c : classes_) w += c;
+    return w;
+  }
+
+  void compute(Method m, const double* x, double* out) const override {
+    for (size_t i = 0; i < members_.size(); ++i) {
+      members_[i].pipeline->compute(m, x, out);
+      out += m == Method::Predict ? 1 : classes_[i];
+    }
+  }
+
+  double magnitude(const double* x) const override { return largestMagnitude(members_, x); }
+  bool unsettled(const double* x) const override { return anyUnsettled(members_, x); }
+
+ private:
+  std::vector<Member> members_;
+  std::vector<size_t> classes_;
+  bool proba_ = false;
+};
+
 }  // namespace
+
+std::unique_ptr<Estimator> makeMultiOutputClassifier(const StepInput& in) {
+  return std::make_unique<MultiOutputClassifier>(in);
+}
 
 std::unique_ptr<Estimator> makeOneVsOneClassifier(const StepInput& in) {
   return std::make_unique<OneVsOne>(in);
