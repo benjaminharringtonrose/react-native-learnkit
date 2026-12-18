@@ -3935,7 +3935,8 @@ void testBinaryFiles() {
                 "{\"task\": \"transform\", \"methods\": [\"transform\"]}"),
             f64));
       },
-      "ask for more bytes than the buffer holds (16): each array has bytes of its own", "two arrays over the same bytes");
+      "ask for more bytes than the buffer holds (16): each array has bytes of its own",
+      "two arrays over the same bytes");
   throwsWith([&] { loadBytes(linear("{\"raw\": \"f64\", \"shape\": [1], \"offset\": 24}", f64)); },
              "offset' must be a whole number from 0 to 16", "an offset past the buffer");
   throwsWith([&] { loadBytes(linear("{\"raw\": \"f64\", \"shape\": [1], \"offset\": 4}", f64)); },
