@@ -557,6 +557,42 @@ std::unique_ptr<Estimator> makeLocalOutlierFactor(const StepInput& in);
 // NearestNeighbors: kneighbors only (task "neighbors").
 std::unique_ptr<Estimator> makeNearestNeighbors(const StepInput& in);
 
+// A search over stored points (Neighbors.cpp) for the steps that start
+// from one: the neighbour graphs, Isomap, LocallyLinearEmbedding. Reads
+// "points", "metric" ("p" for minkowski) and "n_neighbors", or, when that is
+// null, "radius".
+class NeighbourSearch {
+ public:
+  virtual ~NeighbourSearch() = default;
+  virtual size_t points() const = 0;
+  virtual const double* point(size_t i) const = 0;
+  // The neighbours of x as (distance, index), nearest first and ties by
+  // index: the k nearest, or every point within the radius.
+  virtual void search(const double* x, std::vector<std::pair<double, size_t>>& out) const = 0;
+  // Whether scikit-learn's own distances may settle x differently: a tie at
+  // the k-th place, a point on the radius, or (Euclidean and cosine, which
+  // it takes through BLAS) a neighbour so near that its distance's error
+  // shows.
+  virtual bool unsettled(const double* x) const = 0;
+  // The tolerance scale of x's distances.
+  virtual double distanceScale(const double* x) const = 0;
+};
+std::unique_ptr<NeighbourSearch> makeNeighbourSearch(const StepInput& in);
+// KNeighborsTransformer, RadiusNeighborsTransformer: the neighbour graph,
+// a column per stored point.
+std::unique_ptr<Transformer> makeNeighborsTransformer(const StepInput& in);
+// Isomap, LocallyLinearEmbedding (Projections.cpp): their transform of new
+// rows.
+std::unique_ptr<Transformer> makeIsomap(const StepInput& in);
+std::unique_ptr<Transformer> makeLocallyLinearEmbedding(const StepInput& in);
+
+// Transforms that run a solver on each row (Solvers.cpp): NMF and
+// MiniBatchNMF; SparseCoder and the dictionary learners; and
+// LatentDirichletAllocation.
+std::unique_ptr<Transformer> makeNmf(const StepInput& in);
+std::unique_ptr<Transformer> makeSparseCoder(const StepInput& in);
+std::unique_ptr<Transformer> makeLatentDirichletAllocation(const StepInput& in);
+
 // Kernel SVMs (Svm.cpp): SVC and NuSVC; SVR and NuSVR; OneClassSVM.
 std::unique_ptr<Estimator> makeSvmClassifier(const StepInput& in);
 std::unique_ptr<Estimator> makeSvmRegressor(const StepInput& in);

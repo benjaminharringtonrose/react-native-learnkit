@@ -106,6 +106,12 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `KernelPCA` (kernels `linear`, `poly`, `rbf`, `sigmoid`, `cosine`; from v0.17) | `transform`, `inverse_transform` (with `fit_inverse_transform=True`) |
 | `Nystroem` (kernels `linear`, `poly`, `rbf`, `sigmoid`, `cosine`, `laplacian`), `RBFSampler`, `SkewedChi2Sampler`, `AdditiveChi2Sampler`, `PolynomialCountSketch`, `BernoulliRBM` (from v0.17) | `transform` |
 | `FeatureAgglomeration` (`pooling_func` `np.mean`, `np.max`, `np.min` or `np.median`; from v0.17) | `transform`, `inverse_transform` |
+| `SparsePCA`, `MiniBatchSparsePCA` (from v0.18) | `transform`, `inverse_transform` |
+| `NMF` (solvers `cd`, with `shuffle` when `random_state` is an integer, and `mu`, every `beta_loss`), `MiniBatchNMF` (from v0.18; scored one row at a time) | `transform`, `inverse_transform` |
+| `SparseCoder`, `DictionaryLearning`, `MiniBatchDictionaryLearning` (`transform_algorithm` `threshold`, `omp`, `lars`, `lasso_lars`, not `lasso_cd`; `positive_code`, `split_sign`; from v0.18) | `transform`, `inverse_transform` |
+| `LatentDirichletAllocation` (from v0.18; after `CountVectorizer` for topics of texts) | `transform` |
+| `KNeighborsTransformer`, `RadiusNeighborsTransformer` (`mode` `distance` or `connectivity`; the neighbour metrics; from v0.18) | `transform` |
+| `Isomap` (`n_neighbors` or `radius`), `LocallyLinearEmbedding` (every `method`; from v0.18) | `transform` |
 | `TargetEncoder` (binary, multiclass and continuous targets; string and number categories) | `transform` |
 | Feature selectors: `VarianceThreshold`, `SelectKBest`, `SelectPercentile`, `SelectFpr`, `SelectFdr`, `SelectFwe`, `GenericUnivariateSelect`, `SelectFromModel`, `RFE`, `RFECV`, `SequentialFeatureSelector` | `transform`, `inverse_transform` |
 

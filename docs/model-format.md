@@ -110,6 +110,9 @@ Some of scikit-learn's methods are computed from what a file already holds, so f
 | `FastICA`, `GaussianRandomProjection`, `SparseRandomProjection` | the projection's `inverse` maps, then `* scale` and `+ mean` where present ([Projections](#projections)). Within the parity tolerance |
 | `KernelPCA` | with `fit_inverse_transform=True` only: its `inverse` kernel map ([Kernel maps](#kernel-maps-and-approximations)). Within the parity tolerance |
 | `FeatureAgglomeration` | each column gets its cluster's value. Exact |
+| `SparsePCA`, `MiniBatchSparsePCA` (0.18) | `x[j] = sum over i of y[i] * components[i][j]`, then `+ mean[j]`. Within the parity tolerance |
+| `NMF`, `MiniBatchNMF` (0.18) | `x[j] = sum over i of W[i] * components[i][j]`. Within the parity tolerance |
+| `SparseCoder`, `DictionaryLearning`, `MiniBatchDictionaryLearning` (0.18) | the code (with `split_sign`, its positive half less its negative half) `@ dictionary`. Within the parity tolerance |
 
 The other transformers have no `inverse_transform` in scikit-learn (`Binarizer`, `Normalizer`, `PolynomialFeatures`, `ColumnTransformer`, `TargetEncoder`, `TfidfTransformer`, `HashingVectorizer`, the clusterers' distances). The text vectorizers have one that returns each row's terms, which the runtime doesn't offer.
 
@@ -275,6 +278,7 @@ plus `abs(offset[i])`. They refuse NaN and infinities, as scikit-learn does.
 | `NeighborhoodComponentsAnalysis` | `null` | `null` | `components_` | none |
 | `PLSSVD` | `_x_mean` | `_x_std` | `x_weights_.T` | none |
 | `BernoulliRBM` | `null` | `null` | `components_`, `offset` `intercept_hidden_`; `activation` `"logistic"` | none |
+| `SparsePCA`, `MiniBatchSparsePCA` (0.18) | `mean_` | `null` | `(C C^T + ridge_alpha I)^-1 C` with `C` = `components_`: the ridge regression `transform` solves for every row, computed once | `components_.T` |
 
 ### Kernel maps and approximations
 
@@ -288,6 +292,43 @@ From 0.17. All but `FeatureAgglomeration` match within the
 | `AdditiveChi2Sampler` | `sample_steps`, `sample_interval` (resolved: 0.8, 0.5, 0.4 for 1, 2, 3 steps when `None`) | Per column, `sqrt(x * interval)`, then for each `j` from 1 to `sample_steps - 1`, `factor * cos(j * interval * log(x))` and `factor * sin(...)`, with `factor = sqrt(2 * x * interval / cosh(pi * j * interval))`; all 0 where `x` is 0. Columns in `np.hstack`'s order: the first values of every column, then each `j`'s cosines, then its sines. A negative value is an error |
 | `PolynomialCountSketch` | `gamma`, `coef0`, `n_components`, `index_hash`, `bit_hash` (`indexHash_`, `bitHash_`: a row per degree, a value per column, plus one for the `sqrt(coef0)` column when `coef0` isn't 0) | `x * sqrt(gamma)` (and `sqrt(coef0)`) sketched per degree (column `j` adds `bit_hash[d][j] * x[j]` at `index_hash[d][j]`), then the circular convolution of the degree sketches, which scikit-learn computes with FFTs; the tolerance scale is the product of the sketches' sums of absolute values |
 | `FeatureAgglomeration` | `labels` (each input column's cluster, numbered from 0, every cluster used), `pooling` (`"mean"`, `"max"`, `"min"` or `"median"`) | Each cluster's columns pooled: `"mean"` sums them in column order (as `np.bincount`) and divides by their count; `"median"` is the middle value, or the mean of the middle two. Exact |
+
+### Neighbour graphs and manifold embeddings
+
+From 0.18. These steps start from a search over the training points, with
+the fields of the [nearest neighbours](#nearest-neighbours) (`points`,
+`metric`, `p`) and `n_neighbors`, or, when it is `null`, `radius`. A row
+whose neighbours scikit-learn's rounding decides (a tie at the cut-off, a
+point on the radius, or, for the Euclidean and cosine distances, a training
+point so near that the error in its distance shows) isn't compared. They
+refuse NaN and infinities, and match within the [parity tolerance](#parity).
+
+| `type` | Parameters | Transform |
+| --- | --- | --- |
+| `KNeighborsTransformer`, `RadiusNeighborsTransformer` | the search (`KNeighborsTransformer`'s `n_neighbors`, plus one in `"distance"` mode as its `transform` asks), `mode` (`"distance"` or `"connectivity"`) | `kneighbors_graph` or `radius_neighbors_graph` written out: a column per training point (`kneighborstransformer0`, ...), the distance (or 1) at each neighbour and 0 elsewhere. At most 2^20 points |
+| `Isomap` | the search (`nbrs_`, with `n_neighbors` or `radius`), `geodesic` (`dist_matrix_`: a row per point), `center` and `maps` (its `kernel_pca_`'s, as `KernelPCA`'s with a precomputed kernel) | `G[j]` = the smallest `geodesic[i][j] + d_i` over the row's neighbours `i` at distance `d_i`, then `G = G * G * -0.5`, centred and mapped as a [kernel map](#kernel-maps-and-approximations). A row with no neighbour within the radius is an error |
+| `LocallyLinearEmbedding` | the search (`nbrs_`, with the step's `n_neighbors`), `reg`, `embedding` (`embedding_`: a row per point) | scikit-learn's `barycenter_weights`: `C` = each neighbour less `x`, `G = C C^T`, `reg * trace(G)` (or `reg` when the trace is 0) added to its diagonal, `G w = 1` solved by Cholesky, `w = w / sum(w)`; then `sum of w_i * embedding[i]` over the neighbours. Every `method` embeds new rows this way |
+
+### Solver-based transforms
+
+From 0.18. `transform` runs an iterative or greedy solver on each row, as
+scikit-learn's does: the same start, updates, iteration limit and stopping
+rule. scikit-learn runs `NMF`'s and `MiniBatchNMF`'s on the whole batch
+(the start and the stopping test take every row of a call), so its answer
+for a row can change slightly with the rows beside it; the runtime gives the
+answer for the row alone, which is scikit-learn's for a call with that one
+row. The others are per row in scikit-learn too. Outputs match within the
+solver tolerance ([Parity](#parity)). A row whose stopping test lands within
+`1e-6` of its threshold, or whose solver picks between two candidates
+(atoms, variables) within `1e-9` of each other, isn't compared: scikit-learn's
+rounding may take the other branch. Output columns are the class name in
+lower case and the index.
+
+| `type` | Parameters | Transform |
+| --- | --- | --- |
+| `NMF`, `MiniBatchNMF` | `components` (`H`: a row per output, no negative values), `solver` (`NMF`: `"cd"` or `"mu"`), `beta_loss` (as a number: 2 frobenius, 1 Kullback-Leibler, 0 Itakura-Saito; 2 with `"cd"`), `tol`, `max_iter` (`MiniBatchNMF`: its `transform_max_iter`, else `max_iter`), `l1_reg`, `l2_reg` (the W terms of `_compute_regularization`: `n_features * alpha_W * l1_ratio` and `n_features * alpha_W * (1 - l1_ratio)`), `permutations` (`"cd"` with `shuffle`: each iteration's order of the components, drawn from the integer `random_state`) | `W` for the row with `H` fixed. `"cd"`: from zeros, `_update_cdnmf_fast` over the components (`HHt = H H^T + l2` on the diagonal, `XHt = x H^T - l1`), stopping when the summed projected gradient falls to `tol` of the first iteration's. `"mu"`: from `sqrt(mean(x) / k)`, `_multiplicative_update_w`; `NMF` checks the beta divergence every 10 iterations and stops when it fell by less than `tol` of where it started (and zeroes `W` below `DBL_EPSILON` for `beta_loss < 1`); `MiniBatchNMF` stops when `|W - W_before| / |W| <= tol`. `NMF` refuses negative values, and zeros for `beta_loss <= 0` |
+| `SparseCoder`, `DictionaryLearning`, `MiniBatchDictionaryLearning` | `dictionary` (`dictionary` or `components_`: a row per atom), `algorithm` (`transform_algorithm`: `"threshold"`, `"omp"`, `"lars"` or `"lasso_lars"`), `alpha` (threshold, lasso LARS: `transform_alpha`, else the learner's `alpha`, else 1), `n_nonzero_coefs` (OMP, LARS: `transform_n_nonzero_coefs`, else `min(max(n_features / 10, 1), n_atoms)`, truncated), `max_iter` (lasso LARS: `transform_max_iter`), `positive` (`positive_code`; not for OMP or LARS), `split_sign` | `cov = dictionary @ x`. `"threshold"`: `sign(cov) * max(abs(cov) - alpha, 0)`, clipped at 0 when `positive`. `"omp"`: `orthogonal_mp_gram` (`_gram_omp`) on the Gram matrix `dictionary @ dictionary.T`, stopping at `n_nonzero_coefs` atoms. `"lars"`, `"lasso_lars"`: scikit-learn's `_lars_path_solver` on the Gram matrix (`Lars(n_nonzero_coefs)`, or `LassoLars(alpha / n_features)`), its Cholesky updates, `np.around(corr, 15)`, drops and `cholesky_delete` included. With `split_sign`, the code's positive part, then its negative part's absolute value. `"lasso_cd"` isn't supported: scikit-learn's coordinate descent stops early on a duality gap, by rules that change between its versions; `"lasso_lars"` finds the same lasso solution exactly |
+| `LatentDirichletAllocation` | `exp_dirichlet_component` (`exp_dirichlet_component_`: a row per topic), `doc_topic_prior` (`doc_topic_prior_`), `max_doc_update_iter`, `mean_change_tol` | `_update_doc_distribution` for the row from ones (`random_init=False`): over the row's non-zero columns, `norm_phi = exp_doc_topic @ E + DBL_EPSILON`, `doc = exp_doc_topic * ((x / norm_phi) @ E.T)`, then `doc + prior` and `exp(psi(doc) - psi(sum(doc)))` with scikit-learn's own `psi` (after AS 103), until the mean change is below `mean_change_tol`; then `doc / sum(doc)`. Refuses negative values |
 
 `Binarizer`, `Normalizer`, `KBinsDiscretizer` and `PolynomialFeatures` refuse
 NaN and infinities, as scikit-learn does. `PowerTransformer` passes NaN
@@ -739,10 +780,19 @@ between maths libraries), `TfidfTransformer` and `TfidfVectorizer` with
 above), and `PCA`, `IncrementalPCA`, `TruncatedSVD`, the
 [projections](#projections) and the [kernel maps and approximations](#kernel-maps-and-approximations)
 (but `FeatureAgglomeration`) (scikit-learn multiplies through BLAS, whose summation order depends on the
-library and CPU). Those match within the tolerance above, as does any
+library and CPU), and the [neighbour graphs and manifold embeddings](#neighbour-graphs-and-manifold-embeddings).
+Those match within the tolerance above, as does any
 pipeline that contains one. For the projections, `scale` is the size of the
 terms behind the output, `sum |x * components[i]|` plus `|offset[i]|`,
 divided by `scale[i]` when whitening.
+
+The [solver-based transforms](#solver-based-transforms) (0.18) match
+within the **solver tolerance**: `scale` is `1e6` times the row's largest
+output, so a value may differ by `1e-6` of it. The runtime repeats
+scikit-learn's iterations, so the outputs usually agree much more closely
+(the fixtures agree within `1e-10`); the margin is for a BLAS whose
+rounding carries further through the iterations. The answer is
+scikit-learn's for the row alone (see the section for `NMF`).
 
 A pipeline of transformers is exported with `transform` only, even where
 scikit-learn has more (`PCA.score_samples`). Every other transform listed on this page is exact.

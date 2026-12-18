@@ -17,6 +17,7 @@
 #include <clocale>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -438,8 +439,8 @@ void testSteps() {
              "member not an object");
   throwsWith([&] { load(votingDoc("[" + member + "]", "[1, 2]")); },
              "'steps[0].weights' has 2 values but 'estimators' has 1", "weights per member");
-  throwsWith([&] { load(votingDoc("[{\"name\": \"a\", \"steps\": [{\"type\": \"Isomap\"}]}]")); },
-             "step 0 (VotingRegressor), estimator 'a': step 0 (Isomap) is not supported", "unsupported member step");
+  throwsWith([&] { load(votingDoc("[{\"name\": \"a\", \"steps\": [{\"type\": \"TSNE\"}]}]")); },
+             "step 0 (VotingRegressor), estimator 'a': step 0 (TSNE) is not supported", "unsupported member step");
   throwsWith([&] { load(votingDoc("[{\"name\": \"a\", \"steps\": [" + lr + "[[1]]}]}]")); },
              "estimator 'a': step 0 (LogisticRegression) is for classification but VotingRegressor needs regression",
              "member for the wrong task");
@@ -1442,6 +1443,139 @@ void testProjections17() {
              "'output.targets' is 1 but the model predicts 2", "PLS targets must agree");
 }
 
+bool nearValues(const std::vector<double>& a, const std::vector<double>& b, double tol = 1e-12) {
+  if (a.size() != b.size()) return false;
+  for (size_t i = 0; i < a.size(); ++i) {
+    if (!(std::fabs(a[i] - b[i]) <= tol * (1 + std::fabs(b[i])))) return false;
+  }
+  return true;
+}
+
+void testSolvers18() {
+  std::printf("v0.18 solvers and neighbour transforms\n");
+  // The neighbour graphs: points 0, 1 and 3.
+  const std::string points = "\"points\": [[0], [1], [3]], \"metric\": \"euclidean\", ";
+  auto graph = [&](const std::string& fields) {
+    return pipeline(1, "[{\"type\": \"KNeighborsTransformer\", " + points + fields + "}]", kTransform);
+  };
+  check(nearValues(runRows(*graph("\"n_neighbors\": 2, \"mode\": \"distance\""), Method::Transform, {0.9}),
+                   {0.9, 0.1, 0}),
+        "KNeighborsTransformer: the distances at the neighbours");
+  check(sameValues(runRows(*graph("\"n_neighbors\": 2, \"mode\": \"connectivity\""), Method::Transform, {0.9}),
+                   {1, 1, 0}),
+        "KNeighborsTransformer: connectivity");
+  auto radius = pipeline(1,
+                         "[{\"type\": \"RadiusNeighborsTransformer\", " + points +
+                             "\"n_neighbors\": null, \"radius\": 1.5, \"mode\": \"distance\"}]",
+                         kTransform);
+  check(sameValues(runRows(*radius, Method::Transform, {2}), {0, 1, 1}), "RadiusNeighborsTransformer");
+  throwsWith([&] { graph("\"n_neighbors\": 2, \"mode\": \"binary\""); }, "must be 'distance' or 'connectivity'",
+             "a graph's unknown mode");
+  throwsWith([&] { graph("\"n_neighbors\": 4, \"mode\": \"distance\""); }, "n_neighbors",
+             "more neighbours than points");
+
+  // Isomap: points 0 and 2, one neighbour; G = geodesic + d, then -G^2 / 2.
+  const std::string iso =
+      "\"type\": \"Isomap\", \"points\": [[0], [2]], \"metric\": \"euclidean\", \"n_neighbors\": 1, "
+      "\"maps\": [{\"weights\": [[1, 0], [0, 1]], \"offset\": null}], ";
+  auto isomap = pipeline(1, "[{" + iso + "\"geodesic\": [[0, 2], [2, 0]]}]", kTransform);
+  check(nearValues(runRows(*isomap, Method::Transform, {0.5}), {-0.125, -3.125}), "Isomap: geodesic, then -G^2 / 2");
+  throwsWith([&] { pipeline(1, "[{" + iso + "\"geodesic\": [[0, 2]]}]", kTransform); }, "must have 2 rows",
+             "Isomap's geodesic must have a row per point");
+  throwsWith([&] { pipeline(1, "[{" + iso + "\"geodesic\": [[0, -2], [2, 0]]}]", kTransform); }, "none below 0",
+             "Isomap's geodesic distances");
+
+  // LocallyLinearEmbedding: x = 1 between points 0 and 2 weighs each 0.5.
+  const std::string lle =
+      "\"type\": \"LocallyLinearEmbedding\", \"points\": [[0], [2]], \"metric\": \"euclidean\", \"n_neighbors\": 2, ";
+  auto embed = pipeline(1, "[{" + lle + "\"reg\": 0.001, \"embedding\": [[0], [10]]}]", kTransform);
+  check(nearValues(runRows(*embed, Method::Transform, {1}), {5}), "LocallyLinearEmbedding: barycentre weights");
+  throwsWith([&] { pipeline(1, "[{" + lle + "\"reg\": 0, \"embedding\": [[0], [10]]}]", kTransform); },
+             "must be a finite number above 0", "LocallyLinearEmbedding's reg");
+  throwsWith([&] { pipeline(1, "[{" + lle + "\"reg\": 0.001, \"embedding\": [[0]]}]", kTransform); }, "a row per point",
+             "LocallyLinearEmbedding's embedding");
+
+  // NMF with H = I: W is x.
+  const std::string nmfFields =
+      "\"components\": [[1, 0], [0, 1]], \"beta_loss\": 2, \"tol\": 0.0001, \"max_iter\": 200, \"l1_reg\": 0, "
+      "\"l2_reg\": 0, ";
+  auto cd = pipeline(2, "[{\"type\": \"NMF\", " + nmfFields + "\"solver\": \"cd\"}]", kTransform);
+  check(sameValues(runRows(*cd, Method::Transform, {2, 3}), {2, 3}), "NMF cd");
+  check(sameValues(runRows(*cd, Method::InverseTransform, {2, 3}), {2, 3}), "NMF inverse: W @ H");
+  throwsWith([&] { runRows(*cd, Method::Transform, {-1, 3}); }, "no negative values", "NMF refuses negatives");
+  auto mu = pipeline(2, "[{\"type\": \"NMF\", " + nmfFields + "\"solver\": \"mu\"}]", kTransform);
+  check(nearValues(runRows(*mu, Method::Transform, {2, 3}), {2, 3}), "NMF mu");
+  auto mini = pipeline(2, "[{\"type\": \"MiniBatchNMF\", " + nmfFields + "\"solver\": null}]", kTransform);
+  check(nearValues(runRows(*mini, Method::Transform, {2, 3}), {2, 3}), "MiniBatchNMF");
+  throwsWith([&] { pipeline(2, "[{\"type\": \"NMF\", " + nmfFields + "\"solver\": \"pg\"}]", kTransform); },
+             "must be 'cd' or 'mu'", "NMF's unknown solver");
+  throwsWith(
+      [&] {
+        pipeline(2, "[{\"type\": \"NMF\", " + nmfFields + "\"solver\": \"cd\", \"permutations\": [[0, 0]]}]",
+                 kTransform);
+      },
+      "an order for each", "NMF's permutations, one per iteration");
+  throwsWith(
+      [&] {
+        pipeline(2,
+                 "[{\"type\": \"NMF\", \"components\": [[1, -1]], \"beta_loss\": 2, \"tol\": 0, \"max_iter\": 1, "
+                 "\"l1_reg\": 0, \"l2_reg\": 0, \"solver\": \"cd\"}]",
+                 kTransform);
+      },
+      "no negative values", "NMF's components");
+
+  // Sparse coding on the identity dictionary: x = [2, -3].
+  auto coder = [&](const std::string& fields) {
+    return pipeline(
+        2, "[{\"type\": \"SparseCoder\", \"dictionary\": [[1, 0], [0, 1]], \"positive\": false, " + fields + "}]",
+        kTransform);
+  };
+  check(sameValues(runRows(*coder("\"algorithm\": \"threshold\", \"alpha\": 0.5, \"split_sign\": false"),
+                           Method::Transform, {2, -0.3}),
+                   {1.5, 0}),
+        "SparseCoder threshold");
+  auto split = coder("\"algorithm\": \"threshold\", \"alpha\": 0.5, \"split_sign\": true");
+  check(sameValues(runRows(*split, Method::Transform, {2, -3}), {1.5, 0, 0, 2.5}), "split_sign");
+  check(sameValues(runRows(*split, Method::InverseTransform, {1.5, 0, 0, 2.5}), {1.5, -2.5}), "split_sign inverse");
+  check(nearValues(runRows(*coder("\"algorithm\": \"omp\", \"n_nonzero_coefs\": 1, \"split_sign\": false"),
+                           Method::Transform, {2, -3}),
+                   {0, -3}),
+        "OMP takes the most correlated atom");
+  check(nearValues(runRows(*coder("\"algorithm\": \"lars\", \"n_nonzero_coefs\": 1, \"split_sign\": false"),
+                           Method::Transform, {2, -3}),
+                   {0, -1}),
+        "LARS: one step to where the next atom is as correlated");
+  // The lasso on an orthonormal dictionary soft-thresholds at alpha.
+  check(nearValues(runRows(*coder("\"algorithm\": \"lasso_lars\", \"alpha\": 1, \"max_iter\": 1000, "
+                                  "\"split_sign\": false"),
+                           Method::Transform, {2, -3}),
+                   {1, -2}),
+        "lasso LARS");
+  throwsWith([&] { coder("\"algorithm\": \"lasso_cd\", \"alpha\": 1, \"split_sign\": false"); },
+             "must be 'threshold', 'omp', 'lars' or 'lasso_lars'", "lasso_cd is refused");
+  throwsWith([&] { coder("\"algorithm\": \"omp\", \"n_nonzero_coefs\": 3, \"split_sign\": false"); }, "n_nonzero_coefs",
+             "more atoms than the dictionary has");
+  throwsWith(
+      [&] {
+        pipeline(2,
+                 "[{\"type\": \"SparseCoder\", \"dictionary\": [[1, 0]], \"positive\": true, \"algorithm\": \"omp\", "
+                 "\"n_nonzero_coefs\": 1, \"split_sign\": false}]",
+                 kTransform);
+      },
+      "is not available with 'omp'", "positive OMP");
+
+  // LatentDirichletAllocation: two equal topics share the document.
+  const std::string lda =
+      "\"type\": \"LatentDirichletAllocation\", \"exp_dirichlet_component\": [[0.5, 0.5], [0.5, 0.5]], "
+      "\"max_doc_update_iter\": 100, \"mean_change_tol\": 0.001, ";
+  auto topics = pipeline(2, "[{" + lda + "\"doc_topic_prior\": 0.5}]", kTransform);
+  check(nearValues(runRows(*topics, Method::Transform, {3, 1}), {0.5, 0.5}), "LatentDirichletAllocation");
+  check(nearValues(runRows(*topics, Method::Transform, {0, 0}), {0.5, 0.5}), "an empty document");
+  throwsWith([&] { runRows(*topics, Method::Transform, {-1, 1}); }, "no negative values", "LDA refuses negatives");
+  throwsWith([&] { pipeline(2, "[{" + lda + "\"doc_topic_prior\": 0}]", kTransform); }, "must be above 0",
+             "LDA's doc_topic_prior");
+}
+
 void testKernels17() {
   std::printf("v0.17 kernels\n");
   // KernelPCA, linear kernel on points [1, 0] and [0, 2], centred, then a map.
@@ -2140,7 +2274,7 @@ void testErrors() {
       "increasing order", "selector columns out of order");
   throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"RFE\", \"support\": [0]}]")); }, "missing 'steps[0].allow_nan'",
              "selector without allow_nan");
-  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"Isomap\"}]")); }, "step 0 (Isomap) is not supported",
+  throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"TSNE\"}]")); }, "step 0 (TSNE) is not supported",
              "unsupported step");
   throwsWith([&] { load(doc(kHeader, x, "[{\"type\": \"StandardScaler\", \"mean\": [0, 1], \"scale\": null}]")); },
              "'steps[0].mean' has 2 values but the step receives columns: 1", "parameter width");
@@ -2447,6 +2581,9 @@ void checkFixture(const std::string& path, bool generated) {
                               (offered ? "offered" : "not offered") + ")");
   }
   const SelfTestResult st = selfTest(*m);
+  // LEARNKIT_VERBOSE=1: what each fixture compared (rows a tie leaves
+  // unsettled aren't).
+  if (std::getenv("LEARNKIT_VERBOSE")) std::printf("    %s: %zu rows, %zu values\n", name.c_str(), st.rows, st.values);
   check(st.passed, name + ": selfTest (" + std::to_string(st.failureCount) + " of " + std::to_string(st.values) +
                        " values differ)");
   for (const auto& f : st.failures) {
@@ -3840,6 +3977,7 @@ int main(int argc, char** argv) {
       testPreprocessing16();
       testProjections17();
       testKernels17();
+      testSolvers18();
       testOutputCode();
       testErrors();
       testIntegrity();

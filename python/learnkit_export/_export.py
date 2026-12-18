@@ -375,6 +375,8 @@ def _sample(estimator, X, methods, feature_names, features):
         out = _booster_output(estimator, m, X)
         if out is None and m == "kneighbors":
             out = kneighbors_output(estimator, X)
+        if out is None and _row_by_row(estimator):
+            out = _each_row(estimator, m, X)
         if out is None:
             out = getattr(estimator, m)(X)
         if hasattr(out, "toarray"):  # a sparse transform output
@@ -385,6 +387,37 @@ def _sample(estimator, X, methods, feature_names, features):
             out = np.asarray(out, dtype=float)
         outputs[m] = _plain(np.asarray(out))
     return {"inputs": inputs, "outputs": outputs}
+
+
+# Steps whose transform scikit-learn computes on the whole batch at once (its
+# start and its stopping test take every row). The runtime gives each row's
+# answer alone, so the sample's outputs are scikit-learn's for one row at a
+# time.
+ROW_BY_ROW = ("NMF", "MiniBatchNMF")
+
+
+def _row_by_row(estimator):
+    if type(estimator).__name__ in ROW_BY_ROW:
+        return True
+    try:
+        params = estimator.get_params(deep=True).values()
+    except Exception:  # not a scikit-learn estimator
+        return False
+    # Nested steps' types (a ColumnTransformer's fitted copies have the same).
+    return any(type(v).__name__ in ROW_BY_ROW for v in params)
+
+
+def _each_row(estimator, method, X):
+    """scikit-learn's `method` for each row of X alone, stacked."""
+    n = X.shape[0] if hasattr(X, "shape") else len(X)
+    rows = []
+    for i in range(n):
+        one = X.iloc[[i]] if hasattr(X, "iloc") else X[i:i + 1]
+        out = getattr(estimator, method)(one)
+        if hasattr(out, "toarray"):
+            out = out.toarray()
+        rows.append(np.asarray(out))
+    return np.concatenate(rows) if rows else None
 
 
 def _weighted_columns(node):

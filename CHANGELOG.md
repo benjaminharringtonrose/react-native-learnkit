@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+Solver-based transforms.
+
+- `NMF` (`cd` and `mu`, every `beta_loss`) and `MiniBatchNMF`: `transform`
+  repeats scikit-learn's solver on each row, and `inverse_transform`.
+  scikit-learn's batched NMF transform depends a little on the rows beside
+  each one; the runtime gives each row's answer alone, as scikit-learn does
+  for a call with that row.
+- Sparse coding: `SparseCoder`, `DictionaryLearning` and
+  `MiniBatchDictionaryLearning` with `threshold`, `omp`, `lars` and
+  `lasso_lars` (`lasso_cd` is refused: its early stop differs between
+  scikit-learn versions), `positive_code`, `split_sign`, and
+  `inverse_transform`. `SparsePCA` and `MiniBatchSparsePCA`.
+- `LatentDirichletAllocation`: topics of new documents (its E-step), after
+  a `CountVectorizer` or on counts.
+- `Isomap`, `LocallyLinearEmbedding`, `KNeighborsTransformer` and
+  `RadiusNeighborsTransformer` embed or connect new rows through their
+  training points.
+- The solver-based transforms match within a new solver tolerance, 1e-6 of
+  the row's largest output (docs/model-format.md, "Parity").
+
 ## 0.17.0
 
 Closed-form projections.

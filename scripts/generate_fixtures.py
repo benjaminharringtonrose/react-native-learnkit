@@ -49,7 +49,23 @@ from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer, TransformedTargetRegressor, make_column_transformer
 from sklearn.cluster import FeatureAgglomeration, KMeans, MiniBatchKMeans
 from sklearn.cross_decomposition import CCA, PLSSVD, PLSCanonical, PLSRegression
-from sklearn.decomposition import PCA, FactorAnalysis, FastICA, IncrementalPCA, KernelPCA, TruncatedSVD
+from sklearn.decomposition import (
+    NMF,
+    PCA,
+    DictionaryLearning,
+    FactorAnalysis,
+    FastICA,
+    IncrementalPCA,
+    KernelPCA,
+    LatentDirichletAllocation,
+    MiniBatchDictionaryLearning,
+    MiniBatchNMF,
+    MiniBatchSparsePCA,
+    SparseCoder,
+    SparsePCA,
+    TruncatedSVD,
+)
+from sklearn.manifold import Isomap, LocallyLinearEmbedding
 from sklearn.kernel_approximation import (
     AdditiveChi2Sampler,
     Nystroem,
@@ -120,11 +136,13 @@ from sklearn.neighbors import (
     NearestCentroid,
     KNeighborsClassifier,
     KNeighborsRegressor,
+    KNeighborsTransformer,
     LocalOutlierFactor,
     NearestNeighbors,
     NeighborhoodComponentsAnalysis,
     RadiusNeighborsClassifier,
     RadiusNeighborsRegressor,
+    RadiusNeighborsTransformer,
 )
 from sklearn.pipeline import FeatureUnion, make_pipeline, make_union
 from sklearn.preprocessing import (
@@ -517,13 +535,15 @@ def stack(rows, extra):
     return np.concatenate([rows, extra]) if rows.ndim == 1 else np.vstack([rows, extra])
 
 
-def sample_rows(model, X, extra=None):
-    """SAMPLE_ROWS rows spread over X, plus `extra` (rows outside the training
-    range), minus rows a classifier puts almost exactly on a decision
-    boundary, where float rounding could flip the label."""
+def sample_rows(model, X, extra=None, spread=True):
+    """SAMPLE_ROWS rows spread over X (unless not `spread`), plus `extra` (rows
+    outside the training range), minus rows a classifier puts almost exactly on
+    a decision boundary, where float rounding could flip the label."""
     n = len(X)
     rows = take(X, np.linspace(0, n - 1, SAMPLE_ROWS).astype(int))
-    if extra is not None:
+    if not spread:
+        rows = extra
+    elif extra is not None:
         rows = stack(rows, extra)
     scores = None
     if hasattr(model, "decision_function"):
@@ -1194,6 +1214,77 @@ def fixtures():
     add("feature_agglomeration_median", FeatureAgglomeration(n_clusters=6, pooling_func=np.median), cancer())
     add("feature_agglomeration_max_ridge", make_pipeline(FeatureAgglomeration(n_clusters=3, pooling_func=np.max),
                                                          Ridge()), diabetes())
+
+    # v0.18's solver-based transforms, scored row by row (scikit-learn's NMF
+    # for one row at a time).
+    def nudged(X):
+        # Rows near the training points but on none.
+        return X.iloc[::4] * 1.02 + X.std() * 0.05
+
+    # Only these: a training row is its own neighbour, at a distance
+    # scikit-learn's BLAS leaves a little above 0, which the checks that
+    # don't skip unsettled rows would see.
+    nudged.replaces_sample = True
+
+    add("knn_transformer_distance", KNeighborsTransformer(n_neighbors=5), iris(), extra=nudged)
+    add("knn_transformer_connectivity_manhattan",
+        KNeighborsTransformer(n_neighbors=4, mode="connectivity", metric="manhattan"), diabetes(), extra=nudged)
+    add("radius_transformer", RadiusNeighborsTransformer(radius=0.8), iris(), extra=nudged)
+    add("radius_transformer_connectivity", make_pipeline(StandardScaler(), RadiusNeighborsTransformer(
+        radius=1.0, mode="connectivity")), iris(), extra=nudged)
+    add("isomap", Isomap(n_components=2), iris(), extra=nudged)
+    add("isomap_radius", Isomap(n_neighbors=None, radius=1.2, n_components=2), iris(), extra=nudged)
+    add("isomap_logistic", make_pipeline(StandardScaler(), Isomap(n_components=3, n_neighbors=10),
+                                         LogisticRegression(max_iter=1000)), iris(), extra=nudged)
+    add("lle", LocallyLinearEmbedding(n_components=2, n_neighbors=8, random_state=0), iris(), extra=nudged)
+    add("lle_modified_ridge", make_pipeline(StandardScaler(), LocallyLinearEmbedding(
+        n_components=3, n_neighbors=12, method="modified", random_state=0), Ridge()), diabetes(), extra=nudged)
+    add("sparse_pca", SparsePCA(n_components=3, random_state=0), diabetes())
+    add("mini_batch_sparse_pca", MiniBatchSparsePCA(n_components=4, random_state=0, max_iter=20), diabetes())
+    add("nmf_cd", NMF(n_components=3, random_state=0, max_iter=500), iris())
+    add("nmf_cd_shuffle_regularized", NMF(n_components=4, random_state=0, shuffle=True, alpha_W=0.01, l1_ratio=0.5),
+        iris())
+    add("nmf_mu", NMF(n_components=3, solver="mu", random_state=0, max_iter=400), iris())
+    add("nmf_kullback_leibler", NMF(n_components=3, solver="mu", beta_loss="kullback-leibler", random_state=0,
+                                    max_iter=400), iris())
+    add("nmf_itakura_saito", NMF(n_components=2, solver="mu", beta_loss="itakura-saito", init="nndsvda",
+                                 random_state=0, max_iter=300), (iris()[0] + 0.1, iris()[1]))
+    add("nmf_beta_1_5", NMF(n_components=3, solver="mu", beta_loss=1.5, init="nndsvda", random_state=0,
+                            max_iter=300), iris())
+    add("mini_batch_nmf", MiniBatchNMF(n_components=3, random_state=0), iris())
+    add("mini_batch_nmf_kl_logistic", make_pipeline(MinMaxScaler(), MiniBatchNMF(
+        n_components=4, beta_loss="kullback-leibler", random_state=0), LogisticRegression(max_iter=1000)), cancer())
+    add("nmf_counts_logistic", make_pipeline(CountVectorizer(), NMF(n_components=4, random_state=0, max_iter=500),
+                                             LogisticRegression(max_iter=1000)), messages(), extra=unseen_text)
+
+    def scaled_diabetes():
+        X, y = diabetes()
+        return X * 20, y
+
+    atoms = DictionaryLearning(n_components=8, random_state=0, max_iter=20).fit(scaled_diabetes()[0]).components_
+    add("sparse_coder_omp", SparseCoder(dictionary=atoms, transform_algorithm="omp", transform_n_nonzero_coefs=3),
+        scaled_diabetes())
+    add("sparse_coder_threshold", SparseCoder(dictionary=atoms, transform_algorithm="threshold",
+                                              transform_alpha=0.5), scaled_diabetes())
+    add("sparse_coder_threshold_positive_split", SparseCoder(
+        dictionary=atoms, transform_algorithm="threshold", transform_alpha=0.5, positive_code=True,
+        split_sign=True), scaled_diabetes())
+    add("sparse_coder_lars", SparseCoder(dictionary=atoms, transform_algorithm="lars", transform_n_nonzero_coefs=4),
+        scaled_diabetes())
+    add("sparse_coder_lasso_lars", SparseCoder(dictionary=atoms, transform_algorithm="lasso_lars",
+                                               transform_alpha=0.3), scaled_diabetes())
+    add("sparse_coder_lasso_lars_positive", SparseCoder(dictionary=atoms, transform_algorithm="lasso_lars",
+                                                        transform_alpha=0.1, positive_code=True), scaled_diabetes())
+    add("dictionary_learning", DictionaryLearning(n_components=6, random_state=0, max_iter=30), scaled_diabetes())
+    add("dictionary_learning_lasso_lars_ridge", make_pipeline(DictionaryLearning(
+        n_components=10, transform_algorithm="lasso_lars", transform_alpha=0.05, random_state=0, max_iter=30),
+        Ridge()), scaled_diabetes())
+    add("mini_batch_dictionary_learning_lars", MiniBatchDictionaryLearning(
+        n_components=12, transform_algorithm="lars", random_state=0, max_iter=5), cancer())
+    add("lda_topics", LatentDirichletAllocation(n_components=5, random_state=0), sparse_counts())
+    add("lda_topics_messages", make_pipeline(CountVectorizer(), LatentDirichletAllocation(
+        n_components=3, random_state=0, learning_method="online"), LogisticRegression(max_iter=1000)), messages(),
+        extra=unseen_text)
 
     # Ensembles: members are whole pipelines.
     def scaled_logistic():
@@ -1912,7 +2003,7 @@ def _cell(v):
     return float(v)
 
 
-def _inverse_input(model, rows):
+def _inverse_input(model, rows, doc=None):
     # transform's output, as the sample holds it: the input inverse_transform
     # is checked on. None where the runtime has no inverse_transform though
     # scikit-learn has one: text vectorizers (their inverse gives term
@@ -1923,9 +2014,17 @@ def _inverse_input(model, rows):
             return None
         if getattr(step, "infrequent_categories_", None) and any(c is not None for c in step.infrequent_categories_):
             return None
+    if doc is not None and any(step["type"] in ROW_BY_ROW for step in doc["steps"]):
+        # Batched, scikit-learn's NMF transform differs from the sample's
+        # (one row at a time).
+        return np.array(doc["sample"]["outputs"]["transform"], dtype=float)
     Xt = model.transform(rows)
     return Xt.toarray() if hasattr(Xt, "toarray") else np.asarray(Xt)
 
+
+# The steps the exporter's sample scores one row at a time (scikit-learn's
+# batched NMF transform differs).
+ROW_BY_ROW = ("NMF", "MiniBatchNMF")
 
 TREE_STEPS = ("DecisionTreeClassifier", "DecisionTreeRegressor", "ExtraTreeClassifier", "ExtraTreeRegressor",
               "RandomForestClassifier", "RandomForestRegressor", "ExtraTreesClassifier", "ExtraTreesRegressor")
@@ -1997,7 +2096,11 @@ def expected_outputs(model, rows, doc):
     )
     for method in EXTRA_METHODS:
         if hasattr(model, method) and not no_extra:
-            values = np.asarray(getattr(model, method)(rows), dtype=float)
+            if any(step["type"] in ROW_BY_ROW for step in doc["steps"]):
+                values = np.vstack([np.atleast_2d(getattr(model, method)(take(rows, [i])))
+                                    for i in range(len(rows))]).astype(float)
+            else:
+                values = np.asarray(getattr(model, method)(rows), dtype=float)
             out[method] = [[None if np.isnan(v) else float(v) for v in row] for row in values.reshape(len(values), -1)]
     # inverse_transform, of scikit-learn's transform output for the sample.
     # SimpleImputer has the method but raises without add_indicator.
@@ -2010,7 +2113,7 @@ def expected_outputs(model, rows, doc):
         and doc["output"]["task"] == "transform"
         and doc["steps"][0]["type"] != "DictVectorizer"
     ):
-        Xt = _inverse_input(model, rows)
+        Xt = _inverse_input(model, rows, doc)
         if Xt is not None:
             try:
                 values = model.inverse_transform(Xt)
@@ -2045,7 +2148,8 @@ def generate(out_dir):
             elif target is not None:
                 y = target.fit_transform(y)
             model.fit(X, None if isinstance(final, (IsolationForest, LocalOutlierFactor, OneClassSVM)) else y)
-            rows = sample_rows(model, X, extra(X) if extra else None)
+            rows = sample_rows(model, X, extra(X) if extra else None,
+                               spread=not getattr(extra, "replaces_sample", False))
             doc = export(model, out_dir / f"{name}.lk.json", sample=rows, packed=packed, target_encoder=target)
             expected = expected_outputs(model, rows, doc)
             if expected:
