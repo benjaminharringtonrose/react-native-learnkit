@@ -1314,13 +1314,17 @@ def test_dummy_classifier_refuses_random_strategies():
     assert doc["steps"][0] == {"type": "DummyClassifier", "proba": [0.0, 1.0, 0.0], "predict": 1}
 
 
-def test_ridge_classifier_refuses_multilabel():
+def test_ridge_classifier_multilabel():
     from sklearn.linear_model import RidgeClassifier
 
     X, y = iris_frame()
-    Y = np.column_stack([y == 0, y == 1, y == 2]).astype(int)
-    with pytest.raises(ExportError, match="multilabel"):
-        export(RidgeClassifier().fit(X, Y))
+    Y = np.column_stack([y == 0, X.iloc[:, 0] > 5.8]).astype(int)  # two labels: a decision each
+    model = RidgeClassifier().fit(X, Y)
+    doc = build_document(model, sample=X.iloc[:4])
+    assert doc["schema_version"] == 3
+    assert doc["output"]["classes"] == [[0, 1], [0, 1]]
+    assert len(doc["steps"][0]["coef"]) == 2
+    assert doc["sample"]["outputs"]["predict"] == model.predict(X.iloc[:4]).tolist()
 
 
 def test_ransac_is_written_as_its_estimator():
@@ -1481,3 +1485,28 @@ def test_random_trees_embedding_lists_the_encoders_leaves():
     assert step["leaves"] == [c.tolist() for c in model.one_hot_encoder_.categories_]
     assert all(t["value"] == [] for t in step["trees"])
     assert doc["output"] == {**doc["output"], "task": "transform", "methods": ["transform"]}
+
+
+def test_transformer_weights():
+    from sklearn.compose import ColumnTransformer
+    from sklearn.pipeline import FeatureUnion
+    from sklearn.preprocessing import MinMaxScaler, StandardScaler
+
+    X, _ = iris_frame()
+    ct = ColumnTransformer([("a", StandardScaler(), [0, 1]), ("b", "passthrough", [2])],
+                           transformer_weights={"a": 2.0}).fit(X)
+    doc = build_document(ct, sample=X.iloc[:3])
+    assert doc["schema_version"] == 4
+    assert [t.get("weight") for t in doc["steps"][0]["transformers"]] == [2.0, None]
+    unweighted = build_document(ColumnTransformer([("a", StandardScaler(), [0, 1])]).fit(X))
+    assert unweighted["schema_version"] == 1
+
+    union = FeatureUnion([("s", StandardScaler()), ("m", MinMaxScaler()), ("d", "drop")],
+                         transformer_weights={"m": 0.5}).fit(X)
+    doc = build_document(union, sample=X.iloc[:3])
+    assert doc["schema_version"] == 1  # an older runtime refuses the step, so no new version
+    step = doc["steps"][0]
+    assert step["type"] == "FeatureUnion" and [t["name"] for t in step["transformers"]] == ["s", "m"]
+    assert "columns" not in step["transformers"][0] and step["transformers"][1]["weight"] == 0.5
+    with pytest.raises(ExportError, match="drops every transformer"):
+        export(FeatureUnion([("d", "drop")]).fit(X))

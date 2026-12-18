@@ -25,12 +25,15 @@ namespace learnkit {
 
 // The schema_version this runtime reads. Bump together with the exporter's
 // SCHEMA_VERSION (python/learnkit_export/_format.py) and docs/model-format.md.
-constexpr int kSchemaVersion = 3;
+constexpr int kSchemaVersion = 4;
 // The first schema_version whose files may hold packed arrays (Packed.h).
 constexpr int kPackedSchemaVersion = 2;
 // The first schema_version whose classifiers may have several outputs
 // (output.classes a list per output).
 constexpr int kMultiOutputSchemaVersion = 3;
+// The first schema_version whose ColumnTransformer branches may carry a
+// "weight" (transformer_weights), which older runtimes would ignore.
+constexpr int kWeightsSchemaVersion = 4;
 
 // The most columns one row of a method's output may have (2^16).
 constexpr size_t kMaxOutputColumns = 65536;

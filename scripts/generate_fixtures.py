@@ -50,7 +50,7 @@ from sklearn.compose import ColumnTransformer, TransformedTargetRegressor, make_
 from sklearn.cluster import KMeans, MiniBatchKMeans
 from sklearn.decomposition import PCA, IncrementalPCA, TruncatedSVD
 from sklearn.feature_extraction.text import CountVectorizer, HashingVectorizer, TfidfTransformer, TfidfVectorizer
-from sklearn.impute import SimpleImputer
+from sklearn.impute import MissingIndicator, SimpleImputer
 from sklearn.feature_selection import (
     RFE,
     GenericUnivariateSelect,
@@ -112,8 +112,10 @@ from sklearn.neighbors import (
     RadiusNeighborsClassifier,
     RadiusNeighborsRegressor,
 )
-from sklearn.pipeline import make_pipeline
+from sklearn.pipeline import FeatureUnion, make_pipeline, make_union
 from sklearn.preprocessing import (
+    FunctionTransformer,
+    QuantileTransformer,
     LabelBinarizer,
     LabelEncoder,
     MultiLabelBinarizer,
@@ -354,6 +356,27 @@ def churn_regression():
     return X, target
 
 
+def repeated_values():
+    """Diabetes data rounded to few distinct values, so quantiles repeat."""
+    X, y = diabetes()
+    return (X * 20).round(), y
+
+
+def churn_clean():
+    """Some of churn()'s columns, without missing values, for transformers
+    that take no NaN."""
+    X, y = churn(seed=12)
+    X = X[["plan", "device", "age", "spend", "visits"]]
+    return X.fillna({"plan": "free", "device": "web"}).fillna(X.median(numeric_only=True)), y
+
+
+def churn_strings():
+    """churn()'s string columns alone, for steps that read every column as
+    categories."""
+    X, y = churn(seed=6)
+    return X[["plan", "region", "device"]], y
+
+
 def churn_categorical():
     """churn() with pandas category dtypes, for categorical_features="from_dtype"."""
     X, y = churn(seed=8)
@@ -515,6 +538,69 @@ def fixtures():
     add("simple_imputer_median", SimpleImputer(strategy="median"), with_missing())
     add("simple_imputer_most_frequent", SimpleImputer(strategy="most_frequent"), with_missing())
     add("simple_imputer_constant", SimpleImputer(strategy="constant", fill_value=-7.5), with_missing())
+    # QuantileTransformer, both distributions; rows past the quantiles clip.
+    def wide(X):
+        return X * 3 - X.mean()
+    add("quantile_uniform", QuantileTransformer(n_quantiles=100), diabetes(), extra=wide)
+    add("quantile_normal", QuantileTransformer(output_distribution="normal"), cancer(), extra=wide)
+    add("quantile_repeats", QuantileTransformer(n_quantiles=50), repeated_values(), extra=wide)
+    add("quantile_missing", make_pipeline(QuantileTransformer(output_distribution="normal", n_quantiles=200),
+                                          SimpleImputer(), LogisticRegression(max_iter=2000)), with_missing())
+    add("quantile_logistic", make_pipeline(QuantileTransformer(), LogisticRegression(max_iter=2000)), cancer())
+
+    # FunctionTransformer with numpy functions (each way, for inverse_transform).
+    add("function_log1p", FunctionTransformer(np.log1p, inverse_func=np.expm1), cancer())
+    add("function_sqrt_missing", FunctionTransformer(np.sqrt), with_missing())
+    add("function_exact", make_pipeline(FunctionTransformer(np.rint), FunctionTransformer(np.square, inverse_func=np.sqrt)),
+        diabetes())
+    # No func, but an inverse: transform passes the values on, inverse_transform doesn't.
+    add("function_inverse_only", make_pipeline(FunctionTransformer(None, inverse_func=np.exp), StandardScaler()),
+        diabetes())
+    add("function_log_logistic", make_pipeline(FunctionTransformer(np.log1p), StandardScaler(), LogisticRegression()),
+        cancer())
+    add("function_in_columns",
+        make_pipeline(make_column_transformer((FunctionTransformer(np.tanh), slice(0, 4)), remainder="passthrough"),
+                      Ridge()), diabetes())
+
+    # FeatureUnion: every branch on every column, side by side, with weights.
+    add("feature_union", make_union(StandardScaler(), MinMaxScaler()), diabetes())
+    add("feature_union_weights",
+        make_pipeline(FeatureUnion([("std", StandardScaler()), ("raw", "passthrough"), ("gone", "drop"),
+                                    ("pca", PCA(n_components=3))],
+                                   transformer_weights={"std": 2.5, "pca": 0.3}), Ridge()), diabetes())
+    add("feature_union_missing",
+        make_pipeline(make_union(SimpleImputer(), MissingIndicator()), LogisticRegression(max_iter=2000)),
+        with_missing())
+    add("feature_union_categories",
+        make_pipeline(FeatureUnion([("onehot", OneHotEncoder(handle_unknown="ignore")),
+                                    ("ordinal", OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1,
+                                                               encoded_missing_value=-2))],
+                                   transformer_weights={"ordinal": 0.5}),
+                      LogisticRegression(max_iter=2000)), churn_strings())
+    # A union of text vectorizers on the one text input (word unigrams with
+    # TF-IDF beside counts of word pairs).
+    add("feature_union_text",
+        make_pipeline(make_union(TfidfVectorizer(), CountVectorizer(ngram_range=(2, 2), min_df=2)),
+                      LogisticRegression(max_iter=2000)), messages())
+    # Branches that each read some of the columns: a column one leaves unused
+    # takes the kind the other reads it as.
+    add("feature_union_columns",
+        make_pipeline(make_union(make_column_transformer((StandardScaler(), ["age", "spend"]),
+                                                         (OneHotEncoder(handle_unknown="ignore"), ["plan", "device"])),
+                                 make_column_transformer((MinMaxScaler(), ["age", "visits"]))),
+                      LogisticRegression(max_iter=3000)), churn_clean())
+    # ColumnTransformer with transformer_weights (schema_version 4).
+    add("column_transformer_weights",
+        make_pipeline(ColumnTransformer([("a", StandardScaler(), slice(0, 5)), ("b", "passthrough", slice(5, 8))],
+                                        transformer_weights={"a": 3.0, "b": -0.25}), Ridge()), diabetes())
+
+    # MissingIndicator alone: a 0/1 column per column it flags.
+    add("missing_indicator", MissingIndicator(), with_missing())
+    add("missing_indicator_all", MissingIndicator(features="all"), with_missing())
+    add("missing_indicator_sentinel", MissingIndicator(missing_values=-1.0, error_on_new=False), with_sentinel())
+    add("missing_indicator_columns",
+        make_pipeline(make_column_transformer((SimpleImputer(), slice(0, 6)), (MissingIndicator(), slice(0, 6))),
+                      LogisticRegression(max_iter=1000)), with_missing())
     add("simple_imputer_drops_empty", SimpleImputer(strategy="mean", add_indicator=True), with_empty_column())
     add("simple_imputer_keeps_empty", SimpleImputer(strategy="mean", keep_empty_features=True), with_empty_column())
     add("simple_imputer_sentinel", SimpleImputer(missing_values=-1.0, strategy="median"), with_sentinel())
@@ -1270,6 +1356,8 @@ def fixtures():
         multilabel())
     add("ovr_multilabel_svc", OneVsRestClassifier(LinearSVC()), multilabel())
     add("ovr_multilabel_nb", OneVsRestClassifier(GaussianNB()), multilabel())
+    add("ridge_multilabel", make_pipeline(StandardScaler(), RidgeClassifier()), multilabel())
+    add("ridge_cv_multilabel_two", RidgeClassifierCV(), multilabel(labels=2))
     add("mlp_multilabel", make_pipeline(StandardScaler(), MLPClassifier(hidden_layer_sizes=(12,), max_iter=400,
                                                                         random_state=0)), multilabel())
     # Output codes: the class whose code is nearest the members' scores.

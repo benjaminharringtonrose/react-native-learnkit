@@ -18,6 +18,7 @@ from ._format import (
     FORMAT,
     METHODS,
     MULTI_OUTPUT_SCHEMA_VERSION,
+    WEIGHTS_SCHEMA_VERSION,
     PACKED_SCHEMA_VERSION,
     PLAIN_SCHEMA_VERSION,
     SKLEARN_TESTED,
@@ -333,14 +334,31 @@ def _sample(estimator, X, methods, feature_names, features):
             out = out.toarray()
         if isinstance(out, list):  # predict_proba of several outputs: each output's, side by side
             out = np.hstack([np.asarray(o, dtype=float) for o in out])
+        if np.asarray(out).dtype == bool:  # MissingIndicator's mask: 0 and 1 in the file
+            out = np.asarray(out, dtype=float)
         outputs[m] = _plain(np.asarray(out))
     return {"inputs": inputs, "outputs": outputs}
 
 
+def _weighted_columns(node):
+    """Whether a ColumnTransformer anywhere in the steps weights a branch."""
+    if isinstance(node, dict):
+        if node.get("type") == "ColumnTransformer" and any("weight" in t for t in node["transformers"]):
+            return True
+        return any(_weighted_columns(v) for v in node.values())
+    if isinstance(node, list):
+        return any(_weighted_columns(v) for v in node)
+    return False
+
+
+MULTILABEL = ("OneVsRestClassifier", "MLPClassifier", "RidgeClassifier", "RidgeClassifierCV")
+
+
 def _multilabel(final):
-    """A OneVsRestClassifier or MLPClassifier fitted on a 0/1 indicator per label."""
+    """A OneVsRestClassifier, MLPClassifier or RidgeClassifier fitted on a 0/1
+    indicator per label."""
     binarizer = getattr(final, "label_binarizer_", None) or getattr(final, "_label_binarizer", None)
-    return type(final).__name__ in ("OneVsRestClassifier", "MLPClassifier") and getattr(
+    return type(final).__name__ in MULTILABEL and getattr(
         binarizer, "y_type_", None
     ) == "multilabel-indicator"
 
@@ -499,7 +517,9 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
 
     doc = {
         "format": FORMAT,
-        "schema_version": MULTI_OUTPUT_SCHEMA_VERSION
+        "schema_version": WEIGHTS_SCHEMA_VERSION
+        if _weighted_columns(exported)
+        else MULTI_OUTPUT_SCHEMA_VERSION
         if multi_output
         else PACKED_SCHEMA_VERSION
         if packed_count

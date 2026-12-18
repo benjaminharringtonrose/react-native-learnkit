@@ -394,12 +394,14 @@ std::unique_ptr<Transformer> makeMinMaxScaler(const StepInput& in);
 std::unique_ptr<Transformer> makeMaxAbsScaler(const StepInput& in);
 std::unique_ptr<Transformer> makeRobustScaler(const StepInput& in);
 std::unique_ptr<Transformer> makeSimpleImputer(const StepInput& in);
+std::unique_ptr<Transformer> makeMissingIndicator(const StepInput& in);
 
 // Encoders.cpp
 std::unique_ptr<Transformer> makeOneHotEncoder(const StepInput& in);
 std::unique_ptr<Transformer> makeOrdinalEncoder(const StepInput& in);
 std::unique_ptr<Transformer> makeTargetEncoder(const StepInput& in);
 std::unique_ptr<Transformer> makeColumnTransformer(const StepInput& in);
+std::unique_ptr<Transformer> makeFeatureUnion(const StepInput& in);
 
 // Vectorizers.cpp
 std::unique_ptr<Transformer> makeCountVectorizer(const StepInput& in);
@@ -415,6 +417,9 @@ std::unique_ptr<Transformer> makeNormalizer(const StepInput& in);
 std::unique_ptr<Transformer> makeKBinsDiscretizer(const StepInput& in);
 std::unique_ptr<Transformer> makePolynomialFeatures(const StepInput& in);
 std::unique_ptr<Transformer> makePowerTransformer(const StepInput& in);
+std::unique_ptr<Transformer> makeQuantileTransformer(const StepInput& in);
+// FunctionTransformer with an element-wise numpy function (or none) each way.
+std::unique_ptr<Transformer> makeFunctionTransformer(const StepInput& in);
 
 // Decomposition.cpp: PCA and IncrementalPCA, TruncatedSVD.
 std::unique_ptr<Transformer> makePCA(const StepInput& in);

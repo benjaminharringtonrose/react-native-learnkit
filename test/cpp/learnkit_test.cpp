@@ -1374,6 +1374,134 @@ void testChains() {
   }
 }
 
+void testPreprocessing16() {
+  std::printf("v0.16 preprocessing\n");
+  // MissingIndicator: a 0/1 column per listed column.
+  const std::string indicator =
+      "[{\"type\": \"MissingIndicator\", \"missing_values\": null, \"features\": [1], \"error_on_new\": false}]";
+  auto mi = pipeline(2, indicator, kTransform);
+  check(sameValues(runRows(*mi, Method::Transform, {1, nan, nan, 2}), {1, 0}), "MissingIndicator flags its columns");
+  auto strict = pipeline(
+      2, "[{\"type\": \"MissingIndicator\", \"missing_values\": -1, \"features\": [0], \"error_on_new\": true}]",
+      kTransform);
+  check(sameValues(runRows(*strict, Method::Transform, {-1, 3, 2, 3}), {1, 0}), "MissingIndicator, a number");
+  throwsWith([&] { runRows(*strict, Method::Transform, {2, -1}); }, "saw no missing values there in training",
+             "MissingIndicator error_on_new");
+  throwsWith(
+      [&] {
+        pipeline(2,
+                 "[{\"type\": \"MissingIndicator\", \"missing_values\": null, \"features\": [2], "
+                 "\"error_on_new\": false}]",
+                 kTransform);
+      },
+      "features", "MissingIndicator column out of range");
+  throwsWith(
+      [&] {
+        pipeline(2,
+                 "[{\"type\": \"MissingIndicator\", \"missing_values\": null, \"features\": [], "
+                 "\"error_on_new\": false}]",
+                 kTransform);
+      },
+      "must list at least one column", "MissingIndicator with no columns");
+
+  // FunctionTransformer: numpy functions by name, each way.
+  auto square = pipeline(1, "[{\"type\": \"FunctionTransformer\", \"func\": \"square\", \"inverse_func\": \"sqrt\"}]",
+                         kTransform);
+  check(sameValues(runRows(*square, Method::Transform, {3, nan}), {9, nan}), "FunctionTransformer square");
+  check(sameValues(runRows(*square, Method::InverseTransform, {16}), {4}), "FunctionTransformer inverse sqrt");
+  auto identity =
+      pipeline(1, "[{\"type\": \"FunctionTransformer\", \"func\": null, \"inverse_func\": null}]", kTransform);
+  check(sameValues(runRows(*identity, Method::InverseTransform, {-2.5}), {-2.5}), "FunctionTransformer identity");
+  throwsWith(
+      [&] {
+        pipeline(1, "[{\"type\": \"FunctionTransformer\", \"func\": \"eval\", \"inverse_func\": null}]", kTransform);
+      },
+      "'steps[0].func' must be null or one of exp", "FunctionTransformer unknown function");
+
+  // QuantileTransformer: interp both ways, 0 and 1 at the ends.
+  const std::string quantile =
+      "[{\"type\": \"QuantileTransformer\", \"output_distribution\": \"uniform\", \"references\": [0, 0.5, 1], "
+      "\"quantiles\": [[0, 2, 2]]}]";
+  auto qt = pipeline(1, quantile, kTransform);
+  check(sameValues(runRows(*qt, Method::Transform, {1, -5, 2, 9, nan}), {0.25, 0, 1, 1, nan}),
+        "QuantileTransformer uniform: repeated quantiles, ends, NaN");
+  check(sameValues(runRows(*qt, Method::InverseTransform, {0.25, 1}), {1, 2}), "QuantileTransformer inverse");
+  auto qn = pipeline(1,
+                     "[{\"type\": \"QuantileTransformer\", \"output_distribution\": \"normal\", \"references\": "
+                     "[0, 1], \"quantiles\": [[0, 1]]}]",
+                     kTransform);
+  const auto z = runRows(*qn, Method::Transform, {0.5, 100});
+  check(z[0] == 0 && z[1] > 5.19 && z[1] < 5.2, "QuantileTransformer normal: the median at 0, clipped above");
+  throwsWith(
+      [&] {
+        pipeline(1,
+                 "[{\"type\": \"QuantileTransformer\", \"output_distribution\": \"uniform\", "
+                 "\"references\": [0, 1], \"quantiles\": [[1, 0]]}]",
+                 kTransform);
+      },
+      "must be finite numbers in rising order", "QuantileTransformer quantiles out of order");
+  throwsWith(
+      [&] {
+        pipeline(1,
+                 "[{\"type\": \"QuantileTransformer\", \"output_distribution\": \"uniform\", "
+                 "\"references\": [0, 0.5, 1], \"quantiles\": [[0, 1]]}]",
+                 kTransform);
+      },
+      "references has 3", "QuantileTransformer quantiles per reference");
+  throwsWith(
+      [&] {
+        pipeline(1,
+                 "[{\"type\": \"QuantileTransformer\", \"output_distribution\": \"gamma\", "
+                 "\"references\": [0, 1], \"quantiles\": [[0, 1]]}]",
+                 kTransform);
+      },
+      "output_distribution", "QuantileTransformer distribution");
+
+  // A ColumnTransformer branch's weight; FeatureUnion reads every column.
+  auto weighted = pipeline(2,
+                           "[{\"type\": \"ColumnTransformer\", \"transformers\": [{\"name\": \"a\", \"columns\": [1], "
+                           "\"steps\": [], \"weight\": -2}, {\"name\": \"b\", \"columns\": [0], \"steps\": []}]}]",
+                           kTransform);
+  check(sameValues(runRows(*weighted, Method::Transform, {3, 1.5}), {-3, 3}), "ColumnTransformer weight");
+  auto onion = pipeline(2,
+                        "[{\"type\": \"FeatureUnion\", \"transformers\": [{\"name\": \"a\", \"steps\": []}, "
+                        "{\"name\": \"b\", \"steps\": [{\"type\": \"FunctionTransformer\", \"func\": "
+                        "\"square\", \"inverse_func\": null}], \"weight\": 0.5}]}]",
+                        kTransform);
+  check(sameValues(runRows(*onion, Method::Transform, {3, -2}), {3, -2, 4.5, 2}),
+        "FeatureUnion: every column, weighted");
+  throwsWith(
+      [&] {
+        pipeline(1,
+                 "[{\"type\": \"FeatureUnion\", \"transformers\": [{\"name\": \"a\", \"steps\": "
+                 "[], \"weight\": \"x\"}]}]",
+                 kTransform);
+      },
+      "weight", "FeatureUnion weight must be a number");
+
+  // Multilabel RidgeClassifier: a decision per label, two labels included.
+  const std::string v3 = "\"format\": \"learnkit\", \"schema_version\": 3";
+  const std::string features = "[{\"name\": \"x0\", \"type\": \"number\"}]";
+  const std::string labels =
+      "{\"task\": \"classification\", \"classes\": [[0, 1], [0, 1]], \"methods\": [\"predict\", "
+      "\"decision_function\"]}";
+  auto ridge = load(
+      doc(v3, features, "[{\"type\": \"RidgeClassifier\", \"coef\": [[1], [-1]], \"intercept\": [0, 0.5]}]", labels));
+  check(sameValues(runRows(*ridge, Method::Predict, {1.0, -1.0}), {1, 0, 0, 1}), "multilabel ridge predict");
+  check(sameValues(runRows(*ridge, Method::DecisionFunction, {1.0}), {1, -0.5}), "multilabel ridge decisions");
+  throwsWith(
+      [&] {
+        load(doc(v3, features, "[{\"type\": \"RidgeClassifier\", \"coef\": [[1]], \"intercept\": [0]}]", labels));
+      },
+      "'steps[0].coef' must be an array of 2 rows", "multilabel ridge needs a row per label");
+  throwsWith(
+      [&] {
+        load(doc(v3, features, "[{\"type\": \"LogisticRegression\", \"coef\": [[1], [-1]], \"intercept\": [0, 0]}]",
+                 labels));
+      },
+      "only a final MultiOutputClassifier", "multilabel logistic regression refused");
+}
+
 void testMultilabel() {
   std::printf("multilabel\n");
   const std::string v3 = "\"format\": \"learnkit\", \"schema_version\": 3";
@@ -1625,7 +1753,7 @@ void testErrors() {
   throwsWith([] { load("[1, 2]"); }, "JSON object", "not an object");
   throwsWith([] { load(doc("\"format\": \"onnx\", \"schema_version\": 1")); }, "not a learnkit model file",
              "wrong format");
-  throwsWith([] { load(doc("\"format\": \"learnkit\", \"schema_version\": 4")); }, "upgrade react-native-learnkit",
+  throwsWith([] { load(doc("\"format\": \"learnkit\", \"schema_version\": 5")); }, "upgrade react-native-learnkit",
              "newer schema");
   throwsWith([] { load(doc("\"format\": \"learnkit\", \"schema_version\": 1.5")); }, "positive integer",
              "fractional schema");
@@ -2224,11 +2352,11 @@ void testInspect() {
   // A step this runtime lacks, nested in an ensemble, and one at the top.
   const ModelInfo future = inspect(doc(
       kHeader, "[{\"name\": \"x\", \"type\": \"number\"}]",
-      "[{\"type\": \"QuantileTransformer\", \"quantiles\": [[0, 1]]}, {\"type\": \"VotingRegressor\", \"estimators\": "
+      "[{\"type\": \"FutureTransformer\", \"quantiles\": [[0, 1]]}, {\"type\": \"VotingRegressor\", \"estimators\": "
       "[{\"name\": \"a\", \"steps\": [{\"type\": \"GaussianProcessRegressor\", \"fit_X\": [[1]]}]}]}]"));
-  check(!future.supported() && future.steps == std::vector<std::string>{"QuantileTransformer", "VotingRegressor"} &&
-            future.unsupportedSteps == std::vector<std::string>{"QuantileTransformer", "GaussianProcessRegressor"} &&
-            has(future, "this runtime can't run QuantileTransformer, GaussianProcessRegressor; upgrade"),
+  check(!future.supported() && future.steps == std::vector<std::string>{"FutureTransformer", "VotingRegressor"} &&
+            future.unsupportedSteps == std::vector<std::string>{"FutureTransformer", "GaussianProcessRegressor"} &&
+            has(future, "this runtime can't run FutureTransformer, GaussianProcessRegressor; upgrade"),
         "inspect names unsupported steps, nested ones too");
   check(has(inspect(doc("\"format\": \"learnkit\", \"schema_version\": 99")),
             "schema_version 99 but this runtime reads up to"),
@@ -3432,6 +3560,7 @@ int main(int argc, char** argv) {
       testMultiOutputClassifier();
       testChains();
       testMultilabel();
+      testPreprocessing16();
       testOutputCode();
       testErrors();
       testIntegrity();

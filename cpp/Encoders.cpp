@@ -441,10 +441,15 @@ class TargetEncoder : public Transformer {
 // "transformers": in output order, each {name, columns, steps}: the input
 // columns it selects, and the transformers it runs on them in order (none:
 // passthrough). The outputs are put side by side. Input columns no
-// transformer selects are dropped (remainder="drop").
+// transformer selects are dropped (remainder="drop"). An optional "weight"
+// (transformer_weights; schema_version 4) multiplies the branch's output,
+// as scikit-learn's `res * weight`.
+//
+// FeatureUnion is the same with every branch reading every column (no
+// "columns").
 class ColumnTransformer : public Transformer {
  public:
-  explicit ColumnTransformer(const StepInput& in) : Transformer(in) {
+  ColumnTransformer(const StepInput& in, bool unionOfAll) : Transformer(in) {
     const Value& list = array(in.json, "transformers", in.path);
     if (list.size() == 0) fail("'" + in.path + "transformers' must not be empty");
     for (size_t b = 0; b < list.size(); ++b) {
@@ -453,8 +458,19 @@ class ColumnTransformer : public Transformer {
       if (!json.isObject()) fail("'" + in.path + "transformers[" + std::to_string(b) + "]' must be an object");
       Branch branch;
       branch.name = string(json, "name", bp);
-      const std::vector<int64_t> cols = integers(json, "columns", bp, 0, 0, static_cast<int64_t>(in.width()) - 1);
-      if (cols.empty()) fail("'" + bp + "columns' must not be empty");
+      std::vector<int64_t> cols;
+      if (unionOfAll) {
+        for (size_t c = 0; c < in.width(); ++c) cols.push_back(static_cast<int64_t>(c));
+      } else {
+        cols = integers(json, "columns", bp, 0, 0, static_cast<int64_t>(in.width()) - 1);
+        if (cols.empty()) fail("'" + bp + "columns' must not be empty");
+      }
+      const Value* weight = json.find("weight");
+      if (weight && !weight->isNull()) {
+        branch.weighted = true;
+        branch.weight = number(json, "weight", bp);
+        if (!std::isfinite(branch.weight)) fail("'" + bp + "weight' must be a finite number");
+      }
       ColumnNames names;
       std::vector<ColumnKind> kinds;
       for (int64_t c : cols) {
@@ -471,7 +487,7 @@ class ColumnTransformer : public Transformer {
         StepInput inner{
             sj,    sp + ".", in.label + ", '" + branch.name + "' step " + std::to_string(k) + " (" + type + ")",
             names, kinds,    in.strings,
-            0};
+            0,     {}};
         auto t = makeTransformer(type, inner);
         names = t->outputNames();
         kinds = t->outputKinds();
@@ -510,7 +526,7 @@ class ColumnTransformer : public Transformer {
       const double* cur = a.data();
       for (size_t k = 0; k < branch.steps.size(); ++k) {
         const auto& t = branch.steps[k];
-        if (k + 1 == branch.steps.size()) m = std::max(m, t->magnitude(cur));
+        if (k + 1 == branch.steps.size()) m = std::max(m, t->magnitude(cur) * std::max(1.0, std::fabs(branch.weight)));
         double* next = cur == a.data() ? b.data() : a.data();
         t->transform(cur, next);
         cur = next;
@@ -530,7 +546,11 @@ class ColumnTransformer : public Transformer {
         t->transform(cur, next);
         cur = next;
       }
-      std::copy(cur, cur + branch.width, out);
+      if (branch.weighted) {
+        for (size_t c = 0; c < branch.width; ++c) out[c] = cur[c] * branch.weight;
+      } else {
+        std::copy(cur, cur + branch.width, out);
+      }
       out += branch.width;
     }
   }
@@ -542,6 +562,8 @@ class ColumnTransformer : public Transformer {
     std::vector<std::unique_ptr<Transformer>> steps;
     size_t width = 0;     // output columns
     size_t maxWidth = 0;  // widest row along the way
+    bool weighted = false;
+    double weight = 1;
   };
 
   std::vector<Branch> branches_;
@@ -563,7 +585,11 @@ std::unique_ptr<Transformer> makeTargetEncoder(const StepInput& in) {
 }
 
 std::unique_ptr<Transformer> makeColumnTransformer(const StepInput& in) {
-  return std::make_unique<ColumnTransformer>(in);
+  return std::make_unique<ColumnTransformer>(in, false);
+}
+
+std::unique_ptr<Transformer> makeFeatureUnion(const StepInput& in) {
+  return std::make_unique<ColumnTransformer>(in, true);
 }
 
 }  // namespace learnkit

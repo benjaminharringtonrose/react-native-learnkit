@@ -152,6 +152,35 @@ def input_kinds(step, after=()):
                 if k == "category":
                     kinds[j] = "category"
         return kinds
+    if name == "FeatureUnion":
+        # Every branch reads every column; a column is a category or text
+        # if a branch's first step reads it so, and must not be read as
+        # another kind by another. A column a branch leaves unused (its
+        # ColumnTransformer drops it) says nothing.
+        branches = [(b, input_kinds(s[0], s[1:]) if s else None) for b, s in _feature_union_branches(step)]
+        if any(inner == ["text"] for _, inner in branches):
+            # Text vectorizers (scikit-learn gives this union no
+            # n_features_in_): every branch reads the one text column.
+            for branch, inner in branches:
+                if inner != ["text"]:
+                    raise ExportError(
+                        f"FeatureUnion: {branch!r} doesn't read text, but other transformers do; the runtime "
+                        "takes one type per column"
+                    )
+            return ["text"]
+        read = [None] * step.n_features_in_
+        for branch, inner in branches:
+            for c in range(step.n_features_in_):
+                if inner is not None and inner[c] == "unused":
+                    continue
+                kind = inner[c] if inner is not None else "number"
+                if read[c] is not None and read[c][0] != kind:
+                    raise ExportError(
+                        f"FeatureUnion: column {c} is read as {read[c][0]} by {read[c][1]!r} and as {kind} by "
+                        f"{branch!r}; the runtime takes one type per column"
+                    )
+                read[c] = (kind, branch)
+        return [r[0] if r else "number" for r in read]
     if name == "ColumnTransformer":
         # Each column as its branches read it: one that passes it through
         # gives it the kind the next step reads its output column as. Two
@@ -225,6 +254,15 @@ def input_categories(steps):
             for j, cats in enumerate(inner or []):
                 if cats and out[j] is None:
                     out[j] = cats
+        return out if any(out) else None
+    if name == "FeatureUnion":
+        if not hasattr(first, "n_features_in_"):
+            return None  # text: no categories
+        out = [None] * first.n_features_in_
+        for _, branch in _feature_union_branches(first):
+            for c, cats in enumerate(input_categories(branch) or []):
+                if cats and out[c] is None:
+                    out[c] = cats
         return out if any(out) else None
     if name == "ColumnTransformer":
         out = [None] * first.n_features_in_
@@ -484,6 +522,38 @@ def _is_nan(value):
         return False
 
 
+def _missing_values(missing, owner):
+    """An imputer's missing_values as the file holds it: null for NaN (or
+    None in an object column), a number or a string."""
+    if missing is None or _is_nan(missing):
+        return None
+    if isinstance(missing, str):
+        return missing
+    if isinstance(missing, (numbers.Real, np.number)) and not isinstance(missing, (bool, np.bool_)):
+        return _float(missing, f"{owner}.missing_values")
+    raise ExportError(f"{owner} missing_values={missing!r} isn't supported: use NaN, a number or a string")
+
+
+@register("MissingIndicator")
+def _missing_indicator(step):
+    # features_: the columns it flags (those with missing values in fit, or
+    # all of them with features="all").
+    if isinstance(step.missing_values, str):
+        raise ExportError(
+            "MissingIndicator on string columns isn't supported: use SimpleImputer(add_indicator=True), which flags "
+            "them too"
+        )
+    features = [int(i) for i in step.features_]
+    if not features:
+        raise ExportError("MissingIndicator found no missing values in training, so it outputs no columns")
+    return {
+        "type": "MissingIndicator",
+        "missing_values": _missing_values(step.missing_values, "MissingIndicator"),
+        "features": features,
+        "error_on_new": bool(step.features == "missing-only" and step.error_on_new),
+    }
+
+
 @register("SimpleImputer")
 def _simple_imputer(step):
     stats = np.asarray(step.statistics_)
@@ -498,21 +568,12 @@ def _simple_imputer(step):
         statistics = [_category_value(v, f"SimpleImputer.statistics_[{j}]") for j, v in enumerate(stats)]
     else:
         statistics = _floats(stats, "SimpleImputer.statistics_")
-    missing = step.missing_values
-    if missing is None or _is_nan(missing):
-        missing = None  # NaN (or None in an object column), written as null
-    elif isinstance(missing, str):
-        pass
-    elif isinstance(missing, (numbers.Real, np.number)) and not isinstance(missing, (bool, np.bool_)):
-        missing = _float(missing, "SimpleImputer.missing_values")
-    else:
-        raise ExportError(f"SimpleImputer missing_values={missing!r} isn't supported: use NaN, a number or a string")
     indicator = None
     if step.add_indicator:
         indicator = [int(i) for i in step.indicator_.features_]
     return {
         "type": "SimpleImputer",
-        "missing_values": missing,
+        "missing_values": _missing_values(step.missing_values, "SimpleImputer"),
         "statistics": statistics,
         "keep_empty_features": bool(getattr(step, "keep_empty_features", False)),
         "indicator": indicator,
@@ -672,11 +733,12 @@ def _logistic_proba(step):
     return "logistic" if ovr else "softmax"
 
 
-def _classifier(step, proba):
+def _classifier(step, proba, multilabel=False):
     name = type(step).__name__
     coef = _coef_matrix(step)
     n_classes = len(step.classes_)
-    rows = 1 if n_classes == 2 else n_classes
+    # A multilabel model has a decision per label, two labels included.
+    rows = n_classes if multilabel or n_classes != 2 else 1
     if coef.shape[0] != rows:
         raise ExportError(f"{name}.coef_ has {coef.shape[0]} rows; expected {rows} for {n_classes} classes")
     intercept = np.broadcast_to(np.asarray(step.intercept_, dtype=np.float64), (rows,))
@@ -713,10 +775,10 @@ def _linear_svc(step):
 
 @register("RidgeClassifier", "RidgeClassifierCV")
 def _ridge_classifier(step):
+    # Fitted on a 0/1 indicator per label, it is multilabel (_multilabel in
+    # _export.py): a decision per label, each label 1 above 0.
     binarizer = getattr(step, "_label_binarizer", None)
-    if getattr(binarizer, "y_type_", None) == "multilabel-indicator":
-        raise ExportError(f"{type(step).__name__} was fitted on multilabel targets, which aren't supported")
-    return _classifier(step, None)
+    return _classifier(step, None, getattr(binarizer, "y_type_", None) == "multilabel-indicator")
 
 
 @register("SGDOneClassSVM")
@@ -1305,6 +1367,53 @@ def _calibrated_classifier(step):
     return {"type": "CalibratedClassifierCV", "method": step.calibrated_classifiers_[0].method, "calibrated": folds}
 
 
+@register("QuantileTransformer")
+def _quantile_transformer(step):
+    # quantiles_ is (n_quantiles, n_features): written per column.
+    quantiles = np.asarray(step.quantiles_, dtype=np.float64)
+    return {
+        "type": "QuantileTransformer",
+        "output_distribution": step.output_distribution,
+        "references": _floats(step.references_, "QuantileTransformer.references_"),
+        "quantiles": [_floats(quantiles[:, j], f"QuantileTransformer.quantiles_[:, {j}]") for j in range(quantiles.shape[1])],
+    }
+
+
+# The element-wise numpy functions a FunctionTransformer may use, by the
+# name the file gives them (cpp/Preprocessing.cpp, unaryNames()).
+NUMPY_FUNCTIONS = {
+    np.exp: "exp", np.expm1: "expm1", np.exp2: "exp2", np.log: "log", np.log1p: "log1p", np.log2: "log2",
+    np.log10: "log10", np.sqrt: "sqrt", np.cbrt: "cbrt", np.square: "square", np.abs: "abs",
+    np.negative: "negative", np.sign: "sign", np.floor: "floor", np.ceil: "ceil", np.trunc: "trunc",
+    np.rint: "rint", np.sinh: "sinh", np.cosh: "cosh", np.tanh: "tanh", np.sin: "sin", np.cos: "cos",
+    np.tan: "tan", np.arcsinh: "arcsinh", np.arctan: "arctan",
+}
+
+
+def _numpy_function(fn, what):
+    if fn is None:
+        return None
+    for f, name in NUMPY_FUNCTIONS.items():
+        if fn is f:
+            return name
+    raise ExportError(
+        f"{what} {getattr(fn, '__name__', fn)!r} is Python code the runtime can't run; supported: None or an "
+        "element-wise numpy function: " + ", ".join(f"np.{v}" for v in NUMPY_FUNCTIONS.values())
+    )
+
+
+@register("FunctionTransformer")
+def _function_transformer(step):
+    # Only identity FunctionTransformers are dropped before this (is_identity).
+    if step.kw_args or step.inv_kw_args:
+        raise ExportError("FunctionTransformer with kw_args or inv_kw_args isn't supported")
+    return {
+        "type": "FunctionTransformer",
+        "func": _numpy_function(step.func, "FunctionTransformer func"),
+        "inverse_func": _numpy_function(step.inverse_func, "FunctionTransformer inverse_func"),
+    }
+
+
 def _target_inverse(t):
     """TransformedTargetRegressor's transformer_.inverse_transform as
     operations in sklearn's order."""
@@ -1655,7 +1764,8 @@ def is_identity(step):
     func = getattr(func, "func", func)  # functools.partial
     from sklearn.utils.validation import check_array
 
-    return func is None or func is check_array
+    # An inverse_func makes inverse_transform do something, so the step stays.
+    return (func is None or func is check_array) and step.inverse_func is None
 
 
 SEARCHES = ("GridSearchCV", "RandomizedSearchCV", "HalvingGridSearchCV", "HalvingRandomSearchCV")
@@ -1709,21 +1819,65 @@ def _column_transformer_branches(ct):
     return [(name, steps, columns) for _, name, steps, columns in branches]
 
 
+def _branch_steps(owner, name, steps):
+    docs = []
+    for k, inner in enumerate(steps):
+        fn = exporter_for(inner)
+        if fn is None or not hasattr(inner, "transform") or hasattr(inner, "predict"):
+            raise ExportError(
+                f"{owner} transformer {name!r} step {k} ({type(inner).__name__}) is not supported by "
+                f"learnkit-export; supported steps: {', '.join(supported_steps())}"
+            )
+        docs.append(fn(inner))
+    return docs
+
+
+def _branch_weight(owner, weights, name):
+    """transformer_weights' entry for a branch, or None: scikit-learn
+    multiplies the branch's output by it (`res * weight`)."""
+    weight = (weights or {}).get(name)
+    if weight is None:
+        return None
+    return _float(weight, f"{owner}.transformer_weights[{name!r}]")
+
+
 @register("ColumnTransformer")
 def _column_transformer(step):
     transformers = []
     for name, steps, columns in _column_transformer_branches(step):
-        docs = []
-        for k, inner in enumerate(steps):
-            fn = exporter_for(inner)
-            if fn is None or not hasattr(inner, "transform") or hasattr(inner, "predict"):
-                raise ExportError(
-                    f"ColumnTransformer transformer {name!r} step {k} ({type(inner).__name__}) is not supported by "
-                    f"learnkit-export; supported steps: {', '.join(supported_steps())}"
-                )
-            docs.append(fn(inner))
-        transformers.append({"name": str(name), "columns": columns, "steps": docs})
+        branch = {"name": str(name), "columns": columns, "steps": _branch_steps("ColumnTransformer", name, steps)}
+        weight = _branch_weight("ColumnTransformer", step.transformer_weights, name)
+        if weight is not None:
+            branch["weight"] = weight  # schema_version 4
+        transformers.append(branch)
     return {"type": "ColumnTransformer", "transformers": transformers}
+
+
+def _feature_union_branches(union):
+    """(name, steps) per FeatureUnion transformer that outputs columns, in
+    order; "passthrough" is a branch of no steps."""
+    out = []
+    for name, trans in union.transformer_list:
+        if trans is None or (isinstance(trans, str) and trans == "drop"):
+            continue
+        out.append((name, flatten(trans)))
+    return out
+
+
+@register("FeatureUnion")
+def _feature_union(step):
+    # Each branch reads every column; the outputs side by side, each times
+    # its weight.
+    transformers = []
+    for name, steps in _feature_union_branches(step):
+        branch = {"name": str(name), "steps": _branch_steps("FeatureUnion", name, steps)}
+        weight = _branch_weight("FeatureUnion", step.transformer_weights, name)
+        if weight is not None:
+            branch["weight"] = weight
+        transformers.append(branch)
+    if not transformers:
+        raise ExportError("FeatureUnion drops every transformer, so it outputs no columns")
+    return {"type": "FeatureUnion", "transformers": transformers}
 
 
 def _preprocessor_steps(step):

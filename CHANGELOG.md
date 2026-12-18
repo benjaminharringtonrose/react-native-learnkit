@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+The rest of preprocessing.
+
+- `MissingIndicator` on its own (numeric columns; `features`, `error_on_new`).
+- `FunctionTransformer` with an element-wise numpy function each way
+  (`np.log1p`, `np.exp`, `np.sqrt` and 22 more), `inverse_transform`
+  included. Other functions stay refused: they are Python code.
+- Multilabel `RidgeClassifier` and `RidgeClassifierCV`: a 0/1 prediction
+  and a decision per label.
+- `QuantileTransformer` (`"uniform"` and `"normal"`), `inverse_transform`
+  included.
+- `FeatureUnion`, with `transformer_weights`.
+- Fix: a `ColumnTransformer` with `transformer_weights` was exported without
+  its weights, so the app's outputs were unweighted. Its branches now carry
+  a `weight`, in a file of `schema_version` 4, which needs
+  react-native-learnkit 0.16 (a 0.15 runtime refuses it with a message to
+  upgrade). Other files are written as before.
+
 ## 0.15.0
 
 Multi-output and multilabel classification.
