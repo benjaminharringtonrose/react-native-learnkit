@@ -4,7 +4,7 @@
 // embedded anywhere.
 //
 //   node scripts/build-docs.mjs [outDir]
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { copyFileSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Marked } from 'marked';
@@ -29,6 +29,16 @@ const outDir = resolve(root, process.argv[2] ?? 'build/docs');
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const repoUrl = 'https://github.com/benjaminharringtonrose/react-native-learnkit';
 const siteUrl = pkg.homepage;
+// The picture a shared link shows: the README's banner, copied beside the page.
+const socialImage = { file: 'social.jpg', source: join(root, '.github', 'hero.jpg'), width: 1774, height: 887 };
+const socialUrl = new URL(socialImage.file, siteUrl).href;
+// The tab icon: the hero's leaf node, in the title strip's teal.
+const favicon =
+  'data:image/svg+xml,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0c6b5a"/>' +
+      '<path d="M16 7 L8 15 M16 7 L24 15 M8 15 V19 M24 15 V19 M8 19 L16 25 M24 19 L16 25" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+  );
 
 // Sidebar order. Each id is a docs/<id>.md file and the page's hash route.
 const ORDER = [
@@ -36,6 +46,7 @@ const ORDER = [
   'installation',
   'quick-start',
   'example-apps',
+  'compared-with-onnx',
   'exporting-models',
   'loading-models',
   'predicting',
@@ -48,7 +59,6 @@ const ORDER = [
   'supported-models',
   'model-format',
   'troubleshooting',
-  'compared-with-onnx',
   'how-it-works',
   'contributing',
 ];
@@ -188,14 +198,14 @@ const hero = `
         <g><rect x="280" y="238" width="200" height="36" rx="18"/><text x="380" y="261">-0.62 0.04 1.3</text></g>
         <g class="leaf on"><rect x="140" y="312" width="240" height="38" rx="19"/><text x="260" y="336">RandomForest → p = 0.31</text></g>
       </g>
-      <text class="edge-l" x="260" y="100" text-anchor="middle">ColumnTransformer</text>
+      <text class="edge-l" x="260" y="110" text-anchor="middle">ColumnTransformer</text>
     </svg>
   </figure>
 </section>
 <div class="facts">
   <div><b>Identical</b><span>to the scikit-learn <code>predict_proba</code> on 1,000 held-out rows of the example pipeline; ONNX Runtime was off by up to 0.015</span></div>
-  <div><b>3.2 µs</b><span>for one row through a <code>ColumnTransformer</code> and a 100-tree forest, about 55× faster than onnxruntime-react-native</span></div>
-  <div><b>0</b><span>runtime dependencies: a C++ core under 436 KB per Android ABI, against ONNX Runtime's 36 MB</span></div>
+  <div><b>6.1 µs</b><span>for one row through a <code>ColumnTransformer</code> and a 100-tree forest on a Pixel 7, about 90× faster than onnxruntime-react-native</span></div>
+  <div><b>0</b><span>runtime dependencies: the benchmark app's whole native library was 859 KB in v0.8, against ONNX Runtime's 36 MB</span></div>
 </div>`;
 
 // --- Assemble. ---------------------------------------------------------------
@@ -246,6 +256,11 @@ const html = `<!DOCTYPE html>
 <meta property="og:title" content="react-native-learnkit">
 <meta property="og:description" content="${esc(pkg.description)}">
 <meta property="og:url" content="${esc(siteUrl)}">
+<meta property="og:image" content="${esc(socialUrl)}">
+<meta property="og:image:width" content="${socialImage.width}">
+<meta property="og:image:height" content="${socialImage.height}">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="${favicon}">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600&display=swap">
@@ -283,6 +298,7 @@ ${js}
 mkdirSync(outDir, { recursive: true });
 writeFileSync(join(outDir, 'index.html'), html);
 writeFileSync(join(outDir, '.nojekyll'), '');
+copyFileSync(socialImage.source, join(outDir, socialImage.file));
 console.log(
   `docs: ${pages.length} pages, ${index.length} search entries, ${(html.length / 1024).toFixed(0)} KB → ${join(outDir, 'index.html')}`
 );

@@ -21,19 +21,22 @@ const [pChurn, pStay] = model.predictProbaOne({ plan: 'pro', device: 'ios', tenu
 
 - **The same numbers as Python.** Outputs match scikit-learn within a tight tolerance, and transforms are bit-identical. Every supported step has parity fixtures in CI, and each exported file can carry a sample that the app checks on the device with [`selfTest()`](checking-parity.md).
 - **Your preprocessing comes along.** Scalers, `SimpleImputer`, `OneHotEncoder`, `OrdinalEncoder` and `ColumnTransformer` run as part of the pipeline. Rows are plain objects keyed by column name, with strings for categories and `null` for missing values, as in a pandas DataFrame.
-- **Fast.** One row through a `ColumnTransformer` and a 100-tree random forest takes about 3 µs, so you can score on every keystroke. Large batches run off the JS thread on several cores. See [Compared with ONNX Runtime](compared-with-onnx.md).
-- **Small and safe.** A C++ core with no dependencies, under 436 KB per Android ABI. Models are plain JSON: no pickles, so loading a file never runs code.
+- **Fast.** One row through a `ColumnTransformer` and a 100-tree random forest takes about 6 µs on a Pixel 7 and 4 µs on an iPhone 17, so you can score on every keystroke. Large batches run off the JS thread on several cores. See [Compared with ONNX Runtime](compared-with-onnx.md).
+- **Small and safe.** A C++ core with no dependencies: the benchmark app's whole native library was 859 KB in v0.8, against 36 MB for ONNX Runtime. Models are plain JSON: no pickles, so loading a file never runs code.
 - **React Native first.** A pure C++ TurboModule for the New Architecture. It autolinks on iOS and Android and works in Expo development builds, and on react-native-web the same core runs as WebAssembly.
 
 ## What you can run
 
 | | |
 |---|---|
-| Preprocessing | `StandardScaler`, `MinMaxScaler`, `RobustScaler`, `MaxAbsScaler`, `SimpleImputer`, `OneHotEncoder`, `OrdinalEncoder`, `ColumnTransformer`, `Pipeline` |
-| Linear models | `LinearRegression`, `Ridge`, `Lasso`, `ElasticNet`, `LogisticRegression`, `SGDClassifier`, `SGDRegressor`, `LinearSVC` |
+| Preprocessing | the scalers, `SimpleImputer`, `OneHotEncoder`, `OrdinalEncoder`, `TargetEncoder`, `KBinsDiscretizer`, `PolynomialFeatures`, `PowerTransformer`, `PCA`, `TruncatedSVD`, feature selectors, `ColumnTransformer`, `Pipeline` |
+| Text | `CountVectorizer`, `TfidfVectorizer`, `TfidfTransformer`, `HashingVectorizer` |
+| Linear models | every linear model in scikit-learn, from `LinearRegression` and `LogisticRegression` to the `*CV` forms, the GLMs and `SGDClassifier` |
 | Trees | decision trees, random forests, extra trees, `GradientBoosting*`, `HistGradientBoosting*`, `IsolationForest` |
-| Naive Bayes | `GaussianNB`, `BernoulliNB`, `MultinomialNB`, `ComplementNB` |
-| Methods | `predict`, `predict_proba`, `decision_function`, `transform`, `score_samples`, `apply` |
+| XGBoost and LightGBM | `XGB*` and `LGBM*` models, from a pipeline or from the files the libraries save |
+| Other models | naive Bayes, nearest neighbours, kernel SVMs, `MLPClassifier` and `MLPRegressor`, `KMeans`, `LocalOutlierFactor` |
+| Ensembles and wrappers | voting, stacking, bagging, AdaBoost, one-vs-rest, `CalibratedClassifierCV`, `TransformedTargetRegressor`, and a `GridSearchCV` exported as it is |
+| Methods | `predict`, `predict_proba`, `decision_function`, `transform`, `score_samples`, `apply`, and more where scikit-learn has them, such as `inverse_transform` and `kneighbors` |
 
 Models fitted with scikit-learn 1.6 to 1.10 are supported. The details are in [Supported models](supported-models.md).
 

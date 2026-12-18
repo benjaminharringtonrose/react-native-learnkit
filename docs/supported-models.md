@@ -11,7 +11,6 @@ Exporting anything else raises `UnsupportedStepError` naming the step, and
 loading a file with an unknown step fails with `step N (...) is not
 supported`.
 
-A row is "supported" when the runtime runs it and its parity fixtures pass.
 Parameters and formulas for each step are in
 [Model file format](model-format.md#steps). `predict_log_proba` is offered
 wherever scikit-learn has it (the classifiers below with `predict_proba`,
@@ -23,76 +22,76 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 `decision_path` is offered for the decision trees and forests below; see
 [Predicting](predicting.md#decisionpath).
 
-| Component | Methods | Milestone | Status |
-| --- | --- | --- | --- |
-| `StandardScaler`, `MinMaxScaler`, `RobustScaler`, `MaxAbsScaler` | `transform`, `inverse_transform` | M1 | supported |
-| `SimpleImputer` (numeric and string columns; `add_indicator`, `keep_empty_features`) | `transform`, `inverse_transform` (with `add_indicator`) | M1, M3 | supported |
-| `Pipeline`, including nested pipelines | all | M1 | supported |
-| `LinearRegression`, `Ridge`, `Lasso`, `ElasticNet` (single target) | `predict` | M1 | supported |
-| `LogisticRegression` (binary, multinomial, one-vs-rest) | `predict`, `predict_proba`, `decision_function` | M1 | supported |
-| `SGDClassifier`, `SGDRegressor`, `LinearSVC` | `predict`, `decision_function`, `predict_proba` where scikit-learn has it | M1 | supported |
-| The rest of the linear regressors: `RidgeCV`, `LassoCV`, `ElasticNetCV`, `Lars`, `LarsCV`, `LassoLars`, `LassoLarsCV`, `LassoLarsIC`, `OrthogonalMatchingPursuit`, `OrthogonalMatchingPursuitCV`, `HuberRegressor`, `QuantileRegressor`, `TheilSenRegressor`, `ARDRegression`, `BayesianRidge` (without `return_std`), `LinearSVR`, `PassiveAggressiveRegressor` (scikit-learn 1.6 to 1.9) | `predict` | v0.12 | supported |
-| `MultiTaskLasso`, `MultiTaskElasticNet`, `MultiTaskLassoCV`, `MultiTaskElasticNetCV` | `predict` (an array per row) | v0.12 | supported |
-| `PoissonRegressor`, `GammaRegressor`, `TweedieRegressor` (`link` `"auto"`, `"identity"` or `"log"`) | `predict` | v0.12 | supported |
-| `RANSACRegressor` (exported as its fitted `estimator_`, a model or a pipeline from this table) | `predict` | v0.12 | supported |
-| `LogisticRegressionCV` | `predict`, `predict_proba`, `decision_function` | v0.12 | supported |
-| `RidgeClassifier`, `RidgeClassifierCV` (single-label), `Perceptron`, `PassiveAggressiveClassifier` (scikit-learn 1.6 to 1.9) | `predict`, `decision_function` | v0.12 | supported |
-| `SGDOneClassSVM` | `predict`, `decision_function`, `score_samples` | v0.12 | supported |
-| `DummyClassifier` (`"most_frequent"`, `"prior"`, `"constant"`; one target) | `predict`, `predict_proba` | v0.12 | supported |
-| `DummyRegressor` (every strategy; one target or several) | `predict` | v0.12 | supported |
-| `DecisionTreeClassifier`, `DecisionTreeRegressor`, with categorical features from scikit-learn 1.10 (also in the forests); `ExtraTreeClassifier`, `ExtraTreeRegressor` (v0.13) | `predict`, `predict_proba`, `apply`, `decision_path` | M2, M3, v0.13 | supported |
-| `RandomForestClassifier`, `RandomForestRegressor`, `ExtraTreesClassifier`, `ExtraTreesRegressor` | `predict`, `predict_proba`, `apply`, `decision_path` | M2 | supported |
-| `GradientBoostingClassifier`, `GradientBoostingRegressor` (default or `"zero"` init) | `predict`, `predict_proba`, `decision_function`, `apply`, `staged_predict`, `staged_predict_proba`, `staged_decision_function` | M2, v0.11 | supported |
-| `HistGradientBoostingClassifier`, `HistGradientBoostingRegressor`, including categorical features | `predict`, `predict_proba`, `decision_function`, `staged_predict`, `staged_predict_proba`, `staged_decision_function` | M2, M3, v0.11 | supported |
-| `IsolationForest` | `predict`, `score_samples`, `decision_function` | M2 | supported |
-| `RandomTreesEmbedding` (`sparse_output` either way) | `transform` (alone, or into a model; not `apply`) | v0.14 | supported |
-| `LocalOutlierFactor` with `novelty=True` (the neighbours' metrics; fitted on dense float64 data) | `predict`, `score_samples`, `decision_function`, `kneighbors` | v0.8 | supported |
-| `KMeans`, `MiniBatchKMeans` (task `clustering`) | `predict` (the cluster number), `transform` (the distance to each centre) | v0.4 | supported |
-| `VotingClassifier` (soft and hard, with weights) | `predict`, `predict_proba` (soft), `transform` | v0.5 | supported |
-| `VotingRegressor` | `predict`, `transform` | v0.5 | supported |
-| `StackingClassifier` (any `stack_method`, `passthrough`) | `predict`, `predict_proba`, `decision_function` (as the final estimator has them), `transform` | v0.5 | supported |
-| `StackingRegressor` | `predict`, `transform` | v0.5 | supported |
-| `OneVsRestClassifier` (single-label) | `predict`, `predict_proba`, `decision_function` (as the members have them) | v0.5 | supported |
-| `OneVsOneClassifier` (not with a precomputed kernel) | `predict`, `decision_function` | v0.5 | supported |
-| `CalibratedClassifierCV` (`sigmoid`, `isotonic`, and from v0.13 `temperature` (scikit-learn 1.8 and later); with `FrozenEstimator` too) | `predict`, `predict_proba` | v0.5, v0.13 | supported |
-| `FixedThresholdClassifier`, `TunedThresholdClassifierCV` (binary; `response_method` `predict_proba` or `decision_function`; any `pos_label`) | `predict` (the threshold's), `predict_proba`, `decision_function`, `predict_log_proba` (as the estimator has them) | v0.13 | supported |
-| `GridSearchCV`, `RandomizedSearchCV`, `HalvingGridSearchCV`, `HalvingRandomSearchCV` (exported as their `best_estimator_`; not with `refit=False`), `FrozenEstimator` and `SelfTrainingClassifier` (as the estimator they wrap), anywhere in a pipeline | as the estimator has them | v0.13 | supported |
-| `AdaBoostClassifier` (SAMME) | `predict`, `predict_proba`, `decision_function`, `predict_log_proba`, `staged_predict`, `staged_predict_proba`, `staged_decision_function` | v0.14 | supported |
-| `AdaBoostRegressor` | `predict`, `staged_predict` | v0.14 | supported |
-| `BaggingClassifier`, `BaggingRegressor` (any supported member, `max_samples`, `max_features`, `bootstrap_features`) | `predict`, `predict_proba`, `predict_log_proba`, `decision_function` (as the members have them) | v0.14 | supported |
-| `NearestCentroid` (`euclidean` or `manhattan`, `shrink_threshold`, any `priors`) | `predict`, and for `euclidean` `predict_proba`, `predict_log_proba`, `decision_function` | v0.14 | supported |
-| `IsotonicRegression` (one column; every `out_of_bounds`; fitted on float64 values) | `predict`, `transform` | v0.14 | supported |
-| `MultiOutputClassifier`, and decision trees, random forests, extra trees and k-neighbours classifiers fitted on several class columns | `predict` (a label per output per row), `predict_proba` (each output's probabilities, side by side) | v0.15 | supported |
-| `ClassifierChain` (any `chain_method`), `RegressorChain`, over numeric input | `predict` (a label or value per output per row); a classifier also `predict_proba`, `predict_log_proba` and `decision_function` (a value per output, as scikit-learn gives them) | v0.15 | supported |
-| Multilabel `OneVsRestClassifier` and `MLPClassifier` (fitted on a 0/1 indicator per label) | `predict` (0 or 1 per label), `predict_proba` (each label's probability), `decision_function` (one-vs-rest, when its members have it); `MLPClassifier` also `predict_log_proba` | v0.15 | supported |
-| `OutputCodeClassifier` | `predict` | v0.15 | supported |
-| `LabelEncoder`, `LabelBinarizer`, `MultiLabelBinarizer` as the export's `target_encoder` (not pipeline steps) | the original labels in `classes` and `predict`, or each output's name in `outputNames` | v0.15 | supported |
-| `MultiOutputRegressor`, and `LinearRegression`, `Ridge`, `Lasso`, `ElasticNet`, decision trees, random forests and extra trees fitted on several targets | `predict` (an array per row) | v0.5 | supported |
-| `TransformedTargetRegressor` (one target; `func`/`inverse_func` numpy functions such as `np.log1p`/`np.expm1`, or a `StandardScaler`, `MinMaxScaler`, `MaxAbsScaler` or `RobustScaler` on the target) | `predict` | v0.5 | supported |
-| `OneHotEncoder`, `OrdinalEncoder` (string and number categories; `drop`, infrequent categories, every `handle_unknown`) | `transform`, `inverse_transform` (without infrequent categories) | M3 | supported |
-| `ColumnTransformer` (`remainder` `"drop"`, `"passthrough"` or a transformer) | all | M3 | supported |
-| `CountVectorizer` (`analyzer="word"` with the default token pattern or `r"(?u)\b\w+\b"`, `lowercase`, `ngram_range`, `stop_words`, `binary`; alone, first in a `Pipeline`, or on one text column of a `ColumnTransformer`) | `transform` | v0.7 | supported |
-| `TfidfVectorizer` (`CountVectorizer`'s settings, plus `norm="l1"`, `"l2"` or `None`, `use_idf`, `smooth_idf`, `sublinear_tf`) | `transform` | v0.7 | supported |
-| `TfidfTransformer` (`norm`, `use_idf`, `smooth_idf`, `sublinear_tf`; after a `CountVectorizer` or on numeric columns) | `transform` | v0.7 | supported |
-| `HashingVectorizer` (`CountVectorizer`'s analyzer settings, `n_features` up to 2²⁰, `alternate_sign`, `binary`, `norm`; float64) | `transform` (up to 65,536 columns; wider ones only into a model) | v0.7 | supported |
-| `SVC`, `NuSVC` (`kernel` `linear`, `poly`, `rbf` or `sigmoid`; `decision_function_shape` `"ovr"` or `"ovo"`; `break_ties`; `probability=True`; fitted on dense data) | `predict`, `decision_function`, `predict_proba` (with `probability=True`) | v0.8 | supported |
-| `SVR`, `NuSVR` (the same kernels) | `predict` | v0.8 | supported |
-| `OneClassSVM` (the same kernels) | `predict`, `decision_function`, `score_samples` | v0.8 | supported |
-| `MLPClassifier` (binary and multiclass; any `activation`; fitted on float64 data) | `predict`, `predict_proba` | v0.8 | supported |
-| `MLPRegressor` (one target or several) | `predict` (an array per row for several targets) | v0.8 | supported |
-| `GaussianNB`, `BernoulliNB`, `MultinomialNB`, `ComplementNB` | `predict`, `predict_proba`, `predict_log_proba`, and from v0.14 `predict_joint_log_proba` | M3, v0.14 | supported |
-| `CategoricalNB` (category codes from 0; after an `OrdinalEncoder` for strings) | `predict`, `predict_proba`, `predict_log_proba`, `predict_joint_log_proba` | v0.14 | supported |
-| `XGBClassifier`, `XGBRegressor`, `XGBRFClassifier`, `XGBRFRegressor` (`gbtree` and `dart`; objectives `binary:logistic` and `multi:softprob` for classifiers, `reg:squarederror`, `reg:squaredlogerror`, `reg:pseudohubererror`, `reg:absoluteerror`, `reg:logistic`, `count:poisson`, `reg:gamma`, `reg:tweedie` for regressors; one target; NaN as the missing value) | `predict`, `predict_proba`, `decision_function` (the raw scores, `output_margin=True`), `apply` (each tree's leaf, as `apply`) | v0.9 | supported |
-| `LGBMClassifier`, `LGBMRegressor` (`gbdt`, `dart`, `goss`, `rf`; `binary`, `multiclass`, `multiclassova`; the regression objectives, `poisson`, `gamma`, `tweedie`, `cross_entropy`, `cross_entropy_lambda`, `reg_sqrt`; numeric categorical features; `zero_as_missing`, `use_missing`) | `predict`, `predict_proba`, `decision_function` (the raw scores, `raw_score=True`), `apply` (each tree's leaf, `pred_leaf=True`) | v0.9 | supported |
-| `KNeighborsClassifier`, `KNeighborsRegressor`, `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` (single output; `weights` `"uniform"` or `"distance"`; `metric` `euclidean`, `manhattan`, `chebyshev`, `minkowski` with any `p >= 1`, or `cosine`; fitted on dense float64 data) | `predict`, `predict_proba` (classifiers), `kneighbors` (the `KNeighbors*` models), `radius_neighbors` (the `RadiusNeighbors*` models) | v0.8, v0.11 | supported |
-| `NearestNeighbors` (task `neighbors`; the same metrics; fitted on dense float64 data) | `kneighbors`, `radius_neighbors` | v0.11 | supported |
-| `Binarizer`, `Normalizer` (`"l1"`, `"l2"`, `"max"`) | `transform` | v0.4 | supported |
-| `KBinsDiscretizer` (every strategy; `"ordinal"`, `"onehot"`, `"onehot-dense"`; `dtype` float64 or float32) | `transform`, `inverse_transform` | v0.4 | supported |
-| `PolynomialFeatures` (`degree` a number or `(min, max)`, `interaction_only`, `include_bias`) | `transform` | v0.4 | supported |
-| `PowerTransformer` (`"yeo-johnson"`, `"box-cox"`, with or without `standardize`) | `transform`, `inverse_transform` | v0.4 | supported |
-| `PCA`, `IncrementalPCA` (with or without `whiten`), `TruncatedSVD` | `transform`, `inverse_transform` (`PCA` files from 0.11) | v0.4 | supported |
-| `TargetEncoder` (binary, multiclass and continuous targets; string and number categories) | `transform` | v0.4 | supported |
-| Feature selectors: `VarianceThreshold`, `SelectKBest`, `SelectPercentile`, `SelectFpr`, `SelectFdr`, `SelectFwe`, `GenericUnivariateSelect`, `SelectFromModel`, `RFE`, `RFECV`, `SequentialFeatureSelector` | `transform`, `inverse_transform` | v0.4 | supported |
+| Component | Methods |
+| --- | --- |
+| `StandardScaler`, `MinMaxScaler`, `RobustScaler`, `MaxAbsScaler` | `transform`, `inverse_transform` |
+| `SimpleImputer` (numeric and string columns; `add_indicator`, `keep_empty_features`) | `transform`, `inverse_transform` (with `add_indicator`) |
+| `Pipeline`, including nested pipelines | all |
+| `LinearRegression`, `Ridge`, `Lasso`, `ElasticNet` (single target) | `predict` |
+| `LogisticRegression` (binary, multinomial, one-vs-rest) | `predict`, `predict_proba`, `decision_function` |
+| `SGDClassifier`, `SGDRegressor`, `LinearSVC` | `predict`, `decision_function`, `predict_proba` where scikit-learn has it |
+| The rest of the linear regressors: `RidgeCV`, `LassoCV`, `ElasticNetCV`, `Lars`, `LarsCV`, `LassoLars`, `LassoLarsCV`, `LassoLarsIC`, `OrthogonalMatchingPursuit`, `OrthogonalMatchingPursuitCV`, `HuberRegressor`, `QuantileRegressor`, `TheilSenRegressor`, `ARDRegression`, `BayesianRidge` (without `return_std`), `LinearSVR`, `PassiveAggressiveRegressor` (scikit-learn 1.6 to 1.9) | `predict` |
+| `MultiTaskLasso`, `MultiTaskElasticNet`, `MultiTaskLassoCV`, `MultiTaskElasticNetCV` | `predict` (an array per row) |
+| `PoissonRegressor`, `GammaRegressor`, `TweedieRegressor` (`link` `"auto"`, `"identity"` or `"log"`) | `predict` |
+| `RANSACRegressor` (exported as its fitted `estimator_`, a model or a pipeline from this table) | `predict` |
+| `LogisticRegressionCV` | `predict`, `predict_proba`, `decision_function` |
+| `RidgeClassifier`, `RidgeClassifierCV` (single-label), `Perceptron`, `PassiveAggressiveClassifier` (scikit-learn 1.6 to 1.9) | `predict`, `decision_function` |
+| `SGDOneClassSVM` | `predict`, `decision_function`, `score_samples` |
+| `DummyClassifier` (`"most_frequent"`, `"prior"`, `"constant"`; one target) | `predict`, `predict_proba` |
+| `DummyRegressor` (every strategy; one target or several) | `predict` |
+| `DecisionTreeClassifier`, `DecisionTreeRegressor`, with categorical features from scikit-learn 1.10 (also in the forests); `ExtraTreeClassifier`, `ExtraTreeRegressor` (v0.13) | `predict`, `predict_proba`, `apply`, `decision_path` |
+| `RandomForestClassifier`, `RandomForestRegressor`, `ExtraTreesClassifier`, `ExtraTreesRegressor` | `predict`, `predict_proba`, `apply`, `decision_path` |
+| `GradientBoostingClassifier`, `GradientBoostingRegressor` (default or `"zero"` init) | `predict`, `predict_proba`, `decision_function`, `apply`, `staged_predict`, `staged_predict_proba`, `staged_decision_function` |
+| `HistGradientBoostingClassifier`, `HistGradientBoostingRegressor`, including categorical features | `predict`, `predict_proba`, `decision_function`, `staged_predict`, `staged_predict_proba`, `staged_decision_function` |
+| `IsolationForest` | `predict`, `score_samples`, `decision_function` |
+| `RandomTreesEmbedding` (`sparse_output` either way) | `transform` (alone, or into a model; not `apply`) |
+| `LocalOutlierFactor` with `novelty=True` (the neighbours' metrics; fitted on dense float64 data) | `predict`, `score_samples`, `decision_function`, `kneighbors` |
+| `KMeans`, `MiniBatchKMeans` (task `clustering`) | `predict` (the cluster number), `transform` (the distance to each centre) |
+| `VotingClassifier` (soft and hard, with weights) | `predict`, `predict_proba` (soft), `transform` |
+| `VotingRegressor` | `predict`, `transform` |
+| `StackingClassifier` (any `stack_method`, `passthrough`) | `predict`, `predict_proba`, `decision_function` (as the final estimator has them), `transform` |
+| `StackingRegressor` | `predict`, `transform` |
+| `OneVsRestClassifier` (single-label; multilabel below) | `predict`, `predict_proba`, `decision_function` (as the members have them) |
+| `OneVsOneClassifier` (not with a precomputed kernel) | `predict`, `decision_function` |
+| `CalibratedClassifierCV` (`sigmoid`, `isotonic`, and from v0.13 `temperature` (scikit-learn 1.8 and later); with `FrozenEstimator` too) | `predict`, `predict_proba` |
+| `FixedThresholdClassifier`, `TunedThresholdClassifierCV` (binary; `response_method` `predict_proba` or `decision_function`; any `pos_label`) | `predict` (the threshold's), `predict_proba`, `decision_function`, `predict_log_proba` (as the estimator has them) |
+| `GridSearchCV`, `RandomizedSearchCV`, `HalvingGridSearchCV`, `HalvingRandomSearchCV` (exported as their `best_estimator_`; not with `refit=False`), `FrozenEstimator` and `SelfTrainingClassifier` (as the estimator they wrap), anywhere in a pipeline | as the estimator has them |
+| `AdaBoostClassifier` (SAMME) | `predict`, `predict_proba`, `decision_function`, `predict_log_proba`, `staged_predict`, `staged_predict_proba`, `staged_decision_function` |
+| `AdaBoostRegressor` | `predict`, `staged_predict` |
+| `BaggingClassifier`, `BaggingRegressor` (any supported member, `max_samples`, `max_features`, `bootstrap_features`) | `predict`, `predict_proba`, `predict_log_proba`, `decision_function` (as the members have them) |
+| `NearestCentroid` (`euclidean` or `manhattan`, `shrink_threshold`, any `priors`) | `predict`, and for `euclidean` `predict_proba`, `predict_log_proba`, `decision_function` |
+| `IsotonicRegression` (one column; every `out_of_bounds`; fitted on float64 values) | `predict`, `transform` |
+| `MultiOutputClassifier`, and decision trees, random forests, extra trees and k-neighbours classifiers fitted on several class columns | `predict` (a label per output per row), `predict_proba` (each output's probabilities, side by side) |
+| `ClassifierChain` (any `chain_method`), `RegressorChain`, over numeric input | `predict` (a label or value per output per row); a classifier also `predict_proba`, `predict_log_proba` and `decision_function` (a value per output, as scikit-learn gives them) |
+| Multilabel `OneVsRestClassifier` and `MLPClassifier` (fitted on a 0/1 indicator per label) | `predict` (0 or 1 per label), `predict_proba` (each label's probability), `decision_function` (one-vs-rest, when its members have it); `MLPClassifier` also `predict_log_proba` |
+| `OutputCodeClassifier` | `predict` |
+| `LabelEncoder`, `LabelBinarizer`, `MultiLabelBinarizer` as the export's `target_encoder` (not pipeline steps) | the original labels in `classes` and `predict`, or each output's name in `outputNames` |
+| `MultiOutputRegressor`, and `LinearRegression`, `Ridge`, `Lasso`, `ElasticNet`, decision trees, random forests and extra trees fitted on several targets | `predict` (an array per row) |
+| `TransformedTargetRegressor` (one target; `func`/`inverse_func` numpy functions such as `np.log1p`/`np.expm1`, or a `StandardScaler`, `MinMaxScaler`, `MaxAbsScaler` or `RobustScaler` on the target) | `predict` |
+| `OneHotEncoder`, `OrdinalEncoder` (string and number categories; `drop`, infrequent categories, every `handle_unknown`) | `transform`, `inverse_transform` (without infrequent categories) |
+| `ColumnTransformer` (`remainder` `"drop"`, `"passthrough"` or a transformer) | all |
+| `CountVectorizer` (`analyzer="word"` with the default token pattern or `r"(?u)\b\w+\b"`, `lowercase`, `ngram_range`, `stop_words`, `binary`; alone, first in a `Pipeline`, or on one text column of a `ColumnTransformer`) | `transform` |
+| `TfidfVectorizer` (`CountVectorizer`'s settings, plus `norm="l1"`, `"l2"` or `None`, `use_idf`, `smooth_idf`, `sublinear_tf`) | `transform` |
+| `TfidfTransformer` (`norm`, `use_idf`, `smooth_idf`, `sublinear_tf`; after a `CountVectorizer` or on numeric columns) | `transform` |
+| `HashingVectorizer` (`CountVectorizer`'s analyzer settings, `n_features` up to 2²⁰, `alternate_sign`, `binary`, `norm`; float64) | `transform` (up to 65,536 columns; wider ones only into a model) |
+| `SVC`, `NuSVC` (`kernel` `linear`, `poly`, `rbf` or `sigmoid`; `decision_function_shape` `"ovr"` or `"ovo"`; `break_ties`; `probability=True`; fitted on dense data) | `predict`, `decision_function`, `predict_proba` (with `probability=True`) |
+| `SVR`, `NuSVR` (the same kernels) | `predict` |
+| `OneClassSVM` (the same kernels) | `predict`, `decision_function`, `score_samples` |
+| `MLPClassifier` (binary and multiclass, and multilabel below; any `activation`; fitted on float64 data) | `predict`, `predict_proba` |
+| `MLPRegressor` (one target or several) | `predict` (an array per row for several targets) |
+| `GaussianNB`, `BernoulliNB`, `MultinomialNB`, `ComplementNB` | `predict`, `predict_proba`, `predict_log_proba`, and from v0.14 `predict_joint_log_proba` |
+| `CategoricalNB` (category codes from 0; after an `OrdinalEncoder` for strings) | `predict`, `predict_proba`, `predict_log_proba`, `predict_joint_log_proba` |
+| `XGBClassifier`, `XGBRegressor`, `XGBRFClassifier`, `XGBRFRegressor` (`gbtree` and `dart`; objectives `binary:logistic` and `multi:softprob` for classifiers, `reg:squarederror`, `reg:squaredlogerror`, `reg:pseudohubererror`, `reg:absoluteerror`, `reg:logistic`, `count:poisson`, `reg:gamma`, `reg:tweedie` for regressors; one target; NaN as the missing value) | `predict`, `predict_proba`, `decision_function` (the raw scores, `output_margin=True`), `apply` (each tree's leaf, as `apply`) |
+| `LGBMClassifier`, `LGBMRegressor` (`gbdt`, `dart`, `goss`, `rf`; `binary`, `multiclass`, `multiclassova`; the regression objectives, `poisson`, `gamma`, `tweedie`, `cross_entropy`, `cross_entropy_lambda`, `reg_sqrt`; numeric categorical features; `zero_as_missing`, `use_missing`) | `predict`, `predict_proba`, `decision_function` (the raw scores, `raw_score=True`), `apply` (each tree's leaf, `pred_leaf=True`) |
+| `KNeighborsClassifier`, `KNeighborsRegressor`, `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` (single output; `weights` `"uniform"` or `"distance"`; `metric` `euclidean`, `manhattan`, `chebyshev`, `minkowski` with any `p >= 1`, or `cosine`; fitted on dense float64 data) | `predict`, `predict_proba` (classifiers), `kneighbors` (the `KNeighbors*` models), `radius_neighbors` (the `RadiusNeighbors*` models) |
+| `NearestNeighbors` (task `neighbors`; the same metrics; fitted on dense float64 data) | `kneighbors`, `radius_neighbors` |
+| `Binarizer`, `Normalizer` (`"l1"`, `"l2"`, `"max"`) | `transform` |
+| `KBinsDiscretizer` (every strategy; `"ordinal"`, `"onehot"`, `"onehot-dense"`; `dtype` float64 or float32) | `transform`, `inverse_transform` |
+| `PolynomialFeatures` (`degree` a number or `(min, max)`, `interaction_only`, `include_bias`) | `transform` |
+| `PowerTransformer` (`"yeo-johnson"`, `"box-cox"`, with or without `standardize`) | `transform`, `inverse_transform` |
+| `PCA`, `IncrementalPCA` (with or without `whiten`), `TruncatedSVD` | `transform`, `inverse_transform` (`PCA` files from 0.11) |
+| `TargetEncoder` (binary, multiclass and continuous targets; string and number categories) | `transform` |
+| Feature selectors: `VarianceThreshold`, `SelectKBest`, `SelectPercentile`, `SelectFpr`, `SelectFdr`, `SelectFwe`, `GenericUnivariateSelect`, `SelectFromModel`, `RFE`, `RFECV`, `SequentialFeatureSelector` | `transform`, `inverse_transform` |
 
 The XGBoost and LightGBM fixtures come from XGBoost 3.4 and LightGBM 4.7.
 Their own model files load too, without exporting: see
