@@ -121,6 +121,9 @@ const METHODS = [
   'stagedPredictProba',
   'stagedDecisionFunction',
   'predictJointLogProba',
+  'predictStd',
+  'predictCov',
+  'mahalanobis',
 ] as const;
 type MethodName = (typeof METHODS)[number];
 
@@ -251,6 +254,9 @@ const SKLEARN_NAMES = [
   'staged_predict_proba',
   'staged_decision_function',
   'predict_joint_log_proba',
+  'predict_std',
+  'predict_cov',
+  'mahalanobis',
 ];
 
 // What a model holds in the module, on the page and in the worker. A model
@@ -402,6 +408,15 @@ class WebModel {
   predictJointLogProba(input: Rows): Float64Array {
     return this.run('predictJointLogProba', input) as Float64Array;
   }
+  predictStd(input: Rows): Float64Array {
+    return this.run('predictStd', input) as Float64Array;
+  }
+  predictCov(input: Rows): Float64Array {
+    return this.run('predictCov', input) as Float64Array;
+  }
+  mahalanobis(input: Rows): Float64Array {
+    return this.run('mahalanobis', input) as Float64Array;
+  }
   predictAsync(input: Rows): Promise<Float64Array> {
     return this.runAsync('predict', input) as Promise<Float64Array>;
   }
@@ -446,6 +461,15 @@ class WebModel {
   }
   predictJointLogProbaAsync(input: Rows): Promise<Float64Array> {
     return this.runAsync('predictJointLogProba', input) as Promise<Float64Array>;
+  }
+  predictStdAsync(input: Rows): Promise<Float64Array> {
+    return this.runAsync('predictStd', input) as Promise<Float64Array>;
+  }
+  predictCovAsync(input: Rows): Promise<Float64Array> {
+    return this.runAsync('predictCov', input) as Promise<Float64Array>;
+  }
+  mahalanobisAsync(input: Rows): Promise<Float64Array> {
+    return this.runAsync('mahalanobis', input) as Promise<Float64Array>;
   }
 
   selfTest(): SelfTestResult {

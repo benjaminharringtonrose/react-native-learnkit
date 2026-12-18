@@ -263,6 +263,9 @@ constexpr MethodBinding kMethods[] = {
     {"stagedPredictProba", "stagedPredictProbaAsync", Method::StagedPredictProba},
     {"stagedDecisionFunction", "stagedDecisionFunctionAsync", Method::StagedDecisionFunction},
     {"predictJointLogProba", "predictJointLogProbaAsync", Method::PredictJointLogProba},
+    {"predictStd", "predictStdAsync", Method::PredictStd},
+    {"predictCov", "predictCovAsync", Method::PredictCov},
+    {"mahalanobis", "mahalanobisAsync", Method::Mahalanobis},
 };
 
 // The result of a method: its Float64Array, except for a transform or
@@ -604,11 +607,12 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
     checkMethod(rt, *m, method);
     if (count < 1) throwJs(rt, std::string(methodName(method)) + " requires an input");
     Input in = readInput(rt, *m, method, args[0], false);
-    if (isRagged(method)) {
-      // Rows of their own lengths, one after another (runRagged()).
+    if (isPacked(method)) {
+      // Rows of their own lengths, or pairs of rows, one after another
+      // (runPacked()).
       std::vector<double> packed;
       try {
-        if (in.rows > 0) packed = runRagged(*m, method, in.data, in.rows, in.strings.get());
+        if (in.rows > 0) packed = runPacked(*m, method, in.data, in.rows, in.strings.get());
       } catch (const std::exception& e) {
         throwJs(rt, e.what());
       }
@@ -645,8 +649,8 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
       runInBackground<std::vector<double>>(
           dispatcher, std::move(d),
           [m, method, in]() {
-            if (isRagged(method)) {
-              return in->rows > 0 ? runRagged(*m, method, in->data, in->rows, in->strings.get(), &workerPool())
+            if (isPacked(method)) {
+              return in->rows > 0 ? runPacked(*m, method, in->data, in->rows, in->strings.get(), &workerPool())
                                   : std::vector<double>();
             }
             std::vector<double> out(in->rows * outputWidth(*m, method));

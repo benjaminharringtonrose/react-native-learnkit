@@ -5,7 +5,7 @@ group: Guides
 
 # Predicting
 
-Each scikit-learn method the model has is a camel-cased method in JavaScript: `predict`, `predictProba`, `predictLogProba`, `decisionFunction`, `transform`, `scoreSamples` and `apply`. Each takes rows in one of two shapes, and has an `*Async` form (see [Async and threads](async-and-threads.md)).
+Each scikit-learn method the model has is a camel-cased method in JavaScript: `predict`, `predictProba`, `predictLogProba`, `decisionFunction`, `transform`, `scoreSamples`, `apply` and `mahalanobis`. Each takes rows in one of two shapes, and has an `*Async` form (see [Async and threads](async-and-threads.md)).
 
 ## Input shapes
 
@@ -51,6 +51,7 @@ A row takes a few microseconds, so these are fine to call on every keystroke or 
 | `transform` | an array per row: numbers, and strings (or `null`) in string columns | `rows × width` values |
 | `inverseTransform` | takes rows of `transform` output (arrays of numbers); gives a row object per row, keyed by feature name | `rows × featureNames.length` values (no category features) |
 | `scoreSamples` | a number per row | `rows` values |
+| `mahalanobis` | a number per row: the squared Mahalanobis distance (covariance estimators, `EllipticEnvelope`) | `rows` values |
 | `apply` | an array per row: the leaf index in each tree | `rows × trees` values |
 | `decisionPath` | an array per row with one array per tree: the node ids from the root to the leaf | the same arrays |
 | `kneighbors` | `{ distances, indices }`: an array of `n_neighbors` per row each | the same |
@@ -75,6 +76,32 @@ const planProba = p.slice(0, model.outputClasses![0].length);
 ```
 
 The shapes follow scikit-learn. Calling a method the model doesn't have throws, naming the methods it does have: `this model has no predict_proba (it supports: predict, decision_function)`.
+
+## Uncertainty: `returnStd` and `returnCov`
+
+A Gaussian process regressor, `BayesianRidge` and `ARDRegression` give a
+standard deviation with each prediction, as scikit-learn's
+`predict(X, return_std=True)`:
+
+```ts
+const { mean, std } = model.predict(rows, { returnStd: true });
+// mean[i] ± 2 * std[i]
+```
+
+A Gaussian process regressor also gives the covariance between the rows of
+a call, as `predict(X, return_cov=True)`: `cov[i][j]` for rows `i` and `j`
+(`cov[i][j][t]` per target for several targets: type it as
+`predict<number[], number[][][]>(rows, { returnCov: true })`). It depends on
+every row passed, so an async call computes it in one piece rather than in
+chunks.
+
+```ts
+const { mean, cov } = await model.predictAsync(rows, { returnCov: true });
+```
+
+`std` has the shape of the predictions: a number per row, or an array of
+`targets` numbers. Ask for one of the two at a time, as scikit-learn
+requires. A model without them throws ("this model has no predict_std").
 
 ## `predictLogProba`
 
@@ -173,7 +200,7 @@ Each step's inverse is scikit-learn's ([Methods the runtime adds](model-format.m
 
 | Property | |
 |---|---|
-| `task` | `'classification'`, `'regression'`, `'anomaly_detection'`, `'transform'`, `'clustering'`, `'neighbors'` or `'density'` |
+| `task` | `'classification'`, `'regression'`, `'anomaly_detection'`, `'transform'`, `'clustering'`, `'neighbors'`, `'density'` or `'covariance'` |
 | `classes` | class labels, for classifiers |
 | `featureNames`, `featureTypes` | the input columns, and `'number'` or `'category'` for each |
 | `featureCategories` | the strings each category feature knows, by name: handy for pickers |

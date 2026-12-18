@@ -6,7 +6,8 @@ export type Task =
   | 'transform'
   | 'clustering'
   | 'neighbors'
-  | 'density';
+  | 'density'
+  | 'covariance';
 
 /**
  * How an input column is read: `'number'` (a number or `null`),
@@ -21,10 +22,12 @@ export type ClassLabel = string | number;
 /**
  * scikit-learn method names a model offers. A model file declares all but
  * `predict_log_proba`, `inverse_transform`, `decision_path`,
- * `radius_neighbors`, the `staged_*` methods and `predict_joint_log_proba`,
- * which the runtime offers
- * wherever scikit-learn has them, and `kneighbors`, which only a
- * `NearestNeighbors` file declares.
+ * `radius_neighbors`, the `staged_*` methods, `predict_joint_log_proba`,
+ * and `predict_std` and `predict_cov` (`predict(return_std=True)` and
+ * `predict(return_cov=True)`), which the runtime offers wherever
+ * scikit-learn has them, and `kneighbors`, which only a
+ * `NearestNeighbors` file declares. `mahalanobis` is the covariance
+ * estimators' and `EllipticEnvelope`'s.
  */
 export type SklearnMethod =
   | 'predict'
@@ -41,7 +44,10 @@ export type SklearnMethod =
   | 'staged_predict'
   | 'staged_predict_proba'
   | 'staged_decision_function'
-  | 'predict_joint_log_proba';
+  | 'predict_joint_log_proba'
+  | 'predict_std'
+  | 'predict_cov'
+  | 'mahalanobis';
 
 /**
  * The top of a `.lk.json` file, as Metro gives it to you when you import the
@@ -138,6 +144,36 @@ export type Rows = ReadonlyArray<Row> | Float64Array;
 export type Prediction = ClassLabel;
 
 /**
+ * `predict`'s options (0.19), as scikit-learn's `predict(return_std=True)`
+ * and `predict(return_cov=True)`: Gaussian process regression, and
+ * `BayesianRidge` and `ARDRegression` (`returnStd` only). At most one.
+ */
+export interface PredictOptions {
+  returnStd?: boolean;
+  returnCov?: boolean;
+}
+
+/**
+ * `predict(rows, { returnStd: true })`: the predictions, and their standard
+ * deviations in the same shape (a number per row, or an array of `targets`
+ * numbers per row for several targets).
+ */
+export interface PredictionWithStd<P = number> {
+  mean: P[];
+  std: P[];
+}
+
+/**
+ * `predict(rows, { returnCov: true })`: the predictions, and the covariance
+ * between every pair of the call's rows: `cov[i][j]`, or `cov[i][j][t]` per
+ * target for several targets (`number[][][]`), as scikit-learn's array.
+ */
+export interface PredictionWithCov<P = number, C = number[][]> {
+  mean: P[];
+  cov: C;
+}
+
+/**
  * `decisionFunction` output for row objects, shaped as scikit-learn shapes
  * it: one number per row for a binary classifier, one array per row (a
  * score per class) otherwise.
@@ -204,7 +240,10 @@ export type AsyncMethod =
   | 'stagedPredict'
   | 'stagedPredictProba'
   | 'stagedDecisionFunction'
-  | 'predictJointLogProba';
+  | 'predictJointLogProba'
+  | 'predictStd'
+  | 'predictCov'
+  | 'mahalanobis';
 
 export interface NativeTransformOutput {
   readonly values: Float64Array;
@@ -310,6 +349,15 @@ export interface NativeLearnkitModel {
   stagedDecisionFunction(input: Rows): Float64Array;
   /** Row-major, `classes.length` values per row (naive Bayes). */
   predictJointLogProba(input: Rows): Float64Array;
+  /** Row-major, `targets` values per row: `predict(return_std=True)`'s std. */
+  predictStd(input: Rows): Float64Array;
+  /**
+   * `predict(return_cov=True)`'s covariance between every pair of the rows:
+   * rows × rows × targets, row i's with row j's at (i * rows + j) * targets.
+   */
+  predictCov(input: Rows): Float64Array;
+  /** One value per row: the squared Mahalanobis distance. */
+  mahalanobis(input: Rows): Float64Array;
   selfTest(): SelfTestResult;
   /** The async methods are absent only outside React Native (no JS-thread dispatcher). */
   predictAsync?(input: Rows): Promise<Float64Array>;
@@ -327,6 +375,9 @@ export interface NativeLearnkitModel {
   stagedPredictProbaAsync?(input: Rows): Promise<Float64Array>;
   stagedDecisionFunctionAsync?(input: Rows): Promise<Float64Array>;
   predictJointLogProbaAsync?(input: Rows): Promise<Float64Array>;
+  predictStdAsync?(input: Rows): Promise<Float64Array>;
+  predictCovAsync?(input: Rows): Promise<Float64Array>;
+  mahalanobisAsync?(input: Rows): Promise<Float64Array>;
   selfTestAsync?(): Promise<SelfTestResult>;
   dispose(): void;
 }
@@ -370,6 +421,9 @@ export type WorkletModel = Pick<
   | 'stagedPredictProba'
   | 'stagedDecisionFunction'
   | 'predictJointLogProba'
+  | 'predictStd'
+  | 'predictCov'
+  | 'mahalanobis'
 >;
 
 /** The raw object installed by the native module at `globalThis.__learnkit`. */

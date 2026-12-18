@@ -157,6 +157,9 @@ def _task(final):
         return "clustering"  # density models whose predict is a component
     if type(final).__name__ == "KernelDensity":
         return "density"
+    if type(final).__name__ in ("EmpiricalCovariance", "ShrunkCovariance", "LedoitWolf", "OAS", "MinCovDet",
+                                "GraphicalLasso", "GraphicalLassoCV"):
+        return "covariance"
     if is_classifier(final):
         return "classification"
     if is_regressor(final):
@@ -381,6 +384,15 @@ def _sample(estimator, X, methods, feature_names, features):
             out = kneighbors_output(estimator, X)
         if out is None and _row_by_row(estimator):
             out = _each_row(estimator, m, X)
+        if out is None and m == "mahalanobis" and not hasattr(estimator, m):
+            *front, last = estimator.steps if hasattr(estimator, "steps") else [(None, estimator)]
+            Z = X
+            for _, t in front:
+                if t is not None and t != "passthrough":
+                    Z = t.transform(Z)
+            out = last[1].mahalanobis(Z)
+        if out is None and _gpc_factor_needs_cleaning(estimator):
+            out = getattr(_clean_gpc(estimator), m)(X)  # one-vs-rest predict takes predict_proba too
         if out is None:
             out = getattr(estimator, m)(X)
         if hasattr(out, "toarray"):  # a sparse transform output
@@ -391,6 +403,34 @@ def _sample(estimator, X, methods, feature_names, features):
             out = np.asarray(out, dtype=float)
         outputs[m] = _plain(np.asarray(out))
     return {"inputs": inputs, "outputs": outputs}
+
+
+def _gpc_models(estimator):
+    last = estimator.steps[-1][1] if hasattr(estimator, "steps") else estimator
+    if type(last).__name__ != "GaussianProcessClassifier" or not hasattr(last, "base_estimator_"):
+        return []
+    base = last.base_estimator_
+    return list(getattr(base, "estimators_", [base]))
+
+
+def _gpc_factor_needs_cleaning(estimator):
+    """GaussianProcessClassifier.predict_proba solves with the whole of L_
+    (scipy.linalg.solve), but only its lower triangle is the Cholesky factor:
+    SciPy 1.18's cholesky(lower=True) leaves other values above the diagonal
+    from 33 rows up, and they change scikit-learn's probabilities (often to
+    NaN), and one-vs-rest predict, which compares them. The runtime solves
+    with the lower triangle, so the sample is scikit-learn's output from a
+    copy whose L_ has zeros there."""
+    return any(np.any(np.triu(np.asarray(e.L_), 1)) for e in _gpc_models(estimator))
+
+
+def _clean_gpc(estimator):
+    import copy
+
+    clean = copy.deepcopy(estimator)
+    for e in _gpc_models(clean):
+        e.L_ = np.tril(e.L_)
+    return clean
 
 
 # Steps whose transform scikit-learn computes on the whole batch at once (its
@@ -556,6 +596,9 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
     final = steps[-1]
     task = _task(final)
     methods = [m for m in METHODS if m != "kneighbors" and hasattr(estimator, m)]
+    if task == "covariance" or type(final).__name__ == "EllipticEnvelope":
+        # A Pipeline has no mahalanobis; its last step does (0.19).
+        methods = [m for m in METHODS if m == "mahalanobis" or (task != "covariance" and m in methods)]
     if final is not unwrapped(estimator) and not hasattr(final, "transform"):
         # An RFE that ends the model has transform; the file's last step,
         # its estimator_, doesn't.
@@ -579,6 +622,8 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
         targets = len(exported[-1]["predict"]["maps"][0]["weights"])
     elif exported[-1]["type"] == "KernelRidge" and np.ndim(final.dual_coef_) == 2:
         targets = len(exported[-1]["dual_coef"][0])
+    elif exported[-1]["type"] == "GaussianProcessRegressor" and np.ndim(final.alpha_) == 2:
+        targets = len(exported[-1]["alpha"][0])
     elif exported[-1]["type"] == "MLPRegressor":
         targets = len(exported[-1]["layers"][-1]["intercept"])  # one output unit per target
     if targets > 1:

@@ -120,6 +120,8 @@ A loaded model. Rows are `Rows`: an array of row objects, or a `Float64Array` of
 | Method | Returns for row objects | Notes |
 |---|---|---|
 | `predict(rows)` | `Prediction[]` | class labels, regression values, or `1` / `-1` for `IsolationForest`; `predict<number[]>(rows)` for a multi-output regressor (an array per row), `predict<string[]>(rows)` for a multi-output classifier (a label per output) |
+| `predict(rows, { returnStd: true })` | `{ mean, std }` | `PredictionWithStd`: Gaussian process regression, `BayesianRidge`, `ARDRegression` (0.19); see [Predicting](predicting.md#uncertainty-returnstd-and-returncov) |
+| `predict(rows, { returnCov: true })` | `{ mean, cov }` | `PredictionWithCov`: the covariance between every pair of the rows, Gaussian process regression (0.19) |
 | `predictOne(row)` | `Prediction` | |
 | `predictProba(rows)` | `number[][]` | one probability per class, in the order of `classes` |
 | `predictProbaOne(row)` | `number[]` | |
@@ -133,6 +135,8 @@ A loaded model. Rows are `Rows`: an array of row objects, or a `Float64Array` of
 | `inverseTransform(rows)` | `Row[]` | rows of `transform` output (`InverseRows`) back to the features; see [Predicting](predicting.md#inversetransform) |
 | `inverseTransformOne(row)` | `Row` | |
 | `scoreSamples(rows)` | `number[]` | `IsolationForest` |
+| `mahalanobis(rows)` | `number[]` | the squared Mahalanobis distance: covariance estimators, `EllipticEnvelope` (0.19) |
+| `mahalanobisOne(row)` | `number` | |
 | `apply(rows)` | `number[][]` | leaf index per tree: trees, forests, `GradientBoosting*` |
 | `decisionPath(rows)` | `number[][][]` | per row, each tree's node ids from the root to the leaf: trees and forests; see [Predicting](predicting.md#decisionpath) |
 | `decisionPathOne(row)` | `number[][]` | |
@@ -149,7 +153,7 @@ A loaded model. Rows are `Rows`: an array of row objects, or a `Float64Array` of
 | `selfTest()` | `SelfTestResult` | see [Checking parity](checking-parity.md) |
 | `dispose()` | `void` | frees native memory now; later calls throw |
 
-Each of `predict`, `predictProba`, `predictLogProba`, `decisionFunction`, `transform`, `inverseTransform`, `scoreSamples`, `apply`, `decisionPath`, `kneighbors`, `radiusNeighbors`, `stagedPredict`, `stagedPredictProba`, `stagedDecisionFunction`, `predictJointLogProba` and `selfTest` has an `*Async` form that returns a promise and computes off the JS thread. See [Async and threads](async-and-threads.md).
+Each of `predict`, `predictProba`, `predictLogProba`, `decisionFunction`, `transform`, `inverseTransform`, `scoreSamples`, `apply`, `decisionPath`, `kneighbors`, `radiusNeighbors`, `stagedPredict`, `stagedPredictProba`, `stagedDecisionFunction`, `predictJointLogProba`, `mahalanobis` and `selfTest` has an `*Async` form (`predictAsync` takes `predict`'s options too) that returns a promise and computes off the JS thread. See [Async and threads](async-and-threads.md).
 
 A method the model doesn't have throws `this model has no <method> (it supports: ...)`.
 
@@ -159,7 +163,7 @@ All read-only.
 
 | Property | Type | |
 |---|---|---|
-| `task` | `Task` | `'classification'`, `'regression'`, `'anomaly_detection'`, `'transform'`, `'clustering'`, `'neighbors'` or `'density'` (`KernelDensity`, from 0.19) |
+| `task` | `Task` | `'classification'`, `'regression'`, `'anomaly_detection'`, `'transform'`, `'clustering'`, `'neighbors'`, `'density'` (`KernelDensity`, from 0.19) or `'covariance'` (the covariance estimators, from 0.19) |
 | `classes` | `ClassLabel[] \| undefined` | classifiers with one output only |
 | `outputClasses` | `ClassLabel[][] \| undefined` | a classifier with several outputs: each output's classes |
 | `outputNames` | `ClassLabel[] \| undefined` | each output's name, when the file has them (a multilabel model exported with a `MultiLabelBinarizer` as `target_encoder`) |
@@ -181,7 +185,7 @@ All read-only.
 
 ## Worklet functions
 
-`workletPredict`, `workletPredictProba`, `workletPredictLogProba`, `workletDecisionFunction`, `workletTransform`, `workletInverseTransform`, `workletScoreSamples`, `workletApply`, `workletDecisionPath`, `workletKNeighbors`, `workletRadiusNeighbors`, `workletStagedPredict`, `workletStagedPredictProba` and `workletStagedDecisionFunction` take a `WorkletModel` (`model.worklet`) and rows, and give what the `LearnkitModel` method of the same name gives. They are worklets: call them inside a Reanimated or VisionCamera worklet, on its thread. See [Worklets](worklets.md).
+`workletPredict`, `workletPredictProba`, `workletPredictLogProba`, `workletDecisionFunction`, `workletTransform`, `workletInverseTransform`, `workletScoreSamples`, `workletMahalanobis`, `workletApply`, `workletDecisionPath`, `workletKNeighbors`, `workletRadiusNeighbors`, `workletStagedPredict`, `workletStagedPredictProba` and `workletStagedDecisionFunction` take a `WorkletModel` (`model.worklet`) and rows, and give what the `LearnkitModel` method of the same name gives (`workletPredict` takes `predict`'s options). They are worklets: call them inside a Reanimated or VisionCamera worklet, on its thread. See [Worklets](worklets.md).
 
 ```ts
 const label = workletPredict(model.worklet, [row])[0];
@@ -206,13 +210,18 @@ interface KNeighborsRow { distances: number[]; indices: number[] }
 type RadiusNeighbors = KNeighbors;       // a row's arrays may be empty
 type RadiusNeighborsRow = KNeighborsRow;
 
-type Task = 'classification' | 'regression' | 'anomaly_detection' | 'transform' | 'clustering' | 'neighbors' | 'density';
+interface PredictOptions { returnStd?: boolean; returnCov?: boolean } // at most one
+interface PredictionWithStd<P = number> { mean: P[]; std: P[] }      // std shaped as the predictions
+interface PredictionWithCov<P = number, C = number[][]> { mean: P[]; cov: C } // cov[i][j] (cov[i][j][t] per target)
+
+type Task = 'classification' | 'regression' | 'anomaly_detection' | 'transform' | 'clustering' | 'neighbors' | 'density' | 'covariance';
 type FeatureType = 'number' | 'category' | 'text'; // text: a document, as a string
 type SklearnMethod =
   | 'predict' | 'predict_proba' | 'decision_function' | 'transform' | 'score_samples' | 'apply'
   | 'predict_log_proba' | 'inverse_transform' | 'decision_path' | 'radius_neighbors' // added by the runtime
   | 'staged_predict' | 'staged_predict_proba' | 'staged_decision_function'     // added by the runtime
-  | 'predict_joint_log_proba'                                                  // added by the runtime
+  | 'predict_joint_log_proba' | 'predict_std' | 'predict_cov'                  // added by the runtime
+  | 'mahalanobis'
   | 'kneighbors'; // added by the runtime, but listed by NearestNeighbors files
 
 interface SelfTestResult {

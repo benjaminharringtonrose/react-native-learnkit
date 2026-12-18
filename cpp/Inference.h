@@ -56,6 +56,13 @@ class WorkerPool;
 std::vector<double> runRagged(const Model& model, Method m, const double* X, size_t rows,
                               const CallStrings* strings = nullptr, WorkerPool* pool = nullptr);
 
+// For a packed method (isPacked()): a ragged method's rows as runRagged()
+// gives them, or PredictCov's value for every pair of the rows (row i's
+// with row j's at (i * rows + j) * width), which depend on each other and
+// so can't come from run().
+std::vector<double> runPacked(const Model& model, Method m, const double* X, size_t rows,
+                              const CallStrings* strings = nullptr, WorkerPool* pool = nullptr);
+
 // A fixed set of worker threads shared by every async call, so that however
 // many calls run at once, at most size() threads compute.
 class WorkerPool {

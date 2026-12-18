@@ -366,10 +366,58 @@ void runRaggedRows(const Model& m, Method method, const double* X, size_t begin,
   }
 }
 
+// PredictCov's per-row parts: each row's estimator input, written out
+// densely, and its covariance terms.
+struct CovarianceRows {
+  size_t zw = 0, tw = 0;
+  std::vector<double> z, t;
+};
+
+CovarianceRows covarianceRows(const Model& m, const double* X, size_t rows, const CallStrings* strings) {
+  const CallStringsScope scope(strings);
+  const size_t nf = m.numFeatures();
+  CovarianceRows c;
+  c.zw = m.estimator->inputWidth();
+  c.tw = m.estimator->covarianceTerms();
+  c.z.resize(rows * c.zw);
+  c.t.resize(rows * c.tw);
+  Scratch sc(maxWidth(m));
+  std::vector<double> dense;
+  for (size_t r = 0; r < rows; ++r) {
+    const double* z = denseRow(forward(m, X + r * nf, r, sc), dense);
+    std::copy(z, z + c.zw, c.z.begin() + static_cast<std::ptrdiff_t>(r * c.zw));
+    m.estimator->covarianceRow(&c.z[r * c.zw], &c.t[r * c.tw]);
+  }
+  return c;
+}
+
+void checkPerRow(Method method) {
+  if (method == Method::PredictCov) {
+    fail("predict_cov gives a value for each pair of a call's rows, not rows of their own: use runPacked()");
+  }
+}
+
 }  // namespace
+
+std::vector<double> runPacked(const Model& m, Method method, const double* X, size_t rows, const CallStrings* strings,
+                              WorkerPool* pool) {
+  if (method != Method::PredictCov) return runRagged(m, method, X, rows, strings, pool);
+  checkSupported(m, method);
+  const CovarianceRows c = covarianceRows(m, X, rows, strings);
+  const size_t w = outputWidth(m, method);
+  std::vector<double> out(rows * rows * w);
+  for (size_t i = 0; i < rows; ++i) {
+    for (size_t j = 0; j < rows; ++j) {
+      m.estimator->covariance(&c.z[i * c.zw], &c.t[i * c.tw], &c.z[j * c.zw], &c.t[j * c.tw], i == j,
+                              &out[(i * rows + j) * w]);
+    }
+  }
+  return out;
+}
 
 void run(const Model& m, Method method, const double* X, size_t rows, double* out, const CallStrings* strings) {
   checkSupported(m, method);
+  checkPerRow(method);
   runRows(m, method, X, 0, rows, out, strings);
 }
 
@@ -474,6 +522,7 @@ size_t threadsFor(size_t rows, size_t threads) {
 void runParallel(const Model& m, Method method, const double* X, size_t rows, double* out, WorkerPool& pool,
                  const CallStrings* strings) {
   checkSupported(m, method);
+  checkPerRow(method);
   const size_t n = threadsFor(rows, std::max<size_t>(1, pool.size()));
   // Range i is [bounds[i], bounds[i + 1]).
   std::vector<size_t> bounds(n + 1);
@@ -537,6 +586,25 @@ SelfTestResult selfTest(const Model& m) {
         const double scale = inverseMagnitude(m, x, sc);
         for (size_t k = 0; k < o.width; ++k) {
           if (!closeEnough(expected[k], actual[k], scale)) record(o, r, k, expected[k], actual[k]);
+        }
+      }
+      continue;
+    }
+    if (o.method == Method::PredictCov) {
+      // Each sample row holds its covariance with every sample row.
+      const CovarianceRows c = covarianceRows(m, s.inputs.data(), s.rows, nullptr);
+      const size_t w = outputWidth(m, o.method);
+      std::vector<double> pair(w);
+      for (size_t i = 0; i < s.rows; ++i) {
+        for (size_t j = 0; j < s.rows; ++j) {
+          const double *zi = &c.z[i * c.zw], *ti = &c.t[i * c.tw], *zj = &c.z[j * c.zw], *tj = &c.t[j * c.tw];
+          m.estimator->covariance(zi, ti, zj, tj, i == j, pair.data());
+          const double scale = m.estimator->covarianceScale(zi, ti, zj, tj);
+          const double* expected = &o.values[i * o.width + j * w];
+          result.values += w;
+          for (size_t k = 0; k < w; ++k) {
+            if (!closeEnough(expected[k], pair[k], scale)) record(o, i, j * w + k, expected[k], pair[k]);
+          }
         }
       }
       continue;
@@ -605,7 +673,7 @@ SelfTestResult selfTest(const Model& m) {
       }
       double scale = 1;
       if (m.estimator) {
-        scale = o.method == Method::Transform ? m.estimator->transformMagnitude(z) : m.estimator->magnitude(z);
+        scale = m.estimator->scaleFor(o.method, z);
       } else {
         // After `actual` is copied: this reuses a and b.
         sc.a.overwrite(sc.width);

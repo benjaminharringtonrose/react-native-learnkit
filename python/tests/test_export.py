@@ -1652,3 +1652,61 @@ def test_nmf_sample_is_scored_row_by_row():
     doc = build_document(model, sample=rows)
     one_by_one = np.vstack([model.predict_proba(rows.iloc[[i]]) for i in range(len(rows))])
     assert np.array_equal(np.array(doc["sample"]["outputs"]["predict_proba"]), one_by_one)
+
+
+def test_gaussian_processes_refuse_what_the_runtime_cannot_repeat():
+    from sklearn.gaussian_process import GaussianProcessClassifier, GaussianProcessRegressor
+    from sklearn.gaussian_process.kernels import Matern, PairwiseKernel
+
+    X, y = iris_frame()
+    one_vs_one = GaussianProcessClassifier(multi_class="one_vs_one", random_state=0).fit(X, y)
+    with pytest.raises(ExportError, match="one_vs_one has no predict_proba"):
+        build_document(one_vs_one)
+    bessel = GaussianProcessRegressor(Matern(nu=0.7), optimizer=None).fit(X, y)
+    with pytest.raises(ExportError, match=r"Matern\(nu=0.7\) is not supported"):
+        build_document(bessel)
+    pairwise = GaussianProcessRegressor(PairwiseKernel(metric="laplacian"), optimizer=None).fit(X, y)
+    with pytest.raises(ExportError, match="kernel PairwiseKernel is not supported"):
+        build_document(pairwise)
+
+
+def test_covariance_documents():
+    from sklearn.covariance import EllipticEnvelope, LedoitWolf
+
+    X, _ = iris_frame()
+    doc = build_document(make_pipeline(StandardScaler(), LedoitWolf()).fit(X), sample=X.iloc[:5])
+    assert doc["output"] == {"task": "covariance", "methods": ["mahalanobis"]}
+    assert len(doc["sample"]["outputs"]["mahalanobis"]) == 5
+    envelope = build_document(EllipticEnvelope(random_state=0).fit(X))
+    assert envelope["output"]["methods"] == ["predict", "decision_function", "score_samples", "mahalanobis"]
+
+
+def test_bayesian_ridge_std_centres_from_scikit_learn_1_9():
+    from sklearn.linear_model import ARDRegression, BayesianRidge
+
+    X, y = iris_frame()
+    std = build_document(BayesianRidge().fit(X, y))["steps"][0]["std"]
+    assert std["columns"] is None and len(std["sigma"]) == X.shape[1]
+    centred = tuple(int(v) for v in sklearn.__version__.split(".")[:2]) >= (1, 9)
+    assert (std["center"] is not None) == centred
+    ard = ARDRegression().fit(X, y)
+    kept = build_document(ard)["steps"][0]["std"]["columns"]
+    assert kept == [int(i) for i in np.flatnonzero(ard.lambda_ < ard.threshold_lambda)]
+
+
+def test_gaussian_process_classifier_sample_uses_the_lower_triangle(tmp_path):
+    # SciPy 1.18's cholesky(lower=True) leaves values above the diagonal
+    # from 33 points up; scikit-learn's predict_proba reads them.
+    from sklearn.gaussian_process import GaussianProcessClassifier
+
+    binary = ROOT / "build" / "test" / "learnkit_test"
+    if not binary.exists():
+        pytest.skip("run `npm run test:cpp` first to build the C++ tests")
+    X, y = iris_frame()
+    model = make_pipeline(StandardScaler(), GaussianProcessClassifier(random_state=0)).fit(X, y)
+    doc = build_document(model, sample=X.iloc[::10])
+    proba = np.asarray(doc["sample"]["outputs"]["predict_proba"], dtype=float)
+    assert np.isfinite(proba).all()
+    export(model, tmp_path / "gpc.lk.json", sample=X.iloc[::10])
+    result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr

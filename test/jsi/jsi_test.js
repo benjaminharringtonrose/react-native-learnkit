@@ -630,6 +630,64 @@ function matrixOf(rows, names) {
       .predictJointLogProba([{}]);
   }, /^\[react-native-learnkit\] this model has no predict_joint_log_proba/, 'a tree has no predictJointLogProba');
 
+  // predict(rows, { returnStd }) and { returnCov } (0.19), from the
+  // .expected.json: a Gaussian process (two targets too) and BayesianRidge.
+  ['gaussian_process_regressor', 'gaussian_process_two_targets', 'bayesian_ridge'].forEach(function (name) {
+    var doc = JSON.parse(readText(FIXTURES + '/../fixtures/' + name + '.lk.json'));
+    var want = JSON.parse(readText(FIXTURES + '/../fixtures/' + name + '.expected.json'));
+    var m = api.loadModel(doc);
+    var withStd = m.predict(doc.sample.inputs, { returnStd: true });
+    check(sameBits(flatten(withStd.mean), flatten(m.predict(doc.sample.inputs))) &&
+      closeTo(flatten(want.predict_std), flatten(withStd.std)) &&
+      Array.isArray(withStd.std[0]) === (m.targets > 1),
+      name + ': predict({ returnStd }) gives the mean and scikit-learn\'s std, shaped as predict');
+    asyncTests.push(m.predictAsync(doc.sample.inputs, { returnStd: true }).then(function (a) {
+      check(sameBits(flatten(a.std), flatten(withStd.std)) && sameBits(flatten(a.mean), flatten(withStd.mean)),
+        name + ': predictAsync({ returnStd }): same bits as sync');
+    }));
+    if (!want.predict_cov) {
+      throws(function () { m.predict(doc.sample.inputs, { returnCov: true }); },
+        /^\[react-native-learnkit\] this model has no predict_cov/, name + ': no returnCov');
+      return;
+    }
+    var withCov = m.predict(doc.sample.inputs, { returnCov: true });
+    var rows = doc.sample.inputs.length;
+    check(withCov.cov.length === rows && withCov.cov[0].length === rows &&
+      Array.isArray(withCov.cov[0][0]) === (m.targets > 1) &&
+      closeTo(flatten(want.predict_cov), flatten(withCov.cov.map(function (r) { return flatten(r); }))),
+      name + ': predict({ returnCov }) gives scikit-learn\'s rows x rows covariance');
+    asyncTests.push(m.predictAsync(doc.sample.inputs, { returnCov: true }).then(function (a) {
+      check(sameBits(flatten(a.cov.map(function (r) { return flatten(r); })),
+        flatten(withCov.cov.map(function (r) { return flatten(r); }))),
+        name + ': predictAsync({ returnCov }): same bits as sync, in one piece');
+    }));
+    var single = m.predict(doc.sample.inputs.slice(1, 2), { returnCov: true }).cov;
+    check(sameBits(flatten(single[0]), flatten([withCov.cov[1][1]])),
+      name + ': one row\'s covariance with itself is the same alone as in the batch');
+  });
+  throws(function () {
+    api.loadModel(readText(FIXTURES + '/../fixtures/gaussian_process_regressor.lk.json'))
+      .predict([{}], { returnStd: true, returnCov: true });
+  }, /^\[react-native-learnkit\] predict: at most one of returnStd and returnCov can be requested$/,
+  'predict refuses returnStd and returnCov together');
+  throws(function () { api.loadModel(regressionText).predict([{ tenure_months: 18, monthly_spend: 60 }], { returnStd: true }); },
+    /^\[react-native-learnkit\] this model has no predict_std \(it supports: predict\)/,
+    'a linear regression has no returnStd');
+
+  // mahalanobis: a covariance estimator and EllipticEnvelope, from the sample.
+  ['ledoit_wolf', 'elliptic_envelope'].forEach(function (name) {
+    var doc = JSON.parse(readText(FIXTURES + '/../fixtures/' + name + '.lk.json'));
+    var m = api.loadModel(doc);
+    var d = m.mahalanobis(doc.sample.inputs);
+    check(closeTo(doc.sample.outputs.mahalanobis, d) && typeof m.mahalanobisOne(doc.sample.inputs[0]) === 'number',
+      name + ': mahalanobis matches scikit-learn');
+    asyncTests.push(m.mahalanobisAsync(doc.sample.inputs).then(function (a) {
+      check(sameBits(a, d), name + ': mahalanobisAsync: same bits as sync');
+    }));
+  });
+  check(api.loadModel(readText(FIXTURES + '/../fixtures/ledoit_wolf.lk.json')).task === 'covariance',
+    'a covariance estimator\'s task is covariance');
+
   // inverse_transform, which files don't carry either: scikit-learn's
   // output for the sample's transform output is in the .expected.json, a
   // category feature's value as its string.
@@ -1275,8 +1333,27 @@ function matrixOf(rows, names) {
   var moduleSource = readText(LIB + '/../module/worklet.js');
   var declared = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{/g) || [];
   var marked = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{\s*'worklet';/g) || [];
-  check(declared.length === 25 && marked.length === declared.length,
+  check(declared.length === 28 && marked.length === declared.length,
     'every worklet.ts function is a worklet (' + marked.length + ' of ' + declared.length + ')');
+  // The plugin turns each worklet into a const that captures the worklets
+  // it calls as it is defined, so a worklet may only call ones above it.
+  var order = [];
+  var bodies = {};
+  moduleSource.split(/(?=^export function )/m).forEach(function (part) {
+    var name = (part.match(/^export function (\w+)/) || [])[1];
+    if (!name) return;
+    if (order.indexOf(name) < 0) order.push(name);
+    bodies[name] = (bodies[name] || '') + part;
+  });
+  var late = [];
+  order.forEach(function (name, i) {
+    order.slice(i + 1).forEach(function (later) {
+      if (new RegExp('\\b' + later + '\\(').test(bodies[name].replace(/^export function \w+/, ''))) {
+        late.push(name + ' calls ' + later);
+      }
+    });
+  });
+  check(late.length === 0, 'worklet.ts calls only worklets defined above the caller (' + late.join(', ') + ')');
   ['workletPredict', 'workletPredictProba', 'workletDecisionFunction', 'workletTransform', 'workletScoreSamples',
     'workletApply', 'workletPredictLogProba', 'workletInverseTransform', 'workletDecisionPath', 'workletKNeighbors',
     'workletRadiusNeighbors', 'workletStagedPredict', 'workletStagedPredictProba',
@@ -1339,6 +1416,16 @@ function matrixOf(rows, names) {
     bin.model.predictLogProba(bin.rows));
   compare('workletDecisionFunction (binary)', bin.model, 'W.workletDecisionFunction(model, ' + binJson + ')',
     bin.model.decisionFunction(bin.rows));
+  var gp = fixture('gaussian_process_two_targets');
+  compare('workletPredict (returnStd)', gp.model,
+    'W.workletPredict(model, ' + JSON.stringify(gp.rows) + ', { returnStd: true })',
+    gp.model.predict(gp.rows, { returnStd: true }));
+  compare('workletPredict (returnCov)', gp.model,
+    'W.workletPredict(model, ' + JSON.stringify(gp.rows) + ', { returnCov: true })',
+    gp.model.predict(gp.rows, { returnCov: true }));
+  var lw = fixture('ledoit_wolf');
+  compare('workletMahalanobis', lw.model, 'W.workletMahalanobis(model, ' + JSON.stringify(lw.rows) + ')',
+    lw.model.mahalanobis(lw.rows));
   var nb = fixture('gaussian_nb');
   compare('workletPredictJointLogProba', nb.model,
     'W.workletPredictJointLogProba(model, ' + JSON.stringify(nb.rows) + ')', nb.model.predictJointLogProba(nb.rows));

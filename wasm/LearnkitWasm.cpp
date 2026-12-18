@@ -49,7 +49,8 @@ constexpr Method kMethods[] = {Method::Predict,      Method::PredictProba, Metho
                                Method::ScoreSamples, Method::Apply,        Method::PredictLogProba,
                                Method::InverseTransform, Method::DecisionPath,
                                Method::KNeighbors, Method::RadiusNeighbors, Method::StagedPredict,
-                               Method::StagedPredictProba, Method::StagedDecisionFunction, Method::PredictJointLogProba};
+                               Method::StagedPredictProba, Method::StagedDecisionFunction, Method::PredictJointLogProba,
+                               Method::PredictStd, Method::PredictCov, Method::Mahalanobis};
 
 const char* give(std::string s) {
   g_text = std::move(s);
@@ -277,16 +278,18 @@ EMSCRIPTEN_KEEPALIVE int lk_width(int handle, int method) {
   return static_cast<int>(outputWidth(*m, which));
 }
 
-// Whether `method`'s rows have lengths of their own (radius_neighbors):
-// lk_run then leaves them for lk_packed() rather than writing `out`.
+// Whether `method`'s rows have lengths of their own (radius_neighbors) or
+// pair the rows (predict_cov): lk_run then leaves them for lk_packed()
+// rather than writing `out`.
 EMSCRIPTEN_KEEPALIVE int lk_ragged(int method) {
-  return method >= 0 && method < static_cast<int>(sizeof kMethods / sizeof kMethods[0]) && isRagged(kMethods[method])
+  return method >= 0 && method < static_cast<int>(sizeof kMethods / sizeof kMethods[0]) && isPacked(kMethods[method])
              ? 1
              : 0;
 }
 
-// A ragged method's rows from the last lk_run, one after another, each
-// [count, distances, indices]; valid until the next lk_run.
+// A packed method's output from the last lk_run: radius_neighbors' rows,
+// one after another, each [count, distances, indices]; predict_cov's
+// rows x rows x targets. Valid until the next lk_run.
 EMSCRIPTEN_KEEPALIVE const double* lk_packed() { return g_packed.data(); }
 EMSCRIPTEN_KEEPALIVE size_t lk_packed_size() { return g_packed.size(); }
 
@@ -327,10 +330,10 @@ EMSCRIPTEN_KEEPALIVE int lk_run(int handle, int method, double* X, size_t rows, 
         }
       }
     }
-    if (isRagged(which)) {
-      // Rows of their own lengths: lk_packed() and lk_packed_size() give
-      // them; `out` isn't written.
-      g_packed = rows > 0 ? runRagged(m, which, X, rows, &rowStrings) : std::vector<double>();
+    if (isPacked(which)) {
+      // Rows of their own lengths, or pairs of rows: lk_packed() and
+      // lk_packed_size() give them; `out` isn't written.
+      g_packed = rows > 0 ? runPacked(m, which, X, rows, &rowStrings) : std::vector<double>();
       return 1;
     }
     if (rows > 0) run(m, which, X, rows, out, &rowStrings);
