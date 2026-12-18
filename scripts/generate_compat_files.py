@@ -69,7 +69,7 @@ def models():
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import OneHotEncoder, StandardScaler
     from sklearn.svm import SVC
-    from sklearn.tree import DecisionTreeClassifier
+    from sklearn.tree import DecisionTreeClassifier, ExtraTreeRegressor
 
     iris = load_iris(as_frame=True)
     Xi, yi = iris.data, iris.target
@@ -99,6 +99,12 @@ def models():
         rng.choice(["is", "my", "please", "thanks", "again"], 200)))]
     yt = [int(t.split()[0] in ("where", "late")) for t in texts]
 
+    def fixed_threshold(pipe):
+        from sklearn.base import clone
+        from sklearn.model_selection import FixedThresholdClassifier
+
+        return FixedThresholdClassifier(clone(pipe), threshold=0.3)
+
     out = [
         ("churn_column_transformer_logistic", churn_pipe, churn, yc),
         ("iris_random_forest", RandomForestClassifier(n_estimators=8, max_depth=4, random_state=0), Xi, yi),
@@ -122,6 +128,9 @@ def models():
         # From 0.12.
         ("diabetes_poisson", make_pipeline(StandardScaler(), PoissonRegressor(alpha=0.1)), Xd, yd),
         ("iris_ridge_classifier_cv", make_pipeline(StandardScaler(), RidgeClassifierCV()), Xi, yi),
+        # From 0.13.
+        ("diabetes_extra_tree", ExtraTreeRegressor(max_depth=6, random_state=0), Xd, yd),
+        ("churn_fixed_threshold", fixed_threshold(churn_pipe), churn, yc),
     ]
     try:
         import lightgbm
