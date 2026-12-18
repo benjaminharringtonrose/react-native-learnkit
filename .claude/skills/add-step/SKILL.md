@@ -22,6 +22,10 @@ closely:
 | Linear estimator | `makeLinearClassifier` / `makeLinearRegressor` in `cpp/Steps.cpp` |
 | Trees | `cpp/Trees.cpp` |
 | Naive Bayes | `cpp/NaiveBayes.cpp` |
+| Fixed set of columns kept or derived (selectors, `PolynomialFeatures`) | `cpp/Preprocessing.cpp` |
+| Matches within tolerance (BLAS, scipy) | `PCA` in `cpp/Decomposition.cpp`, `KMeans` in `cpp/Clustering.cpp` |
+| Fills from other rows or columns | `KNNImputer`, `IterativeImputer` in `cpp/Imputers.cpp` |
+| Holds whole pipelines (ensembles, wrappers) | `VotingClassifier`, `BaggingRegressor` in `cpp/Ensembles.cpp` (`readNestedPipeline()`) |
 
 ## 0. Read scikit-learn first
 
@@ -37,11 +41,13 @@ Note:
   bit-identical;
 - dtype: does it cast to float32 (trees do), or compute in float64?
 - missing values (NaN) and unknown categories: what it does with each;
-- **BLAS.** If the result comes from a matrix product (`PCA`,
-  `TruncatedSVD`, anything through `safe_sparse_dot` on 2-D data), its
-  summation order depends on the BLAS library, so bit-identical isn't
-  possible. That needs the relaxed parity rule planned for v0.4: stop and
-  agree it with the user before writing code.
+- **BLAS and scipy.** If the result comes from a matrix product (anything
+  through `safe_sparse_dot` on 2-D data) or a compiled numpy/scipy routine
+  that may fuse multiply-adds on arm64, bit-identical isn't possible. The
+  step overrides `exact()` to return false and `magnitude()` to give the
+  tolerance's scale (`docs/model-format.md`, "Parity"); follow `PCA`. Where
+  ties at a cut-off depend on the rounding (neighbours), mark the row with
+  `unsettled()` so `selfTest()` skips it.
 
 Decide the file fields: the smallest set of fitted values that reproduces
 the computation, named after scikit-learn's attributes without the
@@ -67,7 +73,18 @@ def _new_step(step):
   file strict JSON.
 - A setting the runtime doesn't support raises `ExportError` naming the
   step and the setting, rather than exporting something that would give
-  different answers.
+  different answers. Go through what the step can be fitted on, not just
+  its parameters; these have all slipped through before:
+  - float32 data or a float32 target, where scikit-learn then computes in
+    float32 (`_float64_coef` refuses it);
+  - several target columns, where the runtime expects one (a regressor
+    inside a wrapper must predict one value per row);
+  - the step inside a wrapper or ensemble (`_nested_pipeline`), or as the
+    last step (a selector like `RFE` holds its own `estimator_`:
+    `with_final_estimator`);
+  - a fit without `n_features_in_` (fitted on something other than an
+    array), where the helpers that read input kinds must return None
+    rather than fail.
 - Never pickle anything, and never read a pickle.
 
 ## 2. Runtime
@@ -88,6 +105,10 @@ def _new_step(step):
 - A bad input value throws `ValueError` naming the column and the step.
 - `cpp/Model.cpp` `stepKinds()`: add `{"NewStep", Role::..., make..., ...}`
   in the group it belongs to.
+- If the step needs a new kind of input from the app (as `DictVectorizer`
+  needed features a row may leave out, `optionalFeatures`), that's a file
+  format and native API change: the "format has two sides" and "Native API
+  changes touch seven places" rules in CLAUDE.md apply, web included.
 - A new `.cpp` file goes into `cpp/CMakeLists.txt`, `test/cpp/CMakeLists.txt`,
   `test/jsi/CMakeLists.txt` and `test/fuzz/CMakeLists.txt`. Keep it C++17.
 
@@ -110,9 +131,15 @@ Regenerate with the repository's environment (scikit-learn 1.10), and never
 hand-edit a fixture:
 
 ```sh
-.venv/bin/python scripts/generate_fixtures.py
+scripts/regen-fixtures.sh   # generates, reverts the noise, lists changed and new files
 npm run test:cpp            # parity on every fixture, new ones included
 ```
+
+The script puts back files whose only change is `exporter_version`, and
+the k-means fixtures that differ on every run, so the diff shows only what
+your change did. When committing, `git add` every new file it lists:
+a fixture often comes with a new `<name>.expected.json`, and leaving that
+out passes locally and fails CI.
 
 A parity failure names the fixture, method and row. Compare the
 arithmetic order with scikit-learn before touching tolerances: the
@@ -134,7 +161,12 @@ tolerances are part of the format's promise (`docs/model-format.md`,
 - Fuzz the new step: build `test/fuzz` and run the standalone mutator over
   the fixtures (command in CLAUDE.md). The fuzzer runs every method on
   every model that loads, so a file that loads must be safe to run.
-- `npm run test:jsi` if the step adds an output kind or a method.
+- `npm run test:jsi` if the step adds an output kind or a method (and
+  `npm run test:web` with `EMSDK_PYTHON=$PWD/.venv/bin/python`).
+- Older scikit-learn: `scripts/check-old-sklearn.sh` generates the
+  fixtures with 1.6 to 1.9 (or the versions given) and checks them, as
+  CI's exporter matrix does. The first run makes the environments (a
+  minute or two each).
 
 ## 5. Docs
 
