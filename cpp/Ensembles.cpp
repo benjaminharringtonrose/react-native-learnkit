@@ -1668,10 +1668,173 @@ class MultiOutputClassifier : public Estimator {
   bool proba_ = false;
 };
 
+// ClassifierChain and RegressorChain: one estimator per output, in the
+// chain's order ("order": the output each one predicts). Each reads the row
+// followed by the earlier ones' values ("chain_method": predict, the
+// positive class's probability or log probability, or the decision value),
+// as sklearn's _BaseChain._get_predictions hstacks them. Outputs come back
+// in their own order. A classifier's predict gives each output's class
+// index; predict_proba and decision_function one value per output (each
+// member binary), as sklearn's do.
+class ChainEstimator : public Estimator {
+ public:
+  ChainEstimator(const StepInput& in, bool classifier) : Estimator(in), classifier_(classifier) {
+    const char* owner = classifier ? "ClassifierChain" : "RegressorChain";
+    const Value& list = array(in.json, "estimators", in.path);
+    const size_t n = list.size();
+    if (n == 0) fail("'" + in.path + "estimators' must not be empty");
+    if (classifier && in.outputClasses.size() != n) {
+      fail("'" + in.path + "estimators' must have one estimator per output (" +
+           std::to_string(in.outputClasses.size()) + ")");
+    }
+    const std::vector<int64_t> order = integers(in.json, "order", in.path, n, 0, static_cast<int64_t>(n) - 1);
+    std::vector<bool> seen(n, false);
+    for (size_t i = 0; i < n; ++i) {
+      if (seen[order[i]]) fail("'" + in.path + "order' must list each output once");
+      seen[order[i]] = true;
+      order_.push_back(static_cast<size_t>(order[i]));
+    }
+    feed_ = Method::Predict;
+    if (classifier) {
+      const std::string m = string(in.json, "chain_method", in.path);
+      if (m == "predict_proba") {
+        feed_ = Method::PredictProba;
+      } else if (m == "predict_log_proba") {
+        feed_ = Method::PredictLogProba;
+      } else if (m == "decision_function") {
+        feed_ = Method::DecisionFunction;
+      } else if (m != "predict") {
+        fail("'" + in.path + "chain_method' must be predict, predict_proba, predict_log_proba or decision_function");
+      }
+    }
+    proba_ = decision_ = classifier;
+    if (classifier) {
+      // "values": each output's classes as numbers, in output order: with
+      // chain_method predict, the label a member predicts is what it feeds on.
+      const Value& values = array(in.json, "values", in.path);
+      if (values.size() != n) fail("'" + in.path + "values' must have one list per output (" + std::to_string(n) + ")");
+      for (size_t k = 0; k < n; ++k) {
+        const std::string key = "values[" + std::to_string(k) + "]";
+        labels_.push_back(numbersOf(values.at(k), in.path + key, in.outputClasses[k], "'output.classes' has"));
+      }
+    }
+    StepInput sub = in;
+    sub.outputClasses.clear();
+    for (size_t i = 0; i < n; ++i) {
+      const std::string path = in.path + "estimators[" + std::to_string(i) + "].";
+      if (!list.at(i).isObject()) fail("'" + in.path + "estimators[" + std::to_string(i) + "]' must be an object");
+      sub.numClasses = classifier ? in.outputClasses[order_[i]] : 0;
+      Member m;
+      m.name = string(list.at(i), "name", path);
+      const std::string label = in.label + ", estimator '" + m.name + "'";
+      m.pipeline =
+          readNestedPipeline(list.at(i), path, label, sub, classifier ? Task::Classification : Task::Regression, owner);
+      const Estimator& p = *m.pipeline;
+      if (!classifier && p.width(Method::Predict) != 1) fail(label + " must predict one value per row");
+      if (classifier) {
+        const bool binary = sub.numClasses == 2;
+        if (feed_ != Method::Predict && (!binary || !p.supports(feed_))) {
+          fail(label + " must be a binary classifier with " + std::string(methodName(feed_)) +
+               " (the chain's chain_method)");
+        }
+        proba_ = proba_ && binary && p.supports(Method::PredictProba);
+        decision_ = decision_ && binary && p.supports(Method::DecisionFunction);
+      }
+      members_.push_back(std::move(m));
+      // The next one reads this one's value too.
+      sub.names.push_back((classifier ? "classifierchain_" : "regressorchain_") + std::to_string(i));
+      sub.kinds.push_back(ColumnKind::Number);
+    }
+    inputs_ = in.names.size();
+  }
+
+  bool acceptsMissing() const override { return false; }
+  bool acceptsInfinite() const override { return false; }
+  bool isClassifier() const override { return classifier_; }
+  bool supports(Method m) const override {
+    return m == Method::Predict || (m == Method::PredictProba && proba_) ||
+           (m == Method::DecisionFunction && decision_);
+  }
+  size_t width(Method) const override { return members_.size(); }
+
+  void compute(Method m, const double* x, double* out) const override {
+    std::vector<double> row(x, x + inputs_);
+    std::vector<double> buf(2);
+    for (size_t i = 0; i < members_.size(); ++i) {
+      const Estimator& p = *members_[i].pipeline;
+      double& o = out[order_[i]];
+      if (m == Method::Predict) {
+        p.compute(Method::Predict, row.data(), &o);
+      } else if (m == Method::PredictProba) {
+        p.compute(Method::PredictProba, row.data(), buf.data());
+        o = buf[1];
+      } else {
+        p.compute(Method::DecisionFunction, row.data(), &o);
+      }
+      if (i + 1 < members_.size()) row.push_back(fed(i, row.data()));
+    }
+  }
+
+  double magnitude(const double* x) const override {
+    double mag = 1.0;
+    forEachInput(x, [&](size_t i, const double* row) { mag = std::fmax(mag, members_[i].pipeline->magnitude(row)); });
+    return mag;
+  }
+  bool unsettled(const double* x) const override {
+    bool any = false;
+    forEachInput(x, [&](size_t i, const double* row) { any = any || members_[i].pipeline->unsettled(row); });
+    return any;
+  }
+
+ private:
+  // The value member i passes on, for the row it read.
+  double fed(size_t i, const double* row) const {
+    const Estimator& p = *members_[i].pipeline;
+    double buf[2];
+    if (feed_ == Method::Predict) {
+      p.compute(Method::Predict, row, buf);
+      return classifier_ ? labels_[order_[i]][static_cast<size_t>(buf[0])] : buf[0];
+    }
+    if (feed_ == Method::DecisionFunction) {
+      p.compute(Method::DecisionFunction, row, buf);
+      return buf[0];
+    }
+    p.compute(feed_, row, buf);  // a probability or log probability per class
+    return buf[1];
+  }
+
+  template <typename F>
+  void forEachInput(const double* x, F f) const {
+    std::vector<double> row(x, x + inputs_);
+    for (size_t i = 0; i < members_.size(); ++i) {
+      f(i, row.data());
+      if (i + 1 < members_.size()) row.push_back(fed(i, row.data()));
+    }
+  }
+
+  bool classifier_;
+  std::vector<Member> members_;
+  std::vector<size_t> order_;
+  Method feed_ = Method::Predict;
+  bool proba_ = false;
+  bool decision_ = false;
+  size_t inputs_ = 0;
+  // A classifier's classes per output, as numbers ("values").
+  std::vector<std::vector<double>> labels_;
+};
+
 }  // namespace
 
 std::unique_ptr<Estimator> makeMultiOutputClassifier(const StepInput& in) {
   return std::make_unique<MultiOutputClassifier>(in);
+}
+
+std::unique_ptr<Estimator> makeClassifierChain(const StepInput& in) {
+  return std::make_unique<ChainEstimator>(in, true);
+}
+
+std::unique_ptr<Estimator> makeRegressorChain(const StepInput& in) {
+  return std::make_unique<ChainEstimator>(in, false);
 }
 
 std::unique_ptr<Estimator> makeOneVsOneClassifier(const StepInput& in) {

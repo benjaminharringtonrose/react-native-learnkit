@@ -340,6 +340,11 @@ def _classes_per_output(final):
     """Each output's classes_ of a classifier with several outputs."""
     if type(final).__name__ == "MultiOutputClassifier":
         return [_unfrozen(e).classes_ for e in final.estimators_]
+    if type(final).__name__ == "ClassifierChain":  # classes_ is in chain order
+        classes = [None] * len(final.order_)
+        for i, k in enumerate(final.order_):
+            classes[k] = _unfrozen(final.estimators_[i]).classes_
+        return classes
     return list(final.classes_)
 
 
@@ -436,18 +441,18 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
     if type(final).__name__ == "VotingClassifier" and final.voting == "soft" and not final.flatten_transform:
         methods.remove("transform")  # one 2-D array per member, not rows
     targets = 1
-    if exported[-1]["type"] == "MultiOutputRegressor":
+    if exported[-1]["type"] in ("MultiOutputRegressor", "RegressorChain"):
         targets = len(exported[-1]["estimators"])
     elif exported[-1]["type"] == "MLPRegressor":
         targets = len(exported[-1]["layers"][-1]["intercept"])  # one output unit per target
     if targets > 1:
         methods = ["predict"]  # the runtime predicts several targets; apply etc. stay single-target
-    multi_output = exported[-1]["type"] == "MultiOutputClassifier"
+    multi_output = exported[-1]["type"] in ("MultiOutputClassifier", "ClassifierChain")
     if multi_output:
         # A label per output; trees, forests and k-neighbours fitted on several
         # class columns are written as one copy per output, without their
         # other methods.
-        methods = [m for m in methods if m in ("predict", "predict_proba")]
+        methods = [m for m in methods if m in ("predict", "predict_proba", "decision_function")]
     output = {"task": task, "methods": methods}
     if targets > 1:
         output["targets"] = targets

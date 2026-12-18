@@ -138,7 +138,7 @@ try:
     from sklearn.model_selection import FixedThresholdClassifier, TunedThresholdClassifierCV
 except ImportError:
     FixedThresholdClassifier = TunedThresholdClassifierCV = None
-from sklearn.multioutput import MultiOutputClassifier, MultiOutputRegressor
+from sklearn.multioutput import ClassifierChain, MultiOutputClassifier, MultiOutputRegressor, RegressorChain
 from sklearn.svm import SVC, SVR, LinearSVC, LinearSVR, NuSVC, NuSVR, OneClassSVM
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
@@ -194,6 +194,14 @@ def two_labels(numbers=False):
     if numbers:
         return X, np.column_stack([y.map({"setosa": 0, "versicolor": 1, "virginica": 2}).to_numpy(), size])
     return X, np.column_stack([y.to_numpy(), np.array(["small", "medium", "large"])[size]]).astype(object)
+
+
+def multilabel(n=300, labels=4, seed=3):
+    """make_multilabel_classification: count-like features, 0/1 per label."""
+    from sklearn.datasets import make_multilabel_classification
+
+    X, Y = make_multilabel_classification(n_samples=n, n_features=8, n_classes=labels, n_labels=2, random_state=seed)
+    return pd.DataFrame(X, columns=[f"f{i}" for i in range(8)]), Y
 
 
 def churn_two_labels():
@@ -1231,6 +1239,22 @@ def fixtures():
     add("multi_output_classifier_radius", RadiusNeighborsClassifier(radius=1.0, outlier_label="most_frequent"),
         two_labels())
 
+    # Chains: each estimator also reads the earlier ones' values.
+    add("classifier_chain_logistic", ClassifierChain(LogisticRegression(max_iter=1000), order="random", random_state=0),
+        multilabel())
+    add("classifier_chain_proba",
+        ClassifierChain(make_pipeline(StandardScaler(), LogisticRegression()), chain_method="predict_proba"),
+        multilabel())
+    add("classifier_chain_log_proba", ClassifierChain(GaussianNB(), chain_method="predict_log_proba", order=[3, 1, 0, 2]),
+        multilabel())
+    add("classifier_chain_decision", ClassifierChain(LinearSVC(), chain_method="decision_function"), multilabel())
+    add("classifier_chain_tree", ClassifierChain(DecisionTreeClassifier(max_depth=4, random_state=0)), multilabel())
+    add("classifier_chain_scaled", make_pipeline(StandardScaler(), ClassifierChain(SVC(probability=True, random_state=0))),
+        multilabel(n=120))
+    add("regressor_chain_ridge", RegressorChain(Ridge(), order=[1, 0]), two_targets())
+    add("regressor_chain_forest", RegressorChain(RandomForestRegressor(n_estimators=8, max_depth=4, random_state=0)),
+        two_targets())
+
     # Clustering: predict (the nearest centre) and transform (distances).
     # Extra rows sit on a centre and halfway between two.
     def on_centers(model_X):
@@ -1656,10 +1680,15 @@ def expected_outputs(model, rows, doc):
         final, Xt = _final_and_input(model, rows)
         values = np.asarray(final.predict_joint_log_proba(Xt), dtype=float)
         out["predict_joint_log_proba"] = [[None if np.isnan(v) else float(v) for v in row] for row in values]
-    # A classifier with several outputs runs predict and predict_proba only.
-    multi_output = doc["steps"][-1]["type"] == "MultiOutputClassifier"
+    # A MultiOutputClassifier runs predict and predict_proba only. A
+    # ClassifierChain has predict_log_proba, np.log(predict_proba), when its
+    # members have predict_proba (scikit-learn offers it either way).
+    final_type = doc["steps"][-1]["type"]
+    no_extra = final_type == "MultiOutputClassifier" or (
+        final_type == "ClassifierChain" and "predict_proba" not in doc["output"]["methods"]
+    )
     for method in EXTRA_METHODS:
-        if hasattr(model, method) and not multi_output:
+        if hasattr(model, method) and not no_extra:
             values = np.asarray(getattr(model, method)(rows), dtype=float)
             out[method] = [[None if np.isnan(v) else float(v) for v in row] for row in values.reshape(len(values), -1)]
     # inverse_transform, of scikit-learn's transform output for the sample.

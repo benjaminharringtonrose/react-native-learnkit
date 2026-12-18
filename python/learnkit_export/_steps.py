@@ -573,6 +573,39 @@ def _multi_output_classifier(step):
     return {"type": "MultiOutputClassifier", "estimators": members}
 
 
+def _chain(step, classifier):
+    """ClassifierChain / RegressorChain: the estimators in chain order, each
+    reading the input and the earlier ones' values (sklearn's
+    _BaseChain._get_predictions)."""
+    name = type(step).__name__
+    order = [int(i) for i in step.order_]
+    members = []
+    for i, est in enumerate(step.estimators_):
+        if classifier:
+            classes = np.asarray(_unfrozen(est).classes_)
+            members.append(_nested_pipeline(name, str(i), est, "classification", len(classes), labels=classes))
+        else:
+            members.append(_nested_pipeline(name, str(i), est, "regression"))
+    doc = {"type": name, "order": order, "estimators": members}
+    if classifier:
+        doc["chain_method"] = getattr(step, "chain_method_", "predict")
+        values = [None] * len(order)
+        for i, est in enumerate(step.estimators_):  # numbers: scikit-learn fits a chain on a numeric Y
+            values[order[i]] = _floats(_unfrozen(est).classes_, f"{name}.classes_[{order[i]}]")
+        doc["values"] = values
+    return doc
+
+
+@register("ClassifierChain")
+def _classifier_chain(step):
+    return _chain(step, True)
+
+
+@register("RegressorChain")
+def _regressor_chain(step):
+    return _chain(step, False)
+
+
 # Regressors whose predict is X @ coef_ + intercept_ (sklearn's LinearModel),
 # fitted by different solvers. PassiveAggressiveRegressor left scikit-learn in
 # 1.10.
@@ -1013,6 +1046,8 @@ ENSEMBLES = (
     "TransformedTargetRegressor",
     "MultiOutputRegressor",
     "MultiOutputClassifier",
+    "ClassifierChain",
+    "RegressorChain",
     "FixedThresholdClassifier",
     "TunedThresholdClassifierCV",
 )
@@ -1041,7 +1076,7 @@ def ensemble_members(step):
         return [(str(k), cc.estimator) for k, cc in enumerate(step.calibrated_classifiers_)]
     if name == "TransformedTargetRegressor":
         return [("regressor", step.regressor_)]
-    if name in ("MultiOutputRegressor", "MultiOutputClassifier"):
+    if name in ("MultiOutputRegressor", "MultiOutputClassifier", "ClassifierChain", "RegressorChain"):
         return [(str(t), e) for t, e in enumerate(step.estimators_)]
     if name in ("FixedThresholdClassifier", "TunedThresholdClassifierCV"):
         return [("estimator", getattr(step, "estimator_", None) or step.estimator)]

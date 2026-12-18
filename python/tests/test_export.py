@@ -284,6 +284,24 @@ def test_multi_output_classifiers_list_classes_per_output():
 
 
 
+def test_chains_record_their_order_and_what_they_feed_on():
+    from sklearn.datasets import make_multilabel_classification
+    from sklearn.linear_model import LogisticRegression, Ridge
+    from sklearn.multioutput import ClassifierChain, RegressorChain
+
+    X, Y = make_multilabel_classification(n_samples=80, n_classes=3, random_state=0)
+    chain = ClassifierChain(LogisticRegression(), order=[2, 0, 1], chain_method="predict_proba").fit(X, Y)
+    doc = build_document(chain)
+    step = doc["steps"][0]
+    assert step["order"] == [2, 0, 1] and step["chain_method"] == "predict_proba"
+    assert step["values"] == [[0.0, 1.0]] * 3
+    assert len(step["estimators"][2]["steps"][0]["coef"][0]) == X.shape[1] + 2  # the input and two earlier labels
+    assert doc["output"]["classes"] == [[0, 1]] * 3 and doc["schema_version"] == 3
+    assert doc["output"]["methods"] == ["predict", "predict_proba", "decision_function"]
+    reg = build_document(RegressorChain(Ridge(), order=[1, 0]).fit(X, Y.astype(float)[:, :2]))
+    assert reg["output"]["targets"] == 2 and reg["steps"][0]["order"] == [1, 0] and reg["schema_version"] == 1
+
+
 def test_hist_gradient_boosting_links():
     from sklearn.ensemble import HistGradientBoostingRegressor
 

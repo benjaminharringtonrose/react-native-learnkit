@@ -8,6 +8,9 @@
   a label per output (`model.predict<string[]>(rows)`), `predictProba` each
   output's probabilities side by side, and `outputClasses` (native, web and
   worklets) each output's classes; `targets` is the number of outputs.
+- `ClassifierChain` (every `chain_method`; `predict`, `predict_proba`,
+  `predict_log_proba`, `decision_function`) and `RegressorChain`: each
+  estimator also reads the earlier ones' values, in the chain's order.
 - Format: `schema_version` 3, for these files only (`output.classes` a list
   per output). Other files are written as before and load in earlier
   runtimes; a 0.14 runtime refuses a version 3 file and says to upgrade.

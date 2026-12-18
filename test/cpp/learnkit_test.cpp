@@ -1285,7 +1285,7 @@ void testMultiOutputClassifier() {
         load(doc(v3, features, "[" + lr("1") + "]",
                  "{\"task\": \"classification\", \"classes\": [[0, 1], [0, 1]], \"methods\": [\"predict\"]}"));
       },
-      "which only a final MultiOutputClassifier step predicts", "a single-output model");
+      "which only a final MultiOutputClassifier or ClassifierChain step", "a single-output model");
   // The sample: a label per output, each one of that output's classes.
   auto sample = [](const char* predict) {
     return std::string(", \"sample\": {\"inputs\": [{\"x0\": 2}], \"outputs\": {\"predict\": [") + predict + "]}}";
@@ -1296,6 +1296,82 @@ void testMultiOutputClassifier() {
              "'sample.outputs.predict[0][1]' is not one of 'output.classes[1]'", "a sample label from another output");
   throwsWith([&] { load(doc(v3, features, steps, output, sample("\"yes\""))); },
              "must hold a label for each of the 2 outputs", "a sample with one label");
+}
+
+void testChains() {
+  std::printf("chains\n");
+  const std::string v3 = "\"format\": \"learnkit\", \"schema_version\": 3";
+  const std::string features = "[{\"name\": \"x0\", \"type\": \"number\"}]";
+  // Member 0 (output 1) reads x0; member 1 (output 0) reads x0 and member 0's label.
+  const std::string m0 =
+      "{\"name\": \"0\", \"steps\": [{\"type\": \"LogisticRegression\", \"coef\": [[1]], \"intercept\": [0], "
+      "\"proba\": \"logistic\"}]}";
+  const std::string m1 =
+      "{\"name\": \"1\", \"steps\": [{\"type\": \"LogisticRegression\", \"coef\": [[0, 10]], \"intercept\": [-5], "
+      "\"proba\": \"logistic\"}]}";
+  auto chain = [&](const std::string& fields) {
+    return "[{\"type\": \"ClassifierChain\", \"estimators\": [" + m0 + ", " + m1 + "]" + fields + "}]";
+  };
+  const std::string output =
+      "{\"task\": \"classification\", \"classes\": [[0, 1], [0, 1]], \"methods\": [\"predict\", \"predict_proba\"]}";
+  const std::string ok = ", \"order\": [1, 0], \"chain_method\": \"predict\", \"values\": [[0, 1], [0, 1]]";
+  {
+    auto m = load(doc(v3, features, chain(ok), output));
+    const auto p = runRows(*m, Method::Predict, {2.0, -2.0});
+    // x0 = 2: output 1 is class 1, which output 0 reads (10 - 5 > 0); x0 = -2: both 0.
+    check(p.size() == 4 && p[0] == 1 && p[1] == 1 && p[2] == 0 && p[3] == 0, "chain: each reads the earlier labels");
+    check(std::find(m->methods.begin(), m->methods.end(), "predict_log_proba") != m->methods.end(),
+          "chain: predict_log_proba");
+  }
+  throwsWith(
+      [&] {
+        load(doc(v3, features,
+                 chain(", \"order\": [1, 1], \"chain_method\": \"predict\", \"values\": [[0, 1], [0, 1]]"), output));
+      },
+      "'steps[0].order' must list each output once", "order repeats an output");
+  throwsWith(
+      [&] {
+        load(doc(v3, features,
+                 chain(", \"order\": [1, 2], \"chain_method\": \"predict\", \"values\": [[0, 1], [0, 1]]"), output));
+      },
+      "'steps[0].order[1]' must be a whole number from 0 to 1", "order out of range");
+  throwsWith(
+      [&] {
+        load(doc(v3, features, chain(", \"order\": [1, 0], \"chain_method\": \"score\", \"values\": [[0, 1], [0, 1]]"),
+                 output));
+      },
+      "'steps[0].chain_method' must be predict", "an unknown chain_method");
+  throwsWith(
+      [&] {
+        load(doc(v3, features, chain(", \"order\": [1, 0], \"chain_method\": \"predict\", \"values\": [[0, 1]]"),
+                 output));
+      },
+      "'steps[0].values' must have one list per output (2)", "values per output");
+  throwsWith(
+      [&] {
+        load(doc(v3, features, chain(", \"order\": [1, 0], \"chain_method\": \"predict\", \"values\": [[0, 1], [0]]"),
+                 output));
+      },
+      "steps[0].values[1]", "values per class");
+  throwsWith(
+      [&] {
+        load(doc(v3, features,
+                 "[{\"type\": \"ClassifierChain\", \"estimators\": [" + m0 + ", " + m0 +
+                     "], \"order\": [0, 1], \"chain_method\": \"predict\", \"values\": [[0, 1], [0, 1]]}]",
+                 output));
+      },
+      "'steps[0].estimators[1].steps[0].coef[0]' has 1 values but the step receives columns: 2",
+      "a member that ignores the chain");
+  // RegressorChain: a value per target.
+  {
+    const std::string r =
+        "[{\"type\": \"RegressorChain\", \"order\": [0, 1], \"estimators\": [{\"name\": \"0\", \"steps\": [{\"type\": "
+        "\"Ridge\", \"coef\": [2], \"intercept\": 1}]}, {\"name\": \"1\", \"steps\": [{\"type\": \"Ridge\", \"coef\": "
+        "[0, 3], \"intercept\": 0}]}]}]";
+    auto m = load(doc(kHeader, features, r, "{\"task\": \"regression\", \"targets\": 2, \"methods\": [\"predict\"]}"));
+    const auto p = runRows(*m, Method::Predict, {1.0});
+    check(p.size() == 2 && p[0] == 3 && p[1] == 9, "regressor chain: the second reads the first");
+  }
 }
 
 void testV014Steps() {
@@ -3262,6 +3338,7 @@ int main(int argc, char** argv) {
       testRunErrors();
       testV014Steps();
       testMultiOutputClassifier();
+      testChains();
       testErrors();
       testIntegrity();
       testInspect();

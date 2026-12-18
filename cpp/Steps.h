@@ -494,6 +494,9 @@ std::unique_ptr<Estimator> makeTransformedTargetRegressor(const StepInput& in);
 std::unique_ptr<Estimator> makeMultiOutputRegressor(const StepInput& in);
 // MultiOutputClassifier: one classifier per output (in.outputClasses).
 std::unique_ptr<Estimator> makeMultiOutputClassifier(const StepInput& in);
+// ClassifierChain, RegressorChain: each estimator also reads the earlier ones' values.
+std::unique_ptr<Estimator> makeClassifierChain(const StepInput& in);
+std::unique_ptr<Estimator> makeRegressorChain(const StepInput& in);
 std::unique_ptr<Estimator> makeOneVsOneClassifier(const StepInput& in);
 
 // Clustering.cpp: KMeans, MiniBatchKMeans.

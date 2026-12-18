@@ -182,6 +182,8 @@ const std::vector<StepKind>& stepKinds() {
       {"TransformedTargetRegressor", Role::Regressor, nullptr, makeTransformedTargetRegressor},
       {"MultiOutputRegressor", Role::Regressor, nullptr, makeMultiOutputRegressor},
       {"MultiOutputClassifier", Role::Classifier, nullptr, makeMultiOutputClassifier},
+      {"ClassifierChain", Role::Classifier, nullptr, makeClassifierChain},
+      {"RegressorChain", Role::Regressor, nullptr, makeRegressorChain},
       {"GaussianNB", Role::Classifier, nullptr, makeGaussianNB},
       {"MultinomialNB", Role::Classifier, nullptr, makeDiscreteNB},
       {"BernoulliNB", Role::Classifier, nullptr, makeDiscreteNB},
@@ -379,8 +381,11 @@ void readSteps(const Value& root, Model& m) {
     const Value* type = steps.size() > 0 && elementIsObject(steps, steps.size() - 1)
                             ? steps.at(steps.size() - 1).find("type")
                             : nullptr;
-    if (!type || !type->isString() || type->string() != "MultiOutputClassifier") {
-      fail("'output.classes' lists classes per output, which only a final MultiOutputClassifier step predicts");
+    if (!type || !type->isString() ||
+        (type->string() != "MultiOutputClassifier" && type->string() != "ClassifierChain")) {
+      fail(
+          "'output.classes' lists classes per output, which only a final MultiOutputClassifier or ClassifierChain step "
+          "predicts");
     }
   }
   Chain chain = readChain(root, "", "", names, kinds, m.strings, m.classes.size(), m.task,
@@ -906,7 +911,8 @@ Model::LogProba logProbaFor(const std::string& finalType) {
                                                              "GradientBoostingClassifier",
                                                              "MLPClassifier",
                                                              "SVC",
-                                                             "NuSVC"};
+                                                             "NuSVC",
+                                                             "ClassifierChain"};
   // Own: the step computes it (naive Bayes; a threshold classifier passes on
   // its estimator's).
   static const std::unordered_set<std::string> own = {"GaussianNB",
