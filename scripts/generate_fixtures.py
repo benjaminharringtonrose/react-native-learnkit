@@ -117,6 +117,7 @@ from sklearn.pipeline import FeatureUnion, make_pipeline, make_union
 from sklearn.preprocessing import (
     FunctionTransformer,
     QuantileTransformer,
+    SplineTransformer,
     LabelBinarizer,
     LabelEncoder,
     MultiLabelBinarizer,
@@ -540,6 +541,20 @@ def fixtures():
     add("quantile_missing", make_pipeline(QuantileTransformer(output_distribution="normal", n_quantiles=200),
                                           SimpleImputer(), LogisticRegression(max_iter=2000)), with_missing())
     add("quantile_logistic", make_pipeline(QuantileTransformer(), LogisticRegression(max_iter=2000)), cancer())
+
+    # SplineTransformer: every extrapolation; rows past the knots.
+    for ex in ("constant", "linear", "continue", "periodic"):
+        add(f"spline_{ex}", SplineTransformer(n_knots=5, degree=3, extrapolation=ex), diabetes(), extra=wide)
+    add("spline_error", SplineTransformer(), diabetes())
+    add("spline_degree1_linear", SplineTransformer(n_knots=4, degree=1, extrapolation="linear", include_bias=False),
+        diabetes(), extra=wide)
+    add("spline_quantile_knots",
+        make_pipeline(SplineTransformer(n_knots=6, degree=2, knots="quantile"), Ridge()), diabetes(), extra=wide)
+    add("spline_periodic_degree0", SplineTransformer(n_knots=7, degree=0, extrapolation="periodic"), diabetes(),
+        extra=wide)
+    if has_param(SplineTransformer, "handle_missing"):
+        add("spline_missing", make_pipeline(SplineTransformer(handle_missing="zeros"), LogisticRegression(max_iter=3000)),
+            with_missing())
 
     # FunctionTransformer with numpy functions (each way, for inverse_transform).
     add("function_log1p", FunctionTransformer(np.log1p, inverse_func=np.expm1), cancer())

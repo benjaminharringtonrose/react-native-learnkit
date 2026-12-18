@@ -429,6 +429,7 @@ std::unique_ptr<Transformer> makeKBinsDiscretizer(const StepInput& in);
 std::unique_ptr<Transformer> makePolynomialFeatures(const StepInput& in);
 std::unique_ptr<Transformer> makePowerTransformer(const StepInput& in);
 std::unique_ptr<Transformer> makeQuantileTransformer(const StepInput& in);
+std::unique_ptr<Transformer> makeSplineTransformer(const StepInput& in);
 // FunctionTransformer with an element-wise numpy function (or none) each way.
 std::unique_ptr<Transformer> makeFunctionTransformer(const StepInput& in);
 

@@ -1510,6 +1510,27 @@ void testPreprocessing16() {
       },
       "'steps[0].initial' outputs 2 columns but the step keeps 1", "IterativeImputer initial width");
 
+  // SplineTransformer: degree-1 B-splines on knots 0, 1, 2 are hat functions.
+  const std::string spline =
+      "[{\"type\": \"SplineTransformer\", \"degree\": 1, \"n_splines\": 3, \"extrapolation\": \"error\", "
+      "\"include_bias\": true, \"handle_missing\": \"error\", \"splines\": [{\"knots\": [-1, 0, 1, 2, 3], "
+      "\"coef\": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], \"flat\": false}]}]";
+  auto st = pipeline(1, spline, kTransform);
+  check(sameValues(runRows(*st, Method::Transform, {0.25, 2}), {0.75, 0.25, 0, 0, 0, 1}),
+        "SplineTransformer: hat functions, the right end");
+  throwsWith([&] { runRows(*st, Method::Transform, {2.5}); }, "beyond the limits of the knots",
+             "SplineTransformer extrapolation error");
+  throwsWith(
+      [&] {
+        pipeline(1,
+                 "[{\"type\": \"SplineTransformer\", \"degree\": 1, \"n_splines\": 3, "
+                 "\"extrapolation\": \"continue\", \"include_bias\": true, \"handle_missing\": "
+                 "\"error\", \"splines\": [{\"knots\": [0, 1, 2], \"coef\": [[1, 0, 0]], "
+                 "\"flat\": false}]}]",
+                 kTransform);
+      },
+      "must have at least 4 knots", "SplineTransformer: too few knots");
+
   // A ColumnTransformer branch's weight; FeatureUnion reads every column.
   auto weighted = pipeline(2,
                            "[{\"type\": \"ColumnTransformer\", \"transformers\": [{\"name\": \"a\", \"columns\": [1], "

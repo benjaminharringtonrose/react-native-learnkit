@@ -1438,6 +1438,45 @@ def _quantile_transformer(step):
     }
 
 
+@register("SplineTransformer")
+def _spline_transformer(step):
+    # Each column's B-splines as scipy holds them: knots, degree and the
+    # coefficients. For "constant" and "linear" extrapolation, scipy's values
+    # (and slopes) at the ends, which transform extends past them.
+    # transform's `degree += 1` (for degree <= 1, "linear") carries on to the
+    # next columns: each column's range and extension follow it.
+    flat = np.asarray(getattr(step, "_unique_knot_mask", np.zeros(len(step.bsplines_), dtype=bool)))
+    splines = []
+    degree = step.degree
+    for j, spl in enumerate(step.bsplines_):
+        doc = {
+            "knots": _floats(spl.t, f"SplineTransformer.bsplines_[{j}].t"),
+            "coef": [_floats(row, f"SplineTransformer.bsplines_[{j}].c") for row in np.asarray(spl.c)],
+            "flat": bool(flat[j]),
+        }
+        if step.extrapolation in ("constant", "linear") and not flat[j]:
+            doc["lo"], doc["hi"] = int(degree), int(len(spl.t) - degree - 1)
+            xmin, xmax = spl.t[doc["lo"]], spl.t[doc["hi"]]
+            doc["f_min"] = _floats(spl(xmin), "SplineTransformer f_min")
+            doc["f_max"] = _floats(spl(xmax), "SplineTransformer f_max")
+            if step.extrapolation == "linear":
+                doc["fp_min"] = _floats(spl(xmin, nu=1), "SplineTransformer fp_min")
+                doc["fp_max"] = _floats(spl(xmax, nu=1), "SplineTransformer fp_max")
+                if degree <= 1:
+                    degree += 1
+                doc["extend"] = int(degree)
+        splines.append(doc)
+    return {
+        "type": "SplineTransformer",
+        "degree": int(step.degree),
+        "n_splines": int(np.asarray(step.bsplines_[0].c).shape[1]),
+        "extrapolation": step.extrapolation,
+        "include_bias": bool(step.include_bias),
+        "handle_missing": getattr(step, "handle_missing", "error"),
+        "splines": splines,
+    }
+
+
 # The element-wise numpy functions a FunctionTransformer may use, by the
 # name the file gives them (cpp/Preprocessing.cpp, unaryNames()).
 NUMPY_FUNCTIONS = {

@@ -12,6 +12,8 @@ The rest of preprocessing.
   and a decision per label.
 - `QuantileTransformer` (`"uniform"` and `"normal"`), `inverse_transform`
   included.
+- `SplineTransformer`: every `extrapolation`, uniform and quantile knots,
+  `include_bias`, `handle_missing`.
 - `IterativeImputer`, with any supported regressor as its estimator
   (`BayesianRidge` by default) and every option but `sample_posterior`,
   which draws at random.
