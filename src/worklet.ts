@@ -32,14 +32,33 @@ export function toArray(out: Float64Array, start: number = 0, end: number = out.
   return result;
 }
 
-/** @internal Class labels for a classifier's class indices; values for a regressor. */
-export function labelsOf(out: Float64Array, classes: ReadonlyArray<ClassLabel>, targets = 1): Prediction[] {
+/**
+ * @internal Class labels for a classifier's class indices; values for a
+ * regressor. With `outputClasses` (a classifier with several outputs), an
+ * array of labels per row, one from each output's classes.
+ */
+export function labelsOf(
+  out: Float64Array,
+  classes: ReadonlyArray<ClassLabel>,
+  targets = 1,
+  outputClasses?: ReadonlyArray<ReadonlyArray<ClassLabel>>,
+): Prediction[] {
   'worklet';
   if (targets > 1) {
-    // Multi-output regression: one array of `targets` values per row.
+    // Several outputs: one array of `targets` values (or labels) per row.
     const rows = out.length / targets;
-    const values: number[][] = new Array(rows);
-    for (let r = 0; r < rows; r++) values[r] = toArray(out, r * targets, (r + 1) * targets);
+    const values: Prediction[][] = new Array(rows);
+    for (let r = 0; r < rows; r++) {
+      if (outputClasses) {
+        const row: ClassLabel[] = new Array(targets);
+        for (let k = 0; k < targets; k++) {
+          row[k] = (outputClasses[k] as ReadonlyArray<ClassLabel>)[out[r * targets + k] as number] as ClassLabel;
+        }
+        values[r] = row;
+      } else {
+        values[r] = toArray(out, r * targets, (r + 1) * targets);
+      }
+    }
     return values as unknown as Prediction[];
   }
   if (classes.length === 0) return toArray(out);
@@ -292,7 +311,7 @@ export function neighborsOf(out: Float64Array, rows: number): KNeighbors {
  */
 export function workletPredict<P = Prediction>(model: WorkletModel, input: Rows): P[] {
   'worklet';
-  return labelsOf(model.predict(input), model.classes ?? [], model.targets ?? 1) as unknown as P[];
+  return labelsOf(model.predict(input), model.classes ?? [], model.targets ?? 1, model.outputClasses) as unknown as P[];
 }
 
 /**

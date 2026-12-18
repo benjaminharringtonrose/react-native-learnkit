@@ -181,6 +181,10 @@ const std::vector<StepKind>& stepKinds() {
       {"BaggingRegressor", Role::Regressor, nullptr, makeBaggingRegressor},
       {"TransformedTargetRegressor", Role::Regressor, nullptr, makeTransformedTargetRegressor},
       {"MultiOutputRegressor", Role::Regressor, nullptr, makeMultiOutputRegressor},
+      {"MultiOutputClassifier", Role::Classifier, nullptr, makeMultiOutputClassifier},
+      {"ClassifierChain", Role::Classifier, nullptr, makeClassifierChain},
+      {"OutputCodeClassifier", Role::Classifier, nullptr, makeOutputCodeClassifier},
+      {"RegressorChain", Role::Regressor, nullptr, makeRegressorChain},
       {"GaussianNB", Role::Classifier, nullptr, makeGaussianNB},
       {"MultinomialNB", Role::Classifier, nullptr, makeDiscreteNB},
       {"BernoulliNB", Role::Classifier, nullptr, makeDiscreteNB},
@@ -314,7 +318,7 @@ struct Chain {
 // ("'output.task' is regression").
 Chain readChain(const Value& parent, const std::string& path, const std::string& prefix, ColumnNames names,
                 std::vector<ColumnKind> kinds, StringTable& strings, size_t numClasses, Task task,
-                const std::string& need) {
+                const std::string& need, const std::vector<size_t>& outputClasses = {}) {
   const Value& steps = requireArray(parent, "steps", path);
   if (steps.size() == 0) fail("'" + path + "steps' must not be empty");
   Chain chain;
@@ -328,7 +332,7 @@ Chain readChain(const Value& parent, const std::string& path, const std::string&
     const StepKind* kind = findStepKind(type);
     if (!kind) fail(label + " is not supported by this version of react-native-learnkit; see docs/supported-models.md");
     if (chain.estimator) fail(label + " comes after the final estimator (" + chain.types.back() + ")");
-    StepInput in{json, stepPath, label, names, kinds, strings, numClasses};
+    StepInput in{json, stepPath, label, names, kinds, strings, numClasses, outputClasses};
     if (kind->role == Role::Transformer) {
       auto t = kind->transformer(in);
       checkKinds(*t);
@@ -370,8 +374,25 @@ void readSteps(const Value& root, Model& m) {
     names.push_back(f.name);
     kinds.push_back(columnKind(f.type));
   }
+  std::vector<size_t> outputClasses;
+  for (const auto& c : m.outputClasses) outputClasses.push_back(c.size());
+  if (!outputClasses.empty()) {
+    // Only these final steps read classes per output (OneVsRestClassifier
+    // and MLPClassifier fitted on a label indicator).
+    static const std::unordered_set<std::string> multiOutput = {"MultiOutputClassifier", "ClassifierChain",
+                                                                "OneVsRestClassifier", "MLPClassifier"};
+    const Value& steps = requireArray(root, "steps", "");
+    const Value* type = steps.size() > 0 && elementIsObject(steps, steps.size() - 1)
+                            ? steps.at(steps.size() - 1).find("type")
+                            : nullptr;
+    if (!type || !type->isString() || !multiOutput.count(type->string())) {
+      fail(
+          "'output.classes' lists classes per output, which only a final MultiOutputClassifier, ClassifierChain, "
+          "OneVsRestClassifier or MLPClassifier step predicts");
+    }
+  }
   Chain chain = readChain(root, "", "", names, kinds, m.strings, m.classes.size(), m.task,
-                          "'output.task' is " + std::string(taskName(m.task)));
+                          "'output.task' is " + std::string(taskName(m.task)), outputClasses);
   if (!chain.estimator && m.task != Task::Transform) {
     fail("'output.task' is " + std::string(taskName(m.task)) + " but the pipeline has no final estimator");
   }
@@ -449,6 +470,24 @@ void deriveMethods(Model& m) {
   }
 }
 
+// A list of class labels, each a string or a number.
+std::vector<Label> readLabels(const Value& list, const std::string& path) {
+  std::vector<Label> labels;
+  for (size_t i = 0; i < list.size(); ++i) {
+    Label label;
+    if (list.type() == Value::Type::NumberArray || list.at(i).isNumber()) {
+      label.isNumber = true;
+      label.number = list.numberAt(i);
+    } else if (list.at(i).isString()) {
+      label.text = list.at(i).string();
+    } else {
+      fail("'" + path + "[" + std::to_string(i) + "]' must be a string or a number");
+    }
+    labels.push_back(std::move(label));
+  }
+  return labels;
+}
+
 void readOutput(const Value& root, Model& m) {
   const Value& output = requireObject(root, "output", "");
   m.task = parseTask(requireString(output, "task", "output."));
@@ -458,17 +497,22 @@ void readOutput(const Value& root, Model& m) {
     if (!classes || !classes->isArray() || classes->size() < 2) {
       fail("'output.classes' must list at least two classes for a classifier");
     }
-    for (size_t i = 0; i < classes->size(); ++i) {
-      Label label;
-      if (classes->type() == Value::Type::NumberArray || classes->at(i).isNumber()) {
-        label.isNumber = true;
-        label.number = classes->numberAt(i);
-      } else if (classes->at(i).isString()) {
-        label.text = classes->at(i).string();
-      } else {
-        fail("'output.classes[" + std::to_string(i) + "]' must be a string or a number");
+    // A list per output: a classifier with several outputs (schema 3).
+    if (classes->type() == Value::Type::Array && classes->at(0).isArray()) {
+      if (m.schemaVersion < kMultiOutputSchemaVersion) {
+        fail("'output.classes' lists classes per output, which needs schema_version " +
+             std::to_string(kMultiOutputSchemaVersion) + " (the file has " + std::to_string(m.schemaVersion) + ")");
       }
-      m.classes.push_back(std::move(label));
+      for (size_t k = 0; k < classes->size(); ++k) {
+        const std::string path = "output.classes[" + std::to_string(k) + "]";
+        if (!classes->at(k).isArray() || classes->at(k).size() == 0) {
+          fail("'" + path + "' must list the output's classes");
+        }
+        m.outputClasses.push_back(readLabels(classes->at(k), path));
+      }
+      m.targets = m.outputClasses.size();
+    } else {
+      m.classes = readLabels(*classes, "output.classes");
     }
   } else if (classes) {
     fail("'output.classes' is only allowed when output.task is classification");
@@ -482,9 +526,16 @@ void readOutput(const Value& root, Model& m) {
       fail("'output.targets' must be a whole number from 1 to " + std::to_string(1 << 20));
     }
     m.targets = static_cast<size_t>(t);
-    if (m.targets != 1 && m.task != Task::Regression) {
+    if (t != 1 && m.task != Task::Regression) {
       fail("'output.targets' can be more than 1 only when output.task is regression");
     }
+  }
+  if (const Value* names = output.find("names")) {
+    if (m.targets < 2) fail("'output.names' is only allowed for a model with several outputs");
+    if (!names->isArray() || names->size() != m.targets) {
+      fail("'output.names' must name each of the " + std::to_string(m.targets) + " outputs");
+    }
+    m.outputNames = readLabels(*names, "output.names");
   }
   const Value& methods = requireArray(output, "methods", "output.");
   if (methods.size() == 0) fail("'output.methods' must not be empty");
@@ -596,7 +647,27 @@ void readSample(const Value& root, Model& m) {
     out.values.reserve(rows * out.width);
     for (size_t r = 0; r < rows; ++r) {
       const std::string path = "sample.outputs." + name + "[" + std::to_string(r) + "]";
-      if (out.method == Method::Predict && m.task == Task::Classification) {
+      if (out.method == Method::Predict && !m.outputClasses.empty()) {
+        // A label per output, each one of that output's classes.
+        const Value& entry = values.type() == Value::Type::Array ? values.at(r) : values;
+        if (!entry.isArray() || entry.size() != m.outputClasses.size()) {
+          fail("'" + path + "' must hold a label for each of the " + std::to_string(m.outputClasses.size()) +
+               " outputs");
+        }
+        for (size_t k = 0; k < m.outputClasses.size(); ++k) {
+          const auto& labels = m.outputClasses[k];
+          double index = -1;
+          for (size_t c = 0; c < labels.size() && index < 0; ++c) {
+            const bool match = entry.type() == Value::Type::NumberArray
+                                   ? labels[c].isNumber && labels[c].number == entry.numberAt(k)
+                                   : sameLabel(labels[c], entry.at(k));
+            if (match) index = static_cast<double>(c);
+          }
+          if (index < 0)
+            fail("'" + path + "[" + std::to_string(k) + "]' is not one of 'output.classes[" + std::to_string(k) + "]'");
+          out.values.push_back(index);
+        }
+      } else if (out.method == Method::Predict && m.task == Task::Classification) {
         const Value* entry = values.type() == Value::Type::Array ? &values.at(r) : nullptr;
         double index = -1;
         for (size_t c = 0; c < m.classes.size(); ++c) {
@@ -716,9 +787,9 @@ std::unique_ptr<Transformer> makeTransformer(const std::string& type, const Step
 std::unique_ptr<Estimator> readNestedPipeline(const Value& json, const std::string& path, const std::string& label,
                                               const StepInput& in, Task task, const std::string& owner) {
   Chain chain = readChain(json, path, label + ": ", in.names, in.kinds, in.strings, in.numClasses, task,
-                          owner + " needs " + taskName(task));
+                          owner + " needs " + taskName(task), in.outputClasses);
   if (!chain.estimator) fail(label + " has no final estimator");
-  StepInput self{json, path, label, in.names, in.kinds, in.strings, in.numClasses};
+  StepInput self{json, path, label, in.names, in.kinds, in.strings, in.numClasses, in.outputClasses};
   return makePipelineEstimator(self, std::move(chain.transformers), std::move(chain.estimator));
 }
 
@@ -850,7 +921,8 @@ Model::LogProba logProbaFor(const std::string& finalType) {
                                                              "GradientBoostingClassifier",
                                                              "MLPClassifier",
                                                              "SVC",
-                                                             "NuSVC"};
+                                                             "NuSVC",
+                                                             "ClassifierChain"};
   // Own: the step computes it (naive Bayes; a threshold classifier passes on
   // its estimator's).
   static const std::unordered_set<std::string> own = {"GaussianNB",

@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+- Classifiers with several outputs: `MultiOutputClassifier` with any
+  supported classifier, and decision trees, random forests, extra trees and
+  k-neighbours classifiers fitted on several class columns. `predict` gives
+  a label per output (`model.predict<string[]>(rows)`), `predictProba` each
+  output's probabilities side by side, and `outputClasses` (native, web and
+  worklets) each output's classes; `targets` is the number of outputs.
+- `ClassifierChain` (every `chain_method`; `predict`, `predict_proba`,
+  `predict_log_proba`, `decision_function`) and `RegressorChain`: each
+  estimator also reads the earlier ones' values, in the chain's order.
+- Multilabel `OneVsRestClassifier` and `MLPClassifier` (fitted on a 0/1
+  indicator per label): `predict` gives 0 or 1 per label, `predict_proba`
+  each label's probability.
+- `OutputCodeClassifier`: `predict`, the class whose code is nearest the
+  members' scores.
+- learnkit-export: `export(..., target_encoder=...)` takes the
+  `LabelEncoder`, `LabelBinarizer` or `MultiLabelBinarizer` that encoded
+  `y`, so the app gets the original labels. A label indicator's names go
+  in the new `output.names`, read as `outputNames` (native, web, worklets).
+- Format: `schema_version` 3, for these files only (`output.classes` a list
+  per output). Other files are written as before and load in earlier
+  runtimes; a 0.14 runtime refuses a version 3 file and says to upgrade.
+
 ## 0.14.0
 
 The remaining ensembles and classic classifiers.

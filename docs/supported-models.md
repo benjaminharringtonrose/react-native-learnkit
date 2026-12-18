@@ -51,7 +51,7 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `VotingRegressor` | `predict`, `transform` |
 | `StackingClassifier` (any `stack_method`, `passthrough`) | `predict`, `predict_proba`, `decision_function` (as the final estimator has them), `transform` |
 | `StackingRegressor` | `predict`, `transform` |
-| `OneVsRestClassifier` (single-label) | `predict`, `predict_proba`, `decision_function` (as the members have them) |
+| `OneVsRestClassifier` (single-label; multilabel below) | `predict`, `predict_proba`, `decision_function` (as the members have them) |
 | `OneVsOneClassifier` (not with a precomputed kernel) | `predict`, `decision_function` |
 | `CalibratedClassifierCV` (`sigmoid`, `isotonic`, and from v0.13 `temperature` (scikit-learn 1.8 and later); with `FrozenEstimator` too) | `predict`, `predict_proba` |
 | `FixedThresholdClassifier`, `TunedThresholdClassifierCV` (binary; `response_method` `predict_proba` or `decision_function`; any `pos_label`) | `predict` (the threshold's), `predict_proba`, `decision_function`, `predict_log_proba` (as the estimator has them) |
@@ -61,6 +61,11 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `BaggingClassifier`, `BaggingRegressor` (any supported member, `max_samples`, `max_features`, `bootstrap_features`) | `predict`, `predict_proba`, `predict_log_proba`, `decision_function` (as the members have them) |
 | `NearestCentroid` (`euclidean` or `manhattan`, `shrink_threshold`, any `priors`) | `predict`, and for `euclidean` `predict_proba`, `predict_log_proba`, `decision_function` |
 | `IsotonicRegression` (one column; every `out_of_bounds`; fitted on float64 values) | `predict`, `transform` |
+| `MultiOutputClassifier`, and decision trees, random forests, extra trees and k-neighbours classifiers fitted on several class columns | `predict` (a label per output per row), `predict_proba` (each output's probabilities, side by side) |
+| `ClassifierChain` (any `chain_method`), `RegressorChain`, over numeric input | `predict` (a label or value per output per row); a classifier also `predict_proba`, `predict_log_proba` and `decision_function` (a value per output, as scikit-learn gives them) |
+| Multilabel `OneVsRestClassifier` and `MLPClassifier` (fitted on a 0/1 indicator per label) | `predict` (0 or 1 per label), `predict_proba` (each label's probability), `decision_function` (one-vs-rest, when its members have it); `MLPClassifier` also `predict_log_proba` |
+| `OutputCodeClassifier` | `predict` |
+| `LabelEncoder`, `LabelBinarizer`, `MultiLabelBinarizer` as the export's `target_encoder` (not pipeline steps) | the original labels in `classes` and `predict`, or each output's name in `outputNames` |
 | `MultiOutputRegressor`, and `LinearRegression`, `Ridge`, `Lasso`, `ElasticNet`, decision trees, random forests and extra trees fitted on several targets | `predict` (an array per row) |
 | `TransformedTargetRegressor` (one target; `func`/`inverse_func` numpy functions such as `np.log1p`/`np.expm1`, or a `StandardScaler`, `MinMaxScaler`, `MaxAbsScaler` or `RobustScaler` on the target) | `predict` |
 | `OneHotEncoder`, `OrdinalEncoder` (string and number categories; `drop`, infrequent categories, every `handle_unknown`) | `transform`, `inverse_transform` (without infrequent categories) |
@@ -72,7 +77,7 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `SVC`, `NuSVC` (`kernel` `linear`, `poly`, `rbf` or `sigmoid`; `decision_function_shape` `"ovr"` or `"ovo"`; `break_ties`; `probability=True`; fitted on dense data) | `predict`, `decision_function`, `predict_proba` (with `probability=True`) |
 | `SVR`, `NuSVR` (the same kernels) | `predict` |
 | `OneClassSVM` (the same kernels) | `predict`, `decision_function`, `score_samples` |
-| `MLPClassifier` (binary and multiclass; any `activation`; fitted on float64 data) | `predict`, `predict_proba` |
+| `MLPClassifier` (binary and multiclass, and multilabel below; any `activation`; fitted on float64 data) | `predict`, `predict_proba` |
 | `MLPRegressor` (one target or several) | `predict` (an array per row for several targets) |
 | `GaussianNB`, `BernoulliNB`, `MultinomialNB`, `ComplementNB` | `predict`, `predict_proba`, `predict_log_proba`, and from v0.14 `predict_joint_log_proba` |
 | `CategoricalNB` (category codes from 0; after an `OrdinalEncoder` for strings) | `predict`, `predict_proba`, `predict_log_proba`, `predict_joint_log_proba` |
@@ -114,7 +119,7 @@ An ensemble's members, and a stacking model's final estimator, can be
 whole pipelines of supported steps, other ensembles included.
 
 Not supported yet: `FunctionTransformer` with a function (never: it is
-arbitrary Python), multi-output classifiers (`MultiOutputClassifier`, `ClassifierChain`, and trees or forests fitted on several class columns), `RegressorChain`, multilabel `OneVsRestClassifier` and `MLPClassifier`,
+arbitrary Python), multilabel `RidgeClassifier`,
 and `RandomTreesEmbedding.apply`. From XGBoost and
 LightGBM: categorical features read from pandas categories (encode them
 first, for example with `OrdinalEncoder`), several targets in an exported

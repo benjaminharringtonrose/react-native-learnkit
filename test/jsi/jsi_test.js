@@ -85,7 +85,7 @@ function matrixOf(rows, names) {
   var lk = globalThis.__learnkit;
   check(typeof lk === 'object', '__learnkit installed');
   check(/^\d+\.\d+\.\d+/.test(lk.version), 'version');
-  check(lk.schemaVersion === 2, 'schemaVersion: the newest file version this runtime reads');
+  check(lk.schemaVersion === 3, 'schemaVersion: the newest file version this runtime reads');
   check(Array.isArray(lk.supportedSteps), 'supportedSteps');
 
   var m = lk.loadModel(classifierText);
@@ -99,8 +99,8 @@ function matrixOf(rows, names) {
   check(lk.supportedSteps.indexOf('LogisticRegression') >= 0, 'supportedSteps lists the linear models');
   check(m.hasSample === true && m.sklearnVersion === '1.10.0', 'sample, sklearnVersion');
   var keys = Object.keys(m);
-  ['featureNames', 'dispose', 'predict', 'predictProba', 'decisionFunction', 'predictAsync', 'selfTest',
-    'selfTestAsync'].forEach(function (k) { check(keys.indexOf(k) >= 0, 'getPropertyNames lists ' + k); });
+  ['featureNames', 'outputClasses', 'outputNames', 'dispose', 'predict', 'predictProba', 'decisionFunction',
+    'predictAsync', 'selfTest', 'selfTestAsync'].forEach(function (k) { check(keys.indexOf(k) >= 0, 'getPropertyNames lists ' + k); });
 
   // Methods on row objects and on a Float64Array.
   var matrix = matrixOf(sampleRows, m.featureNames);
@@ -1139,6 +1139,34 @@ function matrixOf(rows, names) {
   asyncTests.push(mo.predictAsync(moDoc.sample.inputs).then(function (p) {
     check(JSON.stringify(p) === JSON.stringify(moPred), 'multi-output predictAsync');
   }));
+  // Multi-output classification: a label per output, each output's classes.
+  var mcDoc = JSON.parse(readText(fixtureDir + 'multi_output_classifier_churn.lk.json'));
+  var mc = api.loadModel(mcDoc);
+  check(mc.classes === undefined && same(mc.outputClasses, mcDoc.output.classes) && mc.targets === 2,
+    'multi-output classifier: outputClasses, no classes, targets 2');
+  check(api.loadModel(JSON.parse(readText(fixtureDir + 'multi_output_ridge.lk.json'))).outputClasses === undefined,
+    'outputClasses: undefined for a regressor');
+  var mcPred = mc.predict(mcDoc.sample.inputs);
+  check(JSON.stringify(mcPred) === JSON.stringify(mcDoc.sample.outputs.predict), 'multi-output classifier predict: labels per row');
+  check(same(mc.predictOne(mcDoc.sample.inputs[0]), mcPred[0]), 'multi-output classifier predictOne');
+  var mcProba = mc.predictProba(mcDoc.sample.inputs);
+  check(mcProba[0].length === 4 && Math.abs(mcProba[0][0] + mcProba[0][1] - 1) < 1e-12 &&
+        Math.abs(mcProba[0][2] + mcProba[0][3] - 1) < 1e-12, 'multi-output predictProba: each output\'s, side by side');
+  check(mc.selfTest().passed, 'multi-output classifier selfTest');
+  asyncTests.push(mc.predictAsync(mcDoc.sample.inputs).then(function (p) {
+    check(JSON.stringify(p) === JSON.stringify(mcPred), 'multi-output classifier predictAsync');
+  }));
+  // Target encoders: the original labels, and a multilabel model's outputs named.
+  var leDoc = JSON.parse(readText(fixtureDir + 'label_encoder_logistic.lk.json'));
+  var le = api.loadModel(leDoc);
+  check(same(le.classes, ['setosa', 'versicolor', 'virginica']) && le.outputNames === undefined &&
+        JSON.stringify(le.predict(leDoc.sample.inputs)) === JSON.stringify(leDoc.sample.outputs.predict),
+    'label encoder: the original labels');
+  var mlbDoc = JSON.parse(readText(fixtureDir + 'multilabel_binarizer_ovr.lk.json'));
+  var mlb = api.loadModel(mlbDoc);
+  check(same(mlb.outputNames, ['food', 'sport', 'tech', 'travel']) && same(mlb.native.outputNames, mlb.outputNames) &&
+        same(mlb.outputClasses, [[0, 1], [0, 1], [0, 1], [0, 1]]) && mlb.selfTest().passed,
+    'multilabel binarizer: outputNames');
   ['ovr_logistic', 'ovo_logistic', 'calibrated_sigmoid_logistic', 'calibrated_isotonic_forest'].forEach(function (name) {
     var d = JSON.parse(readText(fixtureDir + name + '.lk.json'));
     var model = api.loadModel(d);
@@ -1358,6 +1386,9 @@ function matrixOf(rows, names) {
   var multi = fixture('multi_output_forest');
   compare('workletPredict (multi-output)', multi.model, 'W.workletPredict(model, ' + JSON.stringify(multi.rows) + ')',
     multi.model.predict(multi.rows));
+  var labels = fixture('multi_output_classifier_tree');
+  compare('workletPredict (multi-output classifier)', labels.model,
+    'W.workletPredict(model, ' + JSON.stringify(labels.rows) + ')', labels.model.predict(labels.rows));
 
   // model.worklet is the native object, and a disposed model refuses it.
   var w = api.loadModel(classifierText);

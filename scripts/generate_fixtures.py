@@ -114,6 +114,9 @@ from sklearn.neighbors import (
 )
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import (
+    LabelBinarizer,
+    LabelEncoder,
+    MultiLabelBinarizer,
     Binarizer,
     KBinsDiscretizer,
     Normalizer,
@@ -127,7 +130,7 @@ from sklearn.preprocessing import (
     StandardScaler,
     TargetEncoder,
 )
-from sklearn.multiclass import OneVsOneClassifier, OneVsRestClassifier
+from sklearn.multiclass import OutputCodeClassifier, OneVsOneClassifier, OneVsRestClassifier
 from sklearn.experimental import enable_halving_search_cv  # noqa: F401
 from sklearn.metrics import f1_score, make_scorer
 from sklearn.model_selection import GridSearchCV, HalvingRandomSearchCV, RandomizedSearchCV
@@ -138,7 +141,7 @@ try:
     from sklearn.model_selection import FixedThresholdClassifier, TunedThresholdClassifierCV
 except ImportError:
     FixedThresholdClassifier = TunedThresholdClassifierCV = None
-from sklearn.multioutput import MultiOutputRegressor
+from sklearn.multioutput import ClassifierChain, MultiOutputClassifier, MultiOutputRegressor, RegressorChain
 from sklearn.svm import SVC, SVR, LinearSVC, LinearSVR, NuSVC, NuSVR, OneClassSVM
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
@@ -182,6 +185,42 @@ def two_targets():
     """diabetes with a second target: progression and a blood-serum mix."""
     X, y = diabetes()
     return X, np.column_stack([y, 100 * X["s1"] - 50 * X["s5"] + 3])
+
+
+def two_labels(numbers=False):
+    """iris with two class columns: the species and a size from the sepals,
+    as strings (scikit-learn wants every column of the same kind), or with
+    `numbers` as 0, 1, 2."""
+    X, y = iris_named()
+    length = X["sepal length (cm)"]
+    size = np.where(length < 5.4, 0, np.where(length < 6.3, 1, 2))
+    if numbers:
+        return X, np.column_stack([y.map({"setosa": 0, "versicolor": 1, "virginica": 2}).to_numpy(), size])
+    return X, np.column_stack([y.to_numpy(), np.array(["small", "medium", "large"])[size]]).astype(object)
+
+
+def multilabel(n=300, labels=4, seed=3):
+    """make_multilabel_classification: count-like features, 0/1 per label."""
+    from sklearn.datasets import make_multilabel_classification
+
+    X, Y = make_multilabel_classification(n_samples=n, n_features=8, n_classes=labels, n_labels=2, random_state=seed)
+    return pd.DataFrame(X, columns=[f"f{i}" for i in range(8)]), Y
+
+
+def tagged():
+    """multilabel() with each row's labels as a set of tag names, as a
+    MultiLabelBinarizer takes them."""
+    X, Y = multilabel()
+    tags = np.array(["sport", "tech", "food", "travel"])
+    return X, [tuple(tags[row == 1]) for row in Y]
+
+
+def churn_two_labels():
+    """churn with two class columns: whether they left, and whether they visit
+    often."""
+    X, y = churn()
+    often = np.where(X["visits"] > 4, "often", "seldom")
+    return X, np.column_stack([np.asarray(y), often]).astype(object)
 
 
 def halves(data):
@@ -449,8 +488,11 @@ def fixtures():
 
     # native: also save the fitted booster in its library's own format
     # ("json" or "ubj" for XGBoost, "txt" for LightGBM) as <name>.model.<ext>.
-    def add(name, model, data, extra=None, packed=False, native=None):
-        out.append((name, model, data, extra, packed, native))
+    def add(name, model, data, extra=None, packed=False, native=None, target=None):
+        # target: an encoder for y (LabelEncoder, LabelBinarizer,
+        # MultiLabelBinarizer); the model is fitted on what it writes, and the
+        # file names the original labels.
+        out.append((name, model, data, extra, packed, native, target))
 
     # Scalers alone (transform) and in front of an estimator.
     add("standard_scaler", StandardScaler(), diabetes())
@@ -1192,6 +1234,68 @@ def fixtures():
     add("multi_output_regressor_gb",
         MultiOutputRegressor(GradientBoostingRegressor(n_estimators=20, max_depth=2, random_state=0)), two_targets())
 
+    # Multi-output classification: a label per output, each with its own
+    # classes; predict_proba each output's probabilities side by side.
+    add("multi_output_classifier_logistic", MultiOutputClassifier(make_pipeline(StandardScaler(), LogisticRegression())),
+        two_labels())
+    add("multi_output_classifier_svc", MultiOutputClassifier(SVC()), two_labels())
+    add("multi_output_classifier_churn",
+        MultiOutputClassifier(make_pipeline(churn_columns(), LogisticRegression(max_iter=1000))), churn_two_labels(),
+        extra=unseen)
+    add("multi_output_classifier_tree", DecisionTreeClassifier(max_depth=4, random_state=0), two_labels())
+    add("multi_output_classifier_tree_numbers", DecisionTreeClassifier(max_depth=4, random_state=0),
+        two_labels(numbers=True))
+    add("multi_output_classifier_forest", RandomForestClassifier(n_estimators=8, max_depth=4, random_state=0),
+        two_labels())
+    add("multi_output_classifier_extra_trees", ExtraTreesClassifier(n_estimators=8, random_state=0), two_labels())
+    add("multi_output_classifier_knn", make_pipeline(StandardScaler(), KNeighborsClassifier(n_neighbors=7)),
+        two_labels())
+    add("multi_output_classifier_radius", RadiusNeighborsClassifier(radius=1.0, outlier_label="most_frequent"),
+        two_labels())
+
+    # Chains: each estimator also reads the earlier ones' values.
+    add("classifier_chain_logistic", ClassifierChain(LogisticRegression(max_iter=1000), order="random", random_state=0),
+        multilabel())
+    add("classifier_chain_proba",
+        ClassifierChain(make_pipeline(StandardScaler(), LogisticRegression()), chain_method="predict_proba"),
+        multilabel())
+    add("classifier_chain_log_proba", ClassifierChain(GaussianNB(), chain_method="predict_log_proba", order=[3, 1, 0, 2]),
+        multilabel())
+    add("classifier_chain_decision", ClassifierChain(LinearSVC(), chain_method="decision_function"), multilabel())
+    add("classifier_chain_tree", ClassifierChain(DecisionTreeClassifier(max_depth=4, random_state=0)), multilabel())
+    add("classifier_chain_scaled", make_pipeline(StandardScaler(), ClassifierChain(SVC(probability=True, random_state=0))),
+        multilabel(n=120))
+    # Multilabel: a 0/1 indicator per label.
+    add("ovr_multilabel_logistic", OneVsRestClassifier(make_pipeline(StandardScaler(), LogisticRegression())),
+        multilabel())
+    add("ovr_multilabel_svc", OneVsRestClassifier(LinearSVC()), multilabel())
+    add("ovr_multilabel_nb", OneVsRestClassifier(GaussianNB()), multilabel())
+    add("mlp_multilabel", make_pipeline(StandardScaler(), MLPClassifier(hidden_layer_sizes=(12,), max_iter=400,
+                                                                        random_state=0)), multilabel())
+    # Output codes: the class whose code is nearest the members' scores.
+    add("output_code_logistic", OutputCodeClassifier(LogisticRegression(max_iter=1000), code_size=2, random_state=3),
+        iris())
+    add("output_code_proba", OutputCodeClassifier(GaussianNB(), code_size=3, random_state=1), grid_classes())
+    add("output_code_strings",
+        make_pipeline(churn_columns(), OutputCodeClassifier(LinearSVC(), code_size=4, random_state=9)), churn_three(),
+        extra=unseen)
+    # Target encoders: the model is fitted on encoded labels, and the file
+    # names the original ones.
+    add("label_encoder_logistic", make_pipeline(StandardScaler(), LogisticRegression()), iris_named(),
+        target=LabelEncoder())
+    add("label_binarizer_binary", make_pipeline(StandardScaler(), LogisticRegression()), cancer_named(),
+        target=LabelBinarizer())
+    add("label_binarizer_mlp", make_pipeline(StandardScaler(), MLPClassifier(hidden_layer_sizes=(8,), max_iter=500,
+                                                                             random_state=0)), iris_named(),
+        target=LabelBinarizer())
+    add("multilabel_binarizer_ovr", OneVsRestClassifier(LogisticRegression(max_iter=1000)), tagged(),
+        target=MultiLabelBinarizer())
+    add("label_encoders_per_output", MultiOutputClassifier(DecisionTreeClassifier(max_depth=3, random_state=0)),
+        two_labels(), target=[LabelEncoder(), LabelEncoder()])
+    add("regressor_chain_ridge", RegressorChain(Ridge(), order=[1, 0]), two_targets())
+    add("regressor_chain_forest", RegressorChain(RandomForestRegressor(n_estimators=8, max_depth=4, random_state=0)),
+        two_targets())
+
     # Clustering: predict (the nearest centre) and transform (distances).
     # Extra rows sit on a centre and halfway between two.
     def on_centers(model_X):
@@ -1617,8 +1721,15 @@ def expected_outputs(model, rows, doc):
         final, Xt = _final_and_input(model, rows)
         values = np.asarray(final.predict_joint_log_proba(Xt), dtype=float)
         out["predict_joint_log_proba"] = [[None if np.isnan(v) else float(v) for v in row] for row in values]
+    # A MultiOutputClassifier runs predict and predict_proba only. A
+    # ClassifierChain has predict_log_proba, np.log(predict_proba), when its
+    # members have predict_proba (scikit-learn offers it either way).
+    final_type = doc["steps"][-1]["type"]
+    no_extra = final_type == "MultiOutputClassifier" or (
+        final_type == "ClassifierChain" and "predict_proba" not in doc["output"]["methods"]
+    )
     for method in EXTRA_METHODS:
-        if hasattr(model, method):
+        if hasattr(model, method) and not no_extra:
             values = np.asarray(getattr(model, method)(rows), dtype=float)
             out[method] = [[None if np.isnan(v) else float(v) for v in row] for row in values.reshape(len(values), -1)]
     # inverse_transform, of scikit-learn's transform output for the sample.
@@ -1652,11 +1763,15 @@ def generate(out_dir):
         # Convergence warnings from the small max_iter defaults, and the
         # imputer's warning about the empty column, are expected here.
         warnings.simplefilter("ignore")
-        for name, model, (X, y), extra, packed, native in fixtures():
+        for name, model, (X, y), extra, packed, native, target in fixtures():
             final = model.steps[-1][1] if hasattr(model, "steps") else model
+            if isinstance(target, list):  # an encoder (or None) per output
+                y = np.column_stack([y[:, k] if t is None else t.fit_transform(y[:, k]) for k, t in enumerate(target)])
+            elif target is not None:
+                y = target.fit_transform(y)
             model.fit(X, None if isinstance(final, (IsolationForest, LocalOutlierFactor, OneClassSVM)) else y)
             rows = sample_rows(model, X, extra(X) if extra else None)
-            doc = export(model, out_dir / f"{name}.lk.json", sample=rows, packed=packed)
+            doc = export(model, out_dir / f"{name}.lk.json", sample=rows, packed=packed, target_encoder=target)
             expected = expected_outputs(model, rows, doc)
             if expected:
                 (out_dir / f"{name}.expected.json").write_text(json.dumps(expected, separators=(",", ":")) + "\n")

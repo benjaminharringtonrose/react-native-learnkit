@@ -250,6 +250,23 @@ async function runChecks(api, files, cold) {
   check(pathsTested >= 16, 'checked decisionPath on the fixtures that have it (' + pathsTested + ')');
   check(inverseTested >= 25, 'checked inverseTransform on the fixtures that have it (' + inverseTested + ')');
 
+  // A classifier with several outputs.
+  var mcDoc = JSON.parse(files.text('fixtures/multi_output_classifier_churn.lk.json'));
+  var mc = api.loadModel(files.text('fixtures/multi_output_classifier_churn.lk.json'));
+  check(mc.classes === undefined && JSON.stringify(mc.outputClasses) === JSON.stringify(mcDoc.output.classes) &&
+        mc.targets === 2, 'multi-output classifier: outputClasses');
+  check(JSON.stringify(mc.predict(mcDoc.sample.inputs)) === JSON.stringify(mcDoc.sample.outputs.predict),
+    'multi-output classifier predict: labels per row');
+  check(JSON.stringify(await mc.predictAsync(mcDoc.sample.inputs)) === JSON.stringify(mcDoc.sample.outputs.predict),
+    'multi-output classifier predictAsync');
+  mc.dispose();
+  var mlb = api.loadModel(files.text('fixtures/multilabel_binarizer_ovr.lk.json'));
+  check(JSON.stringify(mlb.outputNames) === JSON.stringify(['food', 'sport', 'tech', 'travel']),
+    'multilabel binarizer: outputNames');
+  check(api.loadModel(files.text('fixtures/label_encoder_logistic.lk.json')).outputNames === undefined,
+    'outputNames: undefined without names');
+  mlb.dispose();
+
   // The wrapper on the web: row objects, category strings, transform strings.
   var churn = api.loadModel(files.text('fixtures/column_transformer_logistic.lk.json'));
   var churnDoc = JSON.parse(files.text('fixtures/column_transformer_logistic.lk.json'));

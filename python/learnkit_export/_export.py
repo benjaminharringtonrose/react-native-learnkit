@@ -14,9 +14,17 @@ from sklearn.exceptions import NotFittedError
 from sklearn.pipeline import Pipeline
 from sklearn.utils.validation import check_is_fitted
 
-from ._format import FORMAT, METHODS, PACKED_SCHEMA_VERSION, PLAIN_SCHEMA_VERSION, SKLEARN_TESTED
+from ._format import (
+    FORMAT,
+    METHODS,
+    MULTI_OUTPUT_SCHEMA_VERSION,
+    PACKED_SCHEMA_VERSION,
+    PLAIN_SCHEMA_VERSION,
+    SKLEARN_TESTED,
+)
 from ._packed import pack_arrays
-from ._steps import SELECTORS, exporter_for, input_categories, input_kinds, is_identity, unwrapped
+from ._targets import decode
+from ._steps import SELECTORS, _unfrozen, exporter_for, input_categories, input_kinds, is_identity, unwrapped
 from .errors import ExportError, UnsupportedStepError
 
 
@@ -323,8 +331,42 @@ def _sample(estimator, X, methods, feature_names, features):
             out = getattr(estimator, m)(X)
         if hasattr(out, "toarray"):  # a sparse transform output
             out = out.toarray()
+        if isinstance(out, list):  # predict_proba of several outputs: each output's, side by side
+            out = np.hstack([np.asarray(o, dtype=float) for o in out])
         outputs[m] = _plain(np.asarray(out))
     return {"inputs": inputs, "outputs": outputs}
+
+
+def _multilabel(final):
+    """A OneVsRestClassifier or MLPClassifier fitted on a 0/1 indicator per label."""
+    binarizer = getattr(final, "label_binarizer_", None) or getattr(final, "_label_binarizer", None)
+    return type(final).__name__ in ("OneVsRestClassifier", "MLPClassifier") and getattr(
+        binarizer, "y_type_", None
+    ) == "multilabel-indicator"
+
+
+def _classes_per_output(final):
+    """Each output's classes_ of a classifier with several outputs."""
+    if _multilabel(final):  # an indicator per label
+        return [np.array([0, 1])] * len(final.classes_)
+    if type(final).__name__ == "MultiOutputClassifier":
+        return [_unfrozen(e).classes_ for e in final.estimators_]
+    if type(final).__name__ == "ClassifierChain":  # classes_ is in chain order
+        classes = [None] * len(final.order_)
+        for i, k in enumerate(final.order_):
+            classes[k] = _unfrozen(final.estimators_[i]).classes_
+        return classes
+    return list(final.classes_)
+
+
+def _output_classes(final, k, classes):
+    classes = _plain(np.asarray(classes))
+    if any(isinstance(c, bool) or not isinstance(c, (str, numbers.Number)) for c in classes):
+        raise ExportError(
+            f"{type(final).__name__}: output {k}'s classes must be strings or numbers (got {classes!r}); "
+            "encode boolean labels as 0/1 or strings"
+        )
+    return classes
 
 
 def _metadata(metadata):
@@ -343,7 +385,7 @@ def _metadata(metadata):
     return copy
 
 
-def build_document(estimator, *, sample=None, metadata=None, text_feature="text", packed=False):
+def build_document(estimator, *, sample=None, metadata=None, text_feature="text", packed=False, target_encoder=None):
     """Returns the .lk.json document for a fitted estimator or Pipeline, as a dict.
 
     `metadata` is an optional dict of your own fields (a model version, the
@@ -360,6 +402,16 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
     the file is about half the size and loads faster, but needs
     react-native-learnkit 0.8 or later (schema_version 2). A file with
     nothing to pack stays at schema_version 1.
+
+    `target_encoder` is the fitted LabelEncoder, LabelBinarizer or
+    MultiLabelBinarizer that encoded the labels the classifier was fitted
+    on, so the file names the original labels: `classes` (and `predict`) in
+    the app are the labels the encoder was fitted on. A LabelEncoder (or a
+    binary LabelBinarizer) relabels the classes; for a classifier with
+    several outputs, pass a list with one per output (None leaves one as it
+    is). A MultiLabelBinarizer, or a LabelBinarizer of more than two classes,
+    writes a 0/1 column per label: the model is then multilabel, and the
+    file names each output (`outputNames` in the app).
 
     Raises UnsupportedStepError naming the first step the runtime can't run,
     and ExportError for anything else that would stop the app from
@@ -410,16 +462,24 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
     if type(final).__name__ == "VotingClassifier" and final.voting == "soft" and not final.flatten_transform:
         methods.remove("transform")  # one 2-D array per member, not rows
     targets = 1
-    if exported[-1]["type"] == "MultiOutputRegressor":
+    if exported[-1]["type"] in ("MultiOutputRegressor", "RegressorChain"):
         targets = len(exported[-1]["estimators"])
     elif exported[-1]["type"] == "MLPRegressor":
         targets = len(exported[-1]["layers"][-1]["intercept"])  # one output unit per target
     if targets > 1:
         methods = ["predict"]  # the runtime predicts several targets; apply etc. stay single-target
+    multi_output = exported[-1]["type"] in ("MultiOutputClassifier", "ClassifierChain") or _multilabel(final)
+    if multi_output:
+        # A label per output; trees, forests and k-neighbours fitted on several
+        # class columns are written as one copy per output, without their
+        # other methods.
+        methods = [m for m in methods if m in ("predict", "predict_proba", "decision_function")]
     output = {"task": task, "methods": methods}
     if targets > 1:
         output["targets"] = targets
-    if task == "classification":
+    if multi_output:
+        output["classes"] = [_output_classes(final, k, c) for k, c in enumerate(_classes_per_output(final))]
+    elif task == "classification":
         classes = _plain(final.classes_)
         if any(isinstance(c, bool) or not isinstance(c, (str, numbers.Number)) for c in classes):
             raise ExportError(
@@ -439,7 +499,11 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
 
     doc = {
         "format": FORMAT,
-        "schema_version": PACKED_SCHEMA_VERSION if packed_count else PLAIN_SCHEMA_VERSION,
+        "schema_version": MULTI_OUTPUT_SCHEMA_VERSION
+        if multi_output
+        else PACKED_SCHEMA_VERSION
+        if packed_count
+        else PLAIN_SCHEMA_VERSION,
         "exporter_version": _exporter_version(),
         "sklearn_version": sklearn.__version__,
     }
@@ -453,10 +517,12 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
     if sample is not None:
         names = [f["name"] for f in doc["input"]["features"]]
         doc["sample"] = _sample(estimator, sample, methods, names, doc["input"]["features"])
+    if target_encoder is not None:
+        decode(doc["output"], doc.get("sample"), target_encoder)
     return doc
 
 
-def export(estimator, path=None, *, sample=None, metadata=None, text_feature="text", packed=False):
+def export(estimator, path=None, *, sample=None, metadata=None, text_feature="text", packed=False, target_encoder=None):
     """Writes a fitted estimator or Pipeline to `path` as .lk.json.
 
     `sample` is optional input rows (a DataFrame or 2-D array). Their inputs
@@ -473,11 +539,22 @@ def export(estimator, path=None, *, sample=None, metadata=None, text_feature="te
     that loads faster in react-native-learnkit 0.8 or later (see
     build_document).
 
+    `target_encoder` is the LabelEncoder, LabelBinarizer or
+    MultiLabelBinarizer that encoded y, so the app gets the original labels
+    (see build_document).
+
     Returns the document as a dict; with `path=None` nothing is written. To
     check the file in the app, publish `file_sha256(path)` with it and pass
     that to `loadModelFromFile(path, { sha256 })`.
     """
-    doc = build_document(estimator, sample=sample, metadata=metadata, text_feature=text_feature, packed=packed)
+    doc = build_document(
+        estimator,
+        sample=sample,
+        metadata=metadata,
+        text_feature=text_feature,
+        packed=packed,
+        target_encoder=target_encoder,
+    )
     if path is not None:
         with open(path, "w", encoding="utf-8") as f:
             # Python's float repr is the shortest string that reads back to

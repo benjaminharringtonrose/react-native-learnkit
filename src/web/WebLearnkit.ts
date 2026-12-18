@@ -140,6 +140,8 @@ interface Info {
   featureTypesOut?: FeatureType[];
   steps: string[];
   classes?: NativeLearnkitModel['classes'];
+  outputClasses?: NativeLearnkitModel['outputClasses'];
+  outputNames?: NativeLearnkitModel['outputNames'];
 }
 
 // Rows as the core takes them: a matrix in feature order, with each category
@@ -340,6 +342,12 @@ class WebModel {
   }
   get classes(): Info['classes'] {
     return this.info.classes && [...this.info.classes];
+  }
+  get outputClasses(): Info['outputClasses'] {
+    return this.info.outputClasses && this.info.outputClasses.map((c) => [...c]);
+  }
+  get outputNames(): Info['outputNames'] {
+    return this.info.outputNames && [...this.info.outputNames];
   }
 
   predict(input: Rows): Float64Array {

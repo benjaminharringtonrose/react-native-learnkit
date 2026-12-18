@@ -76,7 +76,22 @@ class Mlp : public Estimator {
     hidden_ = activationOf(string(in.json, "activation", in.path), in.path + "activation", false);
     output_ = activationOf(string(in.json, "out_activation", in.path), in.path + "out_activation", true);
     outputs_ = width;
-    if (classifier_) {
+    if (classifier_ && !in.outputClasses.empty()) {
+      // Multilabel: a logistic unit per label, each label 1 above 0.5.
+      multilabel_ = true;
+      numClasses_ = outputs_;
+      if (in.outputClasses.size() != outputs_ || output_ != Activation::Logistic) {
+        fail("'" + in.path + "layers' end in " + std::to_string(outputs_) + " units with out_activation '" +
+             string(in.json, "out_activation", in.path) +
+             "', but a multilabel model needs a logistic unit per label (" + std::to_string(in.outputClasses.size()) +
+             ")");
+      }
+      for (size_t k = 0; k < in.outputClasses.size(); ++k) {
+        if (in.outputClasses[k] != 2) {
+          fail(in.label + " is multilabel, so 'output.classes[" + std::to_string(k) + "]' must have two classes");
+        }
+      }
+    } else if (classifier_) {
       numClasses_ = in.numClasses;
       const bool binary = numClasses_ == 2 && outputs_ == 1 && output_ == Activation::Logistic;
       const bool multi = numClasses_ > 2 && outputs_ == numClasses_ && output_ == Activation::Softmax;
@@ -94,6 +109,7 @@ class Mlp : public Estimator {
   bool supports(Method m) const override { return m == Method::Predict || (classifier_ && m == Method::PredictProba); }
   size_t width(Method m) const override {
     if (!classifier_) return outputs_;
+    if (multilabel_) return outputs_;
     return m == Method::PredictProba ? numClasses_ : 1;
   }
 
@@ -102,6 +118,14 @@ class Mlp : public Estimator {
     forward(x, z, nullptr);
     if (!classifier_) {
       std::copy(z.begin(), z.end(), out);
+      return;
+    }
+    if (multilabel_) {
+      // predict_proba: each label's unit; predict: LabelBinarizer's 0.5 cut.
+      for (size_t k = 0; k < outputs_; ++k) {
+        const double p = logistic(z[k]);
+        out[k] = m == Method::Predict ? (p > 0.5 ? 1 : 0) : p;
+      }
       return;
     }
     if (outputs_ == 1) {
@@ -203,6 +227,7 @@ class Mlp : public Estimator {
   std::vector<Layer> layers_;
   Activation hidden_ = Activation::Relu, output_ = Activation::Identity;
   size_t outputs_ = 1, numClasses_ = 0;
+  bool multilabel_ = false;  // output.classes per label
 };
 
 }  // namespace

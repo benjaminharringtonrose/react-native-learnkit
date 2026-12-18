@@ -24,7 +24,21 @@ doc = export(pipeline, "churn.lk.json", sample=X_test[:50])
 
 - `packed`: `True` writes long lists of numbers as base64 of their binary values ([packed arrays](model-format.md#packed-arrays)). Models made mostly of float arrays, such as linear models on many features, TF-IDF classifiers, neighbours and networks, come out about 45% smaller and load faster; tree models change little. A packed file needs react-native-learnkit 0.8 or later; older versions refuse it and say to upgrade.
 
-`build_document(estimator, sample=..., metadata=..., text_feature=..., packed=...)` returns the same dict without writing anything.
+- `target_encoder`: the fitted `LabelEncoder`, `LabelBinarizer` or `MultiLabelBinarizer` that encoded `y` before the classifier was fitted, so the app gets the original labels rather than the codes. It isn't a pipeline step: it only renames the classes in the file.
+
+```python
+le = LabelEncoder().fit(y)
+model.fit(X, le.transform(y))
+export(model, "plan.lk.json", target_encoder=le)  # model.classes: ['free', 'pro', 'team']
+
+mlb = MultiLabelBinarizer().fit(tags)                # tags: [('sport',), ('tech', 'food'), ...]
+OneVsRestClassifier(LogisticRegression()).fit(X, mlb.transform(tags))
+export(ovr, "tags.lk.json", target_encoder=mlb)      # model.outputNames: ['food', 'sport', 'tech']
+```
+
+  A `LabelEncoder`, or a `LabelBinarizer` of two classes, renames the classes; for a classifier with several outputs, pass a list with one encoder (or `None`) per output. A `MultiLabelBinarizer`, or a `LabelBinarizer` of more than two classes, writes a 0/1 column per label, so the model fitted on it is multilabel: the file names each output, `outputNames` in the app, and `predict` gives 0 or 1 per name.
+
+`build_document(estimator, sample=..., metadata=..., text_feature=..., packed=..., target_encoder=...)` returns the same dict without writing anything.
 
 `file_sha256(path)` gives the SHA-256 of a written file. Publish it with the file, so the app can check that it loads exactly that file (see [Downloading at runtime](loading-models.md#downloading-at-runtime)):
 
@@ -101,7 +115,7 @@ The exporter would rather fail in Python than produce a file the app can't repro
 
 Export in the environment the model was fitted in, with scikit-learn 1.6 to 1.10. The file records both versions, and the app shows them as `model.sklearnVersion` and `model.exporterVersion`.
 
-A file's `schema_version` says which runtime can read it. A newer runtime reads older files; an older runtime refuses a newer file with a message that says to upgrade. Files are written with version 1, which every release reads, unless `packed=True` packed something (version 2, react-native-learnkit 0.8 and later).
+A file's `schema_version` says which runtime can read it. A newer runtime reads older files; an older runtime refuses a newer file with a message that says to upgrade. Files are written with version 1, which every release reads, unless `packed=True` packed something (version 2, react-native-learnkit 0.8 and later) or the model is a classifier with several outputs (version 3, react-native-learnkit 0.15 and later).
 
 ## Checking a file in Python
 

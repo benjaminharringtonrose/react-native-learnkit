@@ -105,6 +105,7 @@ function settle<T>(promise: Promise<T>, first: number): Promise<{ value?: T; err
 export class LearnkitModel {
   private readonly native: NativeLearnkitModel;
   private cachedClasses: ClassLabel[] | undefined;
+  private cachedOutputClasses: ClassLabel[][] | undefined;
   private cachedMetadata: ModelMetadata | undefined | null = null;
   // Read once: an async call that finishes after dispose() still shapes its
   // result.
@@ -126,15 +127,40 @@ export class LearnkitModel {
     return this.live().task;
   }
 
-  /** `classes_` of a classifier, in the order of `predictProba` columns. */
+  /**
+   * `classes_` of a classifier, in the order of `predictProba` columns.
+   * Undefined for a classifier with several outputs: see `outputClasses`.
+   */
   get classes(): ClassLabel[] | undefined {
     return this.live().classes;
   }
 
   /**
+   * A classifier with several outputs (`MultiOutputClassifier`, or a tree,
+   * forest or k-neighbours classifier fitted on several class columns): each
+   * output's `classes_`, in order. `predict` gives an array of labels per
+   * row, one per output; `predictProba` gives each output's probabilities
+   * one after another, `outputClasses[0].length` values first.
+   */
+  get outputClasses(): ClassLabel[][] | undefined {
+    return this.live().outputClasses;
+  }
+
+  /**
+   * Each output's name, for a model with several outputs exported with a
+   * `target_encoder` that names them: a multilabel model fitted on a
+   * `MultiLabelBinarizer`'s columns has one output per label, named here,
+   * in the order of `predict`'s values.
+   */
+  get outputNames(): ClassLabel[] | undefined {
+    return this.live().outputNames;
+  }
+
+  /**
    * The values `predict` gives per row: 1, or the number of targets of a
-   * multi-output regressor, whose `predict` gives one array per row
-   * (`model.predict<number[]>(rows)`).
+   * multi-output regressor or outputs of a multi-output classifier, whose
+   * `predict` gives one array per row (`model.predict<number[]>(rows)`,
+   * `model.predict<string[]>(rows)`).
    */
   get targets(): number {
     this.live();
@@ -230,8 +256,8 @@ export class LearnkitModel {
   /**
    * scikit-learn's `predict`: a class label per row for a classifier, a value
    * per row for a regressor, and an array of `targets` values per row for a
-   * multi-output regressor; name that type to get it:
-   * `model.predict<number[]>(rows)`.
+   * multi-output regressor (or labels, one per output, for a multi-output
+   * classifier); name that type to get it: `model.predict<number[]>(rows)`.
    */
   predict<P = Prediction>(input: Rows): P[] {
     return this.labels(this.live().predict(input)) as unknown as P[];
@@ -252,7 +278,9 @@ export class LearnkitModel {
   /**
    * scikit-learn's `predict_proba`: one probability per class, in the order of
    * `classes`. Row objects give one array per row; a `Float64Array` gives a
-   * flat `Float64Array` of `classes.length` values per row.
+   * flat `Float64Array` of `classes.length` values per row. A classifier with
+   * several outputs gives each output's probabilities one after another (in
+   * the order of `outputClasses`), where scikit-learn gives a list of arrays.
    */
   predictProba(rows: ReadonlyArray<Row>): number[][];
   predictProba(matrix: Float64Array): Float64Array;
@@ -759,8 +787,11 @@ export class LearnkitModel {
 
   // A classifier's native predict gives class indices.
   private labels(out: Float64Array): Prediction[] {
-    if (this.cachedClasses === undefined) this.cachedClasses = this.native.classes ?? [];
-    return labelsOf(out, this.cachedClasses, this.targetCount);
+    if (this.cachedClasses === undefined) {
+      this.cachedClasses = this.native.classes ?? [];
+      this.cachedOutputClasses = this.native.outputClasses;
+    }
+    return labelsOf(out, this.cachedClasses, this.targetCount, this.cachedOutputClasses);
   }
 
   // A staged method's output, an array per row with an entry per stage.

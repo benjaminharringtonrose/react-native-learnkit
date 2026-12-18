@@ -264,14 +264,108 @@ def test_refuses_custom_gradient_boosting_init():
         build_document(GradientBoostingRegressor(init=LinearRegression(), n_estimators=2).fit(X, y))
 
 
-def test_refuses_multi_output_classifiers():
+def test_multi_output_classifiers_list_classes_per_output():
     from sklearn.ensemble import RandomForestClassifier
+    from sklearn.multioutput import MultiOutputClassifier
+    from sklearn.svm import SVC
 
     X, y = iris_frame()
-    model = RandomForestClassifier(n_estimators=2).fit(X, np.c_[y, y])
-    with pytest.raises(ExportError, match="multi-output"):
-        build_document(model)
+    labels = np.c_[y, (y == 2).astype(int)]
+    forest = build_document(RandomForestClassifier(n_estimators=2, random_state=0).fit(X, labels), sample=X[:3])
+    assert forest["schema_version"] == 3
+    assert forest["output"]["classes"] == [[0, 1, 2], [0, 1]]
+    assert forest["output"]["methods"] == ["predict", "predict_proba"]  # no apply or decision_path
+    assert [m["name"] for m in forest["steps"][0]["estimators"]] == ["0", "1"]
+    assert np.array(forest["sample"]["outputs"]["predict_proba"]).shape == (3, 5)
+    svc = build_document(MultiOutputClassifier(SVC()).fit(X, labels))
+    assert svc["output"]["methods"] == ["predict"]
+    # Single-output files keep the oldest version that holds them.
+    assert build_document(RandomForestClassifier(n_estimators=2).fit(X, y))["schema_version"] == 1
 
+
+
+def test_chains_record_their_order_and_what_they_feed_on():
+    from sklearn.datasets import make_multilabel_classification
+    from sklearn.linear_model import LogisticRegression, Ridge
+    from sklearn.multioutput import ClassifierChain, RegressorChain
+
+    X, Y = make_multilabel_classification(n_samples=80, n_classes=3, random_state=0)
+    chain = ClassifierChain(LogisticRegression(), order=[2, 0, 1], chain_method="predict_proba").fit(X, Y)
+    doc = build_document(chain)
+    step = doc["steps"][0]
+    assert step["order"] == [2, 0, 1] and step["chain_method"] == "predict_proba"
+    assert step["values"] == [[0.0, 1.0]] * 3
+    assert len(step["estimators"][2]["steps"][0]["coef"][0]) == X.shape[1] + 2  # the input and two earlier labels
+    assert doc["output"]["classes"] == [[0, 1]] * 3 and doc["schema_version"] == 3
+    assert doc["output"]["methods"] == ["predict", "predict_proba", "decision_function"]
+    reg = build_document(RegressorChain(Ridge(), order=[1, 0]).fit(X, Y.astype(float)[:, :2]))
+    assert reg["output"]["targets"] == 2 and reg["steps"][0]["order"] == [1, 0] and reg["schema_version"] == 1
+
+
+def test_multilabel_one_vs_rest_and_mlp():
+    from sklearn.datasets import make_multilabel_classification
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.multiclass import OneVsRestClassifier
+    from sklearn.neural_network import MLPClassifier
+
+    X, Y = make_multilabel_classification(n_samples=80, n_classes=3, random_state=0)
+    model = OneVsRestClassifier(LogisticRegression()).fit(X, Y)
+    ovr = build_document(model, sample=X[:4])
+    assert ovr["schema_version"] == 3 and ovr["output"]["classes"] == [[0, 1]] * 3
+    assert len(ovr["steps"][0]["estimators"]) == 3
+    assert ovr["sample"]["outputs"]["predict"] == model.predict(X[:4]).tolist()  # a 0/1 row per sample
+    assert np.array(ovr["sample"]["outputs"]["predict_proba"]).shape == (4, 3)
+    mlp = build_document(MLPClassifier(hidden_layer_sizes=(4,), max_iter=50, random_state=0).fit(X, Y))
+    assert mlp["output"]["classes"] == [[0, 1]] * 3 and mlp["steps"][0]["out_activation"] == "logistic"
+
+
+def test_output_code_writes_its_code_book():
+    from sklearn.multiclass import OutputCodeClassifier
+    from sklearn.naive_bayes import GaussianNB
+
+    X, y = iris_frame()
+    model = OutputCodeClassifier(LogisticRegression(max_iter=1000), code_size=2, random_state=3).fit(X, y)
+    doc = build_document(model)["steps"][0]
+    assert doc["response"] == "decision_function" and doc["code_book"] == model.code_book_.tolist()
+    assert len(doc["estimators"]) == 6 and {v for row in doc["code_book"] for v in row} == {-1.0, 1.0}
+    nb = build_document(OutputCodeClassifier(GaussianNB(), code_size=2, random_state=3).fit(X, y))["steps"][0]
+    assert nb["response"] == "predict_proba" and {v for row in nb["code_book"] for v in row} == {0.0, 1.0}
+    constant = OutputCodeClassifier(GaussianNB(), code_size=2, random_state=0).fit(X, y)
+    with pytest.raises(ExportError, match="was constant in training"):
+        build_document(constant)
+
+
+def test_target_encoders_name_the_original_labels():
+    from sklearn.multiclass import OneVsRestClassifier
+    from sklearn.preprocessing import LabelBinarizer, LabelEncoder, MultiLabelBinarizer
+
+    X, y = iris_frame()
+    names = np.array(["setosa", "versicolor", "virginica"])[y]
+    le = LabelEncoder().fit(names)
+    model = LogisticRegression(max_iter=1000).fit(X, le.transform(names))
+    doc = build_document(model, sample=X[:3], target_encoder=le)
+    assert doc["output"]["classes"] == ["setosa", "versicolor", "virginica"]
+    assert doc["sample"]["outputs"]["predict"] == le.inverse_transform(model.predict(X[:3])).tolist()
+    # A model fitted on some of the encoder's classes only.
+    few = LogisticRegression(max_iter=1000).fit(X[y > 0], le.transform(names[y > 0]))
+    assert build_document(few, target_encoder=le)["output"]["classes"] == ["versicolor", "virginica"]
+    with pytest.raises(ExportError, match="the model has class 3, which the encoder doesn't produce"):
+        build_document(LogisticRegression().fit(X, y + 1), target_encoder=le)
+    with pytest.raises(ExportError, match="target_encoder is for classifiers"):
+        build_document(LinearRegression().fit(X, y), target_encoder=le)
+
+    tags = [("a",) if v == 0 else ("b", "c") if v == 1 else ("c",) for v in y]
+    mlb = MultiLabelBinarizer().fit(tags)
+    ovr = build_document(OneVsRestClassifier(LogisticRegression(max_iter=1000)).fit(X, mlb.transform(tags)),
+                         target_encoder=mlb)
+    assert ovr["output"]["names"] == ["a", "b", "c"] and ovr["output"]["classes"] == [[0, 1]] * 3
+    with pytest.raises(ExportError, match="writes a 0/1 column for each of its 3 classes"):
+        build_document(model, target_encoder=mlb)
+    with pytest.raises(ExportError, match="the classifier has one output: pass the encoder itself"):
+        build_document(model, target_encoder=[le])
+    lb = LabelBinarizer().fit(names)
+    with pytest.raises(ExportError, match="writes a 0/1 column for each of its 3 classes"):
+        build_document(model, target_encoder=lb)
 
 
 def test_hist_gradient_boosting_links():
@@ -560,13 +654,15 @@ def test_temperature_calibration_document():
         assert "calibrators" not in fold and fold["classes"] == [0, 1, 2]
 
 
-def test_refuses_multilabel_one_vs_rest():
+def test_multilabel_one_vs_rest_refuses_a_constant_label():
     from sklearn.multiclass import OneVsRestClassifier
 
     X, _ = iris_frame()
-    Y = np.stack([(X.iloc[:, 0] > 5.8).astype(int), (X.iloc[:, 2] > 4).astype(int)], axis=1)
-    model = OneVsRestClassifier(LogisticRegression(max_iter=1000)).fit(X, Y)
-    with pytest.raises(ExportError, match="multilabel"):
+    Y = np.stack([(X.iloc[:, 0] > 5.8).astype(int), np.ones(len(X), dtype=int)], axis=1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # "Label 1 is present in all training examples"
+        model = OneVsRestClassifier(LogisticRegression(max_iter=1000)).fit(X, Y)
+    with pytest.raises(ExportError, match="class '1' was constant in training"):
         build_document(model)
 
 
@@ -850,8 +946,8 @@ def test_neighbors_refuse_float32_and_several_targets():
         build_document(KNeighborsRegressor().fit(X.astype(np.float32), y))
     with pytest.raises(ExportError, match="several targets"):
         build_document(KNeighborsRegressor().fit(X, np.column_stack([y, y])))
-    with pytest.raises(ExportError, match="several targets"):
-        build_document(KNeighborsClassifier().fit(X, np.column_stack([y, y])))
+    doc = build_document(KNeighborsClassifier().fit(X, np.column_stack([y, y % 2])))
+    assert doc["steps"][0]["type"] == "MultiOutputClassifier" and doc["output"]["classes"] == [[0, 1, 2], [0, 1]]
 
 
 def test_nearest_neighbors_document():
@@ -985,10 +1081,7 @@ def test_mlp_refusals():
     X, y = load_iris(return_X_y=True)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        multilabel = MLPClassifier(max_iter=5, random_state=0).fit(X, np.column_stack([y == 0, y == 1]))
         float32 = MLPRegressor(max_iter=5, random_state=0).fit(X.astype(np.float32), y.astype(np.float32))
-    with pytest.raises(ExportError, match="multilabel-indicator targets"):
-        build_document(multilabel)
     with pytest.raises(ExportError, match="float32"):
         build_document(float32)
 

@@ -25,9 +25,12 @@ namespace learnkit {
 
 // The schema_version this runtime reads. Bump together with the exporter's
 // SCHEMA_VERSION (python/learnkit_export/_format.py) and docs/model-format.md.
-constexpr int kSchemaVersion = 2;
+constexpr int kSchemaVersion = 3;
 // The first schema_version whose files may hold packed arrays (Packed.h).
 constexpr int kPackedSchemaVersion = 2;
+// The first schema_version whose classifiers may have several outputs
+// (output.classes a list per output).
+constexpr int kMultiOutputSchemaVersion = 3;
 
 // The most columns one row of a method's output may have (2^16).
 constexpr size_t kMaxOutputColumns = 65536;
@@ -86,8 +89,16 @@ struct Model {
   std::vector<Step> steps;
 
   Task task = Task::Regression;
-  std::vector<Label> classes;        // classification only
-  size_t targets = 1;                // regression: values predict gives per row
+  std::vector<Label> classes;  // classification with one output
+  // Classification with several outputs (MultiOutputClassifier): each
+  // output's classes. `classes` is then empty; predict gives a class index
+  // per output, predict_proba each output's probabilities one after another.
+  std::vector<std::vector<Label>> outputClasses;
+  // "output.names": each output's name, for a model with several outputs
+  // (a multilabel model's labels, from the exporter's target_encoder); empty
+  // when the file has none.
+  std::vector<Label> outputNames;
+  size_t targets = 1;                // values predict gives per row: targets, or outputClasses.size()
   std::vector<std::string> methods;  // sklearn method names, e.g. "predict_proba"
   bool hasSample = false;            // a parity sample is embedded
   Sample sample;

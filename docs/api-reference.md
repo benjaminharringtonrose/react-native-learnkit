@@ -119,7 +119,7 @@ A loaded model. Rows are `Rows`: an array of row objects, or a `Float64Array` of
 
 | Method | Returns for row objects | Notes |
 |---|---|---|
-| `predict(rows)` | `Prediction[]` | class labels, regression values, or `1` / `-1` for `IsolationForest`; `predict<number[]>(rows)` for a multi-output regressor (an array per row) |
+| `predict(rows)` | `Prediction[]` | class labels, regression values, or `1` / `-1` for `IsolationForest`; `predict<number[]>(rows)` for a multi-output regressor (an array per row), `predict<string[]>(rows)` for a multi-output classifier (a label per output) |
 | `predictOne(row)` | `Prediction` | |
 | `predictProba(rows)` | `number[][]` | one probability per class, in the order of `classes` |
 | `predictProbaOne(row)` | `number[]` | |
@@ -160,8 +160,10 @@ All read-only.
 | Property | Type | |
 |---|---|---|
 | `task` | `Task` | `'classification'`, `'regression'`, `'anomaly_detection'`, `'transform'`, `'clustering'` or `'neighbors'` |
-| `classes` | `ClassLabel[] \| undefined` | classifiers only |
-| `targets` | `number` | values `predict` gives per row: 1, or a multi-output regressor's number of targets |
+| `classes` | `ClassLabel[] \| undefined` | classifiers with one output only |
+| `outputClasses` | `ClassLabel[][] \| undefined` | a classifier with several outputs: each output's classes |
+| `outputNames` | `ClassLabel[] \| undefined` | each output's name, when the file has them (a multilabel model exported with a `MultiLabelBinarizer` as `target_encoder`) |
+| `targets` | `number` | values `predict` gives per row: 1, a multi-output regressor's number of targets, or a multi-output classifier's number of outputs |
 | `featureNames` | `string[]` | input columns, in order |
 | `featureTypes` | `FeatureType[]` | `'number'`, `'category'` or `'text'` per input column |
 | `featureCategories` | `Record<string, string[]>` | the fitted strings of each category feature |
