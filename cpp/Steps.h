@@ -278,6 +278,23 @@ class Transformer : public StepBase {
   // own order of operations depends on the machine (SIMD or BLAS sums): the
   // output then matches within the parity tolerance.
   virtual bool exact() const { return true; }
+  // Whether scikit-learn's own rounding decides this row's output (as
+  // Estimator::unsettled: KNNImputer's donors tied at the cut-off), so
+  // selfTest() doesn't compare the row.
+  virtual bool unsettled(const double* in) const {
+    (void)in;
+    return false;
+  }
+  // Whether unsettled() can ever say true (so selfTest() asks it).
+  virtual bool mayBeUnsettled() const { return false; }
+  // apply, for a step that has it (RandomTreesEmbedding: each tree's leaf),
+  // as the last step of a model with no estimator: applyWidth() values a
+  // row, 0 for a step without it. Called after check().
+  virtual size_t applyWidth() const { return 0; }
+  virtual void apply(const double* in, double* out) const {
+    (void)in;
+    (void)out;
+  }
   // For an inexact transform: the size of the terms summed for the outputs
   // of row `in` (as Estimator::magnitude), which scales the parity tolerance.
   // 1 for the rest.
@@ -395,9 +412,12 @@ std::unique_ptr<Transformer> makeMaxAbsScaler(const StepInput& in);
 std::unique_ptr<Transformer> makeRobustScaler(const StepInput& in);
 std::unique_ptr<Transformer> makeSimpleImputer(const StepInput& in);
 std::unique_ptr<Transformer> makeMissingIndicator(const StepInput& in);
+std::unique_ptr<Transformer> makeKNNImputer(const StepInput& in);
+std::unique_ptr<Transformer> makeIterativeImputer(const StepInput& in);
 
 // Encoders.cpp
 std::unique_ptr<Transformer> makeOneHotEncoder(const StepInput& in);
+std::unique_ptr<Transformer> makeDictVectorizer(const StepInput& in);
 std::unique_ptr<Transformer> makeOrdinalEncoder(const StepInput& in);
 std::unique_ptr<Transformer> makeTargetEncoder(const StepInput& in);
 std::unique_ptr<Transformer> makeColumnTransformer(const StepInput& in);
@@ -418,6 +438,7 @@ std::unique_ptr<Transformer> makeKBinsDiscretizer(const StepInput& in);
 std::unique_ptr<Transformer> makePolynomialFeatures(const StepInput& in);
 std::unique_ptr<Transformer> makePowerTransformer(const StepInput& in);
 std::unique_ptr<Transformer> makeQuantileTransformer(const StepInput& in);
+std::unique_ptr<Transformer> makeSplineTransformer(const StepInput& in);
 // FunctionTransformer with an element-wise numpy function (or none) each way.
 std::unique_ptr<Transformer> makeFunctionTransformer(const StepInput& in);
 

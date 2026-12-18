@@ -167,6 +167,7 @@ All read-only.
 | `featureNames` | `string[]` | input columns, in order |
 | `featureTypes` | `FeatureType[]` | `'number'`, `'category'` or `'text'` per input column |
 | `featureCategories` | `Record<string, string[]>` | the fitted strings of each category feature |
+| `optionalFeatures` | `string[]` | features a row may leave out (a `DictVectorizer`'s keys): a left-out number is 0, a left-out category an unknown string. Empty for most models |
 | `featureNamesOut` | `string[] \| undefined` | `transform` output columns |
 | `featureTypesOut` | `FeatureType[] \| undefined` | `transform` output column types |
 | `steps` | `string[]` | the pipeline's step types |
@@ -232,7 +233,7 @@ interface SelfTestFailure {
 }
 ```
 
-`WorkletModel` is the native model: the properties `task`, `classes`, `featureNames`, `featureTypes`, `featureCategories`, `featureNamesOut`, `featureTypesOut`, `steps`, `methods` and `isDisposed`, and the sync methods with raw outputs (class indices from `predict`, flat row-major `Float64Array`s).
+`WorkletModel` is the native model: the properties `task`, `classes`, `featureNames`, `featureTypes`, `featureCategories`, `optionalFeatures`, `featureNamesOut`, `featureTypesOut`, `steps`, `methods` and `isDisposed`, and the sync methods with raw outputs (class indices from `predict`, flat row-major `Float64Array`s).
 
 `LearnkitModelFile` is the shape of an imported `.lk.json` (`format`, `schema_version` and the rest); the loader checks the contents.
 

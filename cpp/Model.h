@@ -47,7 +47,16 @@ struct Feature {
   // A category feature's known strings ("categories" in the file; may be
   // empty), for apps to offer. Steps don't read them.
   std::vector<std::string> categories;
+  // "optional": a row may leave the feature out (a DictVectorizer's keys).
+  // A left-out number reads as 0, a left-out category as a string the model
+  // doesn't know: absentValue().
+  bool optional = false;
 };
+
+// The value a row that leaves out optional feature `f` holds there.
+inline double absentValue(const Feature& f) {
+  return f.type == FeatureType::Number ? 0.0 : kUnknownString;
+}
 
 enum class Task { Classification, Regression, AnomalyDetection, Transform, Clustering, Neighbors };
 

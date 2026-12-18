@@ -27,6 +27,7 @@ set(LEARNKIT_CORE
   ${LEARNKIT_CPP}/Encoders.cpp
   ${LEARNKIT_CPP}/Ensembles.cpp
   ${LEARNKIT_CPP}/NaiveBayes.cpp
+  ${LEARNKIT_CPP}/Imputers.cpp
   ${LEARNKIT_CPP}/Neighbors.cpp
   ${LEARNKIT_CPP}/Svm.cpp
   ${LEARNKIT_CPP}/Mlp.cpp

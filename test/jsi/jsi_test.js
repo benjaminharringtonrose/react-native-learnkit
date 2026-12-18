@@ -1030,6 +1030,17 @@ function matrixOf(rows, names) {
   var named = api.loadModel(readText(fixtureDir + 'column_transformer_logistic.lk.json').split('"device"').join('"größe"'));
   check(named.featureNames.indexOf('größe') >= 0 && same(named.featureCategories['größe'], ['android', 'ios', 'web']),
     'featureCategories: a non-ASCII feature name');
+  // A DictVectorizer's keys are optional features: a row may leave them out.
+  var dvDoc = JSON.parse(readText(fixtureDir + 'dict_vectorizer.lk.json'));
+  var dv = api.loadModel(dvDoc);
+  check(same(dv.optionalFeatures, dvDoc.input.features.map(function (f) { return f.name; })) &&
+    same(ct.optionalFeatures, []), 'optionalFeatures');
+  check(JSON.stringify(dv.transform(dvDoc.sample.inputs)) === JSON.stringify(dvDoc.sample.outputs.transform),
+    'rows that leave keys out transform as scikit-learn does');
+  check(JSON.stringify(dv.transformOne({ city: 'paris' })) ===
+    JSON.stringify(dv.transformOne({ city: 'paris', age: 0, spend: 0, visits: 0, plan: 'not-a-plan' })),
+    'a left-out key is 0, or a string the model does not know');
+  throws(function () { ct.predict([{}]); }, /row 0 has no '/, 'other models still need every feature');
   check(ct.featureNamesOut === undefined && ct.featureTypesOut === undefined, 'no featureNamesOut without transform');
   throws(function () { ct.transform([]); }, /this model has no transform \(it supports: predict/, 'transform on a classifier');
   throws(function () { ct.apply([]); }, /this model has no apply/, 'apply where sklearn has none');

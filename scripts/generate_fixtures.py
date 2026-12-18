@@ -49,10 +49,13 @@ from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer, TransformedTargetRegressor, make_column_transformer
 from sklearn.cluster import KMeans, MiniBatchKMeans
 from sklearn.decomposition import PCA, IncrementalPCA, TruncatedSVD
+from sklearn.feature_extraction import DictVectorizer
 from sklearn.feature_extraction.text import CountVectorizer, HashingVectorizer, TfidfTransformer, TfidfVectorizer
-from sklearn.impute import MissingIndicator, SimpleImputer
+from sklearn.experimental import enable_iterative_imputer  # noqa: F401
+from sklearn.impute import IterativeImputer, KNNImputer, MissingIndicator, SimpleImputer
 from sklearn.feature_selection import (
     RFE,
+    RFECV,
     GenericUnivariateSelect,
     SelectFromModel,
     SelectKBest,
@@ -116,6 +119,7 @@ from sklearn.pipeline import FeatureUnion, make_pipeline, make_union
 from sklearn.preprocessing import (
     FunctionTransformer,
     QuantileTransformer,
+    SplineTransformer,
     LabelBinarizer,
     LabelEncoder,
     MultiLabelBinarizer,
@@ -416,6 +420,31 @@ COMMON_WORDS = ["my", "the", "I", "please", "order", "help", "is", "it", "not", 
                 "café", "naïve", "ΣΑΣ", "😀", "👍🏽", "THANKS", "x", "2", "o'clock", "e-mail", "snake_case"]
 
 
+def dicts(n=300, seed=21):
+    """Rows as dicts, as DictVectorizer takes them: a string key, number
+    keys, and keys a row leaves out. A tuple (array of dicts, y)."""
+    rng = np.random.default_rng(seed)
+    rows, y = [], []
+    for _ in range(n):
+        row = {"city": str(rng.choice(["amsterdam", "berlin", "paris", "rome"])), "age": float(rng.integers(18, 80))}
+        if rng.random() < 0.7:
+            row["spend"] = float(np.round(rng.gamma(2.0, 40.0), 2))
+        if rng.random() < 0.4:
+            row["plan"] = str(rng.choice(["free", "pro"]))
+        if rng.random() < 0.2:
+            row["visits"] = int(rng.integers(0, 30))
+        rows.append(row)
+        y.append(int(row["age"] < 40) ^ int(row.get("plan") == "pro") ^ int(row["city"] == "rome"))
+    return np.array(rows, dtype=object), np.array(y)
+
+
+def unseen_dicts(X):
+    """Rows with an unknown string, an unknown key, no keys and a negative
+    spend."""
+    return np.array([{"city": "lisbon", "age": 30.0}, {"colour": "red", "age": 50.0}, {}, {"city": "paris",
+                     "spend": -1e4}], dtype=object)
+
+
 def messages(n=300, seed=11):
     """Synthetic support messages in three intents, as a list of strings."""
     rng = np.random.default_rng(seed)
@@ -538,6 +567,12 @@ def fixtures():
     add("simple_imputer_median", SimpleImputer(strategy="median"), with_missing())
     add("simple_imputer_most_frequent", SimpleImputer(strategy="most_frequent"), with_missing())
     add("simple_imputer_constant", SimpleImputer(strategy="constant", fill_value=-7.5), with_missing())
+
+    # RFE and RFECV as the last step: their estimator_ on the columns kept.
+    add("rfe_final", RFE(Ridge(), n_features_to_select=4), diabetes())
+    add("rfecv_final_pipeline", make_pipeline(StandardScaler(), RFECV(LogisticRegression(max_iter=2000), cv=3)),
+        cancer())
+
     # QuantileTransformer, both distributions; rows past the quantiles clip.
     def wide(X):
         return X * 3 - X.mean()
@@ -547,6 +582,20 @@ def fixtures():
     add("quantile_missing", make_pipeline(QuantileTransformer(output_distribution="normal", n_quantiles=200),
                                           SimpleImputer(), LogisticRegression(max_iter=2000)), with_missing())
     add("quantile_logistic", make_pipeline(QuantileTransformer(), LogisticRegression(max_iter=2000)), cancer())
+
+    # SplineTransformer: every extrapolation; rows past the knots.
+    for ex in ("constant", "linear", "continue", "periodic"):
+        add(f"spline_{ex}", SplineTransformer(n_knots=5, degree=3, extrapolation=ex), diabetes(), extra=wide)
+    add("spline_error", SplineTransformer(), diabetes())
+    add("spline_degree1_linear", SplineTransformer(n_knots=4, degree=1, extrapolation="linear", include_bias=False),
+        diabetes(), extra=wide)
+    add("spline_quantile_knots",
+        make_pipeline(SplineTransformer(n_knots=6, degree=2, knots="quantile"), Ridge()), diabetes(), extra=wide)
+    add("spline_periodic_degree0", SplineTransformer(n_knots=7, degree=0, extrapolation="periodic"), diabetes(),
+        extra=wide)
+    if has_param(SplineTransformer, "handle_missing"):
+        add("spline_missing", make_pipeline(SplineTransformer(handle_missing="zeros"), LogisticRegression(max_iter=3000)),
+            with_missing())
 
     # FunctionTransformer with numpy functions (each way, for inverse_transform).
     add("function_log1p", FunctionTransformer(np.log1p, inverse_func=np.expm1), cancer())
@@ -577,6 +626,16 @@ def fixtures():
                                                                encoded_missing_value=-2))],
                                    transformer_weights={"ordinal": 0.5}),
                       LogisticRegression(max_iter=2000)), churn_strings())
+    # DictVectorizer: dict rows, keys a row may leave out.
+    add("dict_vectorizer", DictVectorizer(sparse=False), dicts(),
+        extra=lambda X: np.concatenate([unseen_dicts(X), np.array([{"age": None, "city": "rome"}, {"spend": -1e300}],
+                                                                 dtype=object)]))
+    add("dict_vectorizer_unsorted", DictVectorizer(separator=":", sort=False), dicts(seed=22), extra=unseen_dicts)
+    add("dict_vectorizer_logistic", make_pipeline(DictVectorizer(), StandardScaler(with_mean=False),
+                                                  LogisticRegression(max_iter=2000)), dicts(), extra=unseen_dicts)
+    add("dict_vectorizer_forest", make_pipeline(DictVectorizer(), RandomForestClassifier(n_estimators=10, max_depth=5,
+                                                                                         random_state=0)),
+        dicts(seed=23), extra=unseen_dicts)
     # A union of text vectorizers on the one text input (word unigrams with
     # TF-IDF beside counts of word pairs).
     add("feature_union_text",
@@ -593,6 +652,32 @@ def fixtures():
     add("column_transformer_weights",
         make_pipeline(ColumnTransformer([("a", StandardScaler(), slice(0, 5)), ("b", "passthrough", slice(5, 8))],
                                         transformer_weights={"a": 3.0, "b": -0.25}), Ridge()), diabetes())
+
+    # KNNImputer: the k nearest stored rows by nan_euclidean distance.
+    add("knn_imputer", KNNImputer(), with_missing())
+    add("knn_imputer_distance", KNNImputer(n_neighbors=3, weights="distance"), with_missing(seed=4))
+    add("knn_imputer_indicator", make_pipeline(KNNImputer(n_neighbors=7, add_indicator=True), StandardScaler(),
+                                               LogisticRegression(max_iter=2000)), with_missing(seed=5))
+    add("knn_imputer_empty", KNNImputer(keep_empty_features=True), with_empty_column())
+    add("knn_imputer_drops_empty", KNNImputer(n_neighbors=2), with_empty_column())
+    add("knn_imputer_sentinel", KNNImputer(missing_values=-1.0, n_neighbors=4), with_sentinel())
+    add("knn_imputer_sparse_rows", KNNImputer(n_neighbors=10), with_missing(rate=0.6))
+
+    # IterativeImputer: each feature's estimator in order, every round.
+    add("iterative_imputer", IterativeImputer(max_iter=5, random_state=0), with_missing())
+    add("iterative_imputer_options",
+        IterativeImputer(max_iter=4, n_nearest_features=5, imputation_order="random", initial_strategy="median",
+                         min_value=-1.0, max_value=40.0, add_indicator=True, random_state=2), with_missing(seed=7))
+    add("iterative_imputer_forest",
+        make_pipeline(IterativeImputer(estimator=ExtraTreesRegressor(n_estimators=4, max_depth=4, random_state=0),
+                                       max_iter=2, random_state=0), LogisticRegression(max_iter=3000)),
+        with_missing(seed=8))
+    add("iterative_imputer_empty", IterativeImputer(max_iter=3, keep_empty_features=True, random_state=1),
+        with_empty_column())
+    add("iterative_imputer_drops_empty", IterativeImputer(max_iter=3, imputation_order="descending", random_state=1),
+        with_empty_column())
+    add("iterative_imputer_knn", IterativeImputer(estimator=KNeighborsRegressor(n_neighbors=4), max_iter=2,
+                                                  skip_complete=True, random_state=0), with_missing(seed=9))
 
     # MissingIndicator alone: a 0/1 column per column it flags.
     add("missing_indicator", MissingIndicator(), with_missing())
@@ -1250,6 +1335,8 @@ def fixtures():
     # RandomTreesEmbedding: leaves one-hot encoded, alone (transform), dense
     # into a linear model, sparse into naive Bayes.
     add("random_trees_embedding", RandomTreesEmbedding(n_estimators=10, max_depth=3, random_state=0), iris())
+    add("random_trees_embedding_scaled",
+        make_pipeline(StandardScaler(), RandomTreesEmbedding(n_estimators=6, max_depth=5, random_state=2)), diabetes())
     add("random_trees_embedding_logistic",
         make_pipeline(RandomTreesEmbedding(n_estimators=20, sparse_output=False, random_state=0),
                       LogisticRegression(max_iter=2000)), cancer())
@@ -1346,6 +1433,18 @@ def fixtures():
         ClassifierChain(make_pipeline(StandardScaler(), LogisticRegression()), chain_method="predict_proba"),
         multilabel())
     add("classifier_chain_log_proba", ClassifierChain(GaussianNB(), chain_method="predict_log_proba", order=[3, 1, 0, 2]),
+        multilabel())
+    # A single target column, as a column (scikit-learn's predict gives (n, 1)).
+    def one_column():
+        X, Y = multilabel()
+        return X, Y[:, :1]
+    add("multi_output_classifier_one", MultiOutputClassifier(LogisticRegression(max_iter=1000)), one_column())
+    add("classifier_chain_one", ClassifierChain(GaussianNB()), one_column())
+    # predict_log_proba as np.log(predict_proba) (LogisticRegression, SVC).
+    add("classifier_chain_log_proba_logistic",
+        ClassifierChain(LogisticRegression(max_iter=1000), chain_method="predict_log_proba"), multilabel())
+    add("classifier_chain_log_proba_svc",
+        ClassifierChain(SVC(probability=True, random_state=0), chain_method="predict_log_proba", order=[2, 0, 3, 1]),
         multilabel())
     add("classifier_chain_decision", ClassifierChain(LinearSVC(), chain_method="decision_function"), multilabel())
     add("classifier_chain_tree", ClassifierChain(DecisionTreeClassifier(max_depth=4, random_state=0)), multilabel())
@@ -1804,6 +1903,11 @@ def expected_outputs(model, rows, doc):
         for method in STAGED_METHODS:
             if hasattr(final, method):
                 out[method] = staged_output(model, rows, method)
+    if doc["steps"][-1]["type"] == "RandomTreesEmbedding":
+        # apply, which only the step has (not a pipeline): the runtime runs
+        # the steps before it.
+        final, Xt = _final_and_input(model, rows)
+        out["apply"] = np.asarray(final.apply(Xt), dtype=float).tolist()
     if doc["steps"][-1]["type"] in NAIVE_BAYES:
         # Pipelines don't pass predict_joint_log_proba on; the runtime does.
         final, Xt = _final_and_input(model, rows)
@@ -1822,7 +1926,15 @@ def expected_outputs(model, rows, doc):
             out[method] = [[None if np.isnan(v) else float(v) for v in row] for row in values.reshape(len(values), -1)]
     # inverse_transform, of scikit-learn's transform output for the sample.
     # SimpleImputer has the method but raises without add_indicator.
-    if hasattr(model, "inverse_transform") and hasattr(model, "transform"):
+    # Only a model of transformers has it in the runtime.
+    # Only a model of transformers has it in the runtime; a DictVectorizer's
+    # gives dicts keyed by output column, not rows, and the runtime has none.
+    if (
+        hasattr(model, "inverse_transform")
+        and hasattr(model, "transform")
+        and doc["output"]["task"] == "transform"
+        and doc["steps"][0]["type"] != "DictVectorizer"
+    ):
         Xt = _inverse_input(model, rows)
         if Xt is not None:
             try:

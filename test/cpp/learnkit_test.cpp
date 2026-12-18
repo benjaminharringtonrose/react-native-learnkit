@@ -1404,6 +1404,43 @@ void testPreprocessing16() {
       },
       "must list at least one column", "MissingIndicator with no columns");
 
+  // DictVectorizer: a key's number, or 1 where it holds a string.
+  const std::string dictFeatures =
+      "[{\"name\": \"city\", \"type\": \"category\", \"optional\": true}, "
+      "{\"name\": \"age\", \"type\": \"number\", \"optional\": true}]";
+  const std::string dictSteps =
+      "[{\"type\": \"DictVectorizer\", \"separator\": \"=\", \"columns\": [{\"feature\": 1, \"value\": null}, "
+      "{\"feature\": 0, \"value\": \"paris\"}, {\"feature\": 0, \"value\": \"rome\"}]}]";
+  auto dv = load(doc(kHeader, dictFeatures, dictSteps, kTransform));
+  check(dv->features[0].optional && absentValue(dv->features[0]) == kUnknownString && absentValue(dv->features[1]) == 0,
+        "optional features and their absent values");
+  const double rome = dv->categoryValue("rome");
+  check(sameValues(runRows(*dv, Method::Transform, {rome, 3, kUnknownString, nan, 12345, 0}),
+                   {3, 0, 1, nan, 0, 0, 0, 0, 0}),
+        "DictVectorizer: numbers, strings, NaN and unknown strings");
+  check(transformNames(*dv) == std::vector<std::string>{"age", "city=paris", "city=rome"},
+        "DictVectorizer output names");
+  const auto dictFails = [&](const std::string& columns, const char* want, const char* what) {
+    throwsWith(
+        [&] {
+          load(doc(kHeader, dictFeatures,
+                   "[{\"type\": \"DictVectorizer\", \"separator\": \"=\", \"columns\": " + columns + "}]", kTransform));
+        },
+        want, what);
+  };
+  dictFails("[]", "must not be empty", "DictVectorizer with no columns");
+  dictFails("[{\"feature\": 2, \"value\": null}]", "feature", "DictVectorizer column out of range");
+  dictFails("[{\"feature\": 0, \"value\": null}]", "holds category strings", "a number column on a category key");
+  dictFails("[{\"feature\": 1, \"value\": \"a\"}]", "holds numbers", "a string column on a number key");
+  dictFails("[{\"feature\": 0, \"value\": \"a\"}, {\"feature\": 0, \"value\": \"a\"}]", "twice", "a repeated column");
+  dictFails("[{\"feature\": 0, \"value\": 3}]", "must be a string or null", "a number value");
+  throwsWith(
+      [&] { load(doc(kHeader, "[{\"name\": \"t\", \"type\": \"text\", \"optional\": true}]", dictSteps, kTransform)); },
+      "only for a number or category feature", "an optional text feature");
+  throwsWith(
+      [&] { load(doc(kHeader, "[{\"name\": \"t\", \"type\": \"number\", \"optional\": 1}]", dictSteps, kTransform)); },
+      "must be true or false", "optional must be a boolean");
+
   // FunctionTransformer: numpy functions by name, each way.
   auto square = pipeline(1, "[{\"type\": \"FunctionTransformer\", \"func\": \"square\", \"inverse_func\": \"sqrt\"}]",
                          kTransform);
@@ -1456,6 +1493,93 @@ void testPreprocessing16() {
                  kTransform);
       },
       "output_distribution", "QuantileTransformer distribution");
+
+  // KNNImputer: the nearest stored rows that have the column.
+  const std::string knn =
+      "[{\"type\": \"KNNImputer\", \"missing_values\": null, \"n_neighbors\": 2, \"weights\": \"uniform\", "
+      "\"fit_X\": [[0, 10], [1, 20], [5, null], [9, 40]], \"means\": [3.75, 23.333333333333332], "
+      "\"keep_empty_features\": false, \"indicator\": [1]}]";
+  auto ki = pipeline(2, knn, kTransform);
+  check(sameValues(runRows(*ki, Method::Transform, {0.4, nan, nan, 20, 7, 3}), {0.4, 15, 1, 0.5, 20, 0, 7, 3, 0}),
+        "KNNImputer: nearest donors that have the column, then the indicator");
+  check(sameValues(runRows(*ki, Method::Transform, {nan, nan}), {3.75, 23.333333333333332, 1}),
+        "KNNImputer: no shared column, the training mean");
+  throwsWith(
+      [&] {
+        pipeline(2,
+                 "[{\"type\": \"KNNImputer\", \"missing_values\": null, \"n_neighbors\": 5, "
+                 "\"weights\": \"uniform\", \"fit_X\": [[0, 1]], \"means\": [0, 1], "
+                 "\"keep_empty_features\": false, \"indicator\": null}]",
+                 kTransform);
+      },
+      "n_neighbors", "KNNImputer: more neighbours than stored rows");
+  throwsWith(
+      [&] {
+        pipeline(2,
+                 "[{\"type\": \"KNNImputer\", \"missing_values\": null, \"n_neighbors\": 1, "
+                 "\"weights\": \"uniform\", \"fit_X\": [[0, 1, 2]], \"means\": [0, 1], "
+                 "\"keep_empty_features\": false, \"indicator\": null}]",
+                 kTransform);
+      },
+      "fit_X", "KNNImputer: rows of the wrong width");
+
+  // IterativeImputer: the initial imputation, then each estimator in order.
+  const std::string iterative =
+      "[{\"type\": \"IterativeImputer\", \"missing_values\": null, \"initial\": {\"type\": \"SimpleImputer\", "
+      "\"missing_values\": null, \"statistics\": [1, 2], \"keep_empty_features\": false, \"indicator\": null}, "
+      "\"empty\": [], \"keep_empty_features\": false, \"min_value\": [null, null], \"max_value\": [null, 5], "
+      "\"sequence\": [{\"feature\": 1, \"neighbors\": [0], \"steps\": [{\"type\": \"LinearRegression\", "
+      "\"coef\": [3], \"intercept\": 0}]}, {\"feature\": 0, \"neighbors\": [1], \"steps\": "
+      "[{\"type\": \"LinearRegression\", \"coef\": [0.5], \"intercept\": 1}]}], \"indicator\": [0]}]";
+  auto it = pipeline(2, iterative, kTransform);
+  check(sameValues(runRows(*it, Method::Transform, {1.5, nan, nan, 1, nan, nan}), {1.5, 4.5, 0, 1.5, 1, 1, 1, 2, 1}),
+        "IterativeImputer: estimators in order, clipped; a row with nothing present keeps the initial imputation");
+  check(sameValues(runRows(*it, Method::Transform, {2, nan}), {2, 5, 0}), "IterativeImputer: max_value clips");
+  throwsWith(
+      [&] {
+        pipeline(2,
+                 "[{\"type\": \"IterativeImputer\", \"missing_values\": null, \"initial\": "
+                 "{\"type\": \"SimpleImputer\", \"missing_values\": null, \"statistics\": [1, 2], "
+                 "\"keep_empty_features\": false, \"indicator\": null}, \"empty\": [1], "
+                 "\"keep_empty_features\": false, \"min_value\": [null], \"max_value\": [null], "
+                 "\"sequence\": [], \"indicator\": null}]",
+                 kTransform);
+      },
+      "'steps[0].initial' outputs 2 columns but the step keeps 1", "IterativeImputer initial width");
+
+  // SplineTransformer: degree-1 B-splines on knots 0, 1, 2 are hat functions.
+  const std::string spline =
+      "[{\"type\": \"SplineTransformer\", \"degree\": 1, \"n_splines\": 3, \"extrapolation\": \"error\", "
+      "\"include_bias\": true, \"handle_missing\": \"error\", \"splines\": [{\"knots\": [-1, 0, 1, 2, 3], "
+      "\"coef\": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], \"flat\": false}]}]";
+  auto st = pipeline(1, spline, kTransform);
+  check(sameValues(runRows(*st, Method::Transform, {0.25, 2}), {0.75, 0.25, 0, 0, 0, 1}),
+        "SplineTransformer: hat functions, the right end");
+  throwsWith([&] { runRows(*st, Method::Transform, {2.5}); }, "beyond the limits of the knots",
+             "SplineTransformer extrapolation error");
+  throwsWith(
+      [&] {
+        pipeline(1,
+                 "[{\"type\": \"SplineTransformer\", \"degree\": 1, \"n_splines\": 3, "
+                 "\"extrapolation\": \"continue\", \"include_bias\": true, \"handle_missing\": "
+                 "\"error\", \"splines\": [{\"knots\": [0, 1, 2], \"coef\": [[1, 0, 0]], "
+                 "\"flat\": false}]}]",
+                 kTransform);
+      },
+      "must have at least 4 knots", "SplineTransformer: too few knots");
+
+  // A wrapper of regressors refuses a member that predicts several values.
+  throwsWith(
+      [&] {
+        pipeline(1,
+                 "[{\"type\": \"VotingRegressor\", \"weights\": null, \"estimators\": [{\"name\": "
+                 "\"a\", \"steps\": [{\"type\": \"MultiOutputRegressor\", \"estimators\": "
+                 "[{\"name\": \"0\", \"steps\": [{\"type\": \"LinearRegression\", \"coef\": [1], "
+                 "\"intercept\": 0}]}, {\"name\": \"1\", \"steps\": [{\"type\": "
+                 "\"LinearRegression\", \"coef\": [2], \"intercept\": 0}]}]}]}]}]",
+                 "{\"task\": \"regression\", \"methods\": [\"predict\"]}");
+      },
+      "must predict one value per row", "a member of a regressor wrapper predicts one value");
 
   // A ColumnTransformer branch's weight; FeatureUnion reads every column.
   auto weighted = pipeline(2,

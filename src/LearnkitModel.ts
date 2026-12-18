@@ -187,6 +187,16 @@ export class LearnkitModel {
   }
 
   /**
+   * Features a row may leave out: a `DictVectorizer`'s keys, as scikit-learn
+   * takes dicts that have only some of them. A left-out number counts as 0,
+   * a left-out category as a string the model doesn't know (no column set).
+   * Every other feature must be in each row (`null` where missing).
+   */
+  get optionalFeatures(): string[] {
+    return this.live().optionalFeatures;
+  }
+
+  /**
    * Names of the `transform` output columns (scikit-learn's
    * `get_feature_names_out()`), for a pipeline of transformers only.
    */
@@ -634,7 +644,8 @@ export class LearnkitModel {
   // --- apply -----------------------------------------------------------------
 
   /**
-   * scikit-learn's `apply` (decision trees, forests, gradient boosting): the
+   * scikit-learn's `apply` (decision trees, forests, gradient boosting, and a
+   * model whose last step is a `RandomTreesEmbedding`): the
    * leaf each row reaches in each tree, in scikit-learn's node numbering. Row
    * objects give one array per row; gradient boosting's stages × trees per
    * row are flattened row-major. A `Float64Array` gives a flat

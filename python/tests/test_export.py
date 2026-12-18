@@ -1510,3 +1510,56 @@ def test_transformer_weights():
     assert "columns" not in step["transformers"][0] and step["transformers"][1]["weight"] == 0.5
     with pytest.raises(ExportError, match="drops every transformer"):
         export(FeatureUnion([("d", "drop")]).fit(X))
+
+
+def test_bagging_regressor_refuses_several_targets():
+    from sklearn.ensemble import BaggingRegressor
+    from sklearn.tree import DecisionTreeRegressor
+
+    X, y = iris_frame()
+    Y = np.column_stack([y, -y])
+    model = BaggingRegressor(DecisionTreeRegressor(max_depth=3), n_estimators=3, random_state=0).fit(X, Y)
+    with pytest.raises(ExportError, match="several target columns"):
+        build_document(model)
+
+
+def test_refuses_float32_fits_computed_in_float32():
+    from sklearn.neighbors import KNeighborsRegressor
+    from sklearn.preprocessing import PowerTransformer
+
+    X, y = iris_frame()
+    with pytest.raises(ExportError, match="float32"):
+        build_document(PowerTransformer().fit(X.to_numpy(np.float32)))
+    with pytest.raises(ExportError, match="float32"):
+        build_document(KNeighborsRegressor().fit(X, y.to_numpy(np.float32)))
+
+
+def test_isotonic_inside_a_wrapper_is_refused():
+    from sklearn.isotonic import IsotonicRegression
+    from sklearn.multioutput import MultiOutputRegressor
+
+    x = np.linspace(0, 1, 30)[:, None]
+    model = MultiOutputRegressor(IsotonicRegression()).fit(x, np.column_stack([x[:, 0], -x[:, 0]]))
+    with pytest.raises(ExportError, match="IsotonicRegression inside a wrapper"):
+        build_document(model)
+
+
+def test_dict_vectorizer_keys_are_optional_features():
+    from sklearn.feature_extraction import DictVectorizer
+
+    X = [{"city": "a", "age": 3.0}, {"city": "b"}, {"age": 5.0, "n": 1}]
+    doc = build_document(DictVectorizer().fit(X), sample=X)
+    features = doc["input"]["features"]
+    assert [(f["name"], f["type"], f.get("categories")) for f in features] == [
+        ("age", "number", None),
+        ("city", "category", ["a", "b"]),
+        ("n", "number", None),
+    ]
+    assert all(f["optional"] for f in features)
+    assert doc["sample"]["inputs"][1] == {"city": "b"}  # a left-out key stays out
+    with pytest.raises(ExportError, match="numbers and strings"):
+        build_document(DictVectorizer().fit([{"x": 1.0}, {"x": "a"}]))
+    with pytest.raises(ExportError, match="dtype"):
+        build_document(DictVectorizer(dtype=np.float32).fit(X))
+    with pytest.raises(ExportError, match="list of strings"):
+        build_document(DictVectorizer().fit(X), sample=[{"city": ["a", "b"]}])

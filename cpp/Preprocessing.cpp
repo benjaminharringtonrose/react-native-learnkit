@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "JsonValue.h"
+#include "Model.h"
 #include "Params.h"
 #include "Steps.h"
 
@@ -729,6 +730,199 @@ class QuantileTransformer : public Transformer {
 
 std::unique_ptr<Transformer> makeQuantileTransformer(const StepInput& in) {
   return std::make_unique<QuantileTransformer>(in);
+}
+
+// SplineTransformer: per column, its B-splines' values at x, as scipy's
+// BSpline evaluates them (the knot interval, then de Boor's recursion,
+// _deBoor_D, then the sum over the coefficients). scipy's recursion
+// h[n - 1] += w * (xb - x) is a fused multiply-add on some machines (arm64)
+// and not on others, so the output matches within the parity tolerance.
+namespace {
+
+struct Spline {
+  std::vector<double> t;                         // knots
+  std::vector<double> c;                         // rows x splines coefficients
+  size_t rows = 0;                               // n = t.size() - k - 1
+  bool flat = false;                             // a single unique knot: all zeros
+  std::vector<double> fMin, fMax, fpMin, fpMax;  // "constant" and "linear"
+  size_t lo = 0, hi = 0;                         // the knots the values range over ("constant", "linear")
+  size_t extend = 0;                             // the columns "linear" extends past them
+};
+
+class SplineTransformer : public Transformer {
+ public:
+  explicit SplineTransformer(const StepInput& in) : Transformer(in) {
+    const std::string& path = in.path;
+    const std::string& ex = string(in.json, "extrapolation", path);
+    if (ex != "error" && ex != "constant" && ex != "linear" && ex != "continue" && ex != "periodic") {
+      fail("'" + path + "extrapolation' must be error, constant, linear, continue or periodic");
+    }
+    extrapolation_ = ex;
+    k_ = static_cast<size_t>(wholeNumber(number(in.json, "degree", path), path + "degree", 0, 64));
+    splines_ = static_cast<size_t>(wholeNumber(number(in.json, "n_splines", path), path + "n_splines", 1,
+                                               static_cast<int64_t>(kMaxOutputColumns)));
+    includeBias_ = boolean(in.json, "include_bias", path);
+    const std::string& missing = string(in.json, "handle_missing", path);
+    if (missing != "error" && missing != "zeros") fail("'" + path + "handle_missing' must be error or zeros");
+    zerosForMissing_ = missing == "zeros";
+    const Value& list = array(in.json, "splines", path);
+    if (list.size() != inputWidth()) {
+      fail("'" + path + "splines' must have one entry per column (" + std::to_string(inputWidth()) + ")");
+    }
+    const bool ends = extrapolation_ == "constant" || extrapolation_ == "linear";
+    if (ends && k_ > splines_) fail("'" + path + "degree' must not exceed 'n_splines'");
+    for (size_t j = 0; j < inputWidth(); ++j) {
+      const std::string sp = path + "splines[" + std::to_string(j) + "].";
+      const Value& sj = list.at(j);
+      if (!sj.isObject()) fail("'" + path + "splines[" + std::to_string(j) + "]' must be an object");
+      Spline s;
+      s.flat = boolean(sj, "flat", sp);
+      s.t = numbers(sj, "knots", sp, 0);
+      if (s.t.size() < 2 * k_ + 2)
+        fail("'" + sp + "knots' must have at least " + std::to_string(2 * k_ + 2) + " knots");
+      for (size_t i = 0; i < s.t.size(); ++i) {
+        if (!std::isfinite(s.t[i]) || (i > 0 && s.t[i] < s.t[i - 1])) {
+          fail("'" + sp + "knots' must be finite numbers in rising order");
+        }
+      }
+      s.rows = s.t.size() - k_ - 1;
+      s.c = matrix(sj, "coef", sp, s.rows, splines_);
+      if (ends && !s.flat) {
+        s.lo =
+            static_cast<size_t>(wholeNumber(number(sj, "lo", sp), sp + "lo", 0, static_cast<int64_t>(s.t.size()) - 1));
+        s.hi = static_cast<size_t>(wholeNumber(number(sj, "hi", sp), sp + "hi", static_cast<int64_t>(s.lo),
+                                               static_cast<int64_t>(s.t.size()) - 1));
+        s.fMin = numbers(sj, "f_min", sp, splines_);
+        s.fMax = numbers(sj, "f_max", sp, splines_);
+        if (extrapolation_ == "linear") {
+          s.fpMin = numbers(sj, "fp_min", sp, splines_);
+          s.fpMax = numbers(sj, "fp_max", sp, splines_);
+          s.extend = static_cast<size_t>(
+              wholeNumber(number(sj, "extend", sp), sp + "extend", 0, static_cast<int64_t>(splines_)));
+        }
+      }
+      spl_.push_back(std::move(s));
+      for (size_t i = 0; i < splines_; ++i) {
+        if (!includeBias_ && i + 1 == splines_) continue;
+        outputNames_.push_back(in.names[j] + "_sp_" + std::to_string(i));
+        outputKinds_.push_back(ColumnKind::Number);
+      }
+    }
+    if (outputWidth() == 0) fail("'" + path + "' outputs no columns");
+  }
+
+  bool acceptsMissing() const override { return zerosForMissing_; }
+  bool exact() const override { return false; }
+  double magnitude(const double* in) const override {
+    double m = 1;
+    for (size_t j = 0; j < inputWidth(); ++j) {
+      if (std::isfinite(in[j])) m = std::max(m, std::fabs(in[j]));
+    }
+    return m;
+  }
+
+  void transform(const double* in, double* out) const override {
+    std::vector<double> block(splines_), work(2 * k_ + 2);
+    size_t o = 0;
+    for (size_t j = 0; j < inputWidth(); ++j) {
+      feature(j, in[j], block.data(), work.data());
+      for (size_t i = 0; i < splines_; ++i) {
+        if (!includeBias_ && i + 1 == splines_) continue;
+        out[o++] = block[i];
+      }
+    }
+  }
+
+ private:
+  void feature(size_t j, double x, double* out, double* work) const {
+    const Spline& s = spl_[j];
+    std::fill(out, out + splines_, 0.0);
+    if (s.flat || std::isnan(x)) return;  // NaN (handle_missing="zeros"): all zeros
+    const double tb = s.t[k_], te = s.t[s.rows];
+    if (extrapolation_ == "periodic") {
+      x = tb + pythonMod(x - tb, te - tb);
+      evaluate(s, x, out, work);
+    } else if (extrapolation_ == "continue") {
+      evaluate(s, x, out, work);
+    } else if (extrapolation_ == "error") {
+      if (x < tb || x > te) {
+        throw ValueError("'" + inputNames()[j] + "' is beyond the limits of the knots, which " + label() +
+                         " (extrapolation=\"error\") refuses");
+      }
+      evaluate(s, x, out, work);
+    } else if (s.t[s.lo] <= x && x <= s.t[s.hi]) {
+      evaluate(s, x, out, work);
+    } else if (extrapolation_ == "constant") {
+      if (x < s.t[s.lo]) {
+        for (size_t i = 0; i < k_ && i < splines_; ++i) out[i] = s.fMin[i];
+      } else {
+        for (size_t i = 0; i < k_ && i < splines_; ++i) out[splines_ - k_ + i] = s.fMax[splines_ - k_ + i];
+      }
+    } else {  // linear
+      const double xmin = s.t[s.lo], xmax = s.t[s.hi];
+      for (size_t i = 0; i < s.extend; ++i) {
+        if (x < xmin) {
+          out[i] = s.fMin[i] + (x - xmin) * s.fpMin[i];
+        } else {
+          const size_t c = splines_ - 1 - i;
+          out[c] = s.fMax[c] + (x - xmax) * s.fpMax[c];
+        }
+      }
+    }
+  }
+
+  // numpy's float remainder (npy_divmod): fmod, then the divisor's sign.
+  static double pythonMod(double a, double b) {
+    double mod = std::fmod(a, b);
+    if (b == 0) return mod;
+    if (mod != 0) {
+      if ((b < 0) != (mod < 0)) mod += b;
+    } else {
+      mod = std::copysign(0.0, b);
+    }
+    return mod;
+  }
+
+  // scipy's evaluate_spline at x (extrapolating outside the knots).
+  void evaluate(const Spline& s, double x, double* out, double* work) const {
+    // _find_interval: the last l in [k, n - 1] with t[l] <= x.
+    size_t l = k_;
+    while (l + 1 < s.rows + 1 && l + 1 <= s.rows - 1 && x >= s.t[l + 1]) ++l;
+    // _deBoor_D with m = 0.
+    double* h = work;
+    double* hh = work + k_ + 1;
+    h[0] = 1.0;
+    for (size_t jj = 1; jj <= k_; ++jj) {
+      std::copy(h, h + jj, hh);
+      h[0] = 0.0;
+      for (size_t n = 1; n <= jj; ++n) {
+        const double xb = s.t[l + n];
+        const double xa = s.t[l + n - jj];
+        if (xb == xa) {
+          h[n] = 0.0;
+          continue;
+        }
+        const double w = hh[n - 1] / (xb - xa);
+        h[n - 1] += w * (xb - x);
+        h[n] = w * (x - xa);
+      }
+    }
+    for (size_t a = 0; a <= k_; ++a) {
+      const double* row = &s.c[(l + a - k_) * splines_];
+      for (size_t i = 0; i < splines_; ++i) out[i] += row[i] * work[a];
+    }
+  }
+
+  std::string extrapolation_;
+  size_t k_ = 0, splines_ = 0;
+  bool includeBias_ = true, zerosForMissing_ = false;
+  std::vector<Spline> spl_;
+};
+
+}  // namespace
+
+std::unique_ptr<Transformer> makeSplineTransformer(const StepInput& in) {
+  return std::make_unique<SplineTransformer>(in);
 }
 
 std::unique_ptr<Transformer> makePowerTransformer(const StepInput& in) {

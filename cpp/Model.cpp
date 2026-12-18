@@ -75,7 +75,10 @@ const std::vector<StepKind>& stepKinds() {
       {"RobustScaler", Role::Transformer, makeRobustScaler, nullptr},
       {"SimpleImputer", Role::Transformer, makeSimpleImputer, nullptr},
       {"MissingIndicator", Role::Transformer, makeMissingIndicator, nullptr},
+      {"KNNImputer", Role::Transformer, makeKNNImputer, nullptr},
+      {"IterativeImputer", Role::Transformer, makeIterativeImputer, nullptr},
       {"OneHotEncoder", Role::Transformer, makeOneHotEncoder, nullptr},
+      {"DictVectorizer", Role::Transformer, makeDictVectorizer, nullptr},
       {"CountVectorizer", Role::Transformer, makeCountVectorizer, nullptr},
       {"TfidfVectorizer", Role::Transformer, makeTfidfVectorizer, nullptr},
       {"TfidfTransformer", Role::Transformer, makeTfidfTransformer, nullptr},
@@ -90,6 +93,7 @@ const std::vector<StepKind>& stepKinds() {
       {"PolynomialFeatures", Role::Transformer, makePolynomialFeatures, nullptr},
       {"PowerTransformer", Role::Transformer, makePowerTransformer, nullptr},
       {"QuantileTransformer", Role::Transformer, makeQuantileTransformer, nullptr},
+      {"SplineTransformer", Role::Transformer, makeSplineTransformer, nullptr},
       {"FunctionTransformer", Role::Transformer, makeFunctionTransformer, nullptr},
       {"PCA", Role::Transformer, makePCA, nullptr},
       {"IncrementalPCA", Role::Transformer, makePCA, nullptr},
@@ -288,6 +292,13 @@ void readInput(const Value& root, Model& m) {
         feature.categories.push_back(cats->at(k).string());
       }
     }
+    if (const Value* opt = f.find("optional"); opt && !opt->isNull()) {
+      if (opt->type() != Value::Type::Bool) fail("'" + path + "optional' must be true or false");
+      feature.optional = opt->number() != 0;
+      if (feature.optional && feature.type == FeatureType::Text) {
+        fail("'" + path + "optional' is only for a number or category feature");
+      }
+    }
     m.features.push_back(std::move(feature));
   }
 }
@@ -383,9 +394,9 @@ void readSteps(const Value& root, Model& m) {
   if (!outputClasses.empty()) {
     // Only these final steps read classes per output (OneVsRestClassifier,
     // MLPClassifier and RidgeClassifier fitted on a label indicator).
-    static const std::unordered_set<std::string> multiOutput = {
-        "MultiOutputClassifier", "ClassifierChain", "OneVsRestClassifier", "MLPClassifier",
-        "RidgeClassifier",       "RidgeClassifierCV"};
+    static const std::unordered_set<std::string> multiOutput = {"MultiOutputClassifier", "ClassifierChain",
+                                                                "OneVsRestClassifier",   "MLPClassifier",
+                                                                "RidgeClassifier",       "RidgeClassifierCV"};
     const Value& steps = requireArray(root, "steps", "");
     const Value* type = steps.size() > 0 && elementIsObject(steps, steps.size() - 1)
                             ? steps.at(steps.size() - 1).find("type")
@@ -455,6 +466,8 @@ void deriveMethods(Model& m) {
       m.inverse = true;
       m.methods.push_back(methodName(Method::InverseTransform));
     }
+    // apply, from a last step that has it (RandomTreesEmbedding; from 0.16).
+    if (m.transformers.back()->applyWidth() > 0) m.methods.push_back(methodName(Method::Apply));
     return;
   }
   if (!m.estimator || m.steps.empty()) return;
@@ -499,10 +512,11 @@ void readOutput(const Value& root, Model& m) {
 
   const Value* classes = output.find("classes");
   if (m.task == Task::Classification) {
-    if (!classes || !classes->isArray() || classes->size() < 2) {
+    if (!classes || !classes->isArray() || classes->size() == 0) {
       fail("'output.classes' must list at least two classes for a classifier");
     }
-    // A list per output: a classifier with several outputs (schema 3).
+    // A list per output: a classifier with several outputs (schema 3), or
+    // one fitted on a single target column.
     if (classes->type() == Value::Type::Array && classes->at(0).isArray()) {
       if (m.schemaVersion < kMultiOutputSchemaVersion) {
         fail("'output.classes' lists classes per output, which needs schema_version " +
@@ -517,6 +531,7 @@ void readOutput(const Value& root, Model& m) {
       }
       m.targets = m.outputClasses.size();
     } else {
+      if (classes->size() < 2) fail("'output.classes' must list at least two classes for a classifier");
       m.classes = readLabels(*classes, "output.classes");
     }
   } else if (classes) {
@@ -619,6 +634,10 @@ void readSample(const Value& root, Model& m) {
     const Value& row = inputs.at(r);
     for (const auto& f : m.features) {
       const Value* v = row.find(f.name);
+      if (!v && f.optional) {
+        s.inputs.push_back(absentValue(f));
+        continue;
+      }
       if (!v) fail("'" + path + "' has no '" + f.name + "'");
       if (v->isNull()) {
         s.inputs.push_back(std::nan(""));
@@ -794,6 +813,12 @@ std::unique_ptr<Estimator> readNestedPipeline(const Value& json, const std::stri
   Chain chain = readChain(json, path, label + ": ", in.names, in.kinds, in.strings, in.numClasses, task,
                           owner + " needs " + taskName(task), in.outputClasses);
   if (!chain.estimator) fail(label + " has no final estimator");
+  // Every wrapper of regressors holds one value a member: a member that
+  // predicts several would write past it.
+  if (task == Task::Regression &&
+      (!chain.estimator->supports(Method::Predict) || chain.estimator->width(Method::Predict) != 1)) {
+    fail(label + " must predict one value per row");
+  }
   StepInput self{json, path, label, in.names, in.kinds, in.strings, in.numClasses, in.outputClasses};
   return makePipelineEstimator(self, std::move(chain.transformers), std::move(chain.estimator));
 }

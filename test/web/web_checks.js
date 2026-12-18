@@ -276,6 +276,27 @@ async function runChecks(api, files, cold) {
   check(churn.predictOne(rows[0]) === churn.predict([rows[0]])[0], 'predictOne');
   var asyncP = await churn.predictProbaAsync(rows);
   check(JSON.stringify(asyncP) === JSON.stringify(p), 'predictProbaAsync gives the sync bits');
+  // A DictVectorizer's keys are optional features: a row may leave them out.
+  var dvDoc = JSON.parse(files.text('fixtures/dict_vectorizer.lk.json'));
+  var dv = api.loadModel(dvDoc);
+  check(
+    JSON.stringify(dv.optionalFeatures) === JSON.stringify(dvDoc.input.features.map(function (f) { return f.name; })) &&
+      churn.optionalFeatures.length === 0,
+    'optionalFeatures',
+  );
+  check(
+    JSON.stringify(dv.transform(dvDoc.sample.inputs)) === JSON.stringify(dvDoc.sample.outputs.transform),
+    'rows that leave keys out transform as scikit-learn does',
+  );
+  check(
+    JSON.stringify(dv.transformOne({ city: 'paris' })) ===
+      JSON.stringify(dv.transformOne({ city: 'paris', age: 0, spend: 0, visits: 0, plan: 'not-a-plan' })),
+    'a left-out key is 0, or a string the model does not know',
+  );
+  check(
+    JSON.stringify(await dv.transformAsync([{}, { city: 'rome' }])) === JSON.stringify(dv.transform([{}, { city: 'rome' }])),
+    'transformAsync with left-out keys',
+  );
   throws(
     function () {
       churn.predict([{}]);

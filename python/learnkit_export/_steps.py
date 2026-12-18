@@ -120,6 +120,57 @@ def _column_kind(values, what):
 # ---------------------------------------------------------------------------
 
 
+def dict_keys(step):
+    """A fitted DictVectorizer's keys, as the model's input features: (keys,
+    kinds, categories, columns), with columns (key index, string or None)
+    per output column. A feature name holding the separator is a key's
+    string ("key=value", split at the first separator); any other is a key's
+    number. scikit-learn writes both the same way, so a key that holds the
+    separator can't be told apart and is refused where it shows."""
+    sep = step.separator
+    if not isinstance(sep, str) or not sep:
+        raise ExportError("DictVectorizer.separator must be a non-empty string")
+    if np.dtype(step.dtype) != np.float64:
+        raise ExportError(
+            f"DictVectorizer(dtype={np.dtype(step.dtype).name}) is not supported: the runtime writes float64 (use the "
+            "default dtype)"
+        )
+    by_column = sorted(step.vocabulary_.items(), key=lambda kv: kv[1])
+    if [c for _, c in by_column] != list(range(len(by_column))):
+        raise ExportError("DictVectorizer.vocabulary_ doesn't number its columns 0 to n - 1")
+    keys, kinds, categories, columns, index = [], [], [], [], {}
+    for name, _ in by_column:
+        if not isinstance(name, str):
+            raise ExportError(f"DictVectorizer key {name!r} is not a string; the runtime's rows are keyed by strings")
+        key, value = (name.split(sep, 1) + [None])[:2] if sep in name else (name, None)
+        kind = "number" if value is None else "category"
+        if key not in index:
+            index[key] = len(keys)
+            keys.append(key)
+            kinds.append(kind)
+            categories.append([])
+        k = index[key]
+        if kinds[k] != kind:
+            raise ExportError(
+                f"DictVectorizer key {key!r} held numbers and strings in fitting; the runtime takes one type per key "
+                f"(or the key holds the separator {sep!r})"
+            )
+        if value is not None:
+            categories[k].append(value)
+        columns.append((k, value))
+    return keys, kinds, categories, columns
+
+
+@register("DictVectorizer")
+def _dict_vectorizer(step):
+    _, _, _, columns = dict_keys(step)
+    return {
+        "type": "DictVectorizer",
+        "separator": step.separator,
+        "columns": [{"feature": k, "value": value} for k, value in columns],
+    }
+
+
 def input_kinds(step, after=()):
     """The kinds of `step`'s input columns, or None to read them all as numbers.
     `after` is the steps that follow it, which decide what a column a
@@ -127,6 +178,8 @@ def input_kinds(step, after=()):
     name = type(step).__name__
     if name in VECTORIZERS:
         return ["text"]
+    if name == "DictVectorizer":
+        return dict_keys(step)[1]
     if name in ("OneHotEncoder", "OrdinalEncoder", "TargetEncoder"):
         return [_column_kind(c, f"{name}.categories_[{j}]") for j, c in enumerate(step.categories_)]
     if name == "SimpleImputer":
@@ -144,6 +197,8 @@ def input_kinds(step, after=()):
     if name in ENSEMBLES:
         # Every member reads every column; a column is a category if any
         # member's first step reads it as one.
+        if not hasattr(step, "n_features_in_"):
+            return None  # members that don't record it (IsotonicRegression): the export says so
         kinds = ["number"] * step.n_features_in_
         for _, member in ensemble_members(step):
             steps = flatten(member)
@@ -225,6 +280,8 @@ def input_categories(steps):
     if not steps:
         return None
     first, rest = steps[0], steps[1:]
+    if type(first).__name__ == "DictVectorizer":
+        return [cats or None for cats in dict_keys(first)[2]]
     name = type(first).__name__
     if name in ("OneHotEncoder", "OrdinalEncoder", "TargetEncoder"):
         out = []
@@ -421,6 +478,7 @@ def _power_transformer(step):
     # transform: scipy's Yeo-Johnson or Box-Cox with lambdas_, then the
     # internal StandardScaler when standardize=True.
     scaler = step._scaler if step.standardize else None
+    _float64_coef(step, np.asarray(step.lambdas_))  # scipy computes in float32 with float32 lambdas
     return {
         "type": "PowerTransformer",
         "method": step.method,
@@ -486,6 +544,15 @@ SELECTORS = (
 )
 
 
+def with_final_estimator(steps):
+    """A model's steps, with an RFE or RFECV that ends them followed by its
+    fitted estimator_: its predict (and the other methods) is estimator_'s on
+    the columns it keeps."""
+    if steps and type(steps[-1]).__name__ in ("RFE", "RFECV"):
+        return list(steps) + flatten(steps[-1].estimator_)
+    return list(steps)
+
+
 def selector_support(step):
     """The input columns a fitted feature selector keeps, in order."""
     name = type(step).__name__
@@ -532,6 +599,79 @@ def _missing_values(missing, owner):
     if isinstance(missing, (numbers.Real, np.number)) and not isinstance(missing, (bool, np.bool_)):
         return _float(missing, f"{owner}.missing_values")
     raise ExportError(f"{owner} missing_values={missing!r} isn't supported: use NaN, a number or a string")
+
+
+@register("KNNImputer")
+def _knn_imputer(step):
+    if step.metric != "nan_euclidean":
+        raise ExportError("KNNImputer with a custom metric is Python code the runtime can't run: use 'nan_euclidean'")
+    if step.weights not in ("uniform", "distance"):
+        raise ExportError("KNNImputer with a weights function is Python code the runtime can't run")
+    if isinstance(step.missing_values, str):
+        raise ExportError("KNNImputer on string columns isn't supported")
+    fit = np.array(step._fit_X, dtype=np.float64)
+    mask = np.asarray(step._mask_fit_X)
+    fit[mask] = np.nan  # written as null
+    # Each column's mean over the rows that have it, as transform computes it
+    # for a row that shares no column with any donor.
+    means = [
+        np.ma.array(step._fit_X[:, j], mask=mask[:, j]).mean() if not mask[:, j].all() else np.nan
+        for j in range(fit.shape[1])
+    ]
+    return {
+        "type": "KNNImputer",
+        "missing_values": _missing_values(step.missing_values, "KNNImputer"),
+        "n_neighbors": int(step.n_neighbors),
+        "weights": step.weights,
+        "fit_X": [_floats(row, "KNNImputer._fit_X") for row in fit],
+        "means": _floats(np.array(means, dtype=np.float64), "KNNImputer means"),
+        "keep_empty_features": bool(getattr(step, "keep_empty_features", False)),
+        "indicator": [int(i) for i in step.indicator_.features_] if step.add_indicator else None,
+    }
+
+
+@register("IterativeImputer")
+def _iterative_imputer(step):
+    if step.sample_posterior:
+        raise ExportError("IterativeImputer(sample_posterior=True) draws at random, which no file can repeat")
+    if isinstance(step.missing_values, str):
+        raise ExportError("IterativeImputer on string columns isn't supported")
+    empty = np.asarray(step._is_empty_feature)
+    keep = bool(step.keep_empty_features)
+    work = int(empty.size if keep else (~empty).sum())
+    initial = _simple_imputer(step.initial_imputer_)
+    stats = initial["statistics"]
+    width = len(stats) if initial["keep_empty_features"] else sum(v is not None for v in stats)
+    if width != work:
+        raise ExportError(
+            f"IterativeImputer(initial_strategy={step.initial_strategy!r}) keeps {width} columns in its initial "
+            f"imputation but {work} after it: scikit-learn can't run it either"
+        )
+
+    def bounds(values, what):
+        v = np.broadcast_to(np.asarray(values, dtype=np.float64), (work,)).copy()
+        v[np.isinf(v)] = np.nan  # no bound: null
+        return _floats(v, what)
+
+    sequence = []
+    for s, triplet in enumerate(step.imputation_sequence_):
+        doc = _nested_pipeline("IterativeImputer", s, triplet.estimator, "regression")
+        sequence.append({
+            "feature": int(triplet.feat_idx),
+            "neighbors": [int(c) for c in triplet.neighbor_feat_idx],
+            "steps": doc["steps"],
+        })
+    return {
+        "type": "IterativeImputer",
+        "missing_values": _missing_values(step.missing_values, "IterativeImputer"),
+        "initial": initial,
+        "empty": [int(j) for j in np.flatnonzero(empty)],
+        "keep_empty_features": keep,
+        "min_value": bounds(step._min_value, "IterativeImputer.min_value"),
+        "max_value": bounds(step._max_value, "IterativeImputer.max_value"),
+        "sequence": sequence,
+        "indicator": [int(i) for i in step.indicator_.features_] if step.add_indicator else None,
+    }
 
 
 @register("MissingIndicator")
@@ -1161,7 +1301,7 @@ def _nested_pipeline(owner, name, est, task, classes=None, labels=None):
     from sklearn.base import is_classifier, is_regressor
 
     est = _unfrozen(est)
-    steps = flatten(est)
+    steps = with_final_estimator(flatten(est))
     if not steps:
         raise ExportError(f"{owner} estimator {name!r} has no steps")
     docs = []
@@ -1379,6 +1519,45 @@ def _quantile_transformer(step):
     }
 
 
+@register("SplineTransformer")
+def _spline_transformer(step):
+    # Each column's B-splines as scipy holds them: knots, degree and the
+    # coefficients. For "constant" and "linear" extrapolation, scipy's values
+    # (and slopes) at the ends, which transform extends past them.
+    # transform's `degree += 1` (for degree <= 1, "linear") carries on to the
+    # next columns: each column's range and extension follow it.
+    flat = np.asarray(getattr(step, "_unique_knot_mask", np.zeros(len(step.bsplines_), dtype=bool)))
+    splines = []
+    degree = step.degree
+    for j, spl in enumerate(step.bsplines_):
+        doc = {
+            "knots": _floats(spl.t, f"SplineTransformer.bsplines_[{j}].t"),
+            "coef": [_floats(row, f"SplineTransformer.bsplines_[{j}].c") for row in np.asarray(spl.c)],
+            "flat": bool(flat[j]),
+        }
+        if step.extrapolation in ("constant", "linear") and not flat[j]:
+            doc["lo"], doc["hi"] = int(degree), int(len(spl.t) - degree - 1)
+            xmin, xmax = spl.t[doc["lo"]], spl.t[doc["hi"]]
+            doc["f_min"] = _floats(spl(xmin), "SplineTransformer f_min")
+            doc["f_max"] = _floats(spl(xmax), "SplineTransformer f_max")
+            if step.extrapolation == "linear":
+                doc["fp_min"] = _floats(spl(xmin, nu=1), "SplineTransformer fp_min")
+                doc["fp_max"] = _floats(spl(xmax, nu=1), "SplineTransformer fp_max")
+                if degree <= 1:
+                    degree += 1
+                doc["extend"] = int(degree)
+        splines.append(doc)
+    return {
+        "type": "SplineTransformer",
+        "degree": int(step.degree),
+        "n_splines": int(np.asarray(step.bsplines_[0].c).shape[1]),
+        "extrapolation": step.extrapolation,
+        "include_bias": bool(step.include_bias),
+        "handle_missing": getattr(step, "handle_missing", "error"),
+        "splines": splines,
+    }
+
+
 # The element-wise numpy functions a FunctionTransformer may use, by the
 # name the file gives them (cpp/Preprocessing.cpp, unaryNames()).
 NUMPY_FUNCTIONS = {
@@ -1496,6 +1675,14 @@ def _bagging(step):
     classifier = name == "BaggingClassifier"
     if len(step.estimators_) != step.n_estimators:
         raise ExportError(f"{name} has {len(step.estimators_)} estimators but n_estimators={step.n_estimators}")
+    if not classifier:
+        final = flatten(_unfrozen(step.estimators_[0]))[-1]
+        coef = getattr(final, "coef_", None)
+        if getattr(final, "n_outputs_", 1) > 1 or (coef is not None and np.ndim(coef) == 2 and len(coef) > 1):
+            raise ExportError(
+                "BaggingRegressor fitted on several target columns isn't supported yet: export one model per target, "
+                "or wrap it in MultiOutputRegressor"
+            )
     members = []
     for i, (est, features) in enumerate(zip(step.estimators_, step.estimators_features_)):
         if classifier:
@@ -2229,6 +2416,7 @@ def _neighbors_regressor(step):
     y = np.asarray(step._y)
     if y.ndim > 1:
         raise ExportError(f"{name} fitted on several targets (or a 2-D y) is not supported: fit it on a 1-D y")
+    _float64_coef(step, y)  # a float32 y: scikit-learn averages in float32
     doc = _neighbors_base(step)
     doc["targets"] = _floats(y, f"{name} training targets")
     return doc
