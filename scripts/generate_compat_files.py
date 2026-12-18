@@ -57,7 +57,12 @@ def models():
     import numpy as np
     import pandas as pd
     from sklearn.compose import ColumnTransformer
+    from sklearn.cluster import FeatureAgglomeration
+    from sklearn.cross_decomposition import PLSRegression
+    from sklearn.decomposition import FastICA, KernelPCA
+    from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
     from sklearn.feature_extraction import DictVectorizer
+    from sklearn.kernel_approximation import Nystroem, PolynomialCountSketch
     from sklearn.datasets import load_diabetes, load_iris
     from sklearn.ensemble import (AdaBoostClassifier, BaggingRegressor, GradientBoostingRegressor, IsolationForest,
                                   RandomForestClassifier, VotingClassifier)
@@ -168,6 +173,19 @@ def models():
             ], transformer_weights={"cat": 0.5, "num": 2.0}),
             LogisticRegression(max_iter=1000)), churn, yc),
         ("orders_dict_vectorizer", make_pipeline(DictVectorizer(), LogisticRegression(max_iter=1000)), orders, yo),
+        # From 0.17.
+        ("iris_lda_logistic", make_pipeline(LinearDiscriminantAnalysis(n_components=2),
+                                            LogisticRegression(max_iter=1000)), Xi, yi),
+        ("iris_lda", LinearDiscriminantAnalysis(), Xi, yi),
+        ("diabetes_pls_two_targets", PLSRegression(n_components=3), Xd, np.column_stack([yd, 100 * Xd["s1"]])),
+        ("diabetes_fast_ica", FastICA(n_components=3, random_state=0), Xd, None),
+        ("iris_kernel_pca_inverse", KernelPCA(n_components=3, kernel="rbf", gamma=0.5, fit_inverse_transform=True),
+         Xi, None),
+        ("iris_nystroem_logistic", make_pipeline(StandardScaler(), Nystroem(n_components=20, random_state=0),
+                                                 LogisticRegression(max_iter=1000)), Xi, yi),
+        ("diabetes_count_sketch_ridge", make_pipeline(StandardScaler(), PolynomialCountSketch(
+            n_components=32, degree=2, random_state=0), Ridge()), Xd, yd),
+        ("diabetes_feature_agglomeration", FeatureAgglomeration(n_clusters=4), Xd, None),
     ]
     try:
         import lightgbm
