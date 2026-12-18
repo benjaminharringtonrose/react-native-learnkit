@@ -252,6 +252,7 @@ constexpr MethodBinding kMethods[] = {
     {"stagedPredict", "stagedPredictAsync", Method::StagedPredict},
     {"stagedPredictProba", "stagedPredictProbaAsync", Method::StagedPredictProba},
     {"stagedDecisionFunction", "stagedDecisionFunctionAsync", Method::StagedDecisionFunction},
+    {"predictJointLogProba", "predictJointLogProbaAsync", Method::PredictJointLogProba},
 };
 
 // The result of a method: its Float64Array, except for a transform or

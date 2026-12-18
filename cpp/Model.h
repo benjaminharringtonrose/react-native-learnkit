@@ -198,6 +198,9 @@ bool hasDecisionPath(const std::string& finalType);
 // listing it: KNeighborsClassifier, KNeighborsRegressor, LocalOutlierFactor.
 // (NearestNeighbors lists it.)
 bool hasKNeighbors(const std::string& finalType);
+// Whether a model ending in `finalType` has predict_joint_log_proba (naive
+// Bayes).
+bool hasJointLogProba(const std::string& finalType);
 
 // Whether a model whose final step has this type has radius_neighbors
 // (never listed): RadiusNeighborsClassifier, RadiusNeighborsRegressor,

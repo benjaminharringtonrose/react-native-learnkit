@@ -307,6 +307,37 @@ export class LearnkitModel {
     >;
   }
 
+  // --- predict_joint_log_proba -----------------------------------------------
+
+  /**
+   * scikit-learn's `predict_joint_log_proba` (naive Bayes): each class's
+   * joint log likelihood, log P(x, class), before it is normalized into
+   * `predictLogProba`; shaped as `predictProba`. A model ending in naive
+   * Bayes offers it inside a pipeline too, which scikit-learn's `Pipeline`
+   * doesn't pass on.
+   */
+  predictJointLogProba(rows: ReadonlyArray<Row>): number[][];
+  predictJointLogProba(matrix: Float64Array): Float64Array;
+  predictJointLogProba(input: Rows): number[][] | Float64Array;
+  predictJointLogProba(input: Rows): number[][] | Float64Array {
+    return this.shape(input, this.live().predictJointLogProba(input), false) as number[][] | Float64Array;
+  }
+
+  /** `predictJointLogProba` for one row: one joint log likelihood per class. */
+  predictJointLogProbaOne(row: Row): number[] {
+    return this.predictJointLogProba([row])[0] as number[];
+  }
+
+  /** `predictJointLogProba` off the JS thread; see "Async calls" above. */
+  predictJointLogProbaAsync(rows: ReadonlyArray<Row>): Promise<number[][]>;
+  predictJointLogProbaAsync(matrix: Float64Array): Promise<Float64Array>;
+  predictJointLogProbaAsync(input: Rows): Promise<number[][] | Float64Array>;
+  async predictJointLogProbaAsync(input: Rows): Promise<number[][] | Float64Array> {
+    return this.runAsync('predictJointLogProba', input, (part, out) =>
+      this.shape(part, out as Float64Array, false),
+    ) as Promise<number[][] | Float64Array>;
+  }
+
   // --- decision_function -----------------------------------------------------
 
   /**

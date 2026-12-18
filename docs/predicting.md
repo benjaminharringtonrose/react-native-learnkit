@@ -46,6 +46,7 @@ A row takes a few microseconds, so these are fine to call on every keystroke or 
 | `predict` | a label per row (from `classes`), or a number for a regressor; `1` / `-1` for `IsolationForest`; an array of `targets` numbers for a multi-output regressor | the same, as an array |
 | `predictProba` | an array per row, one probability per class in the order of `classes` | `rows × classes.length` values |
 | `predictLogProba` | as `predictProba`, with the log of each probability | `rows × classes.length` values |
+| `predictJointLogProba` | as `predictProba`, with each class's joint log likelihood (naive Bayes) | `rows × classes.length` values |
 | `decisionFunction` | a number per row for a binary classifier or an `IsolationForest`; an array per row (one per class) otherwise | `rows × width` values |
 | `transform` | an array per row: numbers, and strings (or `null`) in string columns | `rows × width` values |
 | `inverseTransform` | takes rows of `transform` output (arrays of numbers); gives a row object per row, keyed by feature name | `rows × featureNames.length` values (no category features) |
@@ -62,9 +63,13 @@ The shapes follow scikit-learn. Calling a method the model doesn't have throws, 
 
 ## `predictLogProba`
 
-`predictLogProba` is scikit-learn's `predict_log_proba`, on the models where scikit-learn has it: `LogisticRegression`, `SGDClassifier` (with a loss that gives probabilities), the decision trees and forests, `GradientBoostingClassifier`, `MLPClassifier`, `SVC` and `NuSVC` (with `probability=True`), and the naive Bayes models. `model.methods` lists `predict_log_proba` when the model has it, whichever exporter version wrote the file: the runtime offers it from the model's final step, and files don't list it.
+`predictLogProba` is scikit-learn's `predict_log_proba`, on the models where scikit-learn has it: `LogisticRegression`, `SGDClassifier` (with a loss that gives probabilities), the decision trees and forests, `GradientBoostingClassifier`, `AdaBoostClassifier`, `BaggingClassifier`, `NearestCentroid`, `MLPClassifier`, `SVC` and `NuSVC` (with `probability=True`), and the naive Bayes models. `model.methods` lists `predict_log_proba` when the model has it, whichever exporter version wrote the file: the runtime offers it from the model's final step, and files don't list it.
 
 It is computed as scikit-learn computes it: the log of `predictProba`, so a probability of 0 gives `-Infinity`, as in numpy; for naive Bayes, the joint log likelihood minus its log-sum-exp, so a tiny probability keeps its log (say `-812.4`) where `Math.log(predictProba)` would give `-Infinity`.
+
+## `predictJointLogProba`
+
+`predictJointLogProba` is scikit-learn's `predict_joint_log_proba` (0.14), on the naive Bayes models: each class's joint log likelihood, log P(x, class), the number `predictLogProba` normalizes. It is offered after any other steps too, where scikit-learn's `Pipeline` doesn't pass it on, and, like `predictLogProba`, files don't list it.
 
 ## `decisionPath`
 
@@ -80,7 +85,7 @@ scikit-learn returns a sparse indicator matrix (and, for a forest, the column ea
 
 ## Staged predictions
 
-`stagedPredict`, `stagedPredictProba` and `stagedDecisionFunction` are scikit-learn's `staged_predict`, `staged_predict_proba` and `staged_decision_function`, for `GradientBoostingClassifier`, `GradientBoostingRegressor`, `HistGradientBoostingClassifier` and `HistGradientBoostingRegressor` (after any preprocessing; the regressors have `stagedPredict` only). For each row they give the answer after each boosting stage, first to last, so the last is what `predict`, `predictProba` or `decisionFunction` gives. Use them to show how a prediction built up, or to see how many stages a row needs before its answer settles.
+`stagedPredict`, `stagedPredictProba` and `stagedDecisionFunction` are scikit-learn's `staged_predict`, `staged_predict_proba` and `staged_decision_function`, for `GradientBoostingClassifier`, `GradientBoostingRegressor`, `HistGradientBoostingClassifier`, `HistGradientBoostingRegressor` and, from 0.14, `AdaBoostClassifier` and `AdaBoostRegressor` (after any preprocessing; the regressors have `stagedPredict` only). For each row they give the answer after each boosting stage, first to last, so the last is what `predict`, `predictProba` or `decisionFunction` gives (for `AdaBoostClassifier`, within the last bits: scikit-learn's staged methods divide by a running sum of the weights). Use them to show how a prediction built up, or to see how many stages a row needs before its answer settles.
 
 ```ts
 const churn = loadModel(churnFile);           // GradientBoostingClassifier(n_estimators=100)

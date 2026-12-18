@@ -14,7 +14,8 @@ export type ClassLabel = string | number;
 /**
  * scikit-learn method names a model offers. A model file declares all but
  * `predict_log_proba`, `inverse_transform`, `decision_path`,
- * `radius_neighbors` and the `staged_*` methods, which the runtime offers
+ * `radius_neighbors`, the `staged_*` methods and `predict_joint_log_proba`,
+ * which the runtime offers
  * wherever scikit-learn has them, and `kneighbors`, which only a
  * `NearestNeighbors` file declares.
  */
@@ -32,7 +33,8 @@ export type SklearnMethod =
   | 'radius_neighbors'
   | 'staged_predict'
   | 'staged_predict_proba'
-  | 'staged_decision_function';
+  | 'staged_decision_function'
+  | 'predict_joint_log_proba';
 
 /**
  * The top of a `.lk.json` file, as Metro gives it to you when you import the
@@ -194,7 +196,8 @@ export type AsyncMethod =
   | 'radiusNeighbors'
   | 'stagedPredict'
   | 'stagedPredictProba'
-  | 'stagedDecisionFunction';
+  | 'stagedDecisionFunction'
+  | 'predictJointLogProba';
 
 export interface NativeTransformOutput {
   readonly values: Float64Array;
@@ -288,6 +291,8 @@ export interface NativeLearnkitModel {
   stagedPredict(input: Rows): Float64Array;
   stagedPredictProba(input: Rows): Float64Array;
   stagedDecisionFunction(input: Rows): Float64Array;
+  /** Row-major, `classes.length` values per row (naive Bayes). */
+  predictJointLogProba(input: Rows): Float64Array;
   selfTest(): SelfTestResult;
   /** The async methods are absent only outside React Native (no JS-thread dispatcher). */
   predictAsync?(input: Rows): Promise<Float64Array>;
@@ -304,6 +309,7 @@ export interface NativeLearnkitModel {
   stagedPredictAsync?(input: Rows): Promise<Float64Array>;
   stagedPredictProbaAsync?(input: Rows): Promise<Float64Array>;
   stagedDecisionFunctionAsync?(input: Rows): Promise<Float64Array>;
+  predictJointLogProbaAsync?(input: Rows): Promise<Float64Array>;
   selfTestAsync?(): Promise<SelfTestResult>;
   dispose(): void;
 }
@@ -343,6 +349,7 @@ export type WorkletModel = Pick<
   | 'stagedPredict'
   | 'stagedPredictProba'
   | 'stagedDecisionFunction'
+  | 'predictJointLogProba'
 >;
 
 /** The raw object installed by the native module at `globalThis.__learnkit`. */

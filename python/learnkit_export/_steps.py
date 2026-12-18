@@ -1269,6 +1269,64 @@ def _target_inverse(t):
     )
 
 
+@register("AdaBoostClassifier")
+def _adaboost_classifier(step):
+    # SAMME (scikit-learn's only algorithm from 1.6): members vote with their
+    # weights; decision_function divides by estimator_weights_.sum(), written
+    # as "norm" (numpy's own sum).
+    classes = np.asarray(step.classes_)
+    if len(classes) < 2:
+        raise ExportError("AdaBoostClassifier was fitted on one class; the runtime needs two")
+    n = len(step.estimators_)
+    members = [
+        _nested_pipeline("AdaBoostClassifier", str(i), est, "classification", len(classes), labels=classes)
+        for i, est in enumerate(step.estimators_)
+    ]
+    return {
+        "type": "AdaBoostClassifier",
+        "weights": _floats(step.estimator_weights_[:n], "AdaBoostClassifier.estimator_weights_"),
+        "norm": _float(np.asarray(step.estimator_weights_).sum(), "AdaBoostClassifier estimator_weights_.sum()"),
+        "estimators": members,
+    }
+
+
+@register("AdaBoostRegressor")
+def _adaboost_regressor(step):
+    # The weighted median of the members' predictions.
+    n = len(step.estimators_)
+    members = [_nested_pipeline("AdaBoostRegressor", str(i), est, "regression") for i, est in enumerate(step.estimators_)]
+    return {
+        "type": "AdaBoostRegressor",
+        "weights": _floats(step.estimator_weights_[:n], "AdaBoostRegressor.estimator_weights_"),
+        "estimators": members,
+    }
+
+
+@register("BaggingClassifier", "BaggingRegressor")
+def _bagging(step):
+    # Each member reads its estimators_features_; a classifier member was
+    # fitted on the encoded labels its bootstrap drew (classes_ a subset of
+    # 0 to n - 1).
+    name = type(step).__name__
+    classifier = name == "BaggingClassifier"
+    if len(step.estimators_) != step.n_estimators:
+        raise ExportError(f"{name} has {len(step.estimators_)} estimators but n_estimators={step.n_estimators}")
+    members = []
+    for i, (est, features) in enumerate(zip(step.estimators_, step.estimators_features_)):
+        if classifier:
+            member_classes = np.asarray(_unfrozen(est).classes_)
+            doc = _nested_pipeline(name, str(i), est, "classification", len(member_classes), labels=member_classes)
+            doc["classes"] = [int(c) for c in member_classes]
+        else:
+            doc = _nested_pipeline(name, str(i), est, "regression")
+        doc["features"] = [int(f) for f in np.asarray(features)]
+        members.append(doc)
+    doc = {"type": name, "estimators": members}
+    if classifier:
+        doc["log_proba"] = "members" if hasattr(step.estimator_, "predict_log_proba") else "proba"
+    return doc
+
+
 def _response_method(est, response_method, owner):
     """The method scikit-learn's _get_response_values picks: the first of
     `response_method` the estimator has."""
@@ -1350,6 +1408,29 @@ def _isolation_forest(step):
         "features": [np.asarray(f).tolist() for f in step.estimators_features_] if subsample else None,
         "denominator": _float(denominator, f"{name} denominator"),
         "offset": _float(step.offset_, f"{name}.offset_"),
+    }
+
+
+@register("RandomTreesEmbedding")
+def _random_trees_embedding(step):
+    # transform = one_hot_encoder_.transform(apply(X)); "leaves" holds each
+    # tree's categories_ (the leaves training rows reached).
+    name = "RandomTreesEmbedding"
+    trees = [_tree(t.tree_, np.zeros((t.tree_.node_count, 0)), f"{name} tree {i}") for i, t in enumerate(step.estimators_)]
+    flags = {}
+    for key, value in (("accepts_missing", np.nan), ("accepts_infinite", np.inf)):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            try:
+                step.transform(np.full((1, step.n_features_in_), value))
+                flags[key] = True
+            except ValueError:
+                flags[key] = False
+    return {
+        "type": name,
+        **flags,
+        "trees": trees,
+        "leaves": [[int(v) for v in np.asarray(c)] for c in step.one_hot_encoder_.categories_],
     }
 
 
@@ -1743,6 +1824,36 @@ def _gaussian_nb(step):
     }
 
 
+@register("CategoricalNB")
+def _categorical_nb(step):
+    # feature_log_prob_[j]: classes by the feature's categories.
+    return {
+        "type": "CategoricalNB",
+        "class_log_prior": _floats(step.class_log_prior_, "CategoricalNB.class_log_prior_"),
+        "feature_log_prob": [
+            [_floats(row, f"CategoricalNB.feature_log_prob_[{j}]") for row in np.asarray(f)]
+            for j, f in enumerate(step.feature_log_prob_)
+        ],
+    }
+
+
+@register("IsotonicRegression")
+def _isotonic_regression(step):
+    x = np.asarray(step.X_thresholds_)
+    if x.dtype != np.float64:
+        raise ExportError(f"IsotonicRegression was fitted on {x.dtype} values; the runtime takes float64 ones")
+    doc = {
+        "type": "IsotonicRegression",
+        "x": _floats(x, "IsotonicRegression.X_thresholds_"),
+        "y": _floats(step.y_thresholds_, "IsotonicRegression.y_thresholds_"),
+        "out_of_bounds": step.out_of_bounds,
+    }
+    if step.out_of_bounds == "clip":
+        doc["low"] = _float(step.X_min_, "IsotonicRegression.X_min_")
+        doc["high"] = _float(step.X_max_, "IsotonicRegression.X_max_")
+    return doc
+
+
 @register("MultinomialNB", "BernoulliNB", "ComplementNB")
 def _discrete_nb(step):
     name = type(step).__name__
@@ -1837,6 +1948,24 @@ def _neighbors_base(step):
             raise ExportError(f"{name}(n_neighbors={step.n_neighbors}) asks for more neighbours than its {n} points")
         doc["n_neighbors"] = int(step.n_neighbors)
     return doc
+
+
+@register("NearestCentroid")
+def _nearest_centroid(step):
+    # predict takes the nearest centroid when the priors are uniform (as
+    # np.isclose decides in NearestCentroid.predict), else the largest score.
+    metric = step.metric
+    if metric not in ("euclidean", "manhattan"):
+        raise ExportError(f"NearestCentroid metric={metric!r} isn't supported (euclidean and manhattan are)")
+    prior = np.asarray(step.class_prior_, dtype=float)
+    return {
+        "type": "NearestCentroid",
+        "metric": metric,
+        "centroids": [_floats(c, "NearestCentroid.centroids_") for c in np.asarray(step.centroids_, dtype=float)],
+        "std": _floats(step.within_class_std_dev_, "NearestCentroid.within_class_std_dev_"),
+        "class_prior": _floats(prior, "NearestCentroid.class_prior_"),
+        "uniform": bool(np.isclose(prior, 1 / len(step.classes_)).all()),
+    }
 
 
 @register("KNeighborsClassifier", "RadiusNeighborsClassifier")

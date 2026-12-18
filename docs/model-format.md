@@ -76,10 +76,14 @@ Some of scikit-learn's methods are computed from what a file already holds, so f
 | `predict_log_proba` (0.11) | the file lists `predict_proba`, and the final step is `LogisticRegression`, `LogisticRegressionCV`, `DummyClassifier`, `SGDClassifier`, `DecisionTreeClassifier`, `ExtraTreeClassifier`, `RandomForestClassifier`, `ExtraTreesClassifier`, `GradientBoostingClassifier`, `MLPClassifier`, `SVC` or `NuSVC` | `log(predict_proba)` per value, as scikit-learn's `np.log(self.predict_proba(X))` (`log(0)` is `-inf`) |
 | `predict_log_proba` (0.11) | the final step is `GaussianNB`, `MultinomialNB`, `BernoulliNB` or `ComplementNB` | `jll - logsumexp(jll)`, scikit-learn's own formula, from the joint log likelihood `predict_proba` uses |
 | `predict_log_proba` (0.13) | the final step is `FixedThresholdClassifier` or `TunedThresholdClassifierCV` whose estimator's final step is in one of the rows above | its estimator's `predict_log_proba` |
+| `predict_log_proba` (0.14) | the file lists `predict_proba`, and the final step is `AdaBoostClassifier` | `log(predict_proba)`, as above |
+| `predict_log_proba` (0.14) | the final step is `CategoricalNB`, `NearestCentroid` (Euclidean) or `BaggingClassifier` | `CategoricalNB`: as the other naive Bayes models. `NearestCentroid`: scikit-learn's log-softmax of the scores (`s - max(s)`, then minus `log(sum(exp(...)))`). `BaggingClassifier`: see [Ensembles](#ensembles) |
+| `predict_joint_log_proba` (0.14) | the final step is `GaussianNB`, `MultinomialNB`, `BernoulliNB`, `ComplementNB` or `CategoricalNB`, after any other steps (scikit-learn's `Pipeline` doesn't pass it on; the runtime does) | the joint log likelihood `jll` of [Naive Bayes](#naive-bayes), one value per class |
 | `inverse_transform` (0.11) | a pipeline of transformers, each with an inverse (below), whose `transform` writes numbers only | each step's inverse, last step first, as scikit-learn's `Pipeline.inverse_transform` runs them |
 | `kneighbors` (0.11) | the final step is `KNeighborsClassifier`, `KNeighborsRegressor` or `LocalOutlierFactor`, after any other steps | the `n_neighbors` nearest stored points, as [Nearest neighbours](#nearest-neighbours) finds them |
 | `radius_neighbors` (0.11) | the final step is `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` or `NearestNeighbors`, after any other steps | every stored point within `radius`, as [Nearest neighbours](#nearest-neighbours) finds them |
 | `staged_predict`, `staged_predict_proba`, `staged_decision_function` (0.11) | the final step is `GradientBoostingClassifier` or `HistGradientBoostingClassifier` (all three), or `GradientBoostingRegressor` or `HistGradientBoostingRegressor` (`staged_predict`), after any other steps | `predict`, `predict_proba` or `decision_function` after each stage, as [Boosting](#trees) adds the stages |
+| `staged_predict`, `staged_predict_proba`, `staged_decision_function` (0.14) | the final step is `AdaBoostClassifier` (all three) or `AdaBoostRegressor` (`staged_predict`), after any other steps | the method's values after each member, as [Ensembles](#ensembles) describes |
 | `decision_path` (0.11) | the final step is `DecisionTreeClassifier`, `DecisionTreeRegressor`, `ExtraTreeClassifier`, `ExtraTreeRegressor`, `RandomForestClassifier`, `RandomForestRegressor`, `ExtraTreesClassifier` or `ExtraTreesRegressor`, after any other steps | the nodes each tree's walk visits, as `predict` walks it |
 
 `decision_path` gives, per row, each tree's path: its node ids (scikit-learn's numbering, as `apply`'s) from the root, 0, to the leaf. scikit-learn returns a sparse indicator matrix over every tree's nodes (and, for a forest, each tree's first column); the runtime writes the nodes the indicator marks instead, which holds the same information. In a `Float64Array`, each tree has a slot of its depth + 1 values, the path then `-1`s, the trees side by side.
@@ -377,6 +381,7 @@ does; a value whose magnitude is too large for a float32 counts as infinite.
 | `DecisionTreeRegressor`, `ExtraTreeRegressor`, `RandomForestRegressor`, `ExtraTreesRegressor` | `trees`; `value` width 1 | `predict` = the sum of the leaf values divided by the number of trees. `apply` as above |
 | `GradientBoostingClassifier`, `GradientBoostingRegressor` | `init` (the init estimator's raw prediction, one per output), `learning_rate`, `trees` (one array per stage, of `K` trees: `K` = number of classes for more than two, else 1); `proba` for classifiers | raw `r_k = init_k`, then for each stage and `k`: `r_k += learning_rate * leaf`. NaN always goes right (`missing_go_to_left` is 0) |
 | `HistGradientBoostingClassifier`, `HistGradientBoostingRegressor` | `baseline` (`_baseline_prediction`, one per output), `trees` (one array per iteration, `K` trees as above), `known_categories` (`null`, or per column `null` or the category codes it saw in fitting: at a categorical split, a code outside them goes where NaN goes); `proba` for classifiers, `link` (`"identity"` or `"log"`) for regressors | raw `r_k = 0 + baseline_k`, then `r_k += leaf` per iteration. Regressor `predict` = `r` or `exp(r)` per `link`. No `apply` |
+| `RandomTreesEmbedding` (0.14; a transformer) | `trees` (structure only: `value` is empty), `accepts_missing`, `accepts_infinite`, `leaves` (per tree, the leaf ids its `one_hot_encoder_` knows, increasing) | `transform`: each tree's leaf for the row (read as float32), one-hot encoded: a column per tree and leaf, tree after tree, named `randomtreesembedding_<tree>_<leaf>`. A leaf no training row reached is refused, as the encoder refuses an unknown category. Written as a sparse row, which a following linear model or naive Bayes reads as it is |
 | `IsolationForest` | `trees` (`value` = the depth term per node, `(path length + average path length) - 1`), `features` (per tree, the columns it uses, or `null` for all), `denominator` (`n_estimators * average path length of max_samples`), `offset` | `score_samples = -(2 ** -(sum of depth terms / denominator))` (the ratio is 1 when `denominator` is 0); `decision_function = score_samples - offset`; `predict` = -1 where the decision is below 0, else 1 |
 
 Boosting classifiers: `decision_function` = the raw scores (one per row for
@@ -458,12 +463,14 @@ first step keeps the original names.
 ### Naive Bayes
 
 `predict` picks the class with the largest joint log likelihood (`jll`), the
-first on a tie; `predict_proba` is `exp(jll - logsumexp(jll))`.
+first on a tie; `predict_proba` is `exp(jll - logsumexp(jll))`, and
+`predict_joint_log_proba` is `jll` itself.
 
 | `type` | Parameters | Joint log likelihood |
 | --- | --- | --- |
 | `GaussianNB` | `class_log_prior` (`log(class_prior_)`), `norm` (`-0.5 * sum(log(2 pi var_))` per class), `theta`, `var` (one row per class) | `jll_k = class_log_prior_k + (norm_k - 0.5 * sum_j (x_j - theta_kj)^2 / var_kj)`, the sum taken as numpy's `np.sum` takes it, so it matches scikit-learn bit for bit |
 | `MultinomialNB`, `BernoulliNB`, `ComplementNB` | `coef` (one row per class), `intercept` (one per class), `binarize` (`BernoulliNB`'s threshold, else `null`) | `jll_k = sum_j x_j * coef_kj + intercept_k`, with `x_j` first mapped to 1 when above `binarize`, else 0. `coef` is `feature_log_prob_` (`BernoulliNB`: `feature_log_prob_ - log(1 - exp(feature_log_prob_))`); `intercept` is `class_log_prior_` (`BernoulliNB`: plus that log term summed; `ComplementNB`: 0) |
+| `CategoricalNB` (0.14) | `class_log_prior` (one per class), `feature_log_prob` (per input column, one row per class of one value per category: `feature_log_prob_`) | `x_j` truncated to a whole number (scikit-learn's integer cast) is the category; it must be at least 0 and below the column's number of categories, or the row is refused. `jll_k = sum_j feature_log_prob[j][k][x_j] + class_log_prior_k`, the sum from the first column on |
 
 ### Nearest neighbours
 
@@ -535,6 +542,35 @@ and indices match as for `kneighbors`; a row's count matches when it is
 scikit-learn's, or when the two differ only by points within the tolerance
 of `radius` (which scikit-learn's distances may put on either side).
 
+### Nearest centroid
+
+`NearestCentroid` (0.14): `metric` (`"euclidean"` or `"manhattan"`),
+`centroids` (one row per class), `std` (`within_class_std_dev_`, one per
+column), `class_prior` (one per class), `uniform` (whether the priors are
+all `1 / n_classes`, as `np.isclose` decides it in scikit-learn's
+`predict`). The score of class `k` is `-d^2 + 2 * log(class_prior_k)`, with
+`d` the distance from the row to centroid `k`, both divided by `std` in
+each column where it isn't 0. `decision_function` is the scores (two
+classes: the second's minus the first's), `predict_log_proba` their
+log-softmax and `predict_proba` its `exp`; scikit-learn offers these three
+for the Euclidean metric only. `predict` is the class with the largest
+score, except with `uniform` priors, where scikit-learn takes the nearest
+centroid by the plain distance (not divided by `std`). Euclidean distances
+are computed directly, the exact value scikit-learn's BLAS form
+approximates, so the scores match within the tolerance; a row whose two
+best classes are within it isn't compared.
+
+### Isotonic regression
+
+`IsotonicRegression` (0.14), on one column: `x` (`X_thresholds_`,
+increasing), `y` (`y_thresholds_`), `out_of_bounds` (`"clip"`, `"nan"` or
+`"raise"`), and with `"clip"`, `low` and `high` (`X_min_`, `X_max_`).
+`predict` and `transform` are the same: the value clipped to
+`[low, high]` with `"clip"`, then interpolated linearly as scipy's
+`interp1d` does; outside `[x[0], x[-1]]`, `"nan"` gives NaN and `"raise"`
+refuses the row. With one threshold the output is `y[0]` everywhere. The
+exporter refuses a model fitted on float32 values.
+
 ### Ensembles
 
 An ensemble holds whole pipelines. Each member is `{"name", "steps"}`, its
@@ -553,6 +589,9 @@ encoded labels, so its class indices are the ensemble's (`output.classes`).
 | `CalibratedClassifierCV` | `method` (`sigmoid`, `isotonic` or `temperature`), `calibrated` (one per fold: `steps`, `response`, `logit`, `classes` (the member's classes as indices into `output.classes`), `calibrators`; for `temperature`, `beta` and, with `predict_proba`, `proba_logits` in place of `calibrators`) | Per fold, the member's `response` (a binary member's second probability only; with `logit`, as scikit-learn 1.10 does for a sigmoid, the probability clipped to `[DBL_EPSILON, 1 - DBL_EPSILON]` then `log(p / (1 - p))`) goes through one calibrator per score: `sigmoid` `{a, b}` gives `expit(-(a * v + b))`; `isotonic` `{x, y, low, high}` clips `v` to `[low, high]` and interpolates linearly as scipy's `interp1d` does. Score `c` sets the probability of class `classes[c]` (plus 1 with two classes). Two classes: `p0 = 1 - p1`; more: divided by their sum (numpy's order), or `1 / n_classes` each when that is 0; values in `(1, 1 + 1e-5]` become 1. `predict_proba` is the mean over folds; `predict` its largest, the first on a tie |
 
 | `FixedThresholdClassifier`, `TunedThresholdClassifierCV` | `estimator` (`{"steps"}`, a binary classifier fitted on the model's labels), `response` (`predict_proba` or `decision_function`), `threshold`, `pos_label` (the positive class's index, 0 or 1) | The score is the positive class's probability, or the decision (times -1 when `pos_label` is 0). `predict`: the positive class when the score is at least `threshold`, else the other. `predict_proba`, `decision_function` and `predict_log_proba` are the estimator's |
+| `AdaBoostClassifier` (0.14) | `estimators` (classifiers), `weights` (`estimator_weights_`, one per member), `norm` (`estimator_weights_.sum()`) | SAMME: each member's predicted class scores its weight, every other class `-weight / (n_classes - 1)`; the scores are summed in member order and divided by `norm`. Two classes: `decision_function` is the second class's score minus the first's, and `predict` is the second class when it is above 0; more: the scores, and their largest. `predict_proba`: `softmax([-d/2, d/2])` for two classes, else `softmax(scores / (n_classes - 1))`. The staged methods divide each stage's sum by the running sum of the weights, as scikit-learn's do, so their last stage can differ from the method in the last bits |
+| `AdaBoostRegressor` (0.14) | `estimators` (regressors), `weights` | `predict`: the weighted median, as `_get_median_predict`: the members' predictions sorted (equal ones in member order), their weights summed in that order, and the first prediction whose sum reaches half the total. `staged_predict`: the same over the first `i` members |
+| `BaggingClassifier`, `BaggingRegressor` (0.14) | `estimators`, each with `features` (`estimators_features_`: the columns it reads, in order) and, for a classifier, `classes` (its classes as indices into `output.classes`, increasing: a bootstrap can miss some); `log_proba` (classifier: `"members"` when the members have `predict_log_proba`, else `"proba"`) | `predict_proba`: per class, the members' probabilities summed (a member without `predict_proba` adds 1 for its predicted class instead), divided by the number of members; `predict`: its largest. `decision_function` (when every member has it and knows every class) and a regressor's `predict`: the members' sum divided by their number. `predict_log_proba`: with `"members"`, the members' log probabilities combined with numpy's `logaddexp` (classes a member lacks stay as they are), minus `log(n_members)`; with `"proba"`, `log(predict_proba)` |
 | `MultiOutputRegressor` | `estimators` (`[{name, steps}]`, one single-target regressor per target, in order) | `predict`: each estimator's prediction, side by side. The exporter also writes a linear model, tree or forest fitted on several targets (`n_outputs_` above 1) this way, one copy per target holding that target's coefficients or leaf values: each target's arithmetic is independent, so the outputs are the same |
 | `TransformedTargetRegressor` | `regressor` (`{"steps"}`), `inverse` (operations in order: `{"op": "add" \| "subtract" \| "multiply" \| "divide", "value"}`, or `{"op": "exp" \| "expm1" \| "exp2" \| "square" \| "sqrt" \| "log" \| "log1p"}`) | `predict`: the regressor's prediction, then each operation. The exporter writes `inverse_func` (a numpy function; none is `[]`) or the target scaler's `inverse_transform` in its own order (`StandardScaler`: multiply by `scale_`, add `mean_`; `MinMaxScaler`: subtract `min_`, divide by `scale_`) |
 

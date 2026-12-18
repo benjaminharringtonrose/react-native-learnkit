@@ -41,6 +41,8 @@ class Value;
 // file's output.methods; gradient boosting) write predict's,
 // predict_proba's or decision_function's values after each boosting stage,
 // the stages one after another: width() is stages * the method's width.
+// PredictJointLogProba (never in a file's output.methods; naive Bayes) writes
+// each class's joint log likelihood, log P(x, class), before normalizing.
 enum class Method {
   Predict,
   PredictProba,
@@ -55,7 +57,8 @@ enum class Method {
   RadiusNeighbors,
   StagedPredict,
   StagedPredictProba,
-  StagedDecisionFunction
+  StagedDecisionFunction,
+  PredictJointLogProba
 };
 
 // The method a staged method gives after each stage (Predict for
@@ -472,6 +475,20 @@ std::unique_ptr<Estimator> makeCalibratedClassifierCV(const StepInput& in);
 // FixedThresholdClassifier, TunedThresholdClassifierCV: a binary classifier
 // with its own decision threshold.
 std::unique_ptr<Estimator> makeThresholdClassifier(const StepInput& in);
+// RandomTreesEmbedding (cpp/Trees.cpp): leaves one-hot encoded, sparse.
+std::unique_ptr<Transformer> makeRandomTreesEmbedding(const StepInput& in);
+// IsotonicRegression on its own (predict, transform).
+std::unique_ptr<Estimator> makeIsotonicRegression(const StepInput& in);
+// NearestCentroid (cpp/Neighbors.cpp).
+std::unique_ptr<Estimator> makeNearestCentroid(const StepInput& in);
+// CategoricalNB (cpp/NaiveBayes.cpp).
+std::unique_ptr<Estimator> makeCategoricalNB(const StepInput& in);
+// AdaBoostClassifier (SAMME) and AdaBoostRegressor, with staged methods.
+std::unique_ptr<Estimator> makeAdaBoostClassifier(const StepInput& in);
+std::unique_ptr<Estimator> makeAdaBoostRegressor(const StepInput& in);
+// BaggingClassifier, BaggingRegressor: members on column subsets.
+std::unique_ptr<Estimator> makeBaggingClassifier(const StepInput& in);
+std::unique_ptr<Estimator> makeBaggingRegressor(const StepInput& in);
 std::unique_ptr<Estimator> makeTransformedTargetRegressor(const StepInput& in);
 std::unique_ptr<Estimator> makeMultiOutputRegressor(const StepInput& in);
 std::unique_ptr<Estimator> makeOneVsOneClassifier(const StepInput& in);

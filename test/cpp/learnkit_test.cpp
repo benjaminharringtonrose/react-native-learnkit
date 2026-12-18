@@ -1224,6 +1224,159 @@ void testRunErrors() {
   check(sameBits(out, want), "a pool with no workers runs on the calling thread");
 }
 
+// v0.14's steps: the fields each constructor checks, and the values each
+// refuses at run time.
+void testV014Steps() {
+  std::printf("v0.14 steps\n");
+  const std::string cls = "{\"task\": \"classification\", \"classes\": [0, 1], \"methods\": [\"predict\"]}";
+  const std::string reg = "{\"task\": \"regression\", \"methods\": [\"predict\"]}";
+  const std::string lr =
+      "{\"type\": \"LogisticRegression\", \"coef\": [[1]], \"intercept\": [0], \"proba\": \"logistic\"}";
+  const std::string member = "{\"name\": \"0\", \"steps\": [" + lr + "]}";
+  const std::string ridge = "{\"name\": \"0\", \"steps\": [{\"type\": \"Ridge\", \"coef\": [1], \"intercept\": 0}]}";
+
+  // AdaBoost.
+  throwsWith(
+      [&] {
+        pipeline(
+            1,
+            "[{\"type\": \"AdaBoostClassifier\", \"estimators\": [" + member + "], \"weights\": [1, 2], \"norm\": 3}]",
+            cls);
+      },
+      "steps[0].weights", "AdaBoost weights per member");
+  throwsWith(
+      [&] {
+        pipeline(
+            1, "[{\"type\": \"AdaBoostClassifier\", \"estimators\": [" + member + "], \"weights\": [1], \"norm\": 0}]",
+            cls);
+      },
+      "'steps[0].norm' must be a finite number other than 0", "AdaBoost norm");
+  throwsWith(
+      [&] {
+        pipeline(1, "[{\"type\": \"AdaBoostRegressor\", \"estimators\": [" + ridge + "], \"weights\": [null]}]", reg);
+      },
+      "'steps[0].weights[0]' must be a finite number", "AdaBoost NaN weight");
+  {
+    // The weighted median: predictions 1, 2, 3 (x = 1) with weights 1, 1, 3
+    // give 3; the first two members alone give 1 (the first reaching half).
+    auto m = pipeline(1,
+                      "[{\"type\": \"AdaBoostRegressor\", \"weights\": [1, 1, 3], \"estimators\": ["
+                      "{\"name\": \"0\", \"steps\": [{\"type\": \"Ridge\", \"coef\": [1], \"intercept\": 0}]},"
+                      "{\"name\": \"1\", \"steps\": [{\"type\": \"Ridge\", \"coef\": [2], \"intercept\": 0}]},"
+                      "{\"name\": \"2\", \"steps\": [{\"type\": \"Ridge\", \"coef\": [3], \"intercept\": 0}]}]}]",
+                      reg);
+    check(runRows(*m, Method::Predict, {1}) == std::vector<double>{3} &&
+              runRows(*m, Method::StagedPredict, {1}) == std::vector<double>({1, 1, 3}),
+          "AdaBoostRegressor: the weighted median, and per stage");
+  }
+
+  // Bagging.
+  const auto bag = [&](const std::string& fields) {
+    return "[{\"type\": \"BaggingClassifier\", \"log_proba\": \"members\", \"estimators\": [{\"name\": \"0\", "
+           "\"steps\": [" +
+           lr + "]" + fields + "}]}]";
+  };
+  throwsWith([&] { pipeline(1, bag(", \"features\": [1], \"classes\": [0, 1]"), cls); },
+             "steps[0].estimators[0].features", "bagging feature out of range");
+  throwsWith([&] { pipeline(1, bag(", \"features\": [0], \"classes\": [1, 0]"), cls); },
+             "'steps[0].estimators[0].classes' must be increasing", "bagging classes order");
+  {
+    auto m = pipeline(1, bag(", \"features\": [0], \"classes\": [0, 1]"), cls);
+    check(runRows(*m, Method::Predict, {2}) == std::vector<double>{1} && supports(*m, Method::PredictLogProba),
+          "BaggingClassifier: a member's vote, and predict_log_proba from the members");
+  }
+  throwsWith(
+      [&] {
+        std::string steps = bag(", \"features\": [0], \"classes\": [0, 1]");
+        steps.replace(steps.find("members"), 7, "logs");
+        pipeline(1, steps, cls);
+      },
+      "'steps[0].log_proba' must be \"members\" or \"proba\"", "bagging log_proba");
+
+  // NearestCentroid.
+  const auto nc = [&](const std::string& metric, const std::string& prior) {
+    return "[{\"type\": \"NearestCentroid\", \"metric\": \"" + metric +
+           "\", \"centroids\": [[0], [1]], \"std\": [1], " + "\"class_prior\": " + prior + ", \"uniform\": true}]";
+  };
+  throwsWith([&] { pipeline(1, nc("cosine", "[0.5, 0.5]"), cls); },
+             "'steps[0].metric' must be 'euclidean' or 'manhattan' (got 'cosine')", "centroid metric");
+  throwsWith([&] { pipeline(1, nc("euclidean", "[0, 1]"), cls); }, "'steps[0].class_prior' must hold numbers in (0, 1]",
+             "centroid prior");
+  {
+    auto m = pipeline(1, nc("manhattan", "[0.5, 0.5]"), cls);
+    check(!supports(*m, Method::PredictProba) && runRows(*m, Method::Predict, {0.8}) == std::vector<double>{1},
+          "NearestCentroid: Manhattan predicts, without the scores' methods");
+  }
+
+  // CategoricalNB: the codes it takes.
+  {
+    auto m = pipeline(1,
+                      "[{\"type\": \"CategoricalNB\", \"class_log_prior\": [-0.7, -0.7], "
+                      "\"feature_log_prob\": [[[-0.1, -2.3, -3], [-2.3, -0.1, -3]]]}]",
+                      "{\"task\": \"classification\", \"classes\": [0, 1], \"methods\": [\"predict\", "
+                      "\"predict_proba\"]}");
+    check(runRows(*m, Method::Predict, {1.9}) == std::vector<double>{1} &&
+              runRows(*m, Method::PredictJointLogProba, {0}) == std::vector<double>({-0.1 + -0.7, -2.3 + -0.7}),
+          "CategoricalNB truncates a code, and gives the joint log likelihood");
+    throwsWith(
+        [&] { runRows(*m, Method::Predict, {3}); },
+        "row 0: 'x0' has category 3, which step 0 (CategoricalNB) doesn't know: it takes whole numbers from 0 to 2",
+        "CategoricalNB code out of range");
+    throwsWith([&] { runRows(*m, Method::Predict, {-1}); }, "has category -1", "CategoricalNB negative code");
+  }
+  throwsWith(
+      [&] {
+        pipeline(2,
+                 "[{\"type\": \"CategoricalNB\", \"class_log_prior\": [-0.7, -0.7], "
+                 "\"feature_log_prob\": [[[-0.1], [-0.1]]]}]",
+                 cls);
+      },
+      "'steps[0].feature_log_prob' must have 2 entries", "CategoricalNB columns");
+
+  // IsotonicRegression.
+  const auto iso = [&](const std::string& x, const std::string& bounds) {
+    return "[{\"type\": \"IsotonicRegression\", \"x\": " + x + ", \"y\": [0, 10], \"out_of_bounds\": \"" + bounds +
+           "\", \"low\": 0, \"high\": 1}]";
+  };
+  throwsWith([&] { pipeline(1, iso("[1, 0]", "clip"), reg); }, "'steps[0].x' must be increasing", "isotonic order");
+  throwsWith([&] { pipeline(1, iso("[0, 1]", "wrap"), reg); },
+             "'steps[0].out_of_bounds' must be \"clip\", \"nan\" or \"raise\"", "isotonic bounds");
+  throwsWith([&] { pipeline(2, iso("[0, 1]", "clip"), reg); }, "takes one column (got 2)", "isotonic width");
+  {
+    auto clip = pipeline(1, iso("[0, 1]", "clip"), reg);
+    auto nanBounds = pipeline(1, iso("[0, 1]", "nan"), reg);
+    auto raise = pipeline(1, iso("[0, 1]", "raise"), reg);
+    check(runRows(*clip, Method::Predict, {0.25, 5}) == std::vector<double>({2.5, 10}) &&
+              std::isnan(runRows(*nanBounds, Method::Predict, {5})[0]),
+          "IsotonicRegression: interpolates, clips, or gives NaN outside");
+    throwsWith([&] { runRows(*raise, Method::Predict, {5}); }, "row 0: 'x0' is 5, outside the range", "isotonic raise");
+  }
+
+  // RandomTreesEmbedding: one split on x0 at 0.5, leaves 1 and 2.
+  const auto rte = [&](const std::string& leaves) {
+    return "[{\"type\": \"RandomTreesEmbedding\", \"accepts_missing\": false, \"accepts_infinite\": false, "
+           "\"trees\": [{\"children_left\": [1, -1, -1], \"children_right\": [2, -1, -1], \"feature\": [0, -2, -2], "
+           "\"threshold\": [0.5, -2, -2], \"missing_go_to_left\": [0, 0, 0], \"value\": []}], \"leaves\": " +
+           leaves + "}]";
+  };
+  const std::string transform = "{\"task\": \"transform\", \"methods\": [\"transform\"]}";
+  throwsWith([&] { pipeline(1, rte("[[1, 3]]"), transform); },
+             "'steps[0].leaves[0][1]' must be a whole number from 0 to 2", "embedding leaf out of range");
+  throwsWith([&] { pipeline(1, rte("[[2, 1]]"), transform); }, "'steps[0].leaves[0]' must be increasing",
+             "embedding leaf order");
+  throwsWith([&] { pipeline(1, rte("[]"), transform); }, "'steps[0].leaves' must have one entry per tree",
+             "embedding leaves per tree");
+  {
+    auto m = pipeline(1, rte("[[1, 2]]"), transform);
+    check(runRows(*m, Method::Transform, {0.2, 0.9}) == std::vector<double>({1, 0, 0, 1}) &&
+              transformNames(*m) == std::vector<std::string>({"randomtreesembedding_0_1", "randomtreesembedding_0_2"}),
+          "RandomTreesEmbedding: one-hot leaves, named as scikit-learn names them");
+    auto known = pipeline(1, rte("[[1]]"), transform);
+    throwsWith([&] { runRows(*known, Method::Transform, {0.9}); }, "reaches leaf 2 of tree 0",
+               "embedding refuses a leaf no training row reached");
+  }
+}
+
 void testErrors() {
   std::printf("errors\n");
   const std::string x = "[{\"name\": \"x\", \"type\": \"number\"}]";
@@ -1621,7 +1774,8 @@ void checkFixture(const std::string& path, bool generated) {
         {Method::RadiusNeighbors, hasRadiusNeighbors(m->steps.back().type)},
         {Method::StagedPredict, supports(*m, Method::StagedPredict)},
         {Method::StagedPredictProba, supports(*m, Method::StagedPredictProba)},
-        {Method::StagedDecisionFunction, supports(*m, Method::StagedDecisionFunction)}}) {
+        {Method::StagedDecisionFunction, supports(*m, Method::StagedDecisionFunction)},
+        {Method::PredictJointLogProba, supports(*m, Method::PredictJointLogProba)}}) {
     const bool has = expected.count(methodName(method)) > 0;
     if (offered && !has) ++uncovered;
     if (!generated) continue;
@@ -1655,9 +1809,11 @@ void checkFixture(const std::string& path, bool generated) {
                 f.actual);
   }
   check(st.methods.size() == m->methods.size() - uncovered, name + ": sample covers every method");
-  // A staged method's last stage is its method's output, to the bit.
+  // A staged method's last stage is its method's output, to the bit. Not for
+  // AdaBoostClassifier: scikit-learn's own staged methods divide by a running
+  // sum of the weights, decision_function by numpy's sum of them.
   for (Method staged : {Method::StagedPredict, Method::StagedPredictProba, Method::StagedDecisionFunction}) {
-    if (!supports(*m, staged)) continue;
+    if (!supports(*m, staged) || m->steps.back().type == "AdaBoostClassifier") continue;
     const std::vector<double> all = runRows(*m, staged, m->sample.inputs);
     const std::vector<double> last = runRows(*m, stagedBase(staged), m->sample.inputs);
     const size_t w = outputWidth(*m, stagedBase(staged));
@@ -3032,6 +3188,7 @@ int main(int argc, char** argv) {
       testCategories();
       testInverse();
       testRunErrors();
+      testV014Steps();
       testErrors();
       testIntegrity();
       testInspect();

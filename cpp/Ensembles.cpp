@@ -29,6 +29,17 @@ namespace {
 
 using namespace params;
 
+// scipy's interp1d (linear) at v, with x increasing and v in its range
+// (one point: its y everywhere, as IsotonicRegression's f_).
+double interpolate(const std::vector<double>& x, const std::vector<double>& y, double v) {
+  const size_t n = x.size();
+  if (n == 1) return y[0];
+  size_t i = static_cast<size_t>(std::lower_bound(x.begin(), x.end(), v) - x.begin());
+  i = std::min(std::max<size_t>(i, 1), n - 1);
+  const double xlo = x[i - 1], xhi = x[i];
+  return ((v - xlo) / (xhi - xlo)) * y[i] + ((xhi - v) / (xhi - xlo)) * y[i - 1];
+}
+
 class PipelineEstimator : public Estimator {
  public:
   PipelineEstimator(const StepInput& in, std::vector<std::unique_ptr<Transformer>> transformers,
@@ -728,12 +739,7 @@ class Calibrated : public Estimator {
     // interp1d (linear).
     if (v < c.low) v = c.low;
     if (v > c.high) v = c.high;
-    const size_t n = c.x.size();
-    if (n == 1) return c.y[0];
-    size_t i = static_cast<size_t>(std::lower_bound(c.x.begin(), c.x.end(), v) - c.x.begin());
-    i = std::min(std::max<size_t>(i, 1), n - 1);
-    const double xlo = c.x[i - 1], xhi = c.x[i];
-    return ((v - xlo) / (xhi - xlo)) * c.y[i] + ((xhi - v) / (xhi - xlo)) * c.y[i - 1];
+    return interpolate(c.x, c.y, v);
   }
 
   static double expitOf(double v) { return 1.0 / (1.0 + std::exp(-v)); }
@@ -820,6 +826,463 @@ class Calibrated : public Estimator {
   bool sigmoid_ = true;
   bool temperature_ = false;
   std::vector<Fold> folds_;
+};
+
+// IsotonicRegression: predict and transform are the same, on one column.
+// out_of_bounds "clip" clips v to [X_min_, X_max_] first; "nan" gives NaN
+// outside the thresholds; "raise" refuses such a v, as interp1d does.
+class IsotonicRegression : public Estimator {
+ public:
+  explicit IsotonicRegression(const StepInput& in) : Estimator(in) {
+    if (in.width() != 1) fail(in.label + " takes one column (got " + std::to_string(in.width()) + ")");
+    const Value& xv = member(in.json, "x", in.path);
+    const size_t n = xv.isArray() || xv.type() == Value::Type::NumberArray ? xv.size() : 0;
+    if (n == 0) fail("'" + in.path + "x' must be a non-empty list of numbers");
+    x_ = numbersOf(xv, in.path + "x", n, "'x' has");
+    y_ = numbersOf(member(in.json, "y", in.path), in.path + "y", n, "'x' has");
+    for (size_t i = 0; i < n; ++i) {
+      if (!std::isfinite(x_[i]) || !std::isfinite(y_[i])) fail("'" + in.path + "x' and 'y' must hold finite numbers");
+      if (i > 0 && !(x_[i] > x_[i - 1])) fail("'" + in.path + "x' must be increasing");
+      scale_ = std::fmax(scale_, std::fabs(y_[i]));
+    }
+    const std::string& bounds = string(in.json, "out_of_bounds", in.path);
+    if (bounds == "clip") {
+      bounds_ = Bounds::Clip;
+      low_ = number(in.json, "low", in.path);
+      high_ = number(in.json, "high", in.path);
+      if (!(std::isfinite(low_) && std::isfinite(high_) && low_ <= high_)) {
+        fail("'" + in.path + "low' and 'high' must be finite numbers, low <= high");
+      }
+    } else if (bounds == "nan") {
+      bounds_ = Bounds::Nan;
+    } else if (bounds == "raise") {
+      bounds_ = Bounds::Raise;
+    } else {
+      fail("'" + in.path + "out_of_bounds' must be \"clip\", \"nan\" or \"raise\"");
+    }
+  }
+
+  bool isClassifier() const override { return false; }
+  bool supports(Method m) const override { return m == Method::Predict || m == Method::Transform; }
+  size_t width(Method) const override { return 1; }
+
+  void compute(Method, const double* x, double* out) const override {
+    double v = x[0];
+    if (x_.size() > 1 || bounds_ == Bounds::Clip) {
+      if (bounds_ == Bounds::Clip) {
+        v = std::fmin(std::fmax(v, low_), high_);
+      } else if (v < x_.front() || v > x_.back()) {
+        if (bounds_ == Bounds::Raise) {
+          throw ValueError("'" + inputNames()[0] + "' is " + formatDouble(v) + ", outside the range " + label() +
+                           " was fitted on (" + formatDouble(x_.front()) + " to " + formatDouble(x_.back()) + ")");
+        }
+        out[0] = std::nan("");
+        return;
+      }
+    }
+    out[0] = interpolate(x_, y_, v);
+  }
+
+  double magnitude(const double*) const override { return std::fmax(1.0, scale_); }
+
+ private:
+  enum class Bounds { Clip, Nan, Raise };
+  std::vector<double> x_, y_;
+  Bounds bounds_ = Bounds::Clip;
+  double low_ = 0, high_ = 0, scale_ = 0;
+};
+
+// sklearn.utils.extmath.softmax for one row: minus the largest, exp, then
+// divided by the sum (numpy's order).
+void softmaxRow(double* v, size_t n) {
+  double max = v[0];
+  for (size_t k = 1; k < n; ++k) max = std::fmax(max, v[k]);
+  for (size_t k = 0; k < n; ++k) v[k] = std::exp(v[k] - max);
+  const double sum = numpySum(v, n);
+  for (size_t k = 0; k < n; ++k) v[k] /= sum;
+}
+
+// "weights": one finite number per member.
+std::vector<double> memberWeights(const StepInput& in, size_t n) {
+  std::vector<double> w = numbersOf(member(in.json, "weights", in.path), in.path + "weights", n, "'estimators' has");
+  for (size_t i = 0; i < w.size(); ++i) {
+    if (!std::isfinite(w[i])) fail("'" + in.path + "weights[" + std::to_string(i) + "]' must be a finite number");
+  }
+  return w;
+}
+
+// AdaBoostClassifier (SAMME): each member's predicted class scores its weight,
+// every other class -weight / (n_classes - 1); the decision is their sum
+// divided by "norm" (estimator_weights_.sum(), numpy's sum of every weight).
+// Two classes: the second class's score minus the first's. The staged
+// methods divide each stage's sum by the running sum of the weights, as
+// staged_decision_function does, so the last stage can differ from
+// decision_function in the last bits, as in scikit-learn.
+class AdaBoostClassifier : public Estimator {
+ public:
+  explicit AdaBoostClassifier(const StepInput& in) : Estimator(in), n_(in.numClasses) {
+    if (n_ < 2) fail(in.label + " needs at least two classes");
+    members_ = readMembers(in, Task::Classification, "AdaBoostClassifier");
+    weights_ = memberWeights(in, members_.size());
+    norm_ = number(in.json, "norm", in.path);
+    if (!std::isfinite(norm_) || norm_ == 0) fail("'" + in.path + "norm' must be a finite number other than 0");
+    for (double w : weights_) scale_ += std::fabs(w);
+    scale_ = std::fmax(1.0, scale_ / std::fabs(norm_));
+  }
+
+  bool acceptsMissing() const override { return true; }
+  bool acceptsInfinite() const override { return true; }
+  bool acceptsStrings() const override { return true; }
+  bool acceptsText() const override { return true; }
+  bool isClassifier() const override { return true; }
+  bool supports(Method m) const override {
+    return m == Method::Predict || m == Method::PredictProba || m == Method::DecisionFunction ||
+           m == Method::StagedPredict || m == Method::StagedPredictProba || m == Method::StagedDecisionFunction;
+  }
+  size_t width(Method m) const override {
+    if (isStaged(m)) return members_.size() * width(stagedBase(m));
+    if (m == Method::PredictProba) return n_;
+    if (m == Method::DecisionFunction) return n_ == 2 ? 1 : n_;
+    return 1;
+  }
+
+  void compute(Method m, const double* x, double* out) const override {
+    std::vector<size_t> votes(members_.size());
+    for (size_t i = 0; i < members_.size(); ++i) {
+      double p = 0;
+      members_[i].pipeline->compute(Method::Predict, x, &p);
+      votes[i] = static_cast<size_t>(p);
+    }
+    std::vector<double> pred(n_, 0.0);
+    const double other = -1.0 / static_cast<double>(n_ - 1);
+    if (isStaged(m)) {
+      const Method base = stagedBase(m);
+      const size_t w = width(base);
+      double norm = 0.0;
+      for (size_t i = 0; i < members_.size(); ++i) {
+        norm += weights_[i];
+        add(votes[i], weights_[i], other, pred, i == 0);
+        std::vector<double> stage(n_);
+        for (size_t k = 0; k < n_; ++k) stage[k] = (n_ == 2 && k == 0 ? -1 * pred[k] : pred[k]) / norm;
+        finish(base, stage, out + i * w, true);
+      }
+      return;
+    }
+    for (size_t i = 0; i < members_.size(); ++i) add(votes[i], weights_[i], other, pred, false);
+    for (size_t k = 0; k < n_; ++k) pred[k] /= norm_;
+    if (n_ == 2) pred[0] *= -1;
+    finish(m, pred, out, true);
+  }
+
+  double magnitude(const double*) const override { return scale_; }
+  bool unsettled(const double* x) const override { return anyUnsettled(members_, x); }
+  bool predictScores(const double* x, std::vector<double>& out) const override {
+    out.resize(width(Method::DecisionFunction));
+    compute(Method::DecisionFunction, x, out.data());
+    return true;
+  }
+
+ private:
+  // One member's scores added to the running sum. The ensemble's sum()
+  // starts from 0; the staged sum from the first member's scores.
+  void add(size_t vote, double w, double other, std::vector<double>& pred, bool first) const {
+    for (size_t k = 0; k < n_; ++k) {
+      const double v = k == vote ? w : other * w;
+      pred[k] = first ? v : pred[k] + v;
+    }
+  }
+
+  // From the decision's terms (the first negated for two classes, already
+  // divided by the norm): decision_function, predict or predict_proba.
+  void finish(Method m, std::vector<double>& terms, double* out, bool) const {
+    std::vector<double> d(n_ == 2 ? 1 : n_);
+    if (n_ == 2) {
+      d[0] = terms[0] + terms[1];
+    } else {
+      d = terms;
+    }
+    if (m == Method::DecisionFunction) {
+      std::copy(d.begin(), d.end(), out);
+    } else if (m == Method::Predict) {
+      out[0] = static_cast<double>(n_ == 2 ? (d[0] > 0 ? 1 : 0) : argmax(d));
+    } else {  // _compute_proba_from_decision
+      if (n_ == 2) {
+        out[0] = -d[0] / 2;
+        out[1] = d[0] / 2;
+      } else {
+        for (size_t k = 0; k < n_; ++k) out[k] = d[k] / static_cast<double>(n_ - 1);
+      }
+      softmaxRow(out, n_);
+    }
+  }
+
+  size_t n_;
+  std::vector<Member> members_;
+  std::vector<double> weights_;
+  double norm_ = 1;
+  double scale_ = 1;
+};
+
+// AdaBoostRegressor: the weighted median of the members' predictions, as
+// _get_median_predict: predictions sorted (ties in member order), the
+// weights summed in that order, and the first prediction whose running sum
+// reaches half the total. staged_predict: the same over the first i members.
+class AdaBoostRegressor : public Estimator {
+ public:
+  explicit AdaBoostRegressor(const StepInput& in) : Estimator(in) {
+    members_ = readMembers(in, Task::Regression, "AdaBoostRegressor");
+    weights_ = memberWeights(in, members_.size());
+  }
+
+  bool acceptsMissing() const override { return true; }
+  bool acceptsInfinite() const override { return true; }
+  bool acceptsStrings() const override { return true; }
+  bool acceptsText() const override { return true; }
+  bool isClassifier() const override { return false; }
+  bool supports(Method m) const override { return m == Method::Predict || m == Method::StagedPredict; }
+  size_t width(Method m) const override { return m == Method::StagedPredict ? members_.size() : 1; }
+
+  void compute(Method m, const double* x, double* out) const override {
+    std::vector<double> p(members_.size());
+    for (size_t i = 0; i < members_.size(); ++i) members_[i].pipeline->compute(Method::Predict, x, &p[i]);
+    if (m == Method::StagedPredict) {
+      for (size_t i = 0; i < members_.size(); ++i) out[i] = median(p, i + 1);
+    } else {
+      out[0] = median(p, members_.size());
+    }
+  }
+
+  double magnitude(const double* x) const override { return largestMagnitude(members_, x); }
+  bool unsettled(const double* x) const override { return anyUnsettled(members_, x); }
+
+ private:
+  double median(const std::vector<double>& p, size_t limit) const {
+    std::vector<size_t> order(limit);
+    for (size_t i = 0; i < limit; ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return p[a] < p[b]; });
+    std::vector<double> cdf(limit);
+    double sum = 0;
+    for (size_t i = 0; i < limit; ++i) {
+      sum += weights_[order[i]];
+      cdf[i] = sum;
+    }
+    const double half = 0.5 * cdf[limit - 1];
+    for (size_t i = 0; i < limit; ++i) {
+      if (cdf[i] >= half) return p[order[i]];
+    }
+    return p[order[0]];  // argmax of an all-false row
+  }
+
+  std::vector<Member> members_;
+  std::vector<double> weights_;
+};
+
+// numpy's logaddexp.
+double logAddExp(double x, double y) {
+  if (x == y) return x + 0.693147180559945309417232121458176568;  // NPY_LOGE2
+  const double tmp = x - y;
+  if (tmp > 0) return x + std::log1p(std::exp(-tmp));
+  if (tmp <= 0) return y + std::log1p(std::exp(tmp));
+  return tmp;  // NaN
+}
+
+// BaggingClassifier, BaggingRegressor: each member reads its "features" (the
+// columns of estimators_features_, in that order) and, for a classifier,
+// knows "classes" (its classes as indices into the model's: a bootstrap can
+// miss some). predict_proba: the members' probabilities (or one vote for the
+// predicted class, for a member without predict_proba) summed per class,
+// divided by the number of members; predict: its largest. decision_function
+// and a regressor's predict: the members' sum divided by their number.
+// predict_log_proba with "log_proba": "members" combines the members' log
+// probabilities with logaddexp, then subtracts log(n); with "proba", it is
+// the log of predict_proba.
+class Bagging : public Estimator {
+ public:
+  Bagging(const StepInput& in, bool classifier) : Estimator(in), classifier_(classifier), n_(in.numClasses) {
+    const Value& list = array(in.json, "estimators", in.path);
+    if (list.size() == 0) fail("'" + in.path + "estimators' must not be empty");
+    for (size_t i = 0; i < list.size(); ++i) {
+      const std::string path = in.path + "estimators[" + std::to_string(i) + "].";
+      const Value& json = list.at(i);
+      if (!json.isObject()) fail("'" + in.path + "estimators[" + std::to_string(i) + "]' must be an object");
+      BagMember m;
+      const Value& fv = member(json, "features", path);
+      const std::vector<int64_t> features =
+          integers(json, "features", path, fv.isArray() ? fv.size() : 0, 0, static_cast<int64_t>(inputWidth()) - 1);
+      if (features.empty()) fail("'" + path + "features' must not be empty");
+      StepInput sub = in;
+      sub.names.clear();
+      sub.kinds.clear();
+      for (int64_t f : features) {
+        m.features.push_back(static_cast<size_t>(f));
+        sub.names.push_back(in.names[static_cast<size_t>(f)]);
+        sub.kinds.push_back(in.kinds[static_cast<size_t>(f)]);
+      }
+      if (classifier_) {
+        const Value& cv = member(json, "classes", path);
+        const std::vector<int64_t> cls =
+            integers(json, "classes", path, cv.isArray() ? cv.size() : 0, 0, static_cast<int64_t>(n_) - 1);
+        if (cls.empty()) fail("'" + path + "classes' must not be empty");
+        for (size_t k = 0; k < cls.size(); ++k) {
+          if (k > 0 && cls[k] <= cls[k - 1]) fail("'" + path + "classes' must be increasing");
+          m.classes.push_back(static_cast<size_t>(cls[k]));
+        }
+        sub.numClasses = cls.size();
+      }
+      const std::string name = string(json, "name", path);
+      m.pipeline = readNestedPipeline(json, path, in.label + ", estimator '" + name + "'", sub,
+                                      classifier_ ? Task::Classification : Task::Regression,
+                                      classifier_ ? "BaggingClassifier" : "BaggingRegressor");
+      if (classifier_) {
+        m.proba = m.pipeline->supports(Method::PredictProba);
+        const Value& steps = array(json, "steps", path);
+        const Value& last = steps.at(steps.size() - 1);
+        const Value* type = last.isObject() ? last.find("type") : nullptr;
+        if (type && type->isString()) m.logProba = logProbaFor(type->string());
+      }
+      members_.push_back(std::move(m));
+    }
+    if (classifier_) {
+      const std::string& lp = string(in.json, "log_proba", in.path);
+      if (lp != "members" && lp != "proba") fail("'" + in.path + "log_proba' must be \"members\" or \"proba\"");
+      memberLogs_ = lp == "members";
+      decision_ = true;
+      for (const auto& m : members_) {
+        if (memberLogs_ &&
+            !(m.proba && (m.logProba == Model::LogProba::LogOfProba ||
+                          (m.logProba == Model::LogProba::Own && m.pipeline->supports(Method::PredictLogProba))))) {
+          fail(in.label + ": 'log_proba' is \"members\" but a member has no predict_log_proba");
+        }
+        if (!m.pipeline->supports(Method::DecisionFunction) || m.classes.size() != n_) decision_ = false;
+      }
+    }
+  }
+
+  bool acceptsMissing() const override { return true; }
+  bool acceptsInfinite() const override { return true; }
+  bool acceptsStrings() const override { return true; }
+  bool acceptsText() const override { return true; }
+  bool isClassifier() const override { return classifier_; }
+  bool supports(Method m) const override {
+    if (!classifier_) return m == Method::Predict;
+    if (m == Method::DecisionFunction) return decision_;
+    return m == Method::Predict || m == Method::PredictProba || m == Method::PredictLogProba;
+  }
+  size_t width(Method m) const override {
+    if (m == Method::PredictProba || m == Method::PredictLogProba) return n_;
+    if (m == Method::DecisionFunction) return n_ == 2 ? 1 : n_;
+    return 1;
+  }
+
+  void compute(Method m, const double* x, double* out) const override {
+    const double count = static_cast<double>(members_.size());
+    std::vector<double> row;
+    if (!classifier_ || m == Method::DecisionFunction) {
+      const Method each = classifier_ ? Method::DecisionFunction : Method::Predict;
+      const size_t w = classifier_ ? width(m) : 1;
+      std::vector<double> sum(w, 0.0), v(w);
+      for (const auto& mem : members_) {
+        mem.pipeline->compute(each, subRow(mem, x, row), v.data());
+        for (size_t k = 0; k < w; ++k) sum[k] += v[k];
+      }
+      for (size_t k = 0; k < w; ++k) out[k] = sum[k] / count;
+      return;
+    }
+    if (m == Method::PredictLogProba && memberLogs_) {
+      std::vector<double> lp(n_, -INFINITY);
+      for (const auto& mem : members_) {
+        std::vector<double> v(mem.classes.size());
+        const double* r = subRow(mem, x, row);
+        if (mem.logProba == Model::LogProba::Own) {
+          mem.pipeline->compute(Method::PredictLogProba, r, v.data());
+        } else {
+          mem.pipeline->compute(Method::PredictProba, r, v.data());
+          for (double& e : v) e = std::log(e);
+        }
+        std::vector<double> next = lp;
+        for (size_t j = 0; j < mem.classes.size(); ++j) next[mem.classes[j]] = logAddExp(lp[mem.classes[j]], v[j]);
+        if (mem.classes.size() != n_) {
+          std::vector<bool> seen(n_, false);
+          for (size_t c : mem.classes) seen[c] = true;
+          for (size_t k = 0; k < n_; ++k) {
+            if (!seen[k]) next[k] = logAddExp(lp[k], -INFINITY);
+          }
+        }
+        lp = next;
+      }
+      const double logN = std::log(count);
+      for (size_t k = 0; k < n_; ++k) out[k] = lp[k] - logN;
+      return;
+    }
+    std::vector<double> proba(n_, 0.0);
+    probaSum(x, proba);
+    for (size_t k = 0; k < n_; ++k) proba[k] /= count;
+    if (m == Method::PredictProba) {
+      std::copy(proba.begin(), proba.end(), out);
+    } else if (m == Method::PredictLogProba) {
+      for (size_t k = 0; k < n_; ++k) out[k] = std::log(proba[k]);
+    } else {
+      out[0] = static_cast<double>(argmax(proba));
+    }
+  }
+
+  double magnitude(const double* x) const override {
+    std::vector<double> row;
+    double best = 1.0;
+    for (const auto& mem : members_) best = std::fmax(best, mem.pipeline->magnitude(subRow(mem, x, row)));
+    return best;
+  }
+  bool unsettled(const double* x) const override {
+    std::vector<double> row;
+    for (const auto& mem : members_) {
+      if (mem.pipeline->unsettled(subRow(mem, x, row))) return true;
+    }
+    return false;
+  }
+  bool predictScores(const double* x, std::vector<double>& out) const override {
+    if (!classifier_) return false;
+    out.assign(n_, 0.0);
+    compute(Method::PredictProba, x, out.data());
+    return true;
+  }
+
+ private:
+  struct BagMember {
+    std::unique_ptr<Estimator> pipeline;
+    std::vector<size_t> features;
+    std::vector<size_t> classes;
+    bool proba = false;
+    Model::LogProba logProba = Model::LogProba::None;
+  };
+
+  static const double* subRow(const BagMember& m, const double* x, std::vector<double>& row) {
+    row.resize(m.features.size());
+    for (size_t j = 0; j < m.features.size(); ++j) row[j] = x[m.features[j]];
+    return row.data();
+  }
+
+  // _parallel_predict_proba: probabilities, or a vote.
+  void probaSum(const double* x, std::vector<double>& proba) const {
+    std::vector<double> row;
+    for (const auto& mem : members_) {
+      const double* r = subRow(mem, x, row);
+      if (mem.proba) {
+        std::vector<double> p(mem.classes.size());
+        mem.pipeline->compute(Method::PredictProba, r, p.data());
+        for (size_t j = 0; j < p.size(); ++j) proba[mem.classes[j]] += p[j];
+      } else {
+        double c = 0;
+        mem.pipeline->compute(Method::Predict, r, &c);
+        proba[mem.classes[static_cast<size_t>(c)]] += 1;
+      }
+    }
+  }
+
+  bool classifier_;
+  size_t n_;
+  std::vector<BagMember> members_;
+  bool memberLogs_ = false;
+  bool decision_ = false;
 };
 
 // FixedThresholdClassifier, TunedThresholdClassifierCV: a binary classifier
@@ -1165,6 +1628,26 @@ std::unique_ptr<Estimator> makeOneVsRestClassifier(const StepInput& in) {
 
 std::unique_ptr<Estimator> makeCalibratedClassifierCV(const StepInput& in) {
   return std::make_unique<Calibrated>(in);
+}
+
+std::unique_ptr<Estimator> makeIsotonicRegression(const StepInput& in) {
+  return std::make_unique<IsotonicRegression>(in);
+}
+
+std::unique_ptr<Estimator> makeAdaBoostClassifier(const StepInput& in) {
+  return std::make_unique<AdaBoostClassifier>(in);
+}
+
+std::unique_ptr<Estimator> makeAdaBoostRegressor(const StepInput& in) {
+  return std::make_unique<AdaBoostRegressor>(in);
+}
+
+std::unique_ptr<Estimator> makeBaggingClassifier(const StepInput& in) {
+  return std::make_unique<Bagging>(in, true);
+}
+
+std::unique_ptr<Estimator> makeBaggingRegressor(const StepInput& in) {
+  return std::make_unique<Bagging>(in, false);
 }
 
 std::unique_ptr<Estimator> makeThresholdClassifier(const StepInput& in) {

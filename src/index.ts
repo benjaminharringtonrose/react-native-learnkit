@@ -19,6 +19,7 @@ export {
   workletKNeighbors,
   workletPredict,
   workletPredictProba,
+  workletPredictJointLogProba,
   workletPredictLogProba,
   workletRadiusNeighbors,
   workletScoreSamples,

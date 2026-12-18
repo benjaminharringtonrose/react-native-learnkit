@@ -445,6 +445,9 @@ ModelInfo inspectModel(const char* data, size_t size) {
   if (!info.steps.empty() && hasRadiusNeighbors(info.steps.back())) {
     info.methods.push_back(methodName(Method::RadiusNeighbors));
   }
+  if (!info.steps.empty() && hasJointLogProba(info.steps.back())) {
+    info.methods.push_back(methodName(Method::PredictJointLogProba));
+  }
   if (!info.steps.empty()) {
     for (Method staged : stagedMethods(info.steps.back())) info.methods.push_back(methodName(staged));
   }

@@ -120,6 +120,7 @@ const METHODS = [
   'stagedPredict',
   'stagedPredictProba',
   'stagedDecisionFunction',
+  'predictJointLogProba',
 ] as const;
 type MethodName = (typeof METHODS)[number];
 
@@ -243,6 +244,7 @@ const SKLEARN_NAMES = [
   'staged_predict',
   'staged_predict_proba',
   'staged_decision_function',
+  'predict_joint_log_proba',
 ];
 
 // What a model holds in the module, on the page and in the worker. A model
@@ -382,6 +384,9 @@ class WebModel {
   stagedDecisionFunction(input: Rows): Float64Array {
     return this.run('stagedDecisionFunction', input) as Float64Array;
   }
+  predictJointLogProba(input: Rows): Float64Array {
+    return this.run('predictJointLogProba', input) as Float64Array;
+  }
   predictAsync(input: Rows): Promise<Float64Array> {
     return this.runAsync('predict', input) as Promise<Float64Array>;
   }
@@ -423,6 +428,9 @@ class WebModel {
   }
   stagedDecisionFunctionAsync(input: Rows): Promise<Float64Array> {
     return this.runAsync('stagedDecisionFunction', input) as Promise<Float64Array>;
+  }
+  predictJointLogProbaAsync(input: Rows): Promise<Float64Array> {
+    return this.runAsync('predictJointLogProba', input) as Promise<Float64Array>;
   }
 
   selfTest(): SelfTestResult {

@@ -686,6 +686,85 @@ class IsolationForest : public TreeModel {
 
 }  // namespace
 
+namespace {
+
+// RandomTreesEmbedding.transform: each tree's leaf for the row (input cast to
+// float32, as the trees read it), one-hot encoded as one_hot_encoder_ does:
+// "leaves" lists each tree's leaf ids in its categories_' order, and the
+// output has a column per tree and leaf, tree after tree. A leaf no training
+// row reached is an unknown category, which sklearn's encoder refuses.
+class RandomTreesEmbedding : public Transformer {
+ public:
+  explicit RandomTreesEmbedding(const StepInput& in) : Transformer(in), trees_(0) {
+    readTrees(in.json, in.path, in.width(), trees_);
+    missing_ = boolean(in.json, "accepts_missing", in.path);
+    infinite_ = boolean(in.json, "accepts_infinite", in.path);
+    const Value& treeList = array(in.json, "trees", in.path);
+    const Value& list = array(in.json, "leaves", in.path);
+    if (list.size() != trees_.size()) fail("'" + in.path + "leaves' must have one entry per tree");
+    for (size_t t = 0; t < trees_.size(); ++t) {
+      const std::string path = in.path + "leaves[" + std::to_string(t) + "]";
+      const size_t nodes = treeList.at(t).find("children_left")->size();
+      const Value& lv = list.at(t);
+      if (!lv.isArray() || lv.size() == 0) fail("'" + path + "' must be a non-empty list of node ids");
+      const std::vector<double> ids = numberArray(lv, path);
+      const size_t n = ids.size();
+      std::vector<int64_t> leaves(n);
+      for (size_t i = 0; i < n; ++i) {
+        leaves[i] = wholeNumber(ids[i], path + "[" + std::to_string(i) + "]", 0, static_cast<int64_t>(nodes) - 1);
+      }
+      std::vector<int32_t> column(nodes, -1);
+      for (size_t i = 0; i < n; ++i) {
+        if (i > 0 && leaves[i] <= leaves[i - 1]) fail("'" + path + "' must be increasing");
+        column[static_cast<size_t>(leaves[i])] = static_cast<int32_t>(outputNames_.size());
+        outputNames_.push_back("randomtreesembedding_" + std::to_string(t) + "_" + std::to_string(leaves[i]));
+      }
+      columns_.push_back(std::move(column));
+    }
+    outputKinds_.assign(outputNames_.size(), ColumnKind::Number);
+  }
+
+  bool acceptsMissing() const override { return missing_; }
+  bool acceptsInfinite() const override { return infinite_; }
+  bool float32Input() const override { return true; }
+  bool sparseOutput() const override { return true; }
+
+  void transform(const double* in, double* out) const override {
+    SparseRow row;
+    transformToSparse(in, row);
+    row.toDense(out);
+  }
+
+  void transformToSparse(const double* in, SparseRow& out) const override {
+    const size_t w = inputWidth();
+    std::vector<double> x(w);
+    for (size_t j = 0; j < w; ++j) x[j] = toFloat32(in[j]);
+    out.reset(outputWidth());
+    for (size_t t = 0; t < trees_.size(); ++t) {
+      const size_t leaf = trees_.leaf(t, x.data());
+      const int32_t c = columns_[t][leaf];
+      if (c < 0) {
+        throw ValueError("the row reaches leaf " + std::to_string(leaf) + " of tree " + std::to_string(t) + " of " +
+                         label() + ", which no training row reached (an unknown category to its encoder)");
+      }
+      out.index.push_back(static_cast<size_t>(c));
+      out.value.push_back(1.0);
+    }
+  }
+
+ private:
+  Trees trees_;
+  bool missing_ = false;
+  bool infinite_ = false;
+  std::vector<std::vector<int32_t>> columns_;  // per tree: node id -> output column, or -1
+};
+
+}  // namespace
+
+std::unique_ptr<Transformer> makeRandomTreesEmbedding(const StepInput& in) {
+  return std::make_unique<RandomTreesEmbedding>(in);
+}
+
 std::unique_ptr<Estimator> makeForestClassifier(const StepInput& in) {
   return std::make_unique<ForestClassifier>(in);
 }

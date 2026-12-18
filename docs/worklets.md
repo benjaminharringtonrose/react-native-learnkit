@@ -43,6 +43,7 @@ function SwipePad() {
 | `workletPredict(native, rows)` | `model.predict(rows)` |
 | `workletPredictProba(native, rows)` | `model.predictProba(rows)` |
 | `workletPredictLogProba(native, rows)` | `model.predictLogProba(rows)` |
+| `workletPredictJointLogProba(native, rows)` | `model.predictJointLogProba(rows)` |
 | `workletDecisionFunction(native, rows)` | `model.decisionFunction(rows)` |
 | `workletTransform(native, rows)` | `model.transform(rows)` |
 | `workletInverseTransform(native, rows)` | `model.inverseTransform(rows)` |
