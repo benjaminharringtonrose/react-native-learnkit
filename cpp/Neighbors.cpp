@@ -27,6 +27,7 @@
 
 #include "Inference.h"
 #include "JsonValue.h"
+#include "Model.h"
 #include "Params.h"
 #include "Steps.h"
 
@@ -795,6 +796,93 @@ class NearestCentroid : public Estimator {
   std::vector<double> centroids_, std_, prior_, logPrior_;
 };
 
+// The search NeighbourSearch describes, on the same distances as the models.
+class GraphNeighbors : public Neighbors, public NeighbourSearch {
+ public:
+  GraphNeighbors(const StepInput& in, bool radius) : Neighbors(in, radius, false) {
+    if (radius) setQueryRadius(radiusValue_);
+    // The close-neighbour check of unsettled(): a distance near 0 has the
+    // largest relative error, which the graphs and Isomap show.
+    distanceWeights_ = true;
+    for (double s : sizes_) maxSize_ = std::fmax(maxSize_, s);
+  }
+
+  bool isClassifier() const override { return false; }
+  double magnitude(const double*) const override { return 1; }
+
+  size_t points() const override { return n_; }
+  const double* point(size_t i) const override { return &points_[i * inputWidth()]; }
+
+  void search(const double* x, std::vector<std::pair<double, size_t>>& out) const override {
+    const std::vector<Hit>& hits = neighbours(x);
+    out.clear();
+    for (const Hit& h : hits) out.emplace_back(h.reduced, h.index);
+    std::sort(out.begin(), out.end(), [](const std::pair<double, size_t>& a, const std::pair<double, size_t>& b) {
+      return a.first < b.first || (a.first == b.first && a.second < b.second);
+    });
+    for (auto& h : out) h.first = distanceOf(h.first);
+  }
+
+  bool unsettled(const double* x) const override { return Neighbors::unsettled(x); }
+
+  double distanceScale(const double* x) const override {
+    if (metric_ == Metric::Euclidean) return 4 * std::sqrt(size(x) + maxSize_) + 1;
+    if (metric_ == Metric::Cosine) return static_cast<double>(inputWidth()) + 1;
+    return size(x) + maxSize_ + 1;
+  }
+
+ protected:
+  bool ownSupports(Method) const override { return false; }
+  void ownCompute(Method, const double*, double*) const override {}
+  // Any tie at the cut changes the graph.
+  bool sameAnswer(size_t, size_t) const override { return false; }
+
+ private:
+  double maxSize_ = 0;
+};
+
+// The neighbour graph scikit-learn's kneighbors_graph and
+// radius_neighbors_graph write (CSR), written out: a column per stored
+// point, the distance ("distance") or 1 ("connectivity") at each neighbour,
+// 0 elsewhere. "n_neighbors" is the count the graph takes
+// (KNeighborsTransformer's n_neighbors, plus one in "distance" mode).
+class NeighborsTransformer : public Transformer {
+ public:
+  explicit NeighborsTransformer(const StepInput& in) : Transformer(in) {
+    search_ = makeNeighbourSearch(in);
+    const std::string& mode = string(in.json, "mode", in.path);
+    if (mode != "distance" && mode != "connectivity") {
+      fail("'" + in.path + "mode' must be 'distance' or 'connectivity' (got '" + mode + "')");
+    }
+    distance_ = mode == "distance";
+    if (search_->points() > kMaxOutputColumns) fail(in.label + " stores more points than a row can have columns");
+    std::string prefix;
+    for (char c : string(in.json, "type", in.path)) {
+      prefix += static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+    }
+    for (size_t i = 0; i < search_->points(); ++i) {
+      outputNames_.push_back(prefix + std::to_string(i));
+      outputKinds_.push_back(ColumnKind::Number);
+    }
+  }
+
+  bool acceptsMissing() const override { return false; }
+  bool exact() const override { return false; }
+  bool mayBeUnsettled() const override { return true; }
+  bool unsettled(const double* in) const override { return search_->unsettled(in); }
+
+  void transform(const double* in, double* out) const override {
+    std::vector<std::pair<double, size_t>> hits;
+    search_->search(in, hits);
+    std::fill(out, out + outputWidth(), 0.0);
+    for (const auto& h : hits) out[h.second] = distance_ ? h.first : 1.0;
+  }
+  double magnitude(const double* in) const override { return search_->distanceScale(in); }
+
+ private:
+  std::unique_ptr<NeighbourSearch> search_;
+  bool distance_ = true;
+};
 }  // namespace
 
 std::unique_ptr<Estimator> makeNearestCentroid(const StepInput& in) {
@@ -807,6 +895,15 @@ std::unique_ptr<Estimator> makeLocalOutlierFactor(const StepInput& in) {
 
 std::unique_ptr<Estimator> makeNearestNeighbors(const StepInput& in) {
   return std::make_unique<NearestNeighbors>(in);
+}
+
+std::unique_ptr<NeighbourSearch> makeNeighbourSearch(const StepInput& in) {
+  return std::make_unique<GraphNeighbors>(
+      in, in.json.find("n_neighbors") == nullptr || in.json.find("n_neighbors")->isNull());
+}
+
+std::unique_ptr<Transformer> makeNeighborsTransformer(const StepInput& in) {
+  return std::make_unique<NeighborsTransformer>(in);
 }
 
 std::unique_ptr<Estimator> makeKNeighborsClassifier(const StepInput& in) {

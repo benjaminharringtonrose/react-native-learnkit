@@ -3,7 +3,8 @@
 // PLSRegression, PLSCanonical and CCA, which also predict) and
 // LinearDiscriminantAnalysis (a classifier whose transform is one); and,
 // from part 2 of 0.17, the kernel maps (KernelPCA, Nystroem), the kernel
-// approximations, BernoulliRBM and FeatureAgglomeration.
+// approximations, BernoulliRBM and FeatureAgglomeration; from 0.18, Isomap
+// and LocallyLinearEmbedding (a neighbour search, then closed forms).
 //
 // Each is a chain of matrix products, which scikit-learn computes through
 // BLAS, so the outputs match within the parity tolerance (exact() is false),
@@ -513,27 +514,26 @@ class Kernel {
 // KernelCenterer: K - fit_rows - mean(K) + fit_all), then the maps.
 class KernelMap {
  public:
-  KernelMap(const Value& json, const std::string& path, size_t width) : kernel_(json, path, width) {
-    const Value* center = json.find("center");
-    if (center && !center->isNull()) {
-      if (!center->isObject()) fail("'" + path + "center' must be an object or null");
-      fitRows_ = numbersOf(member(*center, "fit_rows", path + "center."), path + "center.fit_rows", kernel_.points(),
-                           "'points' has rows:");
-      if (fitRows_.size() != kernel_.points()) {
-        fail("'" + path + "center.fit_rows' must have " + std::to_string(kernel_.points()) + " values");
-      }
-      fitAll_ = number(*center, "fit_all", path + "center.");
-      centered_ = true;
-    }
-    maps_ = readMaps(json, "maps", path, kernel_.points());
+  KernelMap(const Value& json, const std::string& path, size_t width)
+      : kernel_(new Kernel(json, path, width)), points_(kernel_->points()) {
+    read(json, path);
   }
+  // A map of kernel values the caller computes (Isomap's), one per point.
+  KernelMap(const Value& json, const std::string& path, size_t points, bool) : points_(points) { read(json, path); }
 
   size_t outputs() const { return maps_.back().outputs(); }
 
   void forward(const double* x, double* out, double* magnitude) const {
-    const size_t n = kernel_.points();
-    std::vector<double> K(n), E(magnitude ? n : 0), b;
-    kernel_.values(x, K.data(), magnitude ? E.data() : nullptr);
+    std::vector<double> K(points_), E(magnitude ? points_ : 0);
+    kernel_->values(x, K.data(), magnitude ? E.data() : nullptr);
+    fromKernel(K, E, out, magnitude);
+  }
+
+  // The centring and maps on kernel values K (E their sizes, when
+  // magnitude is wanted); both are used up.
+  void fromKernel(std::vector<double>& K, std::vector<double>& E, double* out, double* magnitude) const {
+    const size_t n = points_;
+    std::vector<double> b;
     if (centered_) {
       double sum = 0, esum = 0;
       for (size_t i = 0; i < n; ++i) sum += K[i];
@@ -571,7 +571,23 @@ class KernelMap {
   }
 
  private:
-  Kernel kernel_;
+  void read(const Value& json, const std::string& path) {
+    const Value* center = json.find("center");
+    if (center && !center->isNull()) {
+      if (!center->isObject()) fail("'" + path + "center' must be an object or null");
+      fitRows_ = numbersOf(member(*center, "fit_rows", path + "center."), path + "center.fit_rows", points_,
+                           "'points' has rows:");
+      if (fitRows_.size() != points_) {
+        fail("'" + path + "center.fit_rows' must have " + std::to_string(points_) + " values");
+      }
+      fitAll_ = number(*center, "fit_all", path + "center.");
+      centered_ = true;
+    }
+    maps_ = readMaps(json, "maps", path, points_);
+  }
+
+  std::unique_ptr<Kernel> kernel_;
+  size_t points_;
   bool centered_ = false;
   std::vector<double> fitRows_;
   double fitAll_ = 0;
@@ -944,6 +960,186 @@ class FeatureAgglomeration : public Transformer {
   Pooling pooling_ = Pooling::Mean;
 };
 
+// ---------------------------------------------------------------------------
+// Manifold embeddings of new rows, from a neighbour search over the
+// training points (NeighbourSearch, Neighbors.cpp).
+// ---------------------------------------------------------------------------
+
+// Isomap: G[j] = min over the row's neighbours i of geodesic[i][j] + d_i,
+// then -G^2 / 2 into its KernelPCA (a precomputed kernel: "center", "maps").
+class Isomap : public Transformer {
+ public:
+  explicit Isomap(const StepInput& in) : Transformer(in) {
+    search_ = makeNeighbourSearch(in);
+    const size_t n = search_->points();
+    geodesic_ = readRows(member(in.json, "geodesic", in.path), in.path + "geodesic", n, n);
+    if (geodesic_.size() != n) fail("'" + in.path + "geodesic' must have " + std::to_string(n) + " rows");
+    for (const auto& row : geodesic_) {
+      for (double v : row) {
+        if (v < 0) fail("'" + in.path + "geodesic' must hold distances, none below 0");
+      }
+    }
+    map_.reset(new KernelMap(in.json, in.path, n, true));
+    for (const std::string& name : prefixedNames(stepType(in), map_->outputs())) {
+      outputNames_.push_back(name);
+      outputKinds_.push_back(ColumnKind::Number);
+    }
+  }
+
+  bool acceptsMissing() const override { return false; }
+  bool exact() const override { return false; }
+  bool mayBeUnsettled() const override { return true; }
+  bool unsettled(const double* in) const override { return search_->unsettled(in); }
+  void transform(const double* in, double* out) const override { run(in, out, nullptr); }
+  double magnitude(const double* in) const override {
+    double m = 1;
+    run(in, nullptr, &m);
+    return m;
+  }
+
+ private:
+  void run(const double* x, double* out, double* magnitude) const {
+    std::vector<std::pair<double, size_t>> hits;
+    search_->search(x, hits);
+    if (hits.empty()) {
+      throw ValueError("the row has no training point within Isomap's radius, so it has no geodesic distances");
+    }
+    const size_t n = search_->points();
+    std::vector<double> G(n), E(magnitude ? n : 0);
+    for (size_t j = 0; j < n; ++j) {
+      double g = geodesic_[hits[0].second][j] + hits[0].first;
+      for (size_t h = 1; h < hits.size(); ++h) g = std::fmin(g, geodesic_[hits[h].second][j] + hits[(h)].first);
+      double k = g * g;
+      k *= -0.5;
+      G[j] = k;
+    }
+    if (magnitude) {
+      const double scale = search_->distanceScale(x);
+      for (size_t j = 0; j < n; ++j) {
+        const double g = std::sqrt(-2 * G[j]);
+        E[j] = 4 * g * g + 4 * g * scale;
+      }
+    }
+    map_->fromKernel(G, E, out, magnitude);
+  }
+
+  std::unique_ptr<NeighbourSearch> search_;
+  std::vector<std::vector<double>> geodesic_;
+  std::unique_ptr<KernelMap> map_;
+};
+
+// LocallyLinearEmbedding: the row's barycentre weights over its k nearest
+// training points (scikit-learn's barycenter_weights: C = points - x,
+// G = C C^T + reg * trace (or reg, when the trace is 0) on the diagonal,
+// G w = 1 by Cholesky, w / sum(w)), then sum of w_i * embedding[i].
+class LocallyLinearEmbedding : public Transformer {
+ public:
+  explicit LocallyLinearEmbedding(const StepInput& in) : Transformer(in) {
+    search_ = makeNeighbourSearch(in);
+    reg_ = number(in.json, "reg", in.path);
+    if (!(reg_ > 0 && std::isfinite(reg_))) fail("'" + in.path + "reg' must be a finite number above 0");
+    const Value& emb = member(in.json, "embedding", in.path);
+    if (!emb.isArray() || emb.size() == 0 || !emb.at(0).isArray() || emb.at(0).size() == 0) {
+      fail("'" + in.path + "embedding' must be a non-empty array of rows");
+    }
+    components_ = emb.at(0).size();
+    embedding_ = readRows(emb, in.path + "embedding", components_, search_->points());
+    if (embedding_.size() != search_->points()) {
+      fail("'" + in.path + "embedding' must have a row per point (" + std::to_string(search_->points()) + ")");
+    }
+    for (const std::string& name : prefixedNames(stepType(in), components_)) {
+      outputNames_.push_back(name);
+      outputKinds_.push_back(ColumnKind::Number);
+    }
+  }
+
+  bool acceptsMissing() const override { return false; }
+  bool exact() const override { return false; }
+  bool mayBeUnsettled() const override { return true; }
+  bool unsettled(const double* in) const override { return search_->unsettled(in); }
+  void transform(const double* in, double* out) const override { run(in, out, nullptr); }
+  double magnitude(const double* in) const override {
+    double m = 1;
+    run(in, nullptr, &m);
+    return m;
+  }
+
+ private:
+  void run(const double* x, double* out, double* magnitude) const {
+    std::vector<std::pair<double, size_t>> hits;
+    search_->search(x, hits);
+    const size_t k = hits.size(), w = inputWidth();
+    std::vector<double> C(k * w), G(k * k);
+    for (size_t a = 0; a < k; ++a) {
+      const double* y = search_->point(hits[a].second);
+      for (size_t j = 0; j < w; ++j) C[a * w + j] = y[j] - x[j];
+    }
+    double trace = 0, gsize = 0;
+    for (size_t a = 0; a < k; ++a) {
+      for (size_t b = 0; b < k; ++b) {
+        double s = 0;
+        for (size_t j = 0; j < w; ++j) s += C[a * w + j] * C[b * w + j];
+        G[a * k + b] = s;
+      }
+      trace += G[a * k + a];
+    }
+    gsize = trace;
+    const double R = trace > 0 ? reg_ * trace : reg_;
+    for (size_t a = 0; a < k; ++a) G[a * k + a] += R;
+    // Cholesky, G = L L^T, then L L^T v = 1.
+    std::vector<double> L(k * k, 0.0), v(k, 1.0);
+    for (size_t a = 0; a < k; ++a) {
+      for (size_t b = 0; b <= a; ++b) {
+        double s = G[a * k + b];
+        for (size_t c = 0; c < b; ++c) s -= L[a * k + c] * L[b * k + c];
+        if (a == b) {
+          if (!(s > 0))
+            throw ValueError("LocallyLinearEmbedding's neighbour matrix for the row is not positive definite");
+          L[a * k + a] = std::sqrt(s);
+        } else {
+          L[a * k + b] = s / L[b * k + b];
+        }
+      }
+    }
+    for (size_t a = 0; a < k; ++a) {
+      double s = v[a];
+      for (size_t c = 0; c < a; ++c) s -= L[a * k + c] * v[c];
+      v[a] = s / L[a * k + a];
+    }
+    for (size_t a = k; a-- > 0;) {
+      double s = v[a];
+      for (size_t c = a + 1; c < k; ++c) s -= L[c * k + a] * v[c];
+      v[a] = s / L[a * k + a];
+    }
+    double sum = 0;
+    for (double t : v) sum += t;
+    for (double& t : v) t /= sum;
+    if (magnitude) {
+      // The solve's error grows with G's condition, at most (trace + R) / R.
+      const double cond = (gsize + R) / R;
+      double wsum = 0;
+      for (double t : v) wsum += std::fabs(t);
+      double mag = 1;
+      for (size_t c = 0; c < components_; ++c) {
+        double e = 0;
+        for (size_t a = 0; a < k; ++a) e += std::fabs(embedding_[hits[a].second][c]);
+        mag = std::fmax(mag, 16 * static_cast<double>(k) * cond * wsum * e);
+      }
+      *magnitude = mag;
+      return;
+    }
+    for (size_t c = 0; c < components_; ++c) {
+      double s = 0;
+      for (size_t a = 0; a < k; ++a) s += embedding_[hits[a].second][c] * v[a];
+      out[c] = s;
+    }
+  }
+
+  std::unique_ptr<NeighbourSearch> search_;
+  double reg_ = 1e-3;
+  size_t components_ = 0;
+  std::vector<std::vector<double>> embedding_;
+};
 }  // namespace
 
 std::unique_ptr<Transformer> makeProjection(const StepInput& in) {
@@ -976,6 +1172,14 @@ std::unique_ptr<Transformer> makeAdditiveChi2Sampler(const StepInput& in) {
 
 std::unique_ptr<Transformer> makePolynomialCountSketch(const StepInput& in) {
   return std::make_unique<PolynomialCountSketch>(in);
+}
+
+std::unique_ptr<Transformer> makeIsomap(const StepInput& in) {
+  return std::make_unique<Isomap>(in);
+}
+
+std::unique_ptr<Transformer> makeLocallyLinearEmbedding(const StepInput& in) {
+  return std::make_unique<LocallyLinearEmbedding>(in);
 }
 
 std::unique_ptr<Transformer> makeFeatureAgglomeration(const StepInput& in) {

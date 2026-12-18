@@ -8,6 +8,7 @@ The C++ side keeps its own registry (stepKinds() / supportedSteps() in
 cpp/Model.cpp); the two must list the same names.
 """
 
+import copy
 import math
 import numbers
 import re
@@ -694,6 +695,116 @@ def _kernel_pca(step):
                       "offset": None}],
         }
     return doc
+
+
+@register("SparsePCA", "MiniBatchSparsePCA")
+def _sparse_pca(step):
+    # transform: ridge_regression(components_.T, (X - mean_).T, ridge_alpha,
+    # solver="cholesky"), the same linear map for every row:
+    # (C C^T + ridge_alpha I)^-1 C (X - mean_). inverse_transform:
+    # X @ components_ + mean_.
+    name = type(step).__name__
+    C = np.asarray(step.components_, dtype=np.float64)
+    if np.asarray(step.components_).dtype != np.float64:
+        _matrix(step.components_, f"{name}.components_", name)  # refuses float32
+    A = C @ C.T
+    A.flat[:: len(A) + 1] += step.ridge_alpha
+    weights = np.linalg.solve(A, C)
+    return {"type": name, **_projection(name, [(weights, None)], mean=step.mean_,
+                                          inverse=[(C.T, None)])}
+
+
+def _nmf_regularization(step):
+    # _compute_regularization's terms for W (n_features of them).
+    n = step.n_features_in_
+    return n * step.alpha_W * step.l1_ratio, n * step.alpha_W * (1.0 - step.l1_ratio)
+
+
+@register("NMF", "MiniBatchNMF")
+def _nmf(step):
+    # transform: W for each row with H = components_ fixed, by the step's
+    # solver from its start (zeros for cd; sqrt(mean(x) / k) for mu), up to
+    # its iteration limit and stopping rule. inverse_transform: W @ H.
+    from sklearn.decomposition._nmf import _beta_loss_to_float
+
+    name = type(step).__name__
+    l1, l2 = _nmf_regularization(step)
+    doc = {
+        "type": name,
+        "components": _matrix(step.components_, f"{name}.components_", name),
+        "beta_loss": _float(_beta_loss_to_float(step.beta_loss), f"{name}.beta_loss"),
+        "tol": _float(step.tol, f"{name}.tol"),
+        "max_iter": int(step._transform_max_iter if name == "MiniBatchNMF" else step.max_iter),
+        "l1_reg": _float(l1, f"{name} l1 regularization"),
+        "l2_reg": _float(l2, f"{name} l2 regularization"),
+    }
+    if name == "NMF":
+        doc["solver"] = step.solver
+        if step.solver == "cd" and step.shuffle:
+            if not isinstance(step.random_state, numbers.Integral):
+                raise ExportError(
+                    "NMF(solver='cd', shuffle=True) needs an integer random_state: its transform takes the "
+                    "components in an order drawn from it"
+                )
+            rng = np.random.RandomState(step.random_state)
+            k = len(step.components_)
+            doc["permutations"] = [[int(c) for c in rng.permutation(k)] for _ in range(step.max_iter)]
+    return doc
+
+
+@register("SparseCoder", "DictionaryLearning", "MiniBatchDictionaryLearning")
+def _sparse_coder(step):
+    # transform: sparse_encode(X, dictionary, transform_algorithm, ...) per
+    # row; split_sign puts the positive and negative parts side by side.
+    name = type(step).__name__
+    dictionary = step.dictionary if name == "SparseCoder" else step.components_
+    k, n_features = np.shape(dictionary)
+    algorithm = step.transform_algorithm
+    if algorithm == "lasso_cd":
+        raise ExportError(
+            f"{name}(transform_algorithm='lasso_cd') is not supported: its coordinate descent stops early on a "
+            "duality gap, by rules that differ between scikit-learn versions, so its codes can't be matched. Use "
+            "'lasso_lars', which finds the same lasso solution exactly"
+        )
+    alpha = step.transform_alpha
+    if alpha is None and hasattr(step, "alpha"):
+        alpha = step.alpha
+    doc = {
+        "type": name,
+        "dictionary": _matrix(dictionary, f"{name} dictionary", name),
+        "algorithm": algorithm,
+        "positive": bool(step.positive_code),
+        "split_sign": bool(step.split_sign),
+    }
+    if algorithm in ("lars", "omp"):
+        n = step.transform_n_nonzero_coefs
+        if n is None:
+            n = min(max(n_features / 10, 1), k)
+        n = int(n)
+        if not 1 <= n <= k:
+            raise ExportError(f"{name}(transform_n_nonzero_coefs={n}) must be from 1 to its {k} atoms")
+        doc["n_nonzero_coefs"] = n
+    else:
+        doc["alpha"] = _float(1.0 if alpha is None else alpha, f"{name}.transform_alpha")
+    if algorithm == "lasso_lars":
+        doc["max_iter"] = int(step.transform_max_iter)
+    return doc
+
+
+@register("LatentDirichletAllocation")
+def _latent_dirichlet_allocation(step):
+    # transform: the E-step for each document from ones (random_init=False),
+    # up to max_doc_update_iter or a mean change below mean_change_tol, then
+    # normalized to sum to 1.
+    return {
+        "type": "LatentDirichletAllocation",
+        "exp_dirichlet_component": _matrix(step.exp_dirichlet_component_,
+                                           "LatentDirichletAllocation.exp_dirichlet_component_",
+                                           "LatentDirichletAllocation"),
+        "doc_topic_prior": _float(step.doc_topic_prior_, "LatentDirichletAllocation.doc_topic_prior_"),
+        "max_doc_update_iter": int(step.max_doc_update_iter),
+        "mean_change_tol": _float(step.mean_change_tol, "LatentDirichletAllocation.mean_change_tol"),
+    }
 
 
 @register("Nystroem")
@@ -2617,6 +2728,74 @@ def _neighbors_base(step):
         if step.n_neighbors > n:
             raise ExportError(f"{name}(n_neighbors={step.n_neighbors}) asks for more neighbours than its {n} points")
         doc["n_neighbors"] = int(step.n_neighbors)
+    return doc
+
+
+@register("KNeighborsTransformer", "RadiusNeighborsTransformer")
+def _neighbors_transformer(step):
+    # transform: kneighbors_graph (n_neighbors, plus one in "distance" mode)
+    # or radius_neighbors_graph, written out densely: a column per point.
+    doc = _neighbors_base(step)
+    doc["mode"] = step.mode
+    if type(step).__name__ == "KNeighborsTransformer" and step.mode == "distance":
+        n = len(step._fit_X)
+        if step.n_neighbors + 1 > n:
+            raise ExportError(
+                f"KNeighborsTransformer(n_neighbors={step.n_neighbors}, mode='distance') asks for "
+                f"{step.n_neighbors + 1} neighbours of its {n} points"
+            )
+        doc["n_neighbors"] = int(step.n_neighbors) + 1
+    return doc
+
+
+def _search_of(step, name):
+    # The neighbour search a manifold step runs on new rows: its nbrs_, with
+    # its own n_neighbors (or, for Isomap, radius).
+    nbrs = step.nbrs_
+    radius = getattr(step, "n_neighbors", 0) is None
+    if radius:
+        nbrs = copy.copy(nbrs)
+        nbrs.n_neighbors = 1
+    doc = _neighbors_base(nbrs)
+    doc["type"] = name
+    if radius:
+        doc["n_neighbors"] = None
+        doc["radius"] = _float(step.radius, f"{name}.radius")
+    else:
+        doc.pop("radius", None)
+        doc["n_neighbors"] = int(step.n_neighbors)
+    return doc
+
+
+@register("Isomap")
+def _isomap(step):
+    # transform: neighbours, G[j] = min over them of dist_matrix_[i, j] + d_i,
+    # G = -G**2 / 2, into kernel_pca_ (precomputed kernel; its centring and
+    # scaled eigenvectors, as for KernelPCA).
+    doc = _search_of(step, "Isomap")
+    kpca = step.kernel_pca_
+    non_zeros = np.flatnonzero(kpca.eigenvalues_)
+    scaled = np.zeros_like(kpca.eigenvectors_)
+    scaled[:, non_zeros] = kpca.eigenvectors_[:, non_zeros] / np.sqrt(kpca.eigenvalues_[non_zeros])
+    doc.update({
+        "geodesic": _matrix(step.dist_matrix_, "Isomap.dist_matrix_", "Isomap"),
+        "center": {
+            "fit_rows": _floats(kpca._centerer.K_fit_rows_, "Isomap K_fit_rows_"),
+            "fit_all": _float(kpca._centerer.K_fit_all_, "Isomap K_fit_all_"),
+        },
+        "maps": [{"weights": _matrix(scaled.T, "Isomap eigenvectors_", "Isomap"), "offset": None}],
+    })
+    return doc
+
+
+@register("LocallyLinearEmbedding")
+def _locally_linear_embedding(step):
+    # transform: the k nearest training points, barycenter_weights (reg),
+    # then embedding_[neighbours].T @ weights. Every method embeds new rows
+    # this way.
+    doc = _search_of(step, "LocallyLinearEmbedding")
+    doc["reg"] = _float(step.reg, "LocallyLinearEmbedding.reg")
+    doc["embedding"] = _matrix(step.embedding_, "LocallyLinearEmbedding.embedding_", "LocallyLinearEmbedding")
     return doc
 
 

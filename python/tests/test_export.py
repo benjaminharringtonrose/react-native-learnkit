@@ -12,7 +12,6 @@ import pytest
 import sklearn
 from sklearn.cluster import KMeans
 from sklearn.datasets import load_breast_cancer, load_iris
-from sklearn.manifold import Isomap
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge, SGDClassifier
@@ -27,6 +26,17 @@ from sklearn.neighbors import (
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import LinearSVC
+from sklearn.base import BaseEstimator, TransformerMixin
+
+
+class Unknown(TransformerMixin, BaseEstimator):
+    """A transformer no runtime supports, for the unsupported-step errors."""
+
+    def fit(self, X, y=None):
+        return self
+
+    def transform(self, X):
+        return np.asarray(X, dtype=float)
 
 import learnkit_export
 from learnkit_export import ExportError, UnsupportedStepError, build_document, export
@@ -60,8 +70,8 @@ def test_compat_files_from_every_released_exporter():
 
 def test_refuses_unsupported_steps_by_name():
     X, y = iris_frame()
-    pipe = make_pipeline(StandardScaler(), Isomap(n_components=2), LogisticRegression(max_iter=500)).fit(X, y)
-    with pytest.raises(UnsupportedStepError, match=r"step 1 \(Isomap\) is not supported"):
+    pipe = make_pipeline(StandardScaler(), Unknown(), LogisticRegression(max_iter=500)).fit(X, y)
+    with pytest.raises(UnsupportedStepError, match=r"step 1 \(Unknown\) is not supported"):
         export(pipe)
 
 
@@ -444,11 +454,10 @@ def test_refuses_boolean_categories():
 
 def test_unsupported_step_inside_column_transformer():
     from sklearn.compose import make_column_transformer
-    from sklearn.manifold import Isomap
 
     X, y = churn_frame()
-    ct = make_column_transformer((Isomap(n_components=1), ["age", "tier"]))
-    with pytest.raises(ExportError, match="ColumnTransformer transformer 'isomap' step 0 \\(Isomap\\) is not supported"):
+    ct = make_column_transformer((Unknown(), ["age", "tier"]))
+    with pytest.raises(ExportError, match="ColumnTransformer transformer 'unknown' step 0 \\(Unknown\\) is not supported"):
         build_document(make_pipeline(ct, LogisticRegression()).fit(X, y))
 
 
@@ -634,8 +643,8 @@ def test_refuses_an_unsupported_member_by_name():
     from sklearn.ensemble import VotingRegressor
 
     X, y = iris_frame()
-    model = VotingRegressor([("iso", make_pipeline(Isomap(n_components=2), Ridge()))]).fit(X, y)
-    with pytest.raises(ExportError, match="VotingRegressor estimator 'iso' step 0 \\(Isomap\\) is not supported"):
+    model = VotingRegressor([("iso", make_pipeline(Unknown(), Ridge()))]).fit(X, y)
+    with pytest.raises(ExportError, match="VotingRegressor estimator 'iso' step 0 \\(Unknown\\) is not supported"):
         build_document(model)
 
 
@@ -1612,3 +1621,34 @@ def test_feature_agglomeration_is_a_transformer():
     X, y = iris_frame()
     doc = build_document(make_pipeline(FeatureAgglomeration(n_clusters=2), LogisticRegression()).fit(X, y))
     assert [s["type"] for s in doc["steps"]] == ["FeatureAgglomeration", "LogisticRegression"]
+
+
+def test_sparse_coding_refuses_lasso_cd():
+    from sklearn.decomposition import SparseCoder
+
+    coder = SparseCoder(dictionary=np.eye(3), transform_algorithm="lasso_cd")
+    with pytest.raises(ExportError, match="'lasso_lars', which finds the same lasso solution exactly"):
+        build_document(coder.fit(np.ones((2, 3))))
+
+
+def test_shuffled_nmf_needs_an_integer_random_state():
+    from sklearn.decomposition import NMF
+
+    X, _ = iris_frame()
+    with pytest.raises(ExportError, match="needs an integer random_state"):
+        build_document(NMF(n_components=2, shuffle=True, random_state=np.random.RandomState(0)).fit(X))
+    doc = build_document(NMF(n_components=2, shuffle=True, random_state=3, max_iter=50).fit(X))
+    assert len(doc["steps"][0]["permutations"]) == 50
+
+
+def test_nmf_sample_is_scored_row_by_row():
+    # scikit-learn's NMF transform of a batch depends on the batch; the
+    # runtime's answer is the row's alone, so the sample is scored that way.
+    from sklearn.decomposition import NMF
+
+    X, y = iris_frame()
+    model = make_pipeline(NMF(n_components=3, random_state=0, max_iter=500), LogisticRegression()).fit(X, y)
+    rows = X.iloc[::15]
+    doc = build_document(model, sample=rows)
+    one_by_one = np.vstack([model.predict_proba(rows.iloc[[i]]) for i in range(len(rows))])
+    assert np.array_equal(np.array(doc["sample"]["outputs"]["predict_proba"]), one_by_one)
