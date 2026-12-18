@@ -34,6 +34,19 @@ Every model.
   `"native": true` for a tree, forest or neighbours classifier fitted on
   several class columns (scikit-learn scores it as `accuracy_score`, which
   takes only 0/1 columns there).
+- XGBoost and LightGBM: pandas categorical columns (XGBoost's
+  `enable_categorical`, LightGBM's `pandas_categorical`): the exporter puts
+  an `OrdinalEncoder` per category column in front, so rows hold the
+  category names; an unseen one is an error for XGBoost and missing for
+  LightGBM, as each library does. XGBoost with several targets (a tree per
+  target, and `multi_strategy="multi_output_tree"`) and multilabel
+  `XGBClassifier`s. LightGBM linear trees (`linear_tree=True`). Files
+  with several targets, multilabel or linear trees need this runtime
+  (older ones refuse them).
+- `selfTest` allows XGBoost the float32 steps by which XGBoost's own
+  builds differ (the platform's `logf` and `expf`, and the Linux build's
+  sums for multi-output trees): two at the row's scale for margins, that
+  error carried through the transform for probabilities.
 
 ## 0.19.0
 

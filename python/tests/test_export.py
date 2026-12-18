@@ -1113,17 +1113,41 @@ def test_booster_refusals():
         build_document(xgboost.XGBClassifier(missing=0.0, **small).fit(X, y))
     with pytest.raises(ExportError, match="objective 'binary:hinge' isn't supported"):
         build_document(xgboost.XGBClassifier(objective="binary:hinge", **small).fit(X, y))
-    with pytest.raises(ExportError, match="several targets"):
-        build_document(xgboost.XGBRegressor(**small).fit(X, np.column_stack([y, y])))
+    # pandas categories must reach the booster as the app's rows hold them.
     frame = pd.DataFrame({"a": pd.Categorical(["x", "y"] * 50), "b": np.arange(100.0)})
-    with pytest.raises(ExportError, match="enable_categorical"):
-        build_document(xgboost.XGBClassifier(enable_categorical=True, **small).fit(frame, np.arange(100) % 2))
-    with pytest.raises(ExportError, match="pandas categorical"):
-        build_document(lightgbm.LGBMClassifier(verbose=-1, **small).fit(frame, np.arange(100) % 2))
-    with pytest.raises(ExportError, match="linear_tree=True"):
-        build_document(lightgbm.LGBMRegressor(linear_tree=True, verbose=-1, **small).fit(X, y.astype(float)))
+    from sklearn.compose import ColumnTransformer
+
+    keep = ColumnTransformer([("keep", "passthrough", ["a", "b"])], verbose_feature_names_out=False)
+    piped = make_pipeline(keep.set_output(transform="pandas"), xgboost.XGBClassifier(enable_categorical=True, **small))
+    with pytest.raises(ExportError, match="pandas categorical columns must be the first step"):
+        build_document(piped.fit(frame, np.arange(100) % 2))
     with pytest.raises(ExportError, match="LGBMRegressor with objective 'binary' isn't supported"):
         build_document(lightgbm.LGBMRegressor(objective="binary", verbose=-1, **small).fit(X, y))
+
+
+def test_booster_pandas_categories():
+    """0.20: a booster fitted on pandas categories gets a ColumnTransformer
+    in front that codes them, as the library does: XGBoost refuses an unseen
+    category, LightGBM reads it as missing."""
+    xgboost, lightgbm = _booster_libraries()
+    frame = pd.DataFrame(
+        {"n": np.arange(120.0), "plan": pd.Categorical(["pro", "free", "team"] * 40), "size": pd.Categorical([3, 1] * 60)}
+    )
+    y = (frame["plan"] == "pro").astype(int) + (frame["size"] == 3)
+    for model, unknown_error in (
+        (xgboost.XGBRegressor(enable_categorical=True, n_estimators=3, max_depth=2), True),
+        (lightgbm.LGBMRegressor(n_estimators=3, verbose=-1, min_data_per_group=5), False),
+    ):
+        doc = build_document(model.fit(frame, y), sample=frame.iloc[:6])
+        assert [s["type"] for s in doc["steps"]] == ["ColumnTransformer", type(model).__name__]
+        features = doc["input"]["features"]
+        assert features[0] == {"name": "n", "type": "number"}
+        assert features[1] == {"name": "plan", "type": "category", "categories": ["free", "pro", "team"]}
+        assert features[2]["type"] == "number"  # numbers as categories: the app passes the numbers
+        ct = doc["steps"][0]
+        encoders = [t["steps"][0] for t in ct["transformers"] if t["steps"]]
+        assert [e["categories"][0][:-1] for e in encoders] == [["free", "pro", "team"], [1, 3]]
+        assert all(e["unknown_error"] is unknown_error for e in encoders)
 
 
 def test_booster_documents():

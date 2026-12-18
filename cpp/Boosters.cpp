@@ -56,6 +56,13 @@ constexpr uint8_t kMissingNaN = 1 << 2;    // NaN is "missing" (else NaN counts 
 constexpr uint8_t kMissingZero = 1 << 3;   // |x| <= 1e-35 is "missing" (LightGBM zero_as_missing)
 constexpr uint8_t kCatInSetLeft = 1 << 4;  // categories in the set go left (LightGBM); else right (XGBoost)
 constexpr uint8_t kLeaf = 1 << 5;
+// A leaf with more than one value, in Ensemble::leafData from catBegin
+// (catWords values): an XGBoost multi-output tree's leaf vector, one value
+// per output (kVectorLeaf); a LightGBM linear tree's model, its constant then
+// (feature, coefficient) pairs (kLinearLeaf; value is the leaf's plain
+// output, for a row with a NaN in one of the features).
+constexpr uint8_t kVectorLeaf = 1 << 6;
+constexpr uint8_t kLinearLeaf = 1 << 7;
 }  // namespace node_flags
 
 // Trees in depth-first pre-order: children always follow their parent.
@@ -64,8 +71,8 @@ struct Node {
   int32_t feature = 0;    // split column; a leaf's number in the library
   int32_t left = -1;      // absolute node index
   int32_t right = -1;     // absolute node index
-  uint32_t catBegin = 0;  // first word of the node's category bitset in catBits
-  uint32_t catWords = 0;  // its length in 32-bit words
+  uint32_t catBegin = 0;  // first word of the node's category bitset in catBits (a leaf's: in leafData)
+  uint32_t catWords = 0;  // its length in 32-bit words (a leaf's: values in leafData)
   uint8_t flags = 0;
   bool isLeaf() const { return (flags & node_flags::kLeaf) != 0; }
 };
@@ -92,6 +99,7 @@ struct Ensemble {
   std::vector<uint32_t> treeGroups;
   std::vector<double> treeWeights;  // XGBoost DART; empty = all 1
   std::vector<uint32_t> catBits;
+  std::vector<double> leafData;  // the leaves with several values (node_flags::kVectorLeaf, kLinearLeaf)
 
   size_t numTrees() const { return treeRoots.size(); }
 };
@@ -126,7 +134,12 @@ struct SourceNode {
   int64_t right = -1;
   uint8_t flags = 0;
   std::vector<uint32_t> bits;  // category bitset
+  std::vector<double> extra;   // a leaf's values in leafData (kVectorLeaf, kLinearLeaf)
 };
+
+// A tree whose leaves hold a value for every output (XGBoost's
+// multi_strategy="multi_output_tree"), in Ensemble::treeGroups.
+constexpr uint32_t kAllGroups = std::numeric_limits<uint32_t>::max();
 
 // Appends a tree in depth-first pre-order. `resolve(ref)` maps a child
 // reference to an index in `src`, or -1 for a bad one.
@@ -159,10 +172,17 @@ void appendTree(Ensemble& m, const std::vector<SourceNode>& src, const std::stri
     Node n;
     n.value = s.value;
     if (s.leaf) {
-      n.flags = node_flags::kLeaf;
+      n.flags = node_flags::kLeaf | s.flags;
       n.left = outIdx;
       n.right = outIdx;
       n.feature = static_cast<int32_t>(s.feature);  // the leaf's number, below the node count
+      if (!s.extra.empty()) {
+        if (m.leafData.size() + s.extra.size() > std::numeric_limits<uint32_t>::max())
+          fail(where + ": too many values");
+        n.catBegin = static_cast<uint32_t>(m.leafData.size());
+        n.catWords = static_cast<uint32_t>(s.extra.size());
+        m.leafData.insert(m.leafData.end(), s.extra.begin(), s.extra.end());
+      }
     } else {
       if (s.feature < 0 || static_cast<uint64_t>(s.feature) >= m.numFeatures) {
         fail(where + " splits on column " + std::to_string(s.feature) + ", but the step receives " +
@@ -282,17 +302,34 @@ Transform xgboostTransform(const std::string& objective) {
   fail("XGBoost objective '" + objective + "' isn't supported");
 }
 
-void lowerXGBoostTree(Ensemble& m, const Value& tree, const std::string& path) {
+// Lowers one tree; returns whether its leaves hold a value per output
+// (multi_strategy="multi_output_tree": size_leaf_vector above 1, the leaf
+// vectors in leaf_weights, a leaf's right_children its index there).
+bool lowerXGBoostTree(Ensemble& m, const Value& tree, const std::string& path) {
+  double leafSize = 1;
   if (const Value* tp = tree.isObject() ? tree.find("tree_param") : nullptr) {
     if (const Value* slv = tp->isObject() ? tp->find("size_leaf_vector") : nullptr) {
-      double n = 0;
       if (slv->isString()) {
-        n = parseDouble(slv->string().c_str(), nullptr);
+        leafSize = parseDouble(slv->string().c_str(), nullptr);
       } else if (slv->isNumber()) {
-        n = slv->number();
+        leafSize = slv->number();
       }
-      if (n > 1) fail("XGBoost multi-output trees (multi_strategy=\"multi_output_tree\") aren't supported");
     }
+  }
+  const bool vector = leafSize > 1;
+  std::vector<double> leafWeights;
+  if (vector) {
+    if (leafSize != static_cast<double>(m.numGroups)) {
+      fail("'" + path + "' has leaf vectors of " + std::to_string(leafSize) + " values, but the model has " +
+           std::to_string(m.numGroups) + " outputs");
+    }
+    if (!tree.find("leaf_weights")) {
+      fail("'" + path +
+           "' is a multi-output tree without 'leaf_weights' (XGBoost 3 writes them; save the model "
+           "with a newer XGBoost)");
+    }
+    leafWeights = numbersAt(tree, "leaf_weights", path);
+    if (leafWeights.size() % m.numGroups != 0) fail("'" + path + ".leaf_weights' isn't whole leaf vectors");
   }
   const std::vector<double> left = numbersAt(tree, "left_children", path);
   const std::vector<double> right = numbersAt(tree, "right_children", path);
@@ -319,6 +356,16 @@ void lowerXGBoostTree(Ensemble& m, const Value& tree, const std::string& path) {
       s.feature = static_cast<int64_t>(i);  // XGBoost numbers a leaf as a node
       // XGBoost keeps leaf values as float32.
       s.value = static_cast<double>(static_cast<float>(cond[i]));
+      if (vector) {
+        const int64_t leaves = static_cast<int64_t>(leafWeights.size() / m.numGroups);
+        const size_t l = static_cast<size_t>(whole(right[i], node + " leaf index (right_children)", 0, leaves - 1));
+        s.flags = node_flags::kVectorLeaf;
+        for (size_t g = 0; g < m.numGroups; ++g) {
+          const double w = leafWeights[l * m.numGroups + g];
+          if (!std::isfinite(w)) fail(node + ": leaf_weights must be finite");
+          s.extra.push_back(static_cast<double>(static_cast<float>(w)));
+        }
+      }
     } else {
       s.feature = whole(feat[i], node + " split_indices", 0, std::numeric_limits<int32_t>::max());
       s.value = static_cast<double>(static_cast<float>(cond[i]));
@@ -356,6 +403,7 @@ void lowerXGBoostTree(Ensemble& m, const Value& tree, const std::string& path) {
     }
   }
   appendTree(m, src, path, [](int64_t ref) { return ref; });
+  return vector;
 }
 
 Ensemble loadXGBoost(const Value& doc, const std::string& path) {
@@ -409,9 +457,12 @@ Ensemble loadXGBoost(const Value& doc, const std::string& path) {
   if (treeInfo.size() != trees.size()) fail("'" + mp + ".tree_info' must have one entry per tree");
 
   // Outputs: one per class, per target, or one. Every output needs a tree,
-  // so a huge count can't size an allocation the file doesn't back.
+  // or a value in a multi-output tree's leaf vectors, so a huge count can't
+  // size an allocation the file doesn't back.
   const int64_t groups = std::max<int64_t>({numClass, numTarget, 1});
-  if (static_cast<uint64_t>(groups) > trees.size()) {
+  const Value* firstLeaves = trees.size() > 0 && trees.at(0).isObject() ? trees.at(0).find("leaf_weights") : nullptr;
+  const size_t backed = std::max(trees.size(), firstLeaves && firstLeaves->isArray() ? firstLeaves->size() : 0);
+  if (static_cast<uint64_t>(groups) > backed) {
     fail("the XGBoost model has " + std::to_string(groups) + " outputs but " + std::to_string(trees.size()) + " trees");
   }
   m.numGroups = static_cast<size_t>(groups);
@@ -436,10 +487,19 @@ Ensemble loadXGBoost(const Value& doc, const std::string& path) {
   }
   m.treesPerIteration = static_cast<size_t>(groups * numParallel);
 
+  size_t vectorTrees = 0;
   for (size_t t = 0; t < trees.size(); ++t) {
     const std::string tp = mp + ".trees[" + std::to_string(t) + "]";
-    lowerXGBoostTree(m, trees.at(t), tp);
-    m.treeGroups.push_back(static_cast<uint32_t>(whole(treeInfo[t], tp + " tree_info", 0, groups - 1)));
+    const bool vector = lowerXGBoostTree(m, trees.at(t), tp);
+    const uint32_t group = static_cast<uint32_t>(whole(treeInfo[t], tp + " tree_info", 0, groups - 1));
+    m.treeGroups.push_back(vector ? kAllGroups : group);
+    if (vector) ++vectorTrees;
+  }
+  // Multi-output trees: one tree (per parallel tree) each round, for every
+  // output.
+  if (vectorTrees > 0) {
+    if (vectorTrees != trees.size()) fail("'" + mp + ".trees' mixes multi-output trees with single-output ones");
+    m.treesPerIteration = static_cast<size_t>(numParallel);
   }
   if (m.numTrees() % m.treesPerIteration != 0) m.treesPerIteration = m.numTrees();
 
@@ -510,10 +570,8 @@ std::vector<std::string> splitWords(const std::string& s) {
 }
 
 void lowerLightGBMTree(Ensemble& m, const KeyValues& kv, const std::string& where) {
-  if (const std::string* lin = kv.get("is_linear")) {
-    if (parseWhole(*lin, where + " is_linear", 0, 1) != 0)
-      fail("LightGBM linear trees (linear_tree=True) aren't supported");
-  }
+  bool linear = false;
+  if (const std::string* lin = kv.get("is_linear")) linear = parseWhole(*lin, where + " is_linear", 0, 1) != 0;
   const std::vector<double> leafValue = parseDoubles(kv.require("leaf_value", where), where + " leaf_value");
   const int64_t numLeaves =
       parseWhole(kv.require("num_leaves", where), where + " num_leaves", 1, static_cast<int64_t>(leafValue.size()));
@@ -528,6 +586,42 @@ void lowerLightGBMTree(Ensemble& m, const KeyValues& kv, const std::string& wher
     s.leaf = true;
     s.feature = l;  // LightGBM numbers leaves on their own
     s.value = leafValue[static_cast<size_t>(l)];
+  }
+  if (linear) {
+    // linear_tree=True: each leaf's model, leaf_const plus num_features
+    // (feature, coefficient) pairs, the features and coefficients of every
+    // leaf one after another.
+    const std::vector<double> constant = parseDoubles(kv.require("leaf_const", where), where + " leaf_const");
+    const std::vector<int64_t> counts =
+        parseInts(kv.require("num_features", where), where + " num_features", 0, static_cast<int64_t>(m.numFeatures));
+    if (constant.size() != leafValue.size() || counts.size() != leafValue.size()) {
+      fail(where + ": leaf_const and num_features must have num_leaves values");
+    }
+    const std::string* featText = kv.get("leaf_features");
+    const std::string* coeffText = kv.get("leaf_coeff");
+    const std::vector<int64_t> features =
+        featText ? parseInts(*featText, where + " leaf_features", 0, static_cast<int64_t>(m.numFeatures) - 1)
+                 : std::vector<int64_t>();
+    const std::vector<double> coeffs =
+        coeffText ? parseDoubles(*coeffText, where + " leaf_coeff") : std::vector<double>();
+    size_t total = 0;
+    for (int64_t c : counts) total += static_cast<size_t>(c);
+    if (features.size() != total || coeffs.size() != total) {
+      fail(where + ": leaf_features and leaf_coeff must hold num_features values per leaf");
+    }
+    size_t at = 0;
+    for (int64_t l = 0; l < numLeaves; ++l) {
+      SourceNode& s = src[static_cast<size_t>(numInternal + l)];
+      const double c = constant[static_cast<size_t>(l)];
+      if (!std::isfinite(c)) fail(where + ": leaf_const must be finite");
+      s.flags = node_flags::kLinearLeaf;
+      s.extra.push_back(c);
+      for (int64_t k = 0; k < counts[static_cast<size_t>(l)]; ++k, ++at) {
+        if (!std::isfinite(coeffs[at])) fail(where + ": leaf_coeff must be finite");
+        s.extra.push_back(static_cast<double>(features[at]));
+        s.extra.push_back(coeffs[at]);
+      }
+    }
   }
   if (numInternal == 0) {
     appendTree(m, src, where, [](int64_t r) { return r; });
@@ -746,8 +840,22 @@ const Node& leafOf(const Ensemble& m, size_t t, const double* x) {
   return *n;
 }
 
-double leafValue(const Ensemble& m, size_t t, const double* x) {
-  return leafOf(m, t, x).value;
+// Tree t's output for row x (its output for group g, for a multi-output
+// tree). A LightGBM linear leaf: leaf_const plus each coefficient times its
+// feature, in order, or the leaf's plain value when one of them is NaN
+// (LightGBM's Tree::Predict).
+double leafValue(const Ensemble& m, size_t t, const double* x, size_t g = 0) {
+  const Node& n = leafOf(m, t, x);
+  if (n.flags & node_flags::kVectorLeaf) return m.leafData[n.catBegin + g];
+  if (!(n.flags & node_flags::kLinearLeaf)) return n.value;
+  const double* d = m.leafData.data() + n.catBegin;
+  double out = d[0];
+  for (uint32_t k = 1; k + 1 < n.catWords; k += 2) {
+    const double v = x[static_cast<size_t>(d[k])];
+    if (std::isnan(v)) return n.value;
+    out += d[k + 1] * v;
+  }
+  return out;
 }
 
 class Booster : public Estimator {
@@ -765,7 +873,18 @@ class Booster : public Estimator {
       fail("the " + std::string(xgboost ? "XGBoost" : "LightGBM") + " model takes " + std::to_string(m_.numFeatures) +
            " columns, but the step receives " + std::to_string(in.width()));
     }
-    if (numClasses_ > 0) {
+    if (!in.outputClasses.empty()) {
+      // Multilabel (an XGBClassifier fitted on a 0/1 column per label): a
+      // logistic output per label.
+      labels_ = in.outputClasses.size();
+      for (size_t c : in.outputClasses) {
+        if (c != 2) fail(in.label + ": a multilabel model has the classes [0, 1] for each label");
+      }
+      if (m_.numGroups != labels_ || m_.transform != Transform::Sigmoid) {
+        fail(in.label + ": a multilabel model needs a logistic output per label (" + std::to_string(labels_) +
+             "); the model has " + std::to_string(m_.numGroups) + " outputs and objective '" + m_.objective + "'");
+      }
+    } else if (numClasses_ > 0) {
       const size_t expected = numClasses_ == 2 ? 1 : numClasses_;
       if (m_.numGroups != expected) {
         fail("the model has " + std::to_string(m_.numGroups) + " outputs, but " + std::to_string(numClasses_) +
@@ -780,7 +899,7 @@ class Booster : public Estimator {
     }
   }
 
-  bool isClassifier() const override { return numClasses_ > 0; }
+  bool isClassifier() const override { return numClasses_ > 0 || labels_ > 0; }
   bool acceptsMissing() const override { return true; }
   size_t iterations() const override { return m_.numTrees() / m_.treesPerIteration; }
   // XGBoost's iteration_range, LightGBM's start_iteration and num_iteration:
@@ -804,16 +923,16 @@ class Booster : public Estimator {
   // LightGBM's pred_leaf).
   bool supports(Method m) const override {
     return m == Method::Predict || m == Method::DecisionFunction || m == Method::Apply ||
-           (numClasses_ > 0 && !m_.classesOnly && m == Method::PredictProba);
+           ((numClasses_ > 0 || labels_ > 0) && !m_.classesOnly && m == Method::PredictProba);
   }
   size_t width(Method m) const override {
     switch (m) {
       case Method::PredictProba:
-        return numClasses_;
+        return labels_ > 0 ? labels_ : numClasses_;  // multilabel: each label's probability
       case Method::DecisionFunction:
         return m_.numGroups;
       case Method::Predict:
-        return numClasses_ > 0 ? 1 : m_.numGroups;  // a regressor: one value per target
+        return numClasses_ > 0 ? 1 : m_.numGroups;  // a regressor: one value per target; multilabel: per label
       case Method::Apply:
         return m_.numTrees();
       default:
@@ -832,6 +951,11 @@ class Booster : public Estimator {
     }
     std::vector<double> o(std::max<size_t>(m_.numGroups, 2));
     outputs(x, o.data());
+    if (labels_ > 0) {
+      // XGBClassifier: each label's probability; predict, 1 above 0.5.
+      for (size_t k = 0; k < labels_; ++k) out[k] = method == Method::PredictProba ? o[k] : (o[k] > 0.5 ? 1 : 0);
+      return;
+    }
     if (numClasses_ == 0) {
       for (size_t g = 0; g < m_.numGroups; ++g) out[g] = o[g];
       return;
@@ -874,7 +998,7 @@ class Booster : public Estimator {
   }
 
   bool predictScores(const double* x, std::vector<double>& out) const override {
-    if (numClasses_ == 0) return false;
+    if (numClasses_ == 0) return false;  // a regressor, or multilabel
     std::vector<double> o(std::max<size_t>(m_.numGroups, 2));
     outputs(x, o.data());
     if (numClasses_ == 2) {
@@ -885,15 +1009,37 @@ class Booster : public Estimator {
     return true;
   }
 
-  double magnitude(const double* x) const override {
-    std::vector<double> s(m_.numGroups);
-    for (size_t g = 0; g < m_.numGroups; ++g) s[g] = std::fabs(m_.baseMargin[g]);
-    for (size_t t = 0; t < m_.numTrees(); ++t) {
-      double v = leafValue(m_, t, x);
-      if (!m_.treeWeights.empty()) v *= m_.treeWeights[t];
-      s[m_.treeGroups[t]] += std::fabs(v);
+  // XGBoost's builds differ from each other: its base margin (logf) and
+  // transforms (expf) use the platform's float32 libm, whose results differ
+  // by an ulp between Apple's, glibc's and Emscripten's, and its Linux build
+  // sums a multi-output tree's leaves a float32 step apart from the macOS
+  // one. So an XGBoost margin is XGBoost's within two float32 steps at the
+  // row's magnitude (as the library tests allow), and an output after the
+  // transform within that error carried through it (at most twice it,
+  // relative, for a softmax) plus two steps of its own.
+  void alignOutput(Method method, const double* x, const double* expected, double* actual) const override {
+    if (!m_.xgboost) return;
+    const bool margin = method == Method::DecisionFunction || (method == Method::Predict && numClasses_ == 0 &&
+                                                               labels_ == 0 && m_.transform == Transform::Identity);
+    const bool transformed =
+        (method == Method::PredictProba && !m_.classesOnly) ||
+        (method == Method::Predict && numClasses_ == 0 && labels_ == 0 && m_.transform != Transform::Identity);
+    if (!margin && !transformed) return;
+    const float scale = static_cast<float>(termSum(x));
+    const double step =
+        static_cast<double>(std::nextafter(scale, std::numeric_limits<float>::infinity()) - scale);  // one ulp
+    const size_t n = width(method);
+    for (size_t k = 0; k < n; ++k) {
+      const double e = expected[k], a = actual[k];
+      if (!std::isfinite(e) || !std::isfinite(a)) continue;
+      const double size = std::max(std::fabs(e), std::fabs(a));
+      const double allowed = margin ? 2 * step : size * (4 * step + 0x1p-22);
+      if (std::fabs(e - a) <= allowed) actual[k] = e;
     }
-    const double largest = *std::max_element(s.begin(), s.end());
+  }
+
+  double magnitude(const double* x) const override {
+    const double largest = termSum(x);
     if (!m_.xgboost || m_.treeWeights.empty()) return largest;
     // XGBoost DART: XGBoost's own builds differ by up to one float32 rounding
     // (2^-24 of the sum) per tree, fused multiply-add or not. As a scale for
@@ -902,6 +1048,22 @@ class Booster : public Estimator {
   }
 
  private:
+  // |base margin| + sum |leaf| over the leaves row x reaches, the largest
+  // over outputs.
+  double termSum(const double* x) const {
+    std::vector<double> s(m_.numGroups);
+    for (size_t g = 0; g < m_.numGroups; ++g) s[g] = std::fabs(m_.baseMargin[g]);
+    for (size_t t = 0; t < m_.numTrees(); ++t) {
+      const uint32_t group = m_.treeGroups[t];
+      for (size_t g = group == kAllGroups ? 0 : group; g < (group == kAllGroups ? m_.numGroups : group + 1u); ++g) {
+        double v = leafValue(m_, t, x, g);
+        if (!m_.treeWeights.empty()) v *= m_.treeWeights[t];
+        s[g] += std::fabs(v);
+      }
+    }
+    return *std::max_element(s.begin(), s.end());
+  }
+
   // The library's prediction for row x: one value per output; with `raw`,
   // the scores before the objective's transform.
   void outputs(const double* x, double* out, bool raw = false) const {
@@ -912,17 +1074,24 @@ class Booster : public Estimator {
       float* acc = groups <= kMaxStack ? margin : (heap.resize(groups), heap.data());
       for (size_t g = 0; g < groups; ++g) acc[g] = static_cast<float>(m_.baseMargin[g]);
       for (size_t t = 0; t < m_.numTrees(); ++t) {
-        const float v = static_cast<float>(leafValue(m_, t, x));
-        float& a = acc[m_.treeGroups[t]];
-        if (m_.treeWeights.empty()) {
-          a += v;
-        } else {
-          // DART: a += leaf * weight in float32, as XGBoost's source has it
-          // (and its x86-64 builds compute it). Its arm64 builds fuse the two
-          // into one rounding, so magnitude() allows for that.
-          const float w = static_cast<float>(m_.treeWeights[t]);
-          const float weighted = v * w;
-          a += weighted;
+        const uint32_t group = m_.treeGroups[t];
+        // A multi-output tree adds its leaf vector, a value to each output.
+        const size_t first = group == kAllGroups ? 0 : group;
+        const size_t last = group == kAllGroups ? groups : first + 1;
+        const Node* leaf = group == kAllGroups ? &leafOf(m_, t, x) : nullptr;
+        for (size_t g = first; g < last; ++g) {
+          const float v = static_cast<float>(leaf ? m_.leafData[leaf->catBegin + g] : leafValue(m_, t, x));
+          float& a = acc[g];
+          if (m_.treeWeights.empty()) {
+            a += v;
+          } else {
+            // DART: a += leaf * weight in float32, as XGBoost's source has it
+            // (and its x86-64 builds compute it). Its arm64 builds fuse the two
+            // into one rounding, so magnitude() allows for that.
+            const float w = static_cast<float>(m_.treeWeights[t]);
+            const float weighted = v * w;
+            a += weighted;
+          }
         }
       }
       if (raw) {
@@ -1008,7 +1177,8 @@ class Booster : public Estimator {
   }
 
   static constexpr size_t kMaxStack = 64;
-  size_t numClasses_;  // 0 for a regressor
+  size_t numClasses_;  // 0 for a regressor and a multilabel classifier
+  size_t labels_ = 0;  // a multilabel classifier's labels
   Ensemble m_;
 };
 

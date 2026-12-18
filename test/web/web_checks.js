@@ -33,9 +33,12 @@ async function runChecks(api, files, cold) {
       check(pattern.test(String(e && e.message)), msg + ' (message was: ' + (e && e.message) + ')');
     }
   }
+  // Element by element, arrays within (a row of several targets) too.
   function sameBits(a, b) {
     if (a.length !== b.length) return false;
-    for (var i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (Array.isArray(a[i]) && Array.isArray(b[i]) ? !sameBits(a[i], b[i]) : !Object.is(a[i], b[i])) return false;
+    }
     return true;
   }
 

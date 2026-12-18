@@ -3798,6 +3798,8 @@ std::string jsonString(const std::string& text) {
   return out + "\"";
 }
 
+void testBoosters20();
+
 void testBoosters() {
   std::printf("boosters\n");
   const std::string reg = "{\"task\": \"regression\", \"methods\": [\"predict\"]}";
@@ -3923,6 +3925,99 @@ void testBoosters() {
       jsonString(lgbmText("regression", "3", "num_cat=1\ncat_boundaries=0 1\ncat_threshold=6")
                      .replace(lgbmText("regression", "3").find("num_cat=0"), 10, "")),
       reg, "categorical threshold must be a whole number from 0 to 0", "a categorical split past cat_boundaries");
+  testBoosters20();
+}
+
+// 0.20: XGBoost's several targets (multi-output trees) and multilabel
+// classifiers, LightGBM's linear trees.
+std::string xgbTargets(const std::string& objective, const std::string& trees, const std::string& treeInfo) {
+  return R"({"learner": {"learner_model_param": {"num_feature": "1", "num_class": "0", "num_target": "2",
+      "base_score": "[5E-1,5E-1]"}, "objective": {"name": ")" +
+         objective + R"("}, "gradient_booster": {"name": "gbtree", "model": {"trees": [)" + trees +
+         R"(], "tree_info": [)" + treeInfo + "]}}}}";
+}
+
+void testBoosters20() {
+  const std::string two = "{\"task\": \"regression\", \"targets\": 2, \"methods\": [\"predict\"]}";
+  const std::string labels =
+      "{\"task\": \"classification\", \"classes\": [[0, 1], [0, 1]], \"methods\": [\"predict\", "
+      "\"predict_proba\"]}";
+  // A multi-output tree: x < 0.5 goes to leaf vector 1, else 0.
+  const std::string vectorTree = R"({"left_children": [1, -1, -1], "right_children": [2, 1, 0],
+      "split_indices": [0, 0, 0], "split_conditions": [0.5, 0, 0], "default_left": [1, 0, 0],
+      "leaf_weights": [0.25, -1, 2, 0.5], "tree_param": {"size_leaf_vector": "2"}})";
+  const std::string singleTree = R"({"left_children": [-1], "right_children": [-1], "split_indices": [0],
+      "split_conditions": [0.3], "default_left": [0]})";
+  const auto step = [](const std::string& type, const std::string& booster) {
+    return "[{\"type\": \"" + type + "\", \"booster\": " + booster + "}]";
+  };
+  // Classes per output need schema_version 3.
+  const auto pipeline = [](size_t, const std::string& steps, const std::string& output) {
+    return load(doc("\"format\": \"learnkit\", \"schema_version\": 3", "[{\"name\": \"x0\", \"type\": \"number\"}]",
+                    steps, output));
+  };
+  auto reg =
+      pipeline(1, step("XGBRegressor", xgbTargets("reg:squarederror", vectorTree + ", " + vectorTree, "0, 0")), two);
+  const auto sum = [](float base, float leaf) {
+    float v = base;
+    v += leaf;
+    v += leaf;
+    return static_cast<double>(v);
+  };
+  check(sameValues(runRows(*reg, Method::Predict, {0.25, 0.75, nan}),
+                   {sum(0.5f, 2), sum(0.5f, 0.5f), sum(0.5f, 0.25f), sum(0.5f, -1), sum(0.5f, 2), sum(0.5f, 0.5f)}),
+        "XGBoost multi-output trees: each leaf's vector, one value per target");
+  auto multilabel = pipeline(1, step("XGBClassifier", xgbTargets("binary:logistic", vectorTree, "0")), labels);
+  const auto sigmoid = [](float leaf) {
+    float m = 0;
+    m += leaf;
+    return static_cast<double>(1.0f / (1.0f + std::exp(-m)));
+  };
+  check(sameValues(runRows(*multilabel, Method::PredictProba, {0.75}), {sigmoid(0.25f), sigmoid(-1)}),
+        "XGBClassifier multilabel: each label's probability");
+  check(sameValues(runRows(*multilabel, Method::Predict, {0.75, 0.25}), {1, 0, 1, 1}),
+        "XGBClassifier multilabel: 1 where the probability is above 0.5");
+
+  const auto bad = [&](const std::string& type, const std::string& booster, const std::string& out,
+                       const std::string& message, const std::string& what) {
+    throwsWith([&] { pipeline(1, step(type, booster), out); }, message, what);
+  };
+  std::string noWeights = vectorTree;
+  const std::string weights = "\"leaf_weights\": [0.25, -1, 2, 0.5], ";
+  noWeights.replace(noWeights.find(weights), weights.size(), "");
+  bad("XGBRegressor", xgbTargets("reg:squarederror", noWeights + ", " + noWeights, "0, 0"), two,
+      "is a multi-output tree without 'leaf_weights'", "a multi-output tree without its leaf vectors");
+  std::string threeWide = vectorTree;
+  threeWide.replace(threeWide.find("\"2\"}}"), 3, "\"3\"");
+  bad("XGBRegressor", xgbTargets("reg:squarederror", threeWide, "0"), two,
+      "has leaf vectors of 3.000000 values, but the model has 2 outputs", "leaf vectors of the wrong size");
+  std::string pastEnd = vectorTree;
+  pastEnd.replace(pastEnd.find("[2, 1, 0]"), 9, "[2, 1, 5]");
+  bad("XGBRegressor", xgbTargets("reg:squarederror", pastEnd, "0"), two,
+      "leaf index (right_children) must be a whole number from 0 to 1", "a leaf vector past leaf_weights");
+  bad("XGBRegressor", xgbTargets("reg:squarederror", vectorTree + ", " + singleTree, "0, 1"), two,
+      "mixes multi-output trees with single-output ones", "multi-output and single-output trees together");
+  bad("XGBClassifier", xgbTargets("reg:squarederror", vectorTree, "0"), labels,
+      "a multilabel model needs a logistic output per label (2)", "a multilabel classifier without a sigmoid");
+
+  // LightGBM linear trees: leaf 0 is 1.5 + 2x, leaf 1 the constant 3; a row
+  // with NaN in a leaf's features (NaN goes left here, as 0) gets the
+  // leaf's plain value.
+  const std::string reg1 = "{\"task\": \"regression\", \"methods\": [\"predict\"]}";
+  const std::string linear = "is_linear=1\nleaf_const=1.5 3\nnum_features=1 0\nleaf_features=0 \nleaf_coeff=2 \n";
+  auto lin = pipeline(1, step("LGBMRegressor", jsonString(lgbmText("regression", "2", linear))), reg1);
+  check(sameValues(runRows(*lin, Method::Predict, {0.25, 0.75, nan}), {1.5 + 2 * 0.25, 3, 1}),
+        "LightGBM linear trees: leaf_const plus the leaf's coefficients, its leaf_value on NaN");
+  bad("LGBMRegressor",
+      jsonString(lgbmText("regression", "2",
+                          "is_linear=1\nleaf_const=1 3\nnum_features=1 0\nleaf_features=4 \nleaf_coeff=2 \n")),
+      reg1, "leaf_features must be a whole number from 0 to 0", "a linear leaf on a column the step doesn't have");
+  bad("LGBMRegressor",
+      jsonString(lgbmText("regression", "2",
+                          "is_linear=1\nleaf_const=1 3\nnum_features=1 1\nleaf_features=0 \nleaf_coeff=2 \n")),
+      reg1, "leaf_features and leaf_coeff must hold num_features values per leaf", "too few linear coefficients");
+  bad("LGBMRegressor", jsonString(lgbmText("regression", "2", "is_linear=1\nleaf_const=1\nnum_features=0 0\n")), reg1,
+      "leaf_const and num_features must have num_leaves values", "a leaf_const per leaf missing");
 }
 
 void testNativeModels() {
