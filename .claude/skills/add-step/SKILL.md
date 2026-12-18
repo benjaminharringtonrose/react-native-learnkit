@@ -140,8 +140,8 @@ tolerances are part of the format's promise (`docs/model-format.md`,
 
 - `docs/model-format.md`, "Steps": a row with the fields and the formula,
   in the same style as the neighbours.
-- `docs/supported-models.md`: a row (component, methods, milestone,
-  "supported"), or extend an existing row.
+- `docs/supported-models.md`: a row (component, methods), or extend an
+  existing row.
 - `CHANGELOG.md` under "Unreleased".
 - `npm run docs:build` (fails on broken links).
 

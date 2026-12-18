@@ -1,6 +1,6 @@
 ---
 title: Compared with ONNX Runtime
-group: Internals
+group: Getting started
 ---
 
 # Compared with ONNX Runtime
