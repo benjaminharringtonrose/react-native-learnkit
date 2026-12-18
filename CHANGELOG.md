@@ -44,6 +44,36 @@ Probabilistic models.
   forest of 2.2 million nodes loads in 69 ms instead of 283 ms (Mac), from a
   file 13% smaller. `inspectModel*` reads their header. Runtimes before 0.19
   refuse them. JSON files are unchanged.
+- A binary file's raw arrays may no longer share the buffer's bytes: together
+  they take at most the buffer's size, so a file can't unpack to more than
+  it holds. A 1 MB file with 3,000 references to one megabyte used to load
+  into 4.6 GB.
+- `StandardScaler(with_mean=False)`, `MaxAbsScaler` and
+  `RobustScaler(with_centering=False)` after a text vectorizer or a
+  `DictVectorizer` are bit-identical again: scikit-learn multiplies a sparse
+  matrix's values by `1 / scale_`, where it divides a dense array, and the
+  runtime now does the same. `DictVectorizer` files say whether scikit-learn
+  gave a sparse matrix (`sparse`); files without it behave as before.
+- `selfTest()` allows for an inexact transformer's rounding in the steps
+  after it: `Nystroem` with a nearly singular kernel matrix in front of a
+  classifier or a scaler no longer fails by a few parts in a billion.
+- `KernelDensity`: `selfTest()` leaves out rows far from the data, where
+  scikit-learn's tree loses precision (its `score_samples` there is off by
+  up to whole units; the runtime gives the exact sum). Files name the tree
+  (`tree`).
+- learnkit-export:
+  - a `GaussianProcessClassifier` inside a wrapper (`OneVsRestClassifier`,
+    bagging, stacking, voting, calibration) has its sample scored on the
+    cleaned `L_` too, so `selfTest()` passes with SciPy 1.18;
+  - `KNNImputer` with more `n_neighbors` than training rows exports a file
+    that loads (it takes every row, as scikit-learn does);
+  - `IterativeImputer(max_iter=0)` exports;
+  - a sample of whole numbers (an integer DataFrame or array) is scored as
+    the doubles the app passes: `AdditiveChi2Sampler` and the Gaussian
+    mixtures' `score_samples` truncate an integer input in scikit-learn;
+  - a pipeline whose steps after a `PolynomialCountSketch` read the rounding
+    noise in its always-zero columns (a scaler fitted on it) is refused with
+    the reason, where it used to export a file that failed `selfTest()`.
 
 ## 0.18.0
 

@@ -304,6 +304,12 @@ def iris_named():
     return X, y.map({0: "setosa", 1: "versicolor", 2: "virginica"})
 
 
+def whole_numbers():
+    """Iris in tenths of a centimetre, as integers."""
+    X, y = iris()
+    return (X * 10).round().astype(np.int64), y
+
+
 def cancer_named():
     """Breast cancer data with string labels."""
     X, y = cancer()
@@ -690,6 +696,12 @@ def fixtures():
     add("dict_vectorizer_forest", make_pipeline(DictVectorizer(), RandomForestClassifier(n_estimators=10, max_depth=5,
                                                                                          random_state=0)),
         dicts(seed=23), extra=unseen_dicts)
+    # A sparse matrix into a scaler: scikit-learn multiplies its stored values
+    # by 1 / scale_ (after a text vectorizer too: count_standard_scaler).
+    add("dict_vectorizer_max_abs_scaler", make_pipeline(DictVectorizer(), MaxAbsScaler()), dicts(seed=24),
+        extra=unseen_dicts)
+    add("dict_vectorizer_robust_scaler", make_pipeline(DictVectorizer(), RobustScaler(with_centering=False)),
+        dicts(seed=25), extra=unseen_dicts)
     # A union of text vectorizers on the one text input (word unigrams with
     # TF-IDF beside counts of word pairs).
     add("feature_union_text",
@@ -716,9 +728,13 @@ def fixtures():
     add("knn_imputer_drops_empty", KNNImputer(n_neighbors=2), with_empty_column())
     add("knn_imputer_sentinel", KNNImputer(missing_values=-1.0, n_neighbors=4), with_sentinel())
     add("knn_imputer_sparse_rows", KNNImputer(n_neighbors=10), with_missing(rate=0.6))
+    # More neighbours than stored rows: every donor, as scikit-learn takes.
+    add("knn_imputer_every_donor", KNNImputer(n_neighbors=1000), with_missing(seed=6))
 
     # IterativeImputer: each feature's estimator in order, every round.
     add("iterative_imputer", IterativeImputer(max_iter=5, random_state=0), with_missing())
+    # No rounds: the initial imputation alone.
+    add("iterative_imputer_no_rounds", IterativeImputer(max_iter=0), with_missing(seed=7))
     add("iterative_imputer_options",
         IterativeImputer(max_iter=4, n_nearest_features=5, imputation_order="random", initial_strategy="median",
                          min_value=-1.0, max_value=40.0, add_indicator=True, random_state=2), with_missing(seed=7))
@@ -1222,6 +1238,10 @@ def fixtures():
     add("nystroem_laplacian_logistic",
         make_pipeline(StandardScaler(), Nystroem(kernel="laplacian", n_components=40, random_state=0),
                       LogisticRegression(max_iter=1000)), cancer())
+    # A nearly singular kernel matrix: the normalization magnifies the
+    # kernels' rounding, and the classifier after it sees that.
+    add("nystroem_singular_sgd", make_pipeline(StandardScaler(), Nystroem(gamma=0.01, random_state=0),
+                                               SGDClassifier(random_state=0)), iris())
     add("rbf_sampler_logistic", make_pipeline(StandardScaler(), RBFSampler(n_components=50, random_state=0),
                                               LogisticRegression(max_iter=1000)), cancer())
     add("skewed_chi2_sampler", SkewedChi2Sampler(n_components=15, skewedness=1.0, random_state=0), iris())
@@ -1334,6 +1354,14 @@ def fixtures():
     add("kernel_density_scott_manhattan", KernelDensity(bandwidth="scott", metric="manhattan"), iris())
     add("kernel_density_minkowski", make_pipeline(StandardScaler(), KernelDensity(
         bandwidth=0.5, metric="minkowski", metric_params={"p": 3})), diabetes())
+    # Rows far from the data, where scikit-learn's tree loses precision:
+    # selfTest() leaves them out and compares the rest.
+    add("kernel_density_far_rows", KernelDensity(bandwidth=0.3), iris(), extra=lambda X: X.iloc[:6] * 3)
+    add("kernel_density_ball_tree_far_rows", KernelDensity(bandwidth=0.3, algorithm="ball_tree"), iris(),
+        extra=lambda X: X.iloc[:6] * 3)
+    # Whole-number samples: scored as the doubles the app passes.
+    add("gaussian_mixture_whole_numbers", GaussianMixture(n_components=2, random_state=0), whole_numbers())
+    add("additive_chi2_sampler_whole_numbers", AdditiveChi2Sampler(), whole_numbers())
 
     def partly_labelled_iris():
         X, y = iris()
@@ -1379,6 +1407,9 @@ def fixtures():
         1.0 * RBF(), random_state=0)), few(iris_named(), 2), packed=True)
     add("gaussian_process_classifier_matern", make_pipeline(StandardScaler(), GaussianProcessClassifier(
         Matern(nu=2.5), random_state=0)), few(iris(), 5))
+    # Inside a wrapper: the exporter cleans its L_ there too.
+    add("gaussian_process_classifier_one_vs_rest", OneVsRestClassifier(GaussianProcessClassifier(
+        1.0 * RBF(), random_state=0)), few(iris(), 2))
     add("empirical_covariance", EmpiricalCovariance(), iris(), extra=nudged)
     add("shrunk_covariance", ShrunkCovariance(shrinkage=0.2), diabetes())
     add("ledoit_wolf", make_pipeline(StandardScaler(), LedoitWolf()), diabetes())
@@ -1832,6 +1863,12 @@ def fixtures():
     # Text: CountVectorizer's word analyzer into the estimators text models
     # use, alone (transform), and beside other columns.
     add("count_logistic", make_pipeline(CountVectorizer(), LogisticRegression(max_iter=1000)), messages(),
+        extra=unseen_text)
+    # Counts into a scaler: scikit-learn multiplies a sparse matrix's stored
+    # values by 1 / scale_, where it divides a dense one.
+    add("count_standard_scaler", make_pipeline(CountVectorizer(), StandardScaler(with_mean=False)), messages())
+    add("count_max_abs_scaler_logistic",
+        make_pipeline(CountVectorizer(), MaxAbsScaler(), LogisticRegression(max_iter=1000)), messages(),
         extra=unseen_text)
     add("count_bigrams_stop_nb",
         make_pipeline(CountVectorizer(ngram_range=(1, 2), stop_words="english"), MultinomialNB()), messages(),

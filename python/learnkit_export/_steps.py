@@ -169,6 +169,8 @@ def _dict_vectorizer(step):
         "type": "DictVectorizer",
         "separator": step.separator,
         "columns": [{"feature": k, "value": value} for k, value in columns],
+        # A sparse matrix: the scalers after it then multiply by 1 / scale_.
+        "sparse": bool(step.sparse),
     }
 
 
@@ -981,7 +983,8 @@ def _knn_imputer(step):
     return {
         "type": "KNNImputer",
         "missing_values": _missing_values(step.missing_values, "KNNImputer"),
-        "n_neighbors": int(step.n_neighbors),
+        # scikit-learn takes every donor when it asks for more than there are.
+        "n_neighbors": min(int(step.n_neighbors), fit.shape[0]),
         "weights": step.weights,
         "fit_X": [_floats(row, "KNNImputer._fit_X") for row in fit],
         "means": _floats(np.array(means, dtype=np.float64), "KNNImputer means"),
@@ -1027,8 +1030,10 @@ def _iterative_imputer(step):
         "initial": initial,
         "empty": [int(j) for j in np.flatnonzero(empty)],
         "keep_empty_features": keep,
-        "min_value": bounds(step._min_value, "IterativeImputer.min_value"),
-        "max_value": bounds(step._max_value, "IterativeImputer.max_value"),
+        # With max_iter=0 scikit-learn stops at the initial imputation and
+        # never sets the bounds (the sequence is empty, so nothing reads them).
+        "min_value": bounds(getattr(step, "_min_value", -np.inf), "IterativeImputer.min_value"),
+        "max_value": bounds(getattr(step, "_max_value", np.inf), "IterativeImputer.max_value"),
         "sequence": sequence,
         "indicator": [int(i) for i in step.indicator_.features_] if step.add_indicator else None,
     }
@@ -3314,6 +3319,9 @@ def _kernel_density(step):
     tree = step.tree_
     weights = tree.sample_weight
     doc.update({
+        # Which tree summed the kernels: far from the data its bounds lose
+        # precision, and the runtime's selfTest() leaves those rows out.
+        "tree": "ball_tree" if type(tree).__name__ == "BallTree" else "kd_tree",
         "metric": metric,
         "points": _matrix(np.asarray(tree.data), f"{name} training points", name),
         "weights": None if weights is None else _floats(np.asarray(weights), f"{name} sample weights"),

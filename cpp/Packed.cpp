@@ -159,7 +159,10 @@ Value unpack(const Value& obj, const std::string& path) {
 
 // The array a binary file's raw array stands for: `{"raw", "shape",
 // "offset"}`, its values in the buffer from `offset`.
-Value unpackRaw(const Value& obj, const std::string& path, const BinaryFile* binary) {
+// `claimed` counts the buffer's bytes that raw arrays have taken so far:
+// together they may take each byte once, so what a file unpacks to is
+// bounded by its size (many arrays over the same bytes would not be).
+Value unpackRaw(const Value& obj, const std::string& path, const BinaryFile* binary, size_t& claimed) {
   if (!binary) {
     params::fail("'" + path + "' is a binary array ('raw'), which only a binary model file (.lkb) can hold");
   }
@@ -200,6 +203,12 @@ Value unpackRaw(const Value& obj, const std::string& path, const BinaryFile* bin
     params::fail("'" + path + "' asks for more values than the buffer holds from offset " + std::to_string(offset) +
                  " (" + std::to_string(available) + " " + kind + ")");
   }
+  const size_t bytes = dims[0] * dims[1] * size;  // at most the buffer: no overflow
+  if (bytes > binary->bufferSize - claimed) {
+    params::fail("'" + path + "' and the binary arrays before it ask for more bytes than the buffer holds (" +
+                 std::to_string(binary->bufferSize) + "): each array has bytes of its own");
+  }
+  claimed += bytes;
   return build(binary->buffer + offset, dims, obj, e);
 }
 }  // namespace
@@ -242,16 +251,14 @@ bool canHold(const Value& v) {
   return v.isObject() || v.type() == Value::Type::Array;
 }
 
-}  // namespace
-
-void unpackArrays(Value& v, const std::string& path, const BinaryFile* binary) {
+void unpackInto(Value& v, const std::string& path, const BinaryFile* binary, size_t& claimed) {
   const auto replace = [&](Value& item, const std::string& name) {
     if (item.isObject() && item.find("packed")) {
       item = unpack(item, name);
     } else if (item.isObject() && item.find("raw")) {
-      item = unpackRaw(item, name, binary);
+      item = unpackRaw(item, name, binary, claimed);
     } else {
-      unpackArrays(item, name, binary);
+      unpackInto(item, name, binary, claimed);
     }
   };
   if (v.isObject()) {
@@ -264,6 +271,13 @@ void unpackArrays(Value& v, const std::string& path, const BinaryFile* binary) {
       if (canHold(items[i])) replace(items[i], path + "[" + std::to_string(i) + "]");
     }
   }
+}
+
+}  // namespace
+
+void unpackArrays(Value& v, const std::string& path, const BinaryFile* binary) {
+  size_t claimed = 0;
+  unpackInto(v, path, binary, claimed);
 }
 
 bool readBinaryFile(const char* data, size_t size, BinaryFile* out) {

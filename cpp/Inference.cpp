@@ -243,6 +243,34 @@ double transformMagnitude(const Model& m, const double* x, std::vector<double>& 
   return 1.0;
 }
 
+// How much of an earlier step's rounding the steps after it see, for row
+// `x`: an inexact transformer's output is right to within its magnitude
+// (the terms it sums), which can be far above the output itself where the
+// terms cancel (Nystroem's normalization of a nearly singular kernel
+// matrix). The largest magnitude / max(1, |output|) over the inexact
+// transformers that have a step after them, at least 1: the later steps'
+// tolerance scales with it. Runs the steps densely, in `a` and `b`.
+double carriedRounding(const Model& m, const double* x, std::vector<double>& a, std::vector<double>& b) {
+  const size_t followed = m.estimator ? m.transformers.size() : m.transformers.size() - 1;
+  double carried = 1;
+  const double* cur = x;
+  for (size_t k = 0; k < followed; ++k) {
+    const auto& t = m.transformers[k];
+    double* out = cur == a.data() ? b.data() : a.data();
+    t->transform(cur, out);
+    if (!t->exact()) {
+      double most = 1;
+      for (size_t j = 0; j < t->outputWidth(); ++j) {
+        if (std::isfinite(out[j])) most = std::fmax(most, std::fabs(out[j]));
+      }
+      const double size = t->magnitude(cur);
+      if (std::isfinite(size)) carried = std::fmax(carried, size / most);
+    }
+    cur = out;
+  }
+  return carried;
+}
+
 // Whether a transformer's own rounding in scikit-learn decides row `x`
 // (Transformer::unsettled). Runs the steps densely, in `a` and `b`.
 bool transformUnsettled(const Model& m, const double* x, std::vector<double>& a, std::vector<double>& b) {
@@ -568,6 +596,14 @@ SelfTestResult selfTest(const Model& m) {
   // those rows' steps are run twice.
   bool anyUnsettled = false;
   for (const auto& t : m.transformers) anyUnsettled = anyUnsettled || t->mayBeUnsettled();
+  // Inexact transformers with a step after them: their rounding carries
+  // into it (carriedRounding()).
+  bool anyCarried = false;
+  for (size_t k = 0; k + (m.estimator ? 0 : 1) < m.transformers.size(); ++k) {
+    anyCarried = anyCarried || !m.transformers[k]->exact();
+  }
+  std::vector<double> carryA(anyCarried ? sc.width : 0), carryB(anyCarried ? sc.width : 0);
+  std::vector<double> carried(anyCarried ? s.rows : 0, 0.0);  // per row, once: 0 until computed
   for (const SampleOutput& o : s.outputs) {
     result.methods.push_back(methodName(o.method));
     std::vector<double> actual(o.width);
@@ -679,6 +715,10 @@ SelfTestResult selfTest(const Model& m) {
         sc.a.overwrite(sc.width);
         sc.b.overwrite(sc.width);
         scale = transformMagnitude(m, &s.inputs[r * nf], sc.a.v, sc.b.v);
+      }
+      if (anyCarried) {
+        if (carried[r] == 0) carried[r] = carriedRounding(m, &s.inputs[r * nf], carryA, carryB);
+        scale *= carried[r];
       }
       for (size_t k = 0; k < o.width; ++k) {
         if (!closeEnough(expected[k], actual[k], scale)) record(o, r, k, expected[k], actual[k]);

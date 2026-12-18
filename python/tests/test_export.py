@@ -1756,3 +1756,130 @@ def test_every_fixture_as_a_binary_file_matches_its_json(tmp_path):
     result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-2000:]
     assert f"{len(fixtures)} as binary files" in result.stdout
+
+
+def _runtime_checks(folder):
+    binary = ROOT / "build" / "test" / "learnkit_test"
+    if not binary.exists():
+        pytest.skip("run `npm run test:cpp` first to build the C++ tests")
+    result = subprocess.run([str(binary), "--fixtures", str(folder)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_knn_imputer_asks_for_no_more_neighbours_than_it_has():
+    # scikit-learn takes every donor then; the runtime wants a count it holds.
+    from sklearn.impute import KNNImputer
+
+    X = iris_frame()[0].mask(np.random.default_rng(0).random((150, 4)) < 0.2)
+    step = build_document(KNNImputer(n_neighbors=1000).fit(X))["steps"][0]
+    assert step["n_neighbors"] == 150
+    assert build_document(KNNImputer(n_neighbors=3).fit(X))["steps"][0]["n_neighbors"] == 3
+
+
+def test_iterative_imputer_without_rounds_exports():
+    # max_iter=0: scikit-learn never sets the bounds it clips to.
+    from sklearn.experimental import enable_iterative_imputer  # noqa: F401
+    from sklearn.impute import IterativeImputer
+
+    X = iris_frame()[0].mask(np.random.default_rng(0).random((150, 4)) < 0.2)
+    step = build_document(IterativeImputer(max_iter=0).fit(X), sample=X.iloc[::10])["steps"][0]
+    assert step["sequence"] == [] and step["min_value"] == [None] * 4 and step["max_value"] == [None] * 4
+
+
+def test_gaussian_process_classifier_in_a_wrapper_is_scored_on_the_lower_triangle(tmp_path):
+    # As test_gaussian_process_classifier_sample_uses_the_lower_triangle,
+    # for a classifier that isn't the model's last step.
+    from sklearn.calibration import CalibratedClassifierCV
+    from sklearn.ensemble import BaggingClassifier, StackingClassifier, VotingClassifier
+    from sklearn.gaussian_process import GaussianProcessClassifier
+    from sklearn.multiclass import OneVsRestClassifier
+    from sklearn.naive_bayes import GaussianNB
+    from learnkit_export._export import _gpc_models
+
+    X, y = iris_frame()
+    gpc = lambda: GaussianProcessClassifier(optimizer=None)  # noqa: E731
+    wrappers = {
+        "ovr": OneVsRestClassifier(gpc()),
+        "bagging": BaggingClassifier(gpc(), n_estimators=2, random_state=0),
+        "calibrated": CalibratedClassifierCV(gpc(), cv=2),
+        "stacking": StackingClassifier([("gp", gpc()), ("nb", GaussianNB())], cv=2),
+        "voting": VotingClassifier([("gp", make_pipeline(StandardScaler(), gpc()))], voting="soft"),
+    }
+    for name, model in wrappers.items():
+        model.fit(X, y)
+        assert _gpc_models(model), name
+        export(model, tmp_path / f"{name}.lk.json", sample=X.iloc[::5])
+    assert len(_gpc_models(wrappers["ovr"])) == 3 and _gpc_models(LogisticRegression().fit(X, y)) == []
+    _runtime_checks(tmp_path)
+
+
+def test_a_whole_number_sample_is_scored_as_doubles(tmp_path):
+    # scikit-learn truncates an integer input in these; the app passes doubles.
+    from sklearn.kernel_approximation import AdditiveChi2Sampler
+    from sklearn.mixture import GaussianMixture
+
+    X = (iris_frame()[0] * 10).round().astype(np.int64)
+    chi2 = AdditiveChi2Sampler().fit(X)
+    doc = build_document(chi2, sample=X.iloc[:5])
+    assert doc["sample"]["outputs"]["transform"] == chi2.transform(X.iloc[:5].astype(float)).tolist()
+    assert doc["sample"]["inputs"][0] == {c: int(v) for c, v in X.iloc[0].items()}  # the inputs as given
+    mixture = GaussianMixture(2, random_state=0).fit(X)
+    for name, sample in (("frame", X.iloc[::9]), ("array", X.to_numpy()[::9]), ("lists", X.to_numpy()[::9].tolist())):
+        fitted = mixture if name == "frame" else GaussianMixture(2, random_state=0).fit(X.to_numpy())
+        doc = export(fitted, tmp_path / f"mixture_{name}.lk.json", sample=sample)
+        expected = fitted.score_samples(np.asarray(sample, dtype=float))
+        assert np.array_equal(np.ravel(doc["sample"]["outputs"]["score_samples"]), expected)
+    _runtime_checks(tmp_path)
+
+
+def test_count_sketch_noise_that_later_steps_read_is_refused(tmp_path):
+    # With 4 features and 12 components some columns are never reached:
+    # scikit-learn's FFT leaves about 1e-16 there, and a scaler fitted on
+    # that divides by it.
+    from sklearn.kernel_approximation import PolynomialCountSketch
+    from sklearn.preprocessing import MinMaxScaler
+    from learnkit_export._export import _count_sketch_dead_columns
+
+    X, y = iris_frame()
+    sketch = lambda: PolynomialCountSketch(n_components=12, random_state=0)  # noqa: E731
+    dead = _count_sketch_dead_columns(sketch().fit(X))
+    assert dead and np.abs(sketch().fit(X).transform(X)[:, dead]).max() < 1e-12
+    for scaler in (StandardScaler(), MinMaxScaler()):
+        with pytest.raises(ExportError, match="rounding noise"):
+            build_document(make_pipeline(sketch(), scaler).fit(X), sample=X.iloc[::10])
+    # Steps that don't magnify the noise, the sketch alone, and no sample.
+    export(make_pipeline(sketch(), LogisticRegression(max_iter=2000)).fit(X, y), tmp_path / "logistic.lk.json",
+           sample=X.iloc[::10])
+    export(sketch().fit(X), tmp_path / "alone.lk.json", sample=X.iloc[::10])
+    build_document(make_pipeline(sketch(), StandardScaler()).fit(X))
+    wide = load_breast_cancer(as_frame=True).data
+    assert _count_sketch_dead_columns(PolynomialCountSketch(n_components=12, random_state=0).fit(wide)) == []
+    _runtime_checks(tmp_path)
+
+
+def test_dict_vectorizer_and_kernel_density_say_how_scikit_learn_computed():
+    from sklearn.feature_extraction import DictVectorizer
+    from sklearn.neighbors import KernelDensity
+
+    rows = [{"a": 1.5, "b": "x"}, {"a": 2.5, "b": "y"}]
+    assert build_document(DictVectorizer().fit(rows))["steps"][0]["sparse"] is True
+    assert build_document(DictVectorizer(sparse=False).fit(rows))["steps"][0]["sparse"] is False
+    X = iris_frame()[0]
+    assert build_document(KernelDensity().fit(X))["steps"][0]["tree"] == "kd_tree"
+    assert build_document(KernelDensity(algorithm="ball_tree").fit(X))["steps"][0]["tree"] == "ball_tree"
+
+
+def test_scalers_after_a_sparse_step_match_scikit_learn(tmp_path):
+    # scikit-learn multiplies a sparse matrix's stored values by 1 / scale_.
+    from sklearn.feature_extraction import DictVectorizer
+    from sklearn.feature_extraction.text import CountVectorizer
+    from sklearn.preprocessing import MaxAbsScaler, RobustScaler
+
+    texts = [" ".join(f"w{(i * k) % 11}" for k in range(1, 3 + i % 7)) for i in range(60)]
+    rows = [{"a": i % 7 + 0.3, "b": "xyz"[i % 3], "c": i / 3} for i in range(60)]
+    scalers = {"standard": StandardScaler(with_mean=False), "max_abs": MaxAbsScaler(),
+               "robust": RobustScaler(with_centering=False)}
+    for name, scaler in scalers.items():
+        export(make_pipeline(CountVectorizer(), scaler).fit(texts), tmp_path / f"count_{name}.lk.json", sample=texts)
+        export(make_pipeline(DictVectorizer(), scaler).fit(rows), tmp_path / f"dict_{name}.lk.json", sample=rows)
+    _runtime_checks(tmp_path)

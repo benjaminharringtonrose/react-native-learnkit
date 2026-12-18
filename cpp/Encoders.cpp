@@ -645,6 +645,13 @@ class DictVectorizer : public Transformer {
     for (size_t k = 1; k < seen.size(); ++k) {
       if (seen[k] == seen[k - 1]) fail("'" + path + "columns' lists '" + in.names[seen[k].first] + "' twice");
     }
+    // "sparse" (from 0.19): scikit-learn gives a sparse matrix (the
+    // default), so the steps after it that have sparse arithmetic of their
+    // own use it.
+    if (const Value* sparse = in.json.find("sparse"); sparse && !sparse->isNull()) {
+      if (sparse->type() != Value::Type::Bool) fail("'" + path + "sparse' must be true or false");
+      sparse_ = sparse->number() != 0;
+    }
   }
 
   bool acceptsMissing() const override { return true; }
@@ -652,9 +659,19 @@ class DictVectorizer : public Transformer {
   bool acceptsStrings() const override { return true; }
 
   void transform(const double* in, double* out) const override {
+    for (size_t k = 0; k < columns_.size(); ++k) out[k] = valueOf(columns_[k], in);
+  }
+
+  // The columns that aren't 0 (a NaN is stored).
+  bool sparseOutput() const override { return sparse_; }
+  void transformToSparse(const double* in, SparseRow& out) const override {
+    out.reset(columns_.size());
     for (size_t k = 0; k < columns_.size(); ++k) {
-      const Column& c = columns_[k];
-      out[k] = std::isnan(c.value) ? in[c.feature] : (in[c.feature] == c.value ? 1.0 : 0.0);
+      const double v = valueOf(columns_[k], in);
+      if (v != 0) {
+        out.index.push_back(k);
+        out.value.push_back(v);
+      }
     }
   }
 
@@ -663,7 +680,11 @@ class DictVectorizer : public Transformer {
     size_t feature;
     double value;  // the string's id, or NaN for the key's number
   };
+  static double valueOf(const Column& c, const double* in) {
+    return std::isnan(c.value) ? in[c.feature] : (in[c.feature] == c.value ? 1.0 : 0.0);
+  }
   std::vector<Column> columns_;
+  bool sparse_ = false;
 };
 
 }  // namespace
