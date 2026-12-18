@@ -78,6 +78,7 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `CountVectorizer` (`analyzer="word"` with the default token pattern or `r"(?u)\b\w+\b"`, `lowercase`, `ngram_range`, `stop_words`, `binary`; alone, first in a `Pipeline`, or on one text column of a `ColumnTransformer`) | `transform` |
 | `TfidfVectorizer` (`CountVectorizer`'s settings, plus `norm="l1"`, `"l2"` or `None`, `use_idf`, `smooth_idf`, `sublinear_tf`) | `transform` |
 | `TfidfTransformer` (`norm`, `use_idf`, `smooth_idf`, `sublinear_tf`; after a `CountVectorizer` or on numeric columns) | `transform` |
+| `DictVectorizer` (rows as dicts, keys a row may leave out; string and number values; float64) | `transform` |
 | `HashingVectorizer` (`CountVectorizer`'s analyzer settings, `n_features` up to 2²⁰, `alternate_sign`, `binary`, `norm`; float64) | `transform` (up to 65,536 columns; wider ones only into a model) |
 | `SVC`, `NuSVC` (`kernel` `linear`, `poly`, `rbf` or `sigmoid`; `decision_function_shape` `"ovr"` or `"ovo"`; `break_ties`; `probability=True`; fitted on dense data) | `predict`, `decision_function`, `predict_proba` (with `probability=True`) |
 | `SVR`, `NuSVR` (the same kernels) | `predict` |
@@ -126,7 +127,9 @@ them. A string the model never saw follows the encoder's `handle_unknown`.
 An ensemble's members, and a stacking model's final estimator, can be
 whole pipelines of supported steps, other ensembles included.
 
-Not supported yet: `FunctionTransformer` with any other function, or with
+Not supported yet: `FeatureHasher`, whose rows may hold keys the model
+never saw (each is hashed to a column), and a `DictVectorizer` value that
+is a list of strings. `FunctionTransformer` with any other function, or with
 `kw_args` (never: it is arbitrary Python), and `MissingIndicator` on string
 columns (`SimpleImputer(add_indicator=True)` flags them). From XGBoost and
 LightGBM: categorical features read from pandas categories (encode them

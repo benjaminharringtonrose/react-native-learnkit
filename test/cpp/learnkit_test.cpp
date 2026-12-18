@@ -1404,6 +1404,43 @@ void testPreprocessing16() {
       },
       "must list at least one column", "MissingIndicator with no columns");
 
+  // DictVectorizer: a key's number, or 1 where it holds a string.
+  const std::string dictFeatures =
+      "[{\"name\": \"city\", \"type\": \"category\", \"optional\": true}, "
+      "{\"name\": \"age\", \"type\": \"number\", \"optional\": true}]";
+  const std::string dictSteps =
+      "[{\"type\": \"DictVectorizer\", \"separator\": \"=\", \"columns\": [{\"feature\": 1, \"value\": null}, "
+      "{\"feature\": 0, \"value\": \"paris\"}, {\"feature\": 0, \"value\": \"rome\"}]}]";
+  auto dv = load(doc(kHeader, dictFeatures, dictSteps, kTransform));
+  check(dv->features[0].optional && absentValue(dv->features[0]) == kUnknownString && absentValue(dv->features[1]) == 0,
+        "optional features and their absent values");
+  const double rome = dv->categoryValue("rome");
+  check(sameValues(runRows(*dv, Method::Transform, {rome, 3, kUnknownString, nan, 12345, 0}),
+                   {3, 0, 1, nan, 0, 0, 0, 0, 0}),
+        "DictVectorizer: numbers, strings, NaN and unknown strings");
+  check(transformNames(*dv) == std::vector<std::string>{"age", "city=paris", "city=rome"},
+        "DictVectorizer output names");
+  const auto dictFails = [&](const std::string& columns, const char* want, const char* what) {
+    throwsWith(
+        [&] {
+          load(doc(kHeader, dictFeatures,
+                   "[{\"type\": \"DictVectorizer\", \"separator\": \"=\", \"columns\": " + columns + "}]", kTransform));
+        },
+        want, what);
+  };
+  dictFails("[]", "must not be empty", "DictVectorizer with no columns");
+  dictFails("[{\"feature\": 2, \"value\": null}]", "feature", "DictVectorizer column out of range");
+  dictFails("[{\"feature\": 0, \"value\": null}]", "holds category strings", "a number column on a category key");
+  dictFails("[{\"feature\": 1, \"value\": \"a\"}]", "holds numbers", "a string column on a number key");
+  dictFails("[{\"feature\": 0, \"value\": \"a\"}, {\"feature\": 0, \"value\": \"a\"}]", "twice", "a repeated column");
+  dictFails("[{\"feature\": 0, \"value\": 3}]", "must be a string or null", "a number value");
+  throwsWith(
+      [&] { load(doc(kHeader, "[{\"name\": \"t\", \"type\": \"text\", \"optional\": true}]", dictSteps, kTransform)); },
+      "only for a number or category feature", "an optional text feature");
+  throwsWith(
+      [&] { load(doc(kHeader, "[{\"name\": \"t\", \"type\": \"number\", \"optional\": 1}]", dictSteps, kTransform)); },
+      "must be true or false", "optional must be a boolean");
+
   // FunctionTransformer: numpy functions by name, each way.
   auto square = pipeline(1, "[{\"type\": \"FunctionTransformer\", \"func\": \"square\", \"inverse_func\": \"sqrt\"}]",
                          kTransform);

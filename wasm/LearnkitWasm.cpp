@@ -112,12 +112,13 @@ Model* model(int handle) {
 
 // What the JSI host object's properties give, as one JSON object.
 std::string info(const Model& m) {
-  std::vector<std::string> names, types;
+  std::vector<std::string> names, types, optional;
   std::string categories = "{";
   bool first = true;
   for (const auto& f : m.features) {
     names.push_back(f.name);
     types.push_back(featureTypeName(f.type));
+    if (f.optional) optional.push_back(f.name);
     if (f.type == FeatureType::Category) {
       categories += (first ? "" : ",") + quote(f.name) + ":" + strings(f.categories);
       first = false;
@@ -138,6 +139,7 @@ std::string info(const Model& m) {
   o += ",\"featureNames\":" + strings(names);
   o += ",\"featureTypes\":" + strings(types);
   o += ",\"featureCategories\":" + categories;
+  o += ",\"optionalFeatures\":" + strings(optional);
   if (supports(m, Method::Transform)) {
     std::vector<std::string> kinds;
     for (ColumnKind k : transformKinds(m)) {
@@ -291,7 +293,8 @@ EMSCRIPTEN_KEEPALIVE size_t lk_packed_size() { return g_packed.size(); }
 // Runs `method` over `rows` rows of X into `out` (rows * lk_width values).
 // In X, a category or text feature's cell holds an index into the call's
 // strings (`count` of them, `lengths[i]` bytes each, one after another in
-// `text`), or NaN for missing; X is rewritten in place. inverse_transform's
+// `text`), NaN for missing, or -1 where a row leaves out an optional
+// feature (a string the model doesn't know); X is rewritten in place. inverse_transform's
 // X holds transform's output columns (numbers). A transform or
 // inverse_transform with category columns writes, in those columns, an
 // index into the strings lk_result_strings() then gives. Returns 1, or 0
@@ -317,6 +320,7 @@ EMSCRIPTEN_KEEPALIVE int lk_run(int handle, int method, double* X, size_t rows, 
         for (size_t r = 0; r < rows; ++r) {
           double& v = X[r * nf + j];
           if (std::isnan(v)) continue;
+          if (v == kUnknownString && m.features[j].optional) continue;
           const auto i = static_cast<size_t>(v);
           if (!(v >= 0) || i >= count) throw std::runtime_error("bad string index");
           v = ids[i];

@@ -177,6 +177,7 @@ Each step's inverse is scikit-learn's ([Methods the runtime adds](model-format.m
 | `classes` | class labels, for classifiers |
 | `featureNames`, `featureTypes` | the input columns, and `'number'` or `'category'` for each |
 | `featureCategories` | the strings each category feature knows, by name: handy for pickers |
+| `optionalFeatures` | features a row may leave out, for a model fitted on dicts (`DictVectorizer`) |
 | `featureNamesOut`, `featureTypesOut` | `transform` output columns |
 | `steps` | the pipeline's step types, for example `['ColumnTransformer', 'RandomForestClassifier']` |
 | `methods` | the scikit-learn methods the model has |

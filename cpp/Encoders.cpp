@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "JsonValue.h"
+#include "Model.h"
 #include "Params.h"
 #include "Steps.h"
 
@@ -592,7 +593,84 @@ class ColumnTransformer : public Transformer {
   size_t maxWidth_ = 0;
 };
 
+// ---------------------------------------------------------------------------
+// DictVectorizer
+// ---------------------------------------------------------------------------
+
+// Each input column is one of the dicts' keys (the model's optional
+// features: an absent key reads as 0, or as an unknown string). Each output
+// column is a key's number (feature_names_ "key"), or 1 where a key holds a
+// string ("key=value") and 0 elsewhere:
+//   "columns": [{"feature": input column, "value": null or the string}]
+// A key's NaN (None in Python) stays NaN in its number column and matches no
+// string; a string the vectorizer didn't see sets nothing, as in scikit-learn.
+class DictVectorizer : public Transformer {
+ public:
+  explicit DictVectorizer(const StepInput& in) : Transformer(in) {
+    const std::string& path = in.path;
+    const std::string& separator = string(in.json, "separator", path);
+    const Value& list = array(in.json, "columns", path);
+    if (list.size() == 0) fail("'" + path + "columns' must not be empty");
+    if (list.size() > kMaxOutputColumns) {
+      fail("'" + path + "columns' has more than " + std::to_string(kMaxOutputColumns) + " columns");
+    }
+    std::vector<std::pair<size_t, double>> seen;
+    for (size_t k = 0; k < list.size(); ++k) {
+      const std::string item = path + "columns[" + std::to_string(k) + "].";
+      if (!list.at(k).isObject()) fail("'" + path + "columns[" + std::to_string(k) + "]' must be an object");
+      const Value& c = list.at(k);
+      const size_t j = static_cast<size_t>(
+          wholeNumber(number(c, "feature", item), item + "feature", 0, static_cast<int64_t>(in.width()) - 1));
+      const Value& value = member(c, "value", item);
+      Column col{j, std::nan("")};
+      if (value.isNull()) {
+        if (in.kinds[j] != ColumnKind::Number) {
+          fail("'" + item + "value' is null (the key's number) but '" + in.names[j] + "' holds category strings");
+        }
+        outputNames_.push_back(in.names[j]);
+      } else if (value.isString()) {
+        if (in.kinds[j] != ColumnKind::String) {
+          fail("'" + item + "value' is a string but '" + in.names[j] + "' holds numbers");
+        }
+        col.value = in.strings.intern(value.string());
+        outputNames_.push_back(in.names[j] + separator + value.string());
+      } else {
+        fail("'" + item + "value' must be a string or null");
+      }
+      seen.emplace_back(j, std::isnan(col.value) ? -2.0 : col.value);
+      outputKinds_.push_back(ColumnKind::Number);
+      columns_.push_back(col);
+    }
+    std::sort(seen.begin(), seen.end());
+    for (size_t k = 1; k < seen.size(); ++k) {
+      if (seen[k] == seen[k - 1]) fail("'" + path + "columns' lists '" + in.names[seen[k].first] + "' twice");
+    }
+  }
+
+  bool acceptsMissing() const override { return true; }
+  bool acceptsInfinite() const override { return true; }
+  bool acceptsStrings() const override { return true; }
+
+  void transform(const double* in, double* out) const override {
+    for (size_t k = 0; k < columns_.size(); ++k) {
+      const Column& c = columns_[k];
+      out[k] = std::isnan(c.value) ? in[c.feature] : (in[c.feature] == c.value ? 1.0 : 0.0);
+    }
+  }
+
+ private:
+  struct Column {
+    size_t feature;
+    double value;  // the string's id, or NaN for the key's number
+  };
+  std::vector<Column> columns_;
+};
+
 }  // namespace
+
+std::unique_ptr<Transformer> makeDictVectorizer(const StepInput& in) {
+  return std::make_unique<DictVectorizer>(in);
+}
 
 std::unique_ptr<Transformer> makeOneHotEncoder(const StepInput& in) {
   return std::make_unique<OneHotEncoder>(in);

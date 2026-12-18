@@ -78,6 +78,7 @@ const std::vector<StepKind>& stepKinds() {
       {"KNNImputer", Role::Transformer, makeKNNImputer, nullptr},
       {"IterativeImputer", Role::Transformer, makeIterativeImputer, nullptr},
       {"OneHotEncoder", Role::Transformer, makeOneHotEncoder, nullptr},
+      {"DictVectorizer", Role::Transformer, makeDictVectorizer, nullptr},
       {"CountVectorizer", Role::Transformer, makeCountVectorizer, nullptr},
       {"TfidfVectorizer", Role::Transformer, makeTfidfVectorizer, nullptr},
       {"TfidfTransformer", Role::Transformer, makeTfidfTransformer, nullptr},
@@ -289,6 +290,13 @@ void readInput(const Value& root, Model& m) {
           fail("'" + path + "categories' must be an array of strings");
         }
         feature.categories.push_back(cats->at(k).string());
+      }
+    }
+    if (const Value* opt = f.find("optional"); opt && !opt->isNull()) {
+      if (opt->type() != Value::Type::Bool) fail("'" + path + "optional' must be true or false");
+      feature.optional = opt->number() != 0;
+      if (feature.optional && feature.type == FeatureType::Text) {
+        fail("'" + path + "optional' is only for a number or category feature");
       }
     }
     m.features.push_back(std::move(feature));
@@ -626,6 +634,10 @@ void readSample(const Value& root, Model& m) {
     const Value& row = inputs.at(r);
     for (const auto& f : m.features) {
       const Value* v = row.find(f.name);
+      if (!v && f.optional) {
+        s.inputs.push_back(absentValue(f));
+        continue;
+      }
       if (!v) fail("'" + path + "' has no '" + f.name + "'");
       if (v->isNull()) {
         s.inputs.push_back(std::nan(""));

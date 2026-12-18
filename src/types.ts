@@ -248,6 +248,12 @@ export interface NativeLearnkitModel {
   readonly featureTypes: FeatureType[];
   /** Each category feature's known strings, by feature name. */
   readonly featureCategories: Readonly<Record<string, string[]>>;
+  /**
+   * Features a row may leave out (a `DictVectorizer`'s keys): a left-out
+   * number reads as 0, a left-out category as a string the model doesn't
+   * know. Empty for most models.
+   */
+  readonly optionalFeatures: string[];
   /** Names of the `transform` output columns; transform pipelines only. */
   readonly featureNamesOut: string[] | undefined;
   /** Type of each `transform` output column; transform pipelines only. */
@@ -336,6 +342,7 @@ export type WorkletModel = Pick<
   | 'featureNames'
   | 'featureTypes'
   | 'featureCategories'
+  | 'optionalFeatures'
   | 'featureNamesOut'
   | 'featureTypesOut'
   | 'steps'

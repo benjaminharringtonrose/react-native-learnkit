@@ -23,6 +23,10 @@ The rest of preprocessing.
 - `apply` on a model whose last step is a `RandomTreesEmbedding` (carried
   over from 0.14): each tree's leaf. The runtime adds the method, so files
   already exported have it too.
+- `DictVectorizer`: a model fitted on dicts takes row objects that leave
+  keys out (a left-out number is 0, a left-out category sets nothing), as
+  scikit-learn's `transform` does. Its keys are the model's new
+  `optionalFeatures`. `FeatureHasher` isn't supported yet.
 - Fix: a regressor wrapper (`BaggingRegressor`, `AdaBoostRegressor`,
   `VotingRegressor`, `TransformedTargetRegressor`) whose member predicted
   several values wrote past a buffer. The loader now refuses such a member,

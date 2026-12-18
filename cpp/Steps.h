@@ -417,6 +417,7 @@ std::unique_ptr<Transformer> makeIterativeImputer(const StepInput& in);
 
 // Encoders.cpp
 std::unique_ptr<Transformer> makeOneHotEncoder(const StepInput& in);
+std::unique_ptr<Transformer> makeDictVectorizer(const StepInput& in);
 std::unique_ptr<Transformer> makeOrdinalEncoder(const StepInput& in);
 std::unique_ptr<Transformer> makeTargetEncoder(const StepInput& in);
 std::unique_ptr<Transformer> makeColumnTransformer(const StepInput& in);

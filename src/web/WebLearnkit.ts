@@ -136,6 +136,7 @@ interface Info {
   featureNames: string[];
   featureTypes: FeatureType[];
   featureCategories: Record<string, string[]>;
+  optionalFeatures: string[];
   featureNamesOut?: string[];
   featureTypesOut?: FeatureType[];
   steps: string[];
@@ -176,6 +177,7 @@ function readInput(info: Info, input: unknown, method: MethodName): Input {
     const X = new Float64Array(rows * nf);
     const strings: string[] = [];
     const index = new Map<string, number>();
+    const optional = new Set(info.optionalFeatures);
     for (let r = 0; r < rows; r++) {
       const row: unknown = input[r];
       if (row === null || typeof row !== 'object' || Array.isArray(row)) {
@@ -198,6 +200,8 @@ function readInput(info: Info, input: unknown, method: MethodName): Input {
             index.set(v, i);
           }
           cell = i;
+        } else if (v === undefined && optional.has(name)) {
+          cell = number ? 0 : -1; // left out: 0, or a string the model doesn't know (absentValue in Model.h)
         } else if (v === undefined) {
           fail(`row ${r} has no '${name}' (use null for a missing value)`);
         } else {
@@ -330,6 +334,9 @@ class WebModel {
     const out: Record<string, string[]> = {};
     for (const [k, v] of Object.entries(this.info.featureCategories)) out[k] = [...v];
     return out;
+  }
+  get optionalFeatures(): string[] {
+    return [...this.info.optionalFeatures];
   }
   get featureNamesOut(): string[] | undefined {
     return this.info.featureNamesOut && [...this.info.featureNamesOut];

@@ -86,7 +86,8 @@ struct Input {
 
 // Reads one row object: every feature by name. A number feature takes a
 // number, a category or text feature a string, any of them null (missing).
-// Other keys are ignored.
+// An optional feature may be left out (absentValue()). Other keys are
+// ignored.
 void readRowObject(jsi::Runtime& rt, const jsi::Object& row, size_t r, const Model& m,
                    const std::vector<jsi::PropNameID>& names, RowStrings& strings, double* out) {
   for (size_t j = 0; j < names.size(); ++j) {
@@ -98,6 +99,8 @@ void readRowObject(jsi::Runtime& rt, const jsi::Object& row, size_t r, const Mod
       out[j] = v.getNumber();
     } else if (type != FeatureType::Number && v.isString()) {
       out[j] = strings.id(v.getString(rt).utf8(rt));
+    } else if (v.isUndefined() && m.features[j].optional) {
+      out[j] = absentValue(m.features[j]);
     } else if (v.isUndefined()) {
       throwJs(rt, "row " + std::to_string(r) + " has no '" + m.features[j].name + "' (use null for a missing value)");
     } else {
@@ -490,6 +493,13 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
       }
       return o;
     }
+    if (name == "optionalFeatures") {
+      std::vector<std::string> names;
+      for (const auto& f : m->features) {
+        if (f.optional) names.push_back(f.name);
+      }
+      return stringArray(rt, names);
+    }
     if (name == "featureNamesOut") {
       if (!supports(*m, Method::Transform)) return jsi::Value::undefined();
       return stringArray(rt, transformNames(*m));
@@ -539,7 +549,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
   std::vector<jsi::PropNameID> getPropertyNames(jsi::Runtime& rt) override {
     std::vector<jsi::PropNameID> names;
     for (const char* n : {"schemaVersion", "exporterVersion", "sklearnVersion", "task", "classes", "outputClasses", "outputNames", "targets",
-                          "metadata", "featureNames", "featureTypes", "featureCategories", "featureNamesOut",
+                          "metadata", "featureNames", "featureTypes", "featureCategories", "optionalFeatures", "featureNamesOut",
                           "featureTypesOut", "steps", "methods", "hasSample", "isDisposed", "dispose", "selfTest"}) {
       names.push_back(jsi::PropNameID::forAscii(rt, n));
     }

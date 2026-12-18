@@ -1,5 +1,6 @@
 """Turns a fitted estimator or Pipeline into a .lk.json document."""
 
+import collections.abc
 import hashlib
 import json
 import math
@@ -25,7 +26,17 @@ from ._format import (
 )
 from ._packed import pack_arrays
 from ._targets import decode
-from ._steps import SELECTORS, _unfrozen, exporter_for, input_categories, input_kinds, is_identity, unwrapped, with_final_estimator
+from ._steps import (
+    SELECTORS,
+    _unfrozen,
+    dict_keys,
+    exporter_for,
+    input_categories,
+    input_kinds,
+    is_identity,
+    unwrapped,
+    with_final_estimator,
+)
 from .errors import ExportError, UnsupportedStepError
 
 
@@ -84,6 +95,9 @@ def _input_schema(estimator, steps, text_feature):
     """The input features, and the indices of input columns no step reads
     (columns a leading ColumnTransformer drops), which the file leaves out."""
     names = getattr(estimator, "feature_names_in_", None)
+    optional = type(steps[0]).__name__ == "DictVectorizer"
+    if optional:
+        names = dict_keys(steps[0])[0]  # its rows are dicts: each key a feature a row may leave out
     if names is None and input_kinds(steps[0]) == ["text"]:
         names = [text_feature]  # a vectorizer first: the input is a list of strings
     if names is None:
@@ -110,6 +124,8 @@ def _input_schema(estimator, steps, text_feature):
         feature = {"name": str(name), "type": kind}
         if kind == "category" and cats:
             feature["categories"] = list(cats)
+        if optional:
+            feature["optional"] = True
         features.append(feature)
     dropped = [j for j, kind in enumerate(kinds) if kind == "unused"]
     return {"features": features}, dropped
@@ -302,6 +318,26 @@ def _sample(estimator, X, methods, feature_names, features):
             if absent:
                 raise ExportError(f"sample has no column {absent[0]!r}, which the model takes")
             rows = X.to_dict(orient="records")
+    elif (
+        isinstance(X, (list, tuple, np.ndarray))
+        and np.ndim(X) == 1
+        and len(X)
+        and all(isinstance(r, collections.abc.Mapping) for r in X)
+    ):
+        # A DictVectorizer's dicts: a key a row leaves out stays out.
+        kinds = {f["name"]: f["type"] for f in features}
+        rows = []
+        for r, row in enumerate(X):
+            for k, v in row.items():
+                kind = kinds.get(str(k))
+                if kind == "number" and not (v is None or isinstance(v, numbers.Number)):
+                    raise ExportError(f"sample row {r}: key {k!r} holds numbers, but this row gives {v!r}")
+                if kind == "category" and not isinstance(v, str):
+                    raise ExportError(
+                        f"sample row {r}: key {k!r} holds strings, but this row gives {v!r} (a list of strings "
+                        "isn't supported)"
+                    )
+            rows.append({str(k): v for k, v in row.items()})
     elif len(features) == 1 and features[0]["type"] == "text" and np.asarray(X, dtype=object).ndim == 1:
         rows = [{features[0]["name"]: text} for text in X]  # a list of texts, as the vectorizer takes
     else:

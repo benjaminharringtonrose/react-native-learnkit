@@ -1542,3 +1542,24 @@ def test_isotonic_inside_a_wrapper_is_refused():
     model = MultiOutputRegressor(IsotonicRegression()).fit(x, np.column_stack([x[:, 0], -x[:, 0]]))
     with pytest.raises(ExportError, match="IsotonicRegression inside a wrapper"):
         build_document(model)
+
+
+def test_dict_vectorizer_keys_are_optional_features():
+    from sklearn.feature_extraction import DictVectorizer
+
+    X = [{"city": "a", "age": 3.0}, {"city": "b"}, {"age": 5.0, "n": 1}]
+    doc = build_document(DictVectorizer().fit(X), sample=X)
+    features = doc["input"]["features"]
+    assert [(f["name"], f["type"], f.get("categories")) for f in features] == [
+        ("age", "number", None),
+        ("city", "category", ["a", "b"]),
+        ("n", "number", None),
+    ]
+    assert all(f["optional"] for f in features)
+    assert doc["sample"]["inputs"][1] == {"city": "b"}  # a left-out key stays out
+    with pytest.raises(ExportError, match="numbers and strings"):
+        build_document(DictVectorizer().fit([{"x": 1.0}, {"x": "a"}]))
+    with pytest.raises(ExportError, match="dtype"):
+        build_document(DictVectorizer(dtype=np.float32).fit(X))
+    with pytest.raises(ExportError, match="list of strings"):
+        build_document(DictVectorizer().fit(X), sample=[{"city": ["a", "b"]}])

@@ -49,6 +49,7 @@ from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer, TransformedTargetRegressor, make_column_transformer
 from sklearn.cluster import KMeans, MiniBatchKMeans
 from sklearn.decomposition import PCA, IncrementalPCA, TruncatedSVD
+from sklearn.feature_extraction import DictVectorizer
 from sklearn.feature_extraction.text import CountVectorizer, HashingVectorizer, TfidfTransformer, TfidfVectorizer
 from sklearn.experimental import enable_iterative_imputer  # noqa: F401
 from sklearn.impute import IterativeImputer, KNNImputer, MissingIndicator, SimpleImputer
@@ -419,6 +420,31 @@ COMMON_WORDS = ["my", "the", "I", "please", "order", "help", "is", "it", "not", 
                 "café", "naïve", "ΣΑΣ", "😀", "👍🏽", "THANKS", "x", "2", "o'clock", "e-mail", "snake_case"]
 
 
+def dicts(n=300, seed=21):
+    """Rows as dicts, as DictVectorizer takes them: a string key, number
+    keys, and keys a row leaves out. A tuple (array of dicts, y)."""
+    rng = np.random.default_rng(seed)
+    rows, y = [], []
+    for _ in range(n):
+        row = {"city": str(rng.choice(["amsterdam", "berlin", "paris", "rome"])), "age": float(rng.integers(18, 80))}
+        if rng.random() < 0.7:
+            row["spend"] = float(np.round(rng.gamma(2.0, 40.0), 2))
+        if rng.random() < 0.4:
+            row["plan"] = str(rng.choice(["free", "pro"]))
+        if rng.random() < 0.2:
+            row["visits"] = int(rng.integers(0, 30))
+        rows.append(row)
+        y.append(int(row["age"] < 40) ^ int(row.get("plan") == "pro") ^ int(row["city"] == "rome"))
+    return np.array(rows, dtype=object), np.array(y)
+
+
+def unseen_dicts(X):
+    """Rows with an unknown string, an unknown key, no keys and a negative
+    spend."""
+    return np.array([{"city": "lisbon", "age": 30.0}, {"colour": "red", "age": 50.0}, {}, {"city": "paris",
+                     "spend": -1e4}], dtype=object)
+
+
 def messages(n=300, seed=11):
     """Synthetic support messages in three intents, as a list of strings."""
     rng = np.random.default_rng(seed)
@@ -541,6 +567,7 @@ def fixtures():
     add("simple_imputer_median", SimpleImputer(strategy="median"), with_missing())
     add("simple_imputer_most_frequent", SimpleImputer(strategy="most_frequent"), with_missing())
     add("simple_imputer_constant", SimpleImputer(strategy="constant", fill_value=-7.5), with_missing())
+
     # RFE and RFECV as the last step: their estimator_ on the columns kept.
     add("rfe_final", RFE(Ridge(), n_features_to_select=4), diabetes())
     add("rfecv_final_pipeline", make_pipeline(StandardScaler(), RFECV(LogisticRegression(max_iter=2000), cv=3)),
@@ -599,6 +626,16 @@ def fixtures():
                                                                encoded_missing_value=-2))],
                                    transformer_weights={"ordinal": 0.5}),
                       LogisticRegression(max_iter=2000)), churn_strings())
+    # DictVectorizer: dict rows, keys a row may leave out.
+    add("dict_vectorizer", DictVectorizer(sparse=False), dicts(),
+        extra=lambda X: np.concatenate([unseen_dicts(X), np.array([{"age": None, "city": "rome"}, {"spend": -1e300}],
+                                                                 dtype=object)]))
+    add("dict_vectorizer_unsorted", DictVectorizer(separator=":", sort=False), dicts(seed=22), extra=unseen_dicts)
+    add("dict_vectorizer_logistic", make_pipeline(DictVectorizer(), StandardScaler(with_mean=False),
+                                                  LogisticRegression(max_iter=2000)), dicts(), extra=unseen_dicts)
+    add("dict_vectorizer_forest", make_pipeline(DictVectorizer(), RandomForestClassifier(n_estimators=10, max_depth=5,
+                                                                                         random_state=0)),
+        dicts(seed=23), extra=unseen_dicts)
     # A union of text vectorizers on the one text input (word unigrams with
     # TF-IDF beside counts of word pairs).
     add("feature_union_text",
@@ -1890,7 +1927,14 @@ def expected_outputs(model, rows, doc):
     # inverse_transform, of scikit-learn's transform output for the sample.
     # SimpleImputer has the method but raises without add_indicator.
     # Only a model of transformers has it in the runtime.
-    if hasattr(model, "inverse_transform") and hasattr(model, "transform") and doc["output"]["task"] == "transform":
+    # Only a model of transformers has it in the runtime; a DictVectorizer's
+    # gives dicts keyed by output column, not rows, and the runtime has none.
+    if (
+        hasattr(model, "inverse_transform")
+        and hasattr(model, "transform")
+        and doc["output"]["task"] == "transform"
+        and doc["steps"][0]["type"] != "DictVectorizer"
+    ):
         Xt = _inverse_input(model, rows)
         if Xt is not None:
             try:
