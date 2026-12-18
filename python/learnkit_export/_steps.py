@@ -3132,6 +3132,7 @@ _XGB_TREE_FIELDS = (
     "categories_nodes",
     "categories_segments",
     "categories_sizes",
+    "leaf_weights",  # a multi-output tree's leaf vectors (0.20)
 )
 
 
@@ -3165,11 +3166,6 @@ def _xgboost(step):
     if missing is not None and not (isinstance(missing, float) and math.isnan(missing)):
         raise ExportError(f"{name} with missing={missing!r} isn't supported: only NaN marks a missing value")
     booster = step.get_booster()
-    if any(t == "c" for t in (booster.feature_types or [])):
-        raise ExportError(
-            f"{name} with categorical features (enable_categorical) isn't supported: it reads pandas "
-            "categories, which a model's rows don't carry. Encode them first, e.g. with OrdinalEncoder"
-        )
     try:
         best = step.best_iteration  # set by early stopping, which predict honours
     except AttributeError:
@@ -3183,8 +3179,6 @@ def _xgboost(step):
         allowed = ", ".join(sorted(_XGB_OBJECTIVES[kind]))
         raise ExportError(f"{name} with objective {objective!r} isn't supported (supported: {allowed})")
     lmp = learner["learner_model_param"]
-    if int(lmp.get("num_target", "1")) > 1:
-        raise ExportError(f"{name} fitted on several targets isn't supported")
     gb = learner["gradient_booster"]
     if gb["name"] == "gbtree":
         booster_doc = {"name": "gbtree", "model": _xgb_model(gb["model"], name)}
@@ -3236,6 +3230,11 @@ _LGBM_TREE_KEYS = (
     "cat_boundaries",
     "cat_threshold",
     "is_linear",
+    # linear_tree=True (0.20): each leaf's linear model.
+    "leaf_const",
+    "num_features",
+    "leaf_features",
+    "leaf_coeff",
 )
 
 
@@ -3267,11 +3266,6 @@ def _lgbm_text(text):
 def _lightgbm(step):
     name = type(step).__name__
     booster = step.booster_
-    if getattr(booster, "pandas_categorical", None):
-        raise ExportError(
-            f"{name} fitted on pandas categorical columns isn't supported: it reads pandas categories, "
-            "which a model's rows don't carry. Encode them first, e.g. with OrdinalEncoder"
-        )
     # Without num_iteration, predict uses the best iteration when early
     # stopping found one, and so does model_to_string.
     text = booster.model_to_string()
@@ -3280,14 +3274,103 @@ def _lightgbm(step):
     for line in header.splitlines():
         if line.startswith("objective="):
             objective = line[len("objective=") :].split(" ")[0]
-        if line == "linear_tree=1" or line.startswith("is_linear=1"):
-            raise ExportError(f"{name} with linear_tree=True isn't supported")
     if objective not in _LGBM_OBJECTIVES[name]:
         allowed = ", ".join(sorted(_LGBM_OBJECTIVES[name]))
         raise ExportError(f"{name} with objective {objective!r} isn't supported (supported: {allowed})")
-    if "\nis_linear=1" in text:
-        raise ExportError(f"{name} with linear_tree=True isn't supported")
     return {"type": name, "booster": _lgbm_text(text)}
+
+
+def booster_categories(step):
+    """A booster fitted on pandas categorical columns (0.20): each input
+    column's categories, in code order, or None for a numeric column; None
+    when it has none. XGBoost 3 keeps them in the model (cats); LightGBM in
+    pandas_categorical, for the columns its categorical_feature names."""
+    import json
+
+    name = type(step).__name__
+    if name.startswith("XGB"):
+        booster = step.get_booster()
+        if not any(t == "c" for t in (booster.feature_types or [])):
+            return None
+        model = json.loads(bytes(booster.save_raw("json")))["learner"]["gradient_booster"]
+        model = model["model"] if "model" in model else model["gbtree"]["model"]
+        if "cats" not in model:
+            raise ExportError(
+                f"{name} with categorical features needs XGBoost 3.1 or later, which keeps the training "
+                "categories in the model"
+            )
+        out = []
+        for enc in model["cats"]["enc"]:
+            if "offsets" in enc:  # strings: UTF-8 bytes, split at the offsets
+                data, cut = bytes(enc["values"]), enc["offsets"]
+                cats = [data[cut[i] : cut[i + 1]].decode("utf-8") for i in range(len(cut) - 1)]
+            else:
+                cats = [v.item() if isinstance(v, np.generic) else v for v in enc["values"]]
+            out.append(cats or None)
+        return out
+    if name.startswith("LGBM"):
+        booster = step.booster_
+        lists = getattr(booster, "pandas_categorical", None)
+        if not lists:
+            return None
+        params = booster.model_to_string().split("\nparameters:\n", 1)[-1]
+        found = re.search(r"^\[categorical_feature: ([0-9,]*)\]$", params, re.M)
+        columns = [int(c) for c in found.group(1).split(",") if c] if found else []
+        if len(columns) != len(lists):
+            raise ExportError(f"{name}: can't tell which columns its pandas categories belong to")
+        out = [None] * step.n_features_in_
+        for j, cats in zip(columns, lists):
+            out[j] = [c.item() if isinstance(c, np.generic) else c for c in cats]
+        return out
+    return None
+
+
+def booster_encoder(step):
+    """For a booster fitted on pandas categorical columns, the step that
+    turns a row's category into the code the trees split on (0.20): a fitted
+    ColumnTransformer with an OrdinalEncoder per categorical column (its
+    categories in code order, a missing value missing) and the others passed
+    through, in column order. An unknown category is an error for XGBoost, as
+    XGBoost's own predict refuses it, and missing for LightGBM, as LightGBM's
+    treats it. None for a booster without categories."""
+    import pandas as pd
+    from sklearn.compose import ColumnTransformer
+    from sklearn.preprocessing import OrdinalEncoder
+
+    per_column = booster_categories(step)
+    if per_column is None:
+        return None
+    xgboost = type(step).__name__.startswith("XGB")
+    transformers = []
+    for j, cats in enumerate(per_column):
+        if cats is None:
+            transformers.append((f"x{j}", "passthrough", [j]))
+            continue
+        numeric = all(isinstance(c, numbers.Number) for c in cats)
+        encoder = OrdinalEncoder(
+            # A missing value: the missing category, encoded as NaN.
+            categories=[np.array(list(cats) + [np.nan], dtype=np.float64 if numeric else object)],
+            handle_unknown="error" if xgboost else "use_encoded_value",
+            unknown_value=None if xgboost else np.nan,
+            encoded_missing_value=np.nan,
+            dtype=np.float64,
+        )
+        transformers.append((f"c{j}", encoder, [j]))
+    rows = max(len(c) + 1 for c in per_column if c is not None)
+    columns = {}
+    for j, cats in enumerate(per_column):
+        if cats is None:
+            columns[j] = np.zeros(rows)
+        else:
+            values = list(cats) + [np.nan]
+            numeric = all(isinstance(c, numbers.Number) for c in cats)  # a category column of numbers
+            columns[j] = pd.Series([values[i % len(values)] for i in range(rows)],
+                                   dtype=np.float64 if numeric else object)
+    frame = pd.DataFrame(columns)
+    names = getattr(step, "feature_names_in_", None)
+    if names is not None:
+        frame.columns = [str(n) for n in names]
+    return ColumnTransformer(transformers, remainder="drop").fit(frame)
 
 
 # --- 0.19: probabilistic models ---------------------------------------------

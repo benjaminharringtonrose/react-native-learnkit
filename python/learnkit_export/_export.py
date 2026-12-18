@@ -30,6 +30,7 @@ from ._steps import (
     SELECTORS,
     TRANSFORMING_ESTIMATORS,
     _unfrozen,
+    booster_encoder,
     dict_keys,
     exporter_for,
     input_categories,
@@ -87,9 +88,23 @@ def _steps_of(estimator):
         for _, step in estimator.steps:
             if is_identity(step):
                 continue
-            steps.extend(_steps_of(step))
+            inner = _steps_of(step)
+            if steps and len(inner) > 1 and type(inner[0]).__name__ == "ColumnTransformer" and _booster_encoded(step):
+                raise ExportError(
+                    f"{type(inner[-1]).__name__} with pandas categorical columns must be the first step: the "
+                    "steps before it give it numbers, not categories"
+                )
+            steps.extend(inner)
         return steps
-    return [estimator]
+    # A booster fitted on pandas categories (0.20): the step that codes them
+    # comes first.
+    encoder = booster_encoder(estimator) if type(estimator).__name__.startswith(("XGB", "LGBM")) else None
+    return [estimator] if encoder is None else [encoder, estimator]
+
+
+def _booster_encoded(step):
+    step = unwrapped(step)
+    return type(step).__name__.startswith(("XGB", "LGBM")) and booster_encoder(step) is not None
 
 
 def _input_schema(estimator, steps, text_feature):
@@ -573,9 +588,21 @@ def _weighted_columns(node):
 MULTILABEL = ("OneVsRestClassifier", "MLPClassifier", "RidgeClassifier", "RidgeClassifierCV")
 
 
+def _xgb_targets(final):
+    """An XGBoost model's num_target: its outputs, one per target (or label)."""
+    import json
+
+    if not type(final).__name__.startswith("XGB"):
+        return 1
+    config = json.loads(final.get_booster().save_config())
+    return int(config["learner"]["learner_model_param"].get("num_target", "1"))
+
+
 def _multilabel(final):
     """A OneVsRestClassifier, MLPClassifier or RidgeClassifier fitted on a 0/1
-    indicator per label."""
+    indicator per label (from 0.20, an XGBClassifier too)."""
+    if type(final).__name__ in ("XGBClassifier", "XGBRFClassifier"):
+        return _xgb_targets(final) > 1
     binarizer = getattr(final, "label_binarizer_", None) or getattr(final, "_label_binarizer", None)
     return type(final).__name__ in MULTILABEL and getattr(
         binarizer, "y_type_", None
@@ -585,7 +612,8 @@ def _multilabel(final):
 def _classes_per_output(final):
     """Each output's classes_ of a classifier with several outputs."""
     if _multilabel(final):  # an indicator per label
-        return [np.array([0, 1])] * len(final.classes_)
+        labels = _xgb_targets(final) if type(final).__name__.startswith("XGB") else len(final.classes_)
+        return [np.array([0, 1])] * labels
     if type(final).__name__ == "MultiOutputClassifier":
         return [_unfrozen(e).classes_ for e in final.estimators_]
     if type(final).__name__ == "ClassifierChain":  # classes_ is in chain order
@@ -721,8 +749,12 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
         targets = len(exported[-1]["alpha"][0])
     elif exported[-1]["type"] == "MLPRegressor":
         targets = len(exported[-1]["layers"][-1]["intercept"])  # one output unit per target
-    if targets > 1:
-        methods = ["predict"]  # the runtime predicts several targets; apply etc. stay single-target
+    elif exported[-1]["type"] in ("XGBRegressor", "XGBRFRegressor"):
+        targets = _xgb_targets(final)  # 0.20: one output per target
+    if targets > 1 and type(final).__name__ not in _BOOSTER_METHODS:
+        # The runtime predicts several targets; apply etc. stay single-target,
+        # but for XGBoost (its margins and leaves).
+        methods = ["predict"]
     multi_output = exported[-1]["type"] in ("MultiOutputClassifier", "ClassifierChain") or _multilabel(final)
     if multi_output:
         # A label per output; trees, forests and k-neighbours fitted on several

@@ -99,8 +99,8 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `MLPRegressor` (one target or several) | `predict` (an array per row for several targets) |
 | `GaussianNB`, `BernoulliNB`, `MultinomialNB`, `ComplementNB` | `predict`, `predict_proba`, `predict_log_proba`, and from v0.14 `predict_joint_log_proba` |
 | `CategoricalNB` (category codes from 0; after an `OrdinalEncoder` for strings) | `predict`, `predict_proba`, `predict_log_proba`, `predict_joint_log_proba` |
-| `XGBClassifier`, `XGBRegressor`, `XGBRFClassifier`, `XGBRFRegressor` (`gbtree` and `dart`; objectives `binary:logistic` and `multi:softprob` for classifiers, `reg:squarederror`, `reg:squaredlogerror`, `reg:pseudohubererror`, `reg:absoluteerror`, `reg:logistic`, `count:poisson`, `reg:gamma`, `reg:tweedie` for regressors; one target; NaN as the missing value) | `predict`, `predict_proba`, `decision_function` (the raw scores, `output_margin=True`), `apply` (each tree's leaf, as `apply`) |
-| `LGBMClassifier`, `LGBMRegressor` (`gbdt`, `dart`, `goss`, `rf`; `binary`, `multiclass`, `multiclassova`; the regression objectives, `poisson`, `gamma`, `tweedie`, `cross_entropy`, `cross_entropy_lambda`, `reg_sqrt`; numeric categorical features; `zero_as_missing`, `use_missing`) | `predict`, `predict_proba`, `decision_function` (the raw scores, `raw_score=True`), `apply` (each tree's leaf, `pred_leaf=True`) |
+| `XGBClassifier`, `XGBRegressor`, `XGBRFClassifier`, `XGBRFRegressor` (`gbtree` and `dart`; objectives `binary:logistic` and `multi:softprob` for classifiers, `reg:squarederror`, `reg:squaredlogerror`, `reg:pseudohubererror`, `reg:absoluteerror`, `reg:logistic`, `count:poisson`, `reg:gamma`, `reg:tweedie` for regressors; several targets, with a tree per target or multi-output trees; multilabel classifiers; pandas categorical columns (`enable_categorical`); NaN as the missing value) | `predict`, `predict_proba`, `decision_function` (the raw scores, `output_margin=True`), `apply` (each tree's leaf, as `apply`) |
+| `LGBMClassifier`, `LGBMRegressor` (`gbdt`, `dart`, `goss`, `rf`; `binary`, `multiclass`, `multiclassova`; the regression objectives, `poisson`, `gamma`, `tweedie`, `cross_entropy`, `cross_entropy_lambda`, `reg_sqrt`; numeric categorical features and pandas categorical columns; linear trees (`linear_tree=True`); `zero_as_missing`, `use_missing`) | `predict`, `predict_proba`, `decision_function` (the raw scores, `raw_score=True`), `apply` (each tree's leaf, `pred_leaf=True`) |
 | `KNeighborsClassifier`, `KNeighborsRegressor`, `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` (single output; `weights` `"uniform"` or `"distance"`; `metric` `euclidean`, `manhattan`, `chebyshev`, `minkowski` with any `p >= 1`, or `cosine`; fitted on dense float64 data) | `predict`, `predict_proba` (classifiers), `kneighbors` (the `KNeighbors*` models), `radius_neighbors` (the `RadiusNeighbors*` models) |
 | `NearestNeighbors` (task `neighbors`; the same metrics; fitted on dense float64 data) | `kneighbors`, `radius_neighbors` |
 | `Binarizer`, `Normalizer` (`"l1"`, `"l2"`, `"max"`) | `transform` |
@@ -161,9 +161,9 @@ never saw (each is hashed to a column), and a `DictVectorizer` value that
 is a list of strings. `FunctionTransformer` with any other function, or with
 `kw_args` (never: it is arbitrary Python), and `MissingIndicator` on string
 columns (`SimpleImputer(add_indicator=True)` flags them). From XGBoost and
-LightGBM: categorical features read from pandas categories (encode them
-first, for example with `OrdinalEncoder`), several targets in an exported
-wrapper, multi-output trees, LightGBM linear trees, and custom objectives.
+LightGBM: custom objectives, and a booster on pandas categorical columns
+after other steps (it must be first, or alone, so its rows hold the
+categories).
 To use fewer boosting rounds than `predict` does, load with the
 `iterationRange` option ([API reference](api-reference.md#loadmodel-source-options)).
 

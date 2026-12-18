@@ -711,6 +711,25 @@ function matrixOf(rows, names) {
       check(sameBits(a, d), name + ': mahalanobisAsync: same bits as sync');
     }));
   });
+  // Boosters on pandas categories (0.20): a row's category by name; an
+  // unseen one is an error for XGBoost (as its predict) and missing for
+  // LightGBM.
+  (function () {
+    var xdoc = JSON.parse(readText(FIXTURES + '/../fixtures/xgb_pandas_categories.lk.json'));
+    var xm = api.loadModel(xdoc);
+    var row = Object.assign({}, xdoc.sample.inputs[0]);
+    check(xm.featureCategories.plan.indexOf('pro') >= 0 && typeof xm.predictOne(row) === 'number',
+      'XGBoost on pandas categories: rows by category name');
+    row.plan = 'platinum';
+    throws(function () { xm.predict([row]); }, /'plan' has a category that .* didn't see in fitting/, 'XGBoost on pandas categories refuses an unseen category');
+    var ldoc = JSON.parse(readText(FIXTURES + '/../fixtures/lgbm_pandas_categories_regressor.lk.json'));
+    var lm = api.loadModel(ldoc);
+    var unseenRow = Object.assign({}, ldoc.sample.inputs[0], { plan: 'platinum' });
+    var missingRow = Object.assign({}, ldoc.sample.inputs[0], { plan: null });
+    check(sameBits(lm.predict([unseenRow]), lm.predict([missingRow])),
+      'LightGBM on pandas categories reads an unseen category as missing');
+  })();
+
   // score (0.20): scikit-learn's, from the .expected.json (y as labels or
   // values, the weights), for each kind; sync, async and in a worklet's
   // runtime alike.
