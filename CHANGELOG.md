@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.13.1
+
+A fix to the exporter; the runtime is unchanged. Files written for 0.13.0
+load in 0.13.1, and learnkit-export 0.13.1 is needed only for the models
+below.
 
 - Fix: `FixedThresholdClassifier` and `TunedThresholdClassifierCV` around a
   pipeline that reads string columns (an encoder or a `ColumnTransformer`)
