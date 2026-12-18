@@ -47,7 +47,8 @@ from sklearn.ensemble import (
 )
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer, TransformedTargetRegressor, make_column_transformer
-from sklearn.cluster import FeatureAgglomeration, KMeans, MiniBatchKMeans
+from sklearn.cluster import (AffinityPropagation, Birch, BisectingKMeans, FeatureAgglomeration, KMeans, MeanShift,
+                             MiniBatchKMeans)
 from sklearn.cross_decomposition import CCA, PLSSVD, PLSCanonical, PLSRegression
 from sklearn.decomposition import (
     NMF,
@@ -1793,6 +1794,29 @@ def fixtures():
     add("kmeans_scaled", make_pipeline(StandardScaler(), KMeans(n_clusters=5, n_init=3, random_state=0)), cancer())
     add("kmeans_raw_large", KMeans(n_clusters=4, n_init=1, random_state=0), cancer())
     add("minibatch_kmeans", MiniBatchKMeans(n_clusters=4, n_init=3, random_state=0, batch_size=64), diabetes())
+    # 0.20: the other clusterers with a predict.
+    add("affinity_propagation", AffinityPropagation(random_state=0), iris())
+    add("affinity_propagation_scaled", make_pipeline(StandardScaler(), AffinityPropagation(damping=0.8,
+                                                                                         random_state=0)), cancer())
+    add("mean_shift", MeanShift(bandwidth=0.9), iris())
+    add("mean_shift_scaled", make_pipeline(StandardScaler(), MeanShift(bandwidth=2.0, bin_seeding=True)), diabetes())
+    add("birch", Birch(n_clusters=3), iris())
+    add("birch_subclusters", make_pipeline(StandardScaler(), Birch(n_clusters=None, threshold=1.5)), diabetes())
+    add("birch_kmeans", Birch(n_clusters=KMeans(n_clusters=4, n_init=1, random_state=0), threshold=0.3), iris())
+    # Extra rows halfway between the two centres at each split: ties the
+    # runtime may settle either way (predictScores accepts sklearn's).
+    def on_splits(X):
+        fitted = BisectingKMeans(n_clusters=4, random_state=0).fit(X)
+        rows, queue = [], [fitted._bisecting_tree]
+        while queue:
+            node = queue.pop()
+            if node.left is not None:
+                rows.append((node.left.center + node.right.center) / 2 + fitted._X_mean)
+                queue += [node.left, node.right]
+        return pd.DataFrame(np.vstack(rows), columns=X.columns)
+    add("bisecting_kmeans", BisectingKMeans(n_clusters=4, random_state=0), iris(), extra=on_splits)
+    add("bisecting_kmeans_largest", make_pipeline(StandardScaler(), BisectingKMeans(
+        n_clusters=6, bisecting_strategy="largest_cluster", random_state=0)), cancer())
 
     # Feature selectors: the columns they keep. A leading selector's dropped
     # columns are left out of the file.

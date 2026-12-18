@@ -203,6 +203,10 @@ const std::vector<StepKind>& stepKinds() {
       {"RandomTreesEmbedding", Role::Transformer, makeRandomTreesEmbedding, nullptr},
       {"KMeans", Role::Clusterer, nullptr, makeKMeans},
       {"MiniBatchKMeans", Role::Clusterer, nullptr, makeKMeans},
+      {"BisectingKMeans", Role::Clusterer, nullptr, makeBisectingKMeans},
+      {"AffinityPropagation", Role::Clusterer, nullptr, makeNearestCentre},
+      {"MeanShift", Role::Clusterer, nullptr, makeNearestCentre},
+      {"Birch", Role::Clusterer, nullptr, makeKMeans},
       {"VotingClassifier", Role::Classifier, nullptr, makeVotingClassifier},
       {"VotingRegressor", Role::Regressor, nullptr, makeVotingRegressor},
       {"StackingClassifier", Role::Classifier, nullptr, makeStackingClassifier},
@@ -767,10 +771,7 @@ void readSample(const Value& root, Model& m) {
         double v = 0;
         if (entry ? !entry->isNumber() : false) fail("'" + path + "' must be a cluster number");
         v = entry ? entry->number() : values.numberAt(r);
-        // Its clusters: transform's distances (k-means) or predict_proba's
-        // components (the mixtures).
-        const size_t count =
-            m.estimator->width(m.estimator->supports(Method::Transform) ? Method::Transform : Method::PredictProba);
+        const size_t count = m.estimator->numClusters();
         const auto clusters = static_cast<double>(count);
         if (!(v >= 0 && v < clusters && v == std::floor(v))) {
           fail("'" + path + "' must be a cluster number from 0 to " + std::to_string(count - 1));

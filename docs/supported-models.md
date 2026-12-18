@@ -50,6 +50,9 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `RandomTreesEmbedding` (`sparse_output` either way) | `transform` (alone, or into a model); `apply` when it is the last step (from 0.16) |
 | `LocalOutlierFactor` with `novelty=True` (the neighbours' metrics; fitted on dense float64 data) | `predict`, `score_samples`, `decision_function`, `kneighbors` |
 | `KMeans`, `MiniBatchKMeans` (task `clustering`) | `predict` (the cluster number), `transform` (the distance to each centre) |
+| `BisectingKMeans` (task `clustering`; both `bisecting_strategy` values; from v0.20) | `predict` (down its bisection tree), `transform` (the distance to each centre) |
+| `Birch` (task `clustering`; `n_clusters` a number, `None` or a clusterer; from v0.20) | `predict` (the nearest subcluster's cluster), `transform` (the distance to each subcluster) |
+| `AffinityPropagation` (not `affinity='precomputed'`), `MeanShift` (task `clustering`; from v0.20) | `predict` (the nearest centre) |
 | `GaussianMixture`, `BayesianGaussianMixture` (task `clustering`; every `covariance_type` and `weight_concentration_prior_type`; from v0.19) | `predict` (the component), `predict_proba`, `score_samples` |
 | `EllipticEnvelope` (from v0.19) | `predict`, `score_samples`, `decision_function`, `mahalanobis` |
 | `EmpiricalCovariance`, `ShrunkCovariance`, `LedoitWolf`, `OAS`, `MinCovDet`, `GraphicalLasso`, `GraphicalLassoCV` (task `covariance`; from v0.19) | `mahalanobis` |
