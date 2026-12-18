@@ -58,7 +58,7 @@ bool elementIsObject(const Value& arr, size_t i) {
 // docs/supported-models.md.
 // ---------------------------------------------------------------------------
 
-enum class Role { Transformer, Regressor, Classifier, AnomalyDetector, Clusterer, Neighbors };
+enum class Role { Transformer, Regressor, Classifier, AnomalyDetector, Clusterer, Neighbors, Density };
 
 struct StepKind {
   const char* type;
@@ -242,6 +242,14 @@ const std::vector<StepKind>& stepKinds() {
       {"RadiusNeighborsRegressor", Role::Regressor, nullptr, makeRadiusNeighborsRegressor},
       {"LocalOutlierFactor", Role::AnomalyDetector, nullptr, makeLocalOutlierFactor},
       {"NearestNeighbors", Role::Neighbors, nullptr, makeNearestNeighbors},
+      {"GaussianMixture", Role::Clusterer, nullptr, makeGaussianMixture},
+      {"BayesianGaussianMixture", Role::Clusterer, nullptr, makeGaussianMixture},
+      {"QuadraticDiscriminantAnalysis", Role::Classifier, nullptr, makeQuadraticDiscriminantAnalysis},
+      {"EllipticEnvelope", Role::AnomalyDetector, nullptr, makeEllipticEnvelope},
+      {"KernelRidge", Role::Regressor, nullptr, makeKernelRidge},
+      {"KernelDensity", Role::Density, nullptr, makeKernelDensity},
+      {"LabelPropagation", Role::Classifier, nullptr, makeLabelPropagation},
+      {"LabelSpreading", Role::Classifier, nullptr, makeLabelPropagation},
   };
   return kinds;
 }
@@ -260,9 +268,10 @@ Task parseTask(const std::string& s) {
   if (s == "transform") return Task::Transform;
   if (s == "clustering") return Task::Clustering;
   if (s == "neighbors") return Task::Neighbors;
+  if (s == "density") return Task::Density;
   fail(
-      "'output.task' must be one of classification, regression, anomaly_detection, transform, clustering, neighbors "
-      "(got '" +
+      "'output.task' must be one of classification, regression, anomaly_detection, transform, clustering, neighbors, "
+      "density (got '" +
       s + "')");
 }
 
@@ -391,6 +400,7 @@ Chain readChain(const Value& parent, const std::string& path, const std::string&
                             : kind->role == Role::Regressor ? Task::Regression
                             : kind->role == Role::Clusterer ? Task::Clustering
                             : kind->role == Role::Neighbors ? Task::Neighbors
+                            : kind->role == Role::Density   ? Task::Density
                                                             : Task::AnomalyDetection;
       if (task != expected) fail(label + " is for " + taskName(expected) + " but " + need);
       // A model that encodes its own categorical features (sklearn's
@@ -742,10 +752,13 @@ void readSample(const Value& root, Model& m) {
         double v = 0;
         if (entry ? !entry->isNumber() : false) fail("'" + path + "' must be a cluster number");
         v = entry ? entry->number() : values.numberAt(r);
-        const auto clusters = static_cast<double>(m.estimator->width(Method::Transform));
+        // Its clusters: transform's distances (k-means) or predict_proba's
+        // components (the mixtures).
+        const size_t count =
+            m.estimator->width(m.estimator->supports(Method::Transform) ? Method::Transform : Method::PredictProba);
+        const auto clusters = static_cast<double>(count);
         if (!(v >= 0 && v < clusters && v == std::floor(v))) {
-          fail("'" + path + "' must be a cluster number from 0 to " +
-               std::to_string(m.estimator->width(Method::Transform) - 1));
+          fail("'" + path + "' must be a cluster number from 0 to " + std::to_string(count - 1));
         }
         out.values.push_back(v);
       } else if (values.type() == Value::Type::NumberArray) {
@@ -776,6 +789,8 @@ const char* taskName(Task t) {
       return "clustering";
     case Task::Neighbors:
       return "neighbors";
+    case Task::Density:
+      return "density";
   }
   return "unknown";
 }
@@ -994,6 +1009,7 @@ Model::LogProba logProbaFor(const std::string& finalType) {
                                                       "CategoricalNB",
                                                       "NearestCentroid",
                                                       "LinearDiscriminantAnalysis",
+                                                      "QuadraticDiscriminantAnalysis",
                                                       "FixedThresholdClassifier",
                                                       "BaggingClassifier",
                                                       "TunedThresholdClassifierCV"};

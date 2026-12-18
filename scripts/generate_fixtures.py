@@ -73,7 +73,10 @@ from sklearn.kernel_approximation import (
     RBFSampler,
     SkewedChi2Sampler,
 )
-from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
+from sklearn.covariance import EllipticEnvelope
+from sklearn.discriminant_analysis import LinearDiscriminantAnalysis, QuadraticDiscriminantAnalysis
+from sklearn.kernel_ridge import KernelRidge
+from sklearn.mixture import BayesianGaussianMixture, GaussianMixture
 from sklearn.random_projection import GaussianRandomProjection, SparseRandomProjection
 from sklearn.feature_extraction import DictVectorizer
 from sklearn.feature_extraction.text import CountVectorizer, HashingVectorizer, TfidfTransformer, TfidfVectorizer
@@ -137,6 +140,7 @@ from sklearn.neighbors import (
     KNeighborsClassifier,
     KNeighborsRegressor,
     KNeighborsTransformer,
+    KernelDensity,
     LocalOutlierFactor,
     NearestNeighbors,
     NeighborhoodComponentsAnalysis,
@@ -169,7 +173,7 @@ from sklearn.multiclass import OutputCodeClassifier, OneVsOneClassifier, OneVsRe
 from sklearn.experimental import enable_halving_search_cv  # noqa: F401
 from sklearn.metrics import f1_score, make_scorer
 from sklearn.model_selection import GridSearchCV, HalvingRandomSearchCV, RandomizedSearchCV
-from sklearn.semi_supervised import SelfTrainingClassifier
+from sklearn.semi_supervised import LabelPropagation, LabelSpreading, SelfTrainingClassifier
 from sklearn.tree import ExtraTreeClassifier, ExtraTreeRegressor
 
 try:
@@ -1285,6 +1289,44 @@ def fixtures():
     add("lda_topics_messages", make_pipeline(CountVectorizer(), LatentDirichletAllocation(
         n_components=3, random_state=0, learning_method="online"), LogisticRegression(max_iter=1000)), messages(),
         extra=unseen_text)
+
+    # v0.19's probabilistic models.
+    for cov in ("full", "tied", "diag", "spherical"):
+        add(f"gaussian_mixture_{cov}", GaussianMixture(n_components=3, covariance_type=cov, random_state=0), iris())
+        add(f"bayesian_gaussian_mixture_{cov}", BayesianGaussianMixture(
+            n_components=4, covariance_type=cov, random_state=0, max_iter=300), iris())
+    add("gaussian_mixture_scaled", make_pipeline(StandardScaler(), GaussianMixture(
+        n_components=4, random_state=0)), diabetes(), extra=lambda X: X.iloc[:4] * 3)
+    add("bayesian_gaussian_mixture_dirichlet_distribution", BayesianGaussianMixture(
+        n_components=5, weight_concentration_prior_type="dirichlet_distribution", random_state=0), diabetes())
+    add("quadratic_discriminant_analysis", QuadraticDiscriminantAnalysis(), iris())
+    add("quadratic_discriminant_analysis_binary", QuadraticDiscriminantAnalysis(reg_param=0.1), cancer())
+    add("quadratic_discriminant_analysis_scaled", make_pipeline(StandardScaler(), QuadraticDiscriminantAnalysis(
+        reg_param=0.01, priors=[0.5, 0.3, 0.2])), iris_named())
+    add("elliptic_envelope", EllipticEnvelope(random_state=0), iris(), extra=lambda X: X.iloc[:4] * 1.5)
+    add("elliptic_envelope_scaled", make_pipeline(StandardScaler(), EllipticEnvelope(
+        contamination=0.05, support_fraction=0.9, random_state=0)), diabetes())
+    for kernel in ("linear", "poly", "rbf", "sigmoid", "cosine", "laplacian"):
+        add(f"kernel_ridge_{kernel}", make_pipeline(StandardScaler(), KernelRidge(
+            alpha=1.0, kernel=kernel, gamma=0.1 if kernel in ("rbf", "sigmoid", "laplacian") else None)), diabetes())
+    add("kernel_ridge_two_targets", KernelRidge(kernel="rbf", gamma=2.0, alpha=0.1), two_targets())
+    for kernel in ("gaussian", "tophat", "epanechnikov", "exponential", "linear", "cosine"):
+        add(f"kernel_density_{kernel}", KernelDensity(kernel=kernel, bandwidth=0.8), iris(), extra=nudged)
+    add("kernel_density_scott_manhattan", KernelDensity(bandwidth="scott", metric="manhattan"), iris())
+    add("kernel_density_minkowski", make_pipeline(StandardScaler(), KernelDensity(
+        bandwidth=0.5, metric="minkowski", metric_params={"p": 3})), diabetes())
+
+    def partly_labelled_iris():
+        X, y = iris()
+        y = y.copy()
+        y[np.random.RandomState(0).rand(len(y)) < 0.6] = -1  # unlabelled
+        return X, y
+
+    add("label_propagation", LabelPropagation(), partly_labelled_iris())
+    add("label_propagation_knn", LabelPropagation(kernel="knn", n_neighbors=5), partly_labelled_iris(), extra=nudged)
+    add("label_spreading", make_pipeline(StandardScaler(), LabelSpreading(gamma=0.5)), partly_labelled_iris())
+    add("label_spreading_knn", LabelSpreading(kernel="knn", n_neighbors=6, alpha=0.3), partly_labelled_iris(),
+        extra=nudged)
 
     # Ensembles: members are whole pipelines.
     def scaled_logistic():

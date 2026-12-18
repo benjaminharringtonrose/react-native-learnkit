@@ -390,7 +390,7 @@ std::vector<double> normalized(const double* x, size_t n) {
   return out;
 }
 
-class Kernel {
+class Kernel : public PairwiseKernel {
  public:
   Kernel(const Value& json, const std::string& path, size_t width) : width_(width) {
     const std::string& kind = string(json, "kernel", path);
@@ -423,10 +423,10 @@ class Kernel {
     }
   }
 
-  size_t points() const { return points_.size(); }
+  size_t points() const override { return points_.size(); }
 
   // K[i] = k(x, points[i]); E[i], when given, the size of the terms behind it.
-  void values(const double* in, double* K, double* E) const {
+  void values(const double* in, double* K, double* E) const override {
     std::vector<double> xn;
     const double* x = in;
     if (kind_ == KernelKind::Cosine) {
@@ -1156,6 +1156,10 @@ std::unique_ptr<Estimator> makePlsRegressor(const StepInput& in) {
 
 std::unique_ptr<Estimator> makeLinearDiscriminantAnalysis(const StepInput& in) {
   return std::make_unique<Lda>(in);
+}
+
+std::unique_ptr<PairwiseKernel> makePairwiseKernel(const Value& json, const std::string& path, size_t width) {
+  return std::make_unique<Kernel>(json, path, width);
 }
 
 std::unique_ptr<Transformer> makeKernelTransformer(const StepInput& in) {

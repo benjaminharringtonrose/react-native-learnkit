@@ -1451,6 +1451,126 @@ bool nearValues(const std::vector<double>& a, const std::vector<double>& b, doub
   return true;
 }
 
+void testProbabilistic19() {
+  std::printf("v0.19 probabilistic models\n");
+  const double logHalf = std::log(0.5);
+  const double logRoot2Pi = 0.5 * std::log(2 * 3.14159265358979323846);
+  // GaussianMixture: unit components at 0 and 4, equal weights, in each
+  // covariance layout.
+  const std::string mixture =
+      "{\"task\": \"clustering\", \"methods\": [\"predict\", \"predict_proba\", \"score_samples\"]}";
+  auto gmm = [&](const std::string& cov, const std::string& chol) {
+    return pipeline(1,
+                    "[{\"type\": \"GaussianMixture\", \"covariance_type\": \"" + cov +
+                        "\", \"means\": [[0], [4]], \"precisions_cholesky\": " + chol + ", \"log_weights\": [" +
+                        std::to_string(logHalf) + ", " + std::to_string(logHalf) + "]}]",
+                    mixture);
+  };
+  for (const auto& [cov, chol] : std::vector<std::pair<std::string, std::string>>{
+           {"full", "[[[1]], [[1]]]"}, {"tied", "[[1]]"}, {"diag", "[[1], [1]]"}, {"spherical", "[1, 1]"}}) {
+    auto m = gmm(cov, chol);
+    check(sameValues(runRows(*m, Method::Predict, {0, 3, 2}), {0, 1, 0}), "GaussianMixture " + cov + ": predict");
+    const double p0 = 1 / (1 + std::exp(-8.0));
+    check(nearValues(runRows(*m, Method::PredictProba, {0, 2}), {p0, 1 - p0, 0.5, 0.5}),
+          "GaussianMixture " + cov + ": predict_proba");
+    const double lw = std::stod(std::to_string(logHalf));
+    check(nearValues(runRows(*m, Method::ScoreSamples, {2}), {-logRoot2Pi - 2 + lw + std::log(2.0)}),
+          "GaussianMixture " + cov + ": score_samples");
+  }
+  throwsWith([&] { gmm("block", "[1, 1]"); }, "must be full, tied, diag or spherical",
+             "GaussianMixture's unknown covariance_type");
+  throwsWith([&] { gmm("spherical", "[1, -1]"); }, "positive diagonal", "GaussianMixture's precision factor");
+  throwsWith([&] { gmm("full", "[[[1]]]"); }, "2 matrices", "GaussianMixture's precisions per component");
+
+  // QuadraticDiscriminantAnalysis: unit classes at 0 and 2.
+  const std::string binary =
+      "{\"task\": \"classification\", \"methods\": [\"predict\", \"predict_proba\", \"decision_function\"], "
+      "\"classes\": [0, 1]}";
+  auto qda = [&](const std::string& scalings) {
+    return pipeline(1,
+                    "[{\"type\": \"QuadraticDiscriminantAnalysis\", \"means\": [[0], [2]], "
+                    "\"rotations\": [[[1]], [[1]]], \"scalings\": " +
+                        scalings + ", \"priors\": [0.5, 0.5]}]",
+                    binary);
+  };
+  auto q = qda("[[1], [1]]");
+  check(nearValues(runRows(*q, Method::DecisionFunction, {0, 1.5}), {-2, 1}),
+        "QuadraticDiscriminantAnalysis: decision_function");
+  check(sameValues(runRows(*q, Method::Predict, {0, 1.5}), {0, 1}), "QuadraticDiscriminantAnalysis: predict");
+  check(nearValues(runRows(*q, Method::PredictProba, {1}), {0.5, 0.5}), "QuadraticDiscriminantAnalysis: predict_proba");
+  check(nearValues(runRows(*q, Method::PredictLogProba, {1}), {logHalf, logHalf}),
+        "QuadraticDiscriminantAnalysis: predict_log_proba");
+  throwsWith([&] { qda("[[0], [1]]"); }, "must be a positive number", "QuadraticDiscriminantAnalysis's scalings");
+
+  // EllipticEnvelope: squared Mahalanobis distance 4 (x - 1)^2.
+  auto envelope = pipeline(1,
+                           "[{\"type\": \"EllipticEnvelope\", \"location\": [1], \"precision\": [[4]], "
+                           "\"offset\": -2}]",
+                           "{\"task\": \"anomaly_detection\", \"methods\": [\"predict\", \"decision_function\", "
+                           "\"score_samples\"]}");
+  check(nearValues(runRows(*envelope, Method::ScoreSamples, {2, 1.5}), {-4, -1}), "EllipticEnvelope: score_samples");
+  check(nearValues(runRows(*envelope, Method::DecisionFunction, {2, 1.5}), {-2, 1}),
+        "EllipticEnvelope: decision_function");
+  check(sameValues(runRows(*envelope, Method::Predict, {2, 1.5}), {-1, 1}), "EllipticEnvelope: predict");
+
+  // KernelRidge, linear: x * 1 * 1 + x * 2 * 0.5 = 2x.
+  const std::string regression = "{\"task\": \"regression\", \"methods\": [\"predict\"]}";
+  auto ridge = [&](const std::string& dual) {
+    return pipeline(1,
+                    "[{\"type\": \"KernelRidge\", \"kernel\": \"linear\", \"gamma\": 1, \"degree\": 3, \"coef0\": 1, "
+                    "\"points\": [[1], [2]], \"dual_coef\": " +
+                        dual + "}]",
+                    regression);
+  };
+  check(nearValues(runRows(*ridge("[[1], [0.5]]"), Method::Predict, {3}), {6}), "KernelRidge: K(x, points) @ dual");
+  throwsWith([&] { ridge("[1, 0.5]"); }, "array of rows", "KernelRidge's dual_coef");
+
+  // KernelDensity: one point at 0, bandwidth 1.
+  auto density = [&](const std::string& kernel) {
+    return pipeline(1,
+                    "[{\"type\": \"KernelDensity\", \"kernel\": \"" + kernel +
+                        "\", \"bandwidth\": 1, \"metric\": \"euclidean\", \"points\": [[0]], \"weights\": null}]",
+                    "{\"task\": \"density\", \"methods\": [\"score_samples\"]}");
+  };
+  check(nearValues(runRows(*density("gaussian"), Method::ScoreSamples, {0}), {-logRoot2Pi}),
+        "KernelDensity: the gaussian's log norm");
+  const std::vector<double> outside = runRows(*density("tophat"), Method::ScoreSamples, {2, 0});
+  check(outside[0] == -std::numeric_limits<double>::infinity() && nearValues({outside[1]}, {std::log(0.5)}),
+        "KernelDensity: tophat");
+  throwsWith([&] { density("triangle"); }, "must be gaussian, tophat", "KernelDensity's unknown kernel");
+  throwsWith(
+      [&] {
+        pipeline(1,
+                 "[{\"type\": \"KernelDensity\", \"kernel\": \"gaussian\", \"bandwidth\": 1, "
+                 "\"metric\": \"euclidean\", \"points\": [[0]], \"weights\": [-1]}]",
+                 "{\"task\": \"density\", \"methods\": [\"score_samples\"]}");
+      },
+      "must be a finite number from 0", "KernelDensity's weights");
+  throwsWith(
+      [&] {
+        pipeline(1,
+                 "[{\"type\": \"KernelDensity\", \"kernel\": \"gaussian\", \"bandwidth\": 1, "
+                 "\"metric\": \"euclidean\", \"points\": [[0]], \"weights\": null}]",
+                 "{\"task\": \"clustering\", \"methods\": [\"score_samples\"]}");
+      },
+      "is for density", "KernelDensity needs the density task");
+
+  // LabelSpreading, knn: points 0 and 1 (one class each) and 10.
+  auto spreading = [&](const std::string& kernel) {
+    return pipeline(1,
+                    "[{\"type\": \"LabelSpreading\", \"kernel\": \"" + kernel +
+                        "\", \"points\": [[0], [1], [10]], \"metric\": \"euclidean\", \"n_neighbors\": 2, "
+                        "\"label_distributions\": [[1, 0], [0, 1], [0, 1]]}]",
+                    "{\"task\": \"classification\", \"methods\": [\"predict\", \"predict_proba\"], "
+                    "\"classes\": [0, 1]}");
+  };
+  auto knn = spreading("knn");
+  check(nearValues(runRows(*knn, Method::PredictProba, {0.2, 9}), {0.5, 0.5, 0, 1}),
+        "LabelSpreading knn: the neighbours' distributions");
+  check(sameValues(runRows(*knn, Method::Predict, {0.2, 9}), {0, 1}), "LabelSpreading knn: predict");
+  throwsWith([&] { spreading("poly"); }, "must be rbf or knn", "LabelSpreading's unknown kernel");
+}
+
 void testSolvers18() {
   std::printf("v0.18 solvers and neighbour transforms\n");
   // The neighbour graphs: points 0, 1 and 3.
@@ -3978,6 +4098,7 @@ int main(int argc, char** argv) {
       testProjections17();
       testKernels17();
       testSolvers18();
+      testProbabilistic19();
       testOutputCode();
       testErrors();
       testIntegrity();

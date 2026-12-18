@@ -300,7 +300,7 @@ bool parseField(const std::string& name, const char* begin, const char* end, Val
 
 bool knownTask(const std::string& t) {
   for (Task k : {Task::Classification, Task::Regression, Task::AnomalyDetection, Task::Transform, Task::Clustering,
-                 Task::Neighbors}) {
+                 Task::Neighbors, Task::Density}) {
     if (t == taskName(k)) return true;
   }
   return false;

@@ -578,6 +578,18 @@ class NeighbourSearch {
   virtual double distanceScale(const double* x) const = 0;
 };
 std::unique_ptr<NeighbourSearch> makeNeighbourSearch(const StepInput& in);
+// scikit-learn's pairwise kernels between a row and stored points
+// (Projections.cpp; KernelPCA's): the fields "kernel" (linear, poly, rbf,
+// sigmoid, cosine, laplacian), "gamma", "degree", "coef0" and "points".
+class PairwiseKernel {
+ public:
+  virtual ~PairwiseKernel() = default;
+  virtual size_t points() const = 0;
+  // K[i] = k(x, points[i]); E[i], when E is given, the size of the terms
+  // behind it.
+  virtual void values(const double* x, double* K, double* E) const = 0;
+};
+std::unique_ptr<PairwiseKernel> makePairwiseKernel(const Value& json, const std::string& path, size_t width);
 // KNeighborsTransformer, RadiusNeighborsTransformer: the neighbour graph,
 // a column per stored point.
 std::unique_ptr<Transformer> makeNeighborsTransformer(const StepInput& in);
@@ -585,6 +597,16 @@ std::unique_ptr<Transformer> makeNeighborsTransformer(const StepInput& in);
 // rows.
 std::unique_ptr<Transformer> makeIsomap(const StepInput& in);
 std::unique_ptr<Transformer> makeLocallyLinearEmbedding(const StepInput& in);
+
+// Probabilistic.cpp (0.19): GaussianMixture and BayesianGaussianMixture,
+// QuadraticDiscriminantAnalysis, EllipticEnvelope, KernelRidge,
+// KernelDensity, LabelPropagation and LabelSpreading.
+std::unique_ptr<Estimator> makeGaussianMixture(const StepInput& in);
+std::unique_ptr<Estimator> makeQuadraticDiscriminantAnalysis(const StepInput& in);
+std::unique_ptr<Estimator> makeEllipticEnvelope(const StepInput& in);
+std::unique_ptr<Estimator> makeKernelRidge(const StepInput& in);
+std::unique_ptr<Estimator> makeKernelDensity(const StepInput& in);
+std::unique_ptr<Estimator> makeLabelPropagation(const StepInput& in);
 
 // Transforms that run a solver on each row (Solvers.cpp): NMF and
 // MiniBatchNMF; SparseCoder and the dictionary learners; and
