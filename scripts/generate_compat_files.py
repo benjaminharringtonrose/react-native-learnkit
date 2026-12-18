@@ -65,6 +65,7 @@ def models():
     from sklearn.linear_model import LogisticRegression, PoissonRegressor, RidgeClassifierCV
     from sklearn.naive_bayes import CategoricalNB, GaussianNB
     from sklearn.neighbors import KNeighborsClassifier, NearestNeighbors
+    from sklearn.multioutput import ClassifierChain, MultiOutputClassifier
     from sklearn.neural_network import MLPClassifier
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import OneHotEncoder, StandardScaler
@@ -135,6 +136,13 @@ def models():
         ("iris_adaboost", AdaBoostClassifier(n_estimators=10, random_state=0), Xi, yi),
         ("diabetes_bagging", BaggingRegressor(n_estimators=5, max_samples=0.8, random_state=0), Xd, yd),
         ("iris_categorical_nb", CategoricalNB(), (Xi * 2).round().astype(int), yi),
+        # From 0.15 (schema_version 3).
+        ("iris_multi_output_forest", RandomForestClassifier(n_estimators=4, max_depth=3, random_state=0), Xi,
+         np.column_stack([yi, (Xi.iloc[:, 0] > 5.8).astype(int)])),
+        ("iris_multi_output_logistic", MultiOutputClassifier(LogisticRegression(max_iter=1000)), Xi,
+         np.column_stack([yi, (Xi.iloc[:, 0] > 5.8).astype(int)])),
+        ("iris_classifier_chain", ClassifierChain(LogisticRegression(max_iter=1000), order=[1, 0]), Xi,
+         np.column_stack([(yi == 0).astype(int), (Xi.iloc[:, 0] > 5.8).astype(int)])),
     ]
     try:
         import lightgbm
