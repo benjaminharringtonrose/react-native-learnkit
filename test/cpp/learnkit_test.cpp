@@ -1418,6 +1418,28 @@ void testPreprocessing16() {
       },
       "'steps[0].func' must be null or one of exp", "FunctionTransformer unknown function");
 
+  // A ColumnTransformer branch's weight; FeatureUnion reads every column.
+  auto weighted = pipeline(2,
+                           "[{\"type\": \"ColumnTransformer\", \"transformers\": [{\"name\": \"a\", \"columns\": [1], "
+                           "\"steps\": [], \"weight\": -2}, {\"name\": \"b\", \"columns\": [0], \"steps\": []}]}]",
+                           kTransform);
+  check(sameValues(runRows(*weighted, Method::Transform, {3, 1.5}), {-3, 3}), "ColumnTransformer weight");
+  auto onion = pipeline(2,
+                        "[{\"type\": \"FeatureUnion\", \"transformers\": [{\"name\": \"a\", \"steps\": []}, "
+                        "{\"name\": \"b\", \"steps\": [{\"type\": \"FunctionTransformer\", \"func\": "
+                        "\"square\", \"inverse_func\": null}], \"weight\": 0.5}]}]",
+                        kTransform);
+  check(sameValues(runRows(*onion, Method::Transform, {3, -2}), {3, -2, 4.5, 2}),
+        "FeatureUnion: every column, weighted");
+  throwsWith(
+      [&] {
+        pipeline(1,
+                 "[{\"type\": \"FeatureUnion\", \"transformers\": [{\"name\": \"a\", \"steps\": "
+                 "[], \"weight\": \"x\"}]}]",
+                 kTransform);
+      },
+      "weight", "FeatureUnion weight must be a number");
+
   // Multilabel RidgeClassifier: a decision per label, two labels included.
   const std::string v3 = "\"format\": \"learnkit\", \"schema_version\": 3";
   const std::string features = "[{\"name\": \"x0\", \"type\": \"number\"}]";
@@ -1692,7 +1714,7 @@ void testErrors() {
   throwsWith([] { load("[1, 2]"); }, "JSON object", "not an object");
   throwsWith([] { load(doc("\"format\": \"onnx\", \"schema_version\": 1")); }, "not a learnkit model file",
              "wrong format");
-  throwsWith([] { load(doc("\"format\": \"learnkit\", \"schema_version\": 4")); }, "upgrade react-native-learnkit",
+  throwsWith([] { load(doc("\"format\": \"learnkit\", \"schema_version\": 5")); }, "upgrade react-native-learnkit",
              "newer schema");
   throwsWith([] { load(doc("\"format\": \"learnkit\", \"schema_version\": 1.5")); }, "positive integer",
              "fractional schema");

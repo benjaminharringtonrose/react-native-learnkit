@@ -55,7 +55,7 @@ each other, and both check `schema_version`.
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `format` | `"learnkit"` | yes | Identifies the file |
-| `schema_version` | integer | yes | Version of this spec: 1, 2 for a file with [packed arrays](#packed-arrays), or 3 for a classifier with several outputs. The runtime refuses a file newer than it reads |
+| `schema_version` | integer | yes | Version of this spec: 1, 2 for a file with [packed arrays](#packed-arrays), 3 for a classifier with several outputs, or 4 for a `ColumnTransformer` with weights. The runtime refuses a file newer than it reads |
 | `exporter_version` | string | yes | `learnkit-export` version that wrote the file |
 | `sklearn_version` | string | yes | scikit-learn version the model was fitted with |
 | `metadata` | object | no | The app's own fields, written at export and read as `model.metadata`. Any JSON object; the runtime only checks that it is one |
@@ -256,6 +256,14 @@ index) and the transformers it runs on them in order (`[]` for
 transformer selects are dropped (`remainder="drop"`); `"drop"` transformers
 and ones that select no columns are left out. A nested `Pipeline` is
 flattened into `steps`, and an identity `FunctionTransformer` is left out.
+A transformer may carry a `weight` (its `transformer_weights` entry;
+`schema_version` 4): its output columns are each multiplied by it, as
+scikit-learn's `res * weight`.
+
+`FeatureUnion` is written the same way, as `{ "name", "steps" }` (and an
+optional `weight`, which needs no new version: an older runtime refuses the
+step) with no `columns`: every transformer reads every input column.
+`"drop"` transformers are left out, and `"passthrough"` is `[]`.
 
 A vectorizer's output is mostly zeros. The runtime keeps it as the
 nonzero values and their columns, as scikit-learn's sparse rows do, through
@@ -677,6 +685,9 @@ scikit-learn has more (`PCA.score_samples`). Every other transform listed on thi
 - Version 3 adds classifiers with several outputs (`output.classes` a list
   per output; react-native-learnkit 0.15). The exporter writes 3 only for
   such a file.
+- Version 4 adds a `ColumnTransformer` transformer's `weight`
+  (react-native-learnkit 0.16): an older runtime would ignore the field and
+  give unweighted outputs. The exporter writes 4 only for such a file.
 - Adding an optional field doesn't change the version. Changing the meaning of
   a field, or adding a required one, does. A new step kind doesn't: an older
   runtime refuses a file with a step it doesn't know and names the step.

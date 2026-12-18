@@ -83,6 +83,7 @@ const std::vector<StepKind>& stepKinds() {
       {"OrdinalEncoder", Role::Transformer, makeOrdinalEncoder, nullptr},
       {"TargetEncoder", Role::Transformer, makeTargetEncoder, nullptr},
       {"ColumnTransformer", Role::Transformer, makeColumnTransformer, nullptr},
+      {"FeatureUnion", Role::Transformer, makeFeatureUnion, nullptr},
       {"Binarizer", Role::Transformer, makeBinarizer, nullptr},
       {"Normalizer", Role::Transformer, makeNormalizer, nullptr},
       {"KBinsDiscretizer", Role::Transformer, makeKBinsDiscretizer, nullptr},

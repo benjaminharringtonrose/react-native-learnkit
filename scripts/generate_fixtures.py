@@ -112,7 +112,7 @@ from sklearn.neighbors import (
     RadiusNeighborsClassifier,
     RadiusNeighborsRegressor,
 )
-from sklearn.pipeline import make_pipeline
+from sklearn.pipeline import FeatureUnion, make_pipeline, make_union
 from sklearn.preprocessing import (
     FunctionTransformer,
     LabelBinarizer,
@@ -355,6 +355,13 @@ def churn_regression():
     return X, target
 
 
+def churn_strings():
+    """churn()'s string columns alone, for steps that read every column as
+    categories."""
+    X, y = churn(seed=6)
+    return X[["plan", "region", "device"]], y
+
+
 def churn_categorical():
     """churn() with pandas category dtypes, for categorical_features="from_dtype"."""
     X, y = churn(seed=8)
@@ -526,6 +533,26 @@ def fixtures():
     add("function_in_columns",
         make_pipeline(make_column_transformer((FunctionTransformer(np.tanh), slice(0, 4)), remainder="passthrough"),
                       Ridge()), diabetes())
+
+    # FeatureUnion: every branch on every column, side by side, with weights.
+    add("feature_union", make_union(StandardScaler(), MinMaxScaler()), diabetes())
+    add("feature_union_weights",
+        make_pipeline(FeatureUnion([("std", StandardScaler()), ("raw", "passthrough"), ("gone", "drop"),
+                                    ("pca", PCA(n_components=3))],
+                                   transformer_weights={"std": 2.5, "pca": 0.3}), Ridge()), diabetes())
+    add("feature_union_missing",
+        make_pipeline(make_union(SimpleImputer(), MissingIndicator()), LogisticRegression(max_iter=2000)),
+        with_missing())
+    add("feature_union_categories",
+        make_pipeline(FeatureUnion([("onehot", OneHotEncoder(handle_unknown="ignore")),
+                                    ("ordinal", OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1,
+                                                               encoded_missing_value=-2))],
+                                   transformer_weights={"ordinal": 0.5}),
+                      LogisticRegression(max_iter=2000)), churn_strings())
+    # ColumnTransformer with transformer_weights (schema_version 4).
+    add("column_transformer_weights",
+        make_pipeline(ColumnTransformer([("a", StandardScaler(), slice(0, 5)), ("b", "passthrough", slice(5, 8))],
+                                        transformer_weights={"a": 3.0, "b": -0.25}), Ridge()), diabetes())
 
     # MissingIndicator alone: a 0/1 column per column it flags.
     add("missing_indicator", MissingIndicator(), with_missing())

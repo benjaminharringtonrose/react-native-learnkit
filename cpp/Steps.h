@@ -401,6 +401,7 @@ std::unique_ptr<Transformer> makeOneHotEncoder(const StepInput& in);
 std::unique_ptr<Transformer> makeOrdinalEncoder(const StepInput& in);
 std::unique_ptr<Transformer> makeTargetEncoder(const StepInput& in);
 std::unique_ptr<Transformer> makeColumnTransformer(const StepInput& in);
+std::unique_ptr<Transformer> makeFeatureUnion(const StepInput& in);
 
 // Vectorizers.cpp
 std::unique_ptr<Transformer> makeCountVectorizer(const StepInput& in);

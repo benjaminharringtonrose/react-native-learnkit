@@ -71,7 +71,8 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `MultiOutputRegressor`, and `LinearRegression`, `Ridge`, `Lasso`, `ElasticNet`, decision trees, random forests and extra trees fitted on several targets | `predict` (an array per row) |
 | `TransformedTargetRegressor` (one target; `func`/`inverse_func` numpy functions such as `np.log1p`/`np.expm1`, or a `StandardScaler`, `MinMaxScaler`, `MaxAbsScaler` or `RobustScaler` on the target) | `predict` |
 | `OneHotEncoder`, `OrdinalEncoder` (string and number categories; `drop`, infrequent categories, every `handle_unknown`) | `transform`, `inverse_transform` (without infrequent categories) |
-| `ColumnTransformer` (`remainder` `"drop"`, `"passthrough"` or a transformer) | all |
+| `ColumnTransformer` (`remainder` `"drop"`, `"passthrough"` or a transformer; `transformer_weights`) | all |
+| `FeatureUnion` (`"drop"`, `"passthrough"`, `transformer_weights`) | all |
 | `CountVectorizer` (`analyzer="word"` with the default token pattern or `r"(?u)\b\w+\b"`, `lowercase`, `ngram_range`, `stop_words`, `binary`; alone, first in a `Pipeline`, or on one text column of a `ColumnTransformer`) | `transform` |
 | `TfidfVectorizer` (`CountVectorizer`'s settings, plus `norm="l1"`, `"l2"` or `None`, `use_idf`, `smooth_idf`, `sublinear_tf`) | `transform` |
 | `TfidfTransformer` (`norm`, `use_idf`, `smooth_idf`, `sublinear_tf`; after a `CountVectorizer` or on numeric columns) | `transform` |

@@ -18,6 +18,7 @@ from ._format import (
     FORMAT,
     METHODS,
     MULTI_OUTPUT_SCHEMA_VERSION,
+    WEIGHTS_SCHEMA_VERSION,
     PACKED_SCHEMA_VERSION,
     PLAIN_SCHEMA_VERSION,
     SKLEARN_TESTED,
@@ -339,6 +340,17 @@ def _sample(estimator, X, methods, feature_names, features):
     return {"inputs": inputs, "outputs": outputs}
 
 
+def _weighted_columns(node):
+    """Whether a ColumnTransformer anywhere in the steps weights a branch."""
+    if isinstance(node, dict):
+        if node.get("type") == "ColumnTransformer" and any("weight" in t for t in node["transformers"]):
+            return True
+        return any(_weighted_columns(v) for v in node.values())
+    if isinstance(node, list):
+        return any(_weighted_columns(v) for v in node)
+    return False
+
+
 MULTILABEL = ("OneVsRestClassifier", "MLPClassifier", "RidgeClassifier", "RidgeClassifierCV")
 
 
@@ -505,7 +517,9 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
 
     doc = {
         "format": FORMAT,
-        "schema_version": MULTI_OUTPUT_SCHEMA_VERSION
+        "schema_version": WEIGHTS_SCHEMA_VERSION
+        if _weighted_columns(exported)
+        else MULTI_OUTPUT_SCHEMA_VERSION
         if multi_output
         else PACKED_SCHEMA_VERSION
         if packed_count

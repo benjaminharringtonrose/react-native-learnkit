@@ -152,6 +152,23 @@ def input_kinds(step, after=()):
                 if k == "category":
                     kinds[j] = "category"
         return kinds
+    if name == "FeatureUnion":
+        # Every branch reads every column; a column is a category or text
+        # if a branch's first step reads it so, and must not be read as
+        # another kind by another.
+        kinds, read = ["number"] * step.n_features_in_, [None] * step.n_features_in_
+        for branch, steps in _feature_union_branches(step):
+            inner = input_kinds(steps[0], steps[1:]) if steps else None
+            for c in range(step.n_features_in_):
+                kind = inner[c] if inner and inner[c] != "unused" else "number"
+                if read[c] is not None and read[c][0] != kind:
+                    raise ExportError(
+                        f"FeatureUnion: column {c} is read as {read[c][0]} by {read[c][1]!r} and as {kind} by "
+                        f"{branch!r}; the runtime takes one type per column"
+                    )
+                read[c] = (kind, branch)
+                kinds[c] = kind
+        return kinds
     if name == "ColumnTransformer":
         # Each column as its branches read it: one that passes it through
         # gives it the kind the next step reads its output column as. Two
@@ -225,6 +242,13 @@ def input_categories(steps):
             for j, cats in enumerate(inner or []):
                 if cats and out[j] is None:
                     out[j] = cats
+        return out if any(out) else None
+    if name == "FeatureUnion":
+        out = [None] * first.n_features_in_
+        for _, branch in _feature_union_branches(first):
+            for c, cats in enumerate(input_categories(branch) or []):
+                if cats and out[c] is None:
+                    out[c] = cats
         return out if any(out) else None
     if name == "ColumnTransformer":
         out = [None] * first.n_features_in_
@@ -1768,21 +1792,65 @@ def _column_transformer_branches(ct):
     return [(name, steps, columns) for _, name, steps, columns in branches]
 
 
+def _branch_steps(owner, name, steps):
+    docs = []
+    for k, inner in enumerate(steps):
+        fn = exporter_for(inner)
+        if fn is None or not hasattr(inner, "transform") or hasattr(inner, "predict"):
+            raise ExportError(
+                f"{owner} transformer {name!r} step {k} ({type(inner).__name__}) is not supported by "
+                f"learnkit-export; supported steps: {', '.join(supported_steps())}"
+            )
+        docs.append(fn(inner))
+    return docs
+
+
+def _branch_weight(owner, weights, name):
+    """transformer_weights' entry for a branch, or None: scikit-learn
+    multiplies the branch's output by it (`res * weight`)."""
+    weight = (weights or {}).get(name)
+    if weight is None:
+        return None
+    return _float(weight, f"{owner}.transformer_weights[{name!r}]")
+
+
 @register("ColumnTransformer")
 def _column_transformer(step):
     transformers = []
     for name, steps, columns in _column_transformer_branches(step):
-        docs = []
-        for k, inner in enumerate(steps):
-            fn = exporter_for(inner)
-            if fn is None or not hasattr(inner, "transform") or hasattr(inner, "predict"):
-                raise ExportError(
-                    f"ColumnTransformer transformer {name!r} step {k} ({type(inner).__name__}) is not supported by "
-                    f"learnkit-export; supported steps: {', '.join(supported_steps())}"
-                )
-            docs.append(fn(inner))
-        transformers.append({"name": str(name), "columns": columns, "steps": docs})
+        branch = {"name": str(name), "columns": columns, "steps": _branch_steps("ColumnTransformer", name, steps)}
+        weight = _branch_weight("ColumnTransformer", step.transformer_weights, name)
+        if weight is not None:
+            branch["weight"] = weight  # schema_version 4
+        transformers.append(branch)
     return {"type": "ColumnTransformer", "transformers": transformers}
+
+
+def _feature_union_branches(union):
+    """(name, steps) per FeatureUnion transformer that outputs columns, in
+    order; "passthrough" is a branch of no steps."""
+    out = []
+    for name, trans in union.transformer_list:
+        if trans is None or (isinstance(trans, str) and trans == "drop"):
+            continue
+        out.append((name, flatten(trans)))
+    return out
+
+
+@register("FeatureUnion")
+def _feature_union(step):
+    # Each branch reads every column; the outputs side by side, each times
+    # its weight.
+    transformers = []
+    for name, steps in _feature_union_branches(step):
+        branch = {"name": str(name), "steps": _branch_steps("FeatureUnion", name, steps)}
+        weight = _branch_weight("FeatureUnion", step.transformer_weights, name)
+        if weight is not None:
+            branch["weight"] = weight
+        transformers.append(branch)
+    if not transformers:
+        raise ExportError("FeatureUnion drops every transformer, so it outputs no columns")
+    return {"type": "FeatureUnion", "transformers": transformers}
 
 
 def _preprocessor_steps(step):
