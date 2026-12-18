@@ -1418,6 +1418,45 @@ void testPreprocessing16() {
       },
       "'steps[0].func' must be null or one of exp", "FunctionTransformer unknown function");
 
+  // QuantileTransformer: interp both ways, 0 and 1 at the ends.
+  const std::string quantile =
+      "[{\"type\": \"QuantileTransformer\", \"output_distribution\": \"uniform\", \"references\": [0, 0.5, 1], "
+      "\"quantiles\": [[0, 2, 2]]}]";
+  auto qt = pipeline(1, quantile, kTransform);
+  check(sameValues(runRows(*qt, Method::Transform, {1, -5, 2, 9, nan}), {0.25, 0, 1, 1, nan}),
+        "QuantileTransformer uniform: repeated quantiles, ends, NaN");
+  check(sameValues(runRows(*qt, Method::InverseTransform, {0.25, 1}), {1, 2}), "QuantileTransformer inverse");
+  auto qn = pipeline(1,
+                     "[{\"type\": \"QuantileTransformer\", \"output_distribution\": \"normal\", \"references\": "
+                     "[0, 1], \"quantiles\": [[0, 1]]}]",
+                     kTransform);
+  const auto z = runRows(*qn, Method::Transform, {0.5, 100});
+  check(z[0] == 0 && z[1] > 5.19 && z[1] < 5.2, "QuantileTransformer normal: the median at 0, clipped above");
+  throwsWith(
+      [&] {
+        pipeline(1,
+                 "[{\"type\": \"QuantileTransformer\", \"output_distribution\": \"uniform\", "
+                 "\"references\": [0, 1], \"quantiles\": [[1, 0]]}]",
+                 kTransform);
+      },
+      "must be finite numbers in rising order", "QuantileTransformer quantiles out of order");
+  throwsWith(
+      [&] {
+        pipeline(1,
+                 "[{\"type\": \"QuantileTransformer\", \"output_distribution\": \"uniform\", "
+                 "\"references\": [0, 0.5, 1], \"quantiles\": [[0, 1]]}]",
+                 kTransform);
+      },
+      "references has 3", "QuantileTransformer quantiles per reference");
+  throwsWith(
+      [&] {
+        pipeline(1,
+                 "[{\"type\": \"QuantileTransformer\", \"output_distribution\": \"gamma\", "
+                 "\"references\": [0, 1], \"quantiles\": [[0, 1]]}]",
+                 kTransform);
+      },
+      "output_distribution", "QuantileTransformer distribution");
+
   // A ColumnTransformer branch's weight; FeatureUnion reads every column.
   auto weighted = pipeline(2,
                            "[{\"type\": \"ColumnTransformer\", \"transformers\": [{\"name\": \"a\", \"columns\": [1], "
@@ -2313,11 +2352,11 @@ void testInspect() {
   // A step this runtime lacks, nested in an ensemble, and one at the top.
   const ModelInfo future = inspect(doc(
       kHeader, "[{\"name\": \"x\", \"type\": \"number\"}]",
-      "[{\"type\": \"QuantileTransformer\", \"quantiles\": [[0, 1]]}, {\"type\": \"VotingRegressor\", \"estimators\": "
+      "[{\"type\": \"FutureTransformer\", \"quantiles\": [[0, 1]]}, {\"type\": \"VotingRegressor\", \"estimators\": "
       "[{\"name\": \"a\", \"steps\": [{\"type\": \"GaussianProcessRegressor\", \"fit_X\": [[1]]}]}]}]"));
-  check(!future.supported() && future.steps == std::vector<std::string>{"QuantileTransformer", "VotingRegressor"} &&
-            future.unsupportedSteps == std::vector<std::string>{"QuantileTransformer", "GaussianProcessRegressor"} &&
-            has(future, "this runtime can't run QuantileTransformer, GaussianProcessRegressor; upgrade"),
+  check(!future.supported() && future.steps == std::vector<std::string>{"FutureTransformer", "VotingRegressor"} &&
+            future.unsupportedSteps == std::vector<std::string>{"FutureTransformer", "GaussianProcessRegressor"} &&
+            has(future, "this runtime can't run FutureTransformer, GaussianProcessRegressor; upgrade"),
         "inspect names unsupported steps, nested ones too");
   check(has(inspect(doc("\"format\": \"learnkit\", \"schema_version\": 99")),
             "schema_version 99 but this runtime reads up to"),

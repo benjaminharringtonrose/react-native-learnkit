@@ -92,6 +92,7 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `KBinsDiscretizer` (every strategy; `"ordinal"`, `"onehot"`, `"onehot-dense"`; `dtype` float64 or float32) | `transform`, `inverse_transform` |
 | `PolynomialFeatures` (`degree` a number or `(min, max)`, `interaction_only`, `include_bias`) | `transform` |
 | `PowerTransformer` (`"yeo-johnson"`, `"box-cox"`, with or without `standardize`) | `transform`, `inverse_transform` |
+| `QuantileTransformer` (`"uniform"` and `"normal"`) | `transform`, `inverse_transform` |
 | `FunctionTransformer` with an element-wise numpy function each way (`np.log1p`, `np.exp`, `np.sqrt`, ...; the list is in the model format), or none | `transform`, `inverse_transform` |
 | `PCA`, `IncrementalPCA` (with or without `whiten`), `TruncatedSVD` | `transform`, `inverse_transform` (`PCA` files from 0.11) |
 | `TargetEncoder` (binary, multiclass and continuous targets; string and number categories) | `transform` |

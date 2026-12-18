@@ -89,6 +89,7 @@ const std::vector<StepKind>& stepKinds() {
       {"KBinsDiscretizer", Role::Transformer, makeKBinsDiscretizer, nullptr},
       {"PolynomialFeatures", Role::Transformer, makePolynomialFeatures, nullptr},
       {"PowerTransformer", Role::Transformer, makePowerTransformer, nullptr},
+      {"QuantileTransformer", Role::Transformer, makeQuantileTransformer, nullptr},
       {"FunctionTransformer", Role::Transformer, makeFunctionTransformer, nullptr},
       {"PCA", Role::Transformer, makePCA, nullptr},
       {"IncrementalPCA", Role::Transformer, makePCA, nullptr},

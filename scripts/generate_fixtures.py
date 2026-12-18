@@ -115,6 +115,7 @@ from sklearn.neighbors import (
 from sklearn.pipeline import FeatureUnion, make_pipeline, make_union
 from sklearn.preprocessing import (
     FunctionTransformer,
+    QuantileTransformer,
     LabelBinarizer,
     LabelEncoder,
     MultiLabelBinarizer,
@@ -355,6 +356,12 @@ def churn_regression():
     return X, target
 
 
+def repeated_values():
+    """Diabetes data rounded to few distinct values, so quantiles repeat."""
+    X, y = diabetes()
+    return (X * 20).round(), y
+
+
 def churn_strings():
     """churn()'s string columns alone, for steps that read every column as
     categories."""
@@ -523,6 +530,16 @@ def fixtures():
     add("simple_imputer_median", SimpleImputer(strategy="median"), with_missing())
     add("simple_imputer_most_frequent", SimpleImputer(strategy="most_frequent"), with_missing())
     add("simple_imputer_constant", SimpleImputer(strategy="constant", fill_value=-7.5), with_missing())
+    # QuantileTransformer, both distributions; rows past the quantiles clip.
+    def wide(X):
+        return X * 3 - X.mean()
+    add("quantile_uniform", QuantileTransformer(n_quantiles=100), diabetes(), extra=wide)
+    add("quantile_normal", QuantileTransformer(output_distribution="normal"), cancer(), extra=wide)
+    add("quantile_repeats", QuantileTransformer(n_quantiles=50), repeated_values(), extra=wide)
+    add("quantile_missing", make_pipeline(QuantileTransformer(output_distribution="normal", n_quantiles=200),
+                                          SimpleImputer(), LogisticRegression(max_iter=2000)), with_missing())
+    add("quantile_logistic", make_pipeline(QuantileTransformer(), LogisticRegression(max_iter=2000)), cancer())
+
     # FunctionTransformer with numpy functions (each way, for inverse_transform).
     add("function_log1p", FunctionTransformer(np.log1p, inverse_func=np.expm1), cancer())
     add("function_sqrt_missing", FunctionTransformer(np.sqrt), with_missing())

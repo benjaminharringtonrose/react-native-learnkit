@@ -1353,6 +1353,18 @@ def _calibrated_classifier(step):
     return {"type": "CalibratedClassifierCV", "method": step.calibrated_classifiers_[0].method, "calibrated": folds}
 
 
+@register("QuantileTransformer")
+def _quantile_transformer(step):
+    # quantiles_ is (n_quantiles, n_features): written per column.
+    quantiles = np.asarray(step.quantiles_, dtype=np.float64)
+    return {
+        "type": "QuantileTransformer",
+        "output_distribution": step.output_distribution,
+        "references": _floats(step.references_, "QuantileTransformer.references_"),
+        "quantiles": [_floats(quantiles[:, j], f"QuantileTransformer.quantiles_[:, {j}]") for j in range(quantiles.shape[1])],
+    }
+
+
 # The element-wise numpy functions a FunctionTransformer may use, by the
 # name the file gives them (cpp/Preprocessing.cpp, unaryNames()).
 NUMPY_FUNCTIONS = {
