@@ -170,6 +170,7 @@ All read-only.
 | `outputNames` | `ClassLabel[] \| undefined` | each output's name, when the file has them (a multilabel model exported with a `MultiLabelBinarizer` as `target_encoder`) |
 | `targets` | `number` | values `predict` gives per row: 1, a multi-output regressor's number of targets, or a multi-output classifier's number of outputs |
 | `featureNames` | `string[]` | input columns, in order |
+| `numFeatures` | `number` | how many input columns (`featureNames.length`) |
 | `featureTypes` | `FeatureType[]` | `'number'`, `'category'` or `'text'` per input column |
 | `featureCategories` | `Record<string, string[]>` | the fitted strings of each category feature |
 | `optionalFeatures` | `string[]` | features a row may leave out (a `DictVectorizer`'s keys): a left-out number is 0, a left-out category an unknown string. Empty for most models |

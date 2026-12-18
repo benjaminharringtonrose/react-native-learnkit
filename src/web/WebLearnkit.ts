@@ -330,6 +330,9 @@ class WebModel {
   get methods(): Info['methods'] {
     return [...this.info.methods];
   }
+  get numFeatures(): number {
+    return this.info.featureNames.length;
+  }
   get featureNames(): string[] {
     return [...this.info.featureNames];
   }

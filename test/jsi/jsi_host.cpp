@@ -10,6 +10,7 @@
 //   LIB                        directory of the compiled TypeScript (lib/commonjs)
 //   evalModule(path, require)  evaluate a CommonJS file, returns module.exports
 #include <hermes/hermes.h>
+#include <jsi/instrumentation.h>
 #include <jsi/jsi.h>
 
 #include <chrono>
@@ -75,6 +76,15 @@ int main(int argc, char** argv) {
   jsi::Object g = rt.global();
   g.setProperty(rt, "FIXTURES", jsi::String::createFromUtf8(rt, argv[2]));
   g.setProperty(rt, "LIB", jsi::String::createFromUtf8(rt, argv[3]));
+  // The memory outside the JS heap the collector has been told of.
+  g.setProperty(rt, "externalBytes",
+                jsi::Function::createFromHostFunction(
+                    rt, jsi::PropNameID::forAscii(rt, "externalBytes"), 0,
+                    [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
+                      const auto info = rt.instrumentation().getHeapInfo(false);
+                      const auto it = info.find("hermes_externalBytes");
+                      return it == info.end() ? jsi::Value::undefined() : jsi::Value(static_cast<double>(it->second));
+                    }));
   g.setProperty(
       rt, "print",
       jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "print"), 1,

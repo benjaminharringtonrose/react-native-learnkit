@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <exception>
 #include <mutex>
 #include <string>
@@ -111,6 +113,31 @@ void readRowObject(jsi::Runtime& rt, const jsi::Object& row, size_t r, const Mod
   }
 }
 
+// A Float64Array's values where they are, in its buffer. `length` and
+// `byteOffset` are properties JS can shadow, so they are checked against the
+// buffer by dividing: a product could wrap past the check.
+struct Float64View {
+  const double* data = nullptr;
+  size_t length = 0;
+};
+
+Float64View float64View(jsi::Runtime& rt, const jsi::Object& obj, const char* what) {
+  const double length = obj.getProperty(rt, "length").asNumber();
+  const double offset = obj.getProperty(rt, "byteOffset").asNumber();
+  jsi::ArrayBuffer buffer = obj.getProperty(rt, "buffer").asObject(rt).getArrayBuffer(rt);
+  const size_t size = buffer.size(rt);
+  // Written so that NaN fails each test.
+  const bool wholeNumbers = length >= 0 && offset >= 0 && std::floor(length) == length && std::floor(offset) == offset;
+  if (!wholeNumbers || offset > static_cast<double>(size) ||
+      length > static_cast<double>((size - static_cast<size_t>(offset)) / sizeof(double))) {
+    throwJs(rt, std::string(what) + " is out of bounds of its buffer");
+  }
+  Float64View view;
+  view.length = static_cast<size_t>(length);
+  if (view.length > 0) view.data = reinterpret_cast<const double*>(buffer.data(rt) + static_cast<size_t>(offset));
+  return view;
+}
+
 // Reads prediction input: an array of row objects keyed by feature name, or a
 // Float64Array of rows * numFeatures values in feature order (NaN = missing).
 // inverse_transform's is a Float64Array of rows * transform's columns.
@@ -153,18 +180,15 @@ Input readInput(jsi::Runtime& rt, const Model& m, Method method, const jsi::Valu
           }
         }
       }
-      const size_t length = static_cast<size_t>(obj.getProperty(rt, "length").asNumber());
+      const Float64View view = float64View(rt, obj, "Float64Array");
+      const size_t length = view.length;
       if (length % nf != 0) {
         throwJs(rt, "Float64Array length " + std::to_string(length) + " is not a multiple of the model's " +
                         std::to_string(nf) + (inverse ? " transform output columns" : " features"));
       }
       in.rows = length / nf;
       if (length == 0) return in;
-      const size_t offset = static_cast<size_t>(obj.getProperty(rt, "byteOffset").asNumber());
-      jsi::ArrayBuffer buffer = obj.getProperty(rt, "buffer").asObject(rt).getArrayBuffer(rt);
-      if (offset + length * sizeof(double) > buffer.size(rt))
-        throwJs(rt, "Float64Array is out of bounds of its buffer");
-      const auto* p = reinterpret_cast<const double*>(buffer.data(rt) + offset);
+      const double* p = view.data;
       if (copy) {
         in.owned.assign(p, p + length);
         in.data = in.owned.data();
@@ -360,13 +384,69 @@ WorkerPool& workerPool() {
   return *pool;
 }
 
-// Runs `work` on a detached thread, then `finish` on the JS thread through the
+// The threads async calls start on: as many as the pool's workers. A call's
+// job runs on one of them: a model's rows go on to the worker pool (the job
+// waits for them), and loading, selfTest and score run on the job's thread
+// itself. So however many async calls are in flight, the threads are these
+// and the pool's, and the rest of the calls wait their turn in order. Never
+// destroyed, as the pool.
+class JobQueue {
+ public:
+  explicit JobQueue(size_t threads) {
+    for (size_t i = 0; i < threads; ++i) {
+      try {
+        threads_.emplace_back([this] { loop(); });
+      } catch (const std::system_error&) {
+        break;  // the system refuses more threads: the ones it gave will do
+      }
+    }
+  }
+
+  // Runs `job` on one of the threads, or here when the system gave none.
+  void post(std::function<void()> job) {
+    if (threads_.empty()) {
+      job();
+      return;
+    }
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      jobs_.push_back(std::move(job));
+    }
+    wake_.notify_one();
+  }
+
+ private:
+  std::mutex mu_;
+  std::condition_variable wake_;
+  std::deque<std::function<void()>> jobs_;  // guarded by mu_
+  std::vector<std::thread> threads_;
+
+  void loop() {
+    for (;;) {
+      std::function<void()> job;
+      {
+        std::unique_lock<std::mutex> lock(mu_);
+        wake_.wait(lock, [this] { return !jobs_.empty(); });
+        job = std::move(jobs_.front());
+        jobs_.pop_front();
+      }
+      job();
+    }
+  }
+};
+
+JobQueue& jobQueue() {
+  static JobQueue* queue = new JobQueue(std::max<size_t>(1, workerPool().size()));
+  return *queue;
+}
+
+// Runs `work` on a job thread, then `finish` on the JS thread through the
 // dispatcher. Nothing that touches jsi:: runs off the JS thread.
 template <typename Result>
 void runInBackground(JsDispatcher dispatcher, std::shared_ptr<Deferred> deferred, std::function<Result()> work,
                      std::function<jsi::Value(jsi::Runtime&, Result&)> finish) {
-  std::thread([dispatcher = std::move(dispatcher), deferred = std::move(deferred), work = std::move(work),
-               finish = std::move(finish)]() mutable {
+  jobQueue().post([dispatcher = std::move(dispatcher), deferred = std::move(deferred), work = std::move(work),
+                   finish = std::move(finish)]() mutable {
     auto result = std::make_shared<Result>();
     std::string error;
     try {
@@ -392,7 +472,7 @@ void runInBackground(JsDispatcher dispatcher, std::shared_ptr<Deferred> deferred
         rejectWith(rt, deferred, e.what());
       }
     });
-  }).detach();
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -416,7 +496,9 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
     if (name == "isDisposed") return jsi::Value(current() == nullptr);
     if (name == "dispose") {
       auto self = shared_from_this();
-      return fn(rt, "dispose", 0, [self](jsi::Runtime&, const jsi::Value&, const jsi::Value*, size_t) {
+      return fn(rt, "dispose", 0, [self](jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value*, size_t) {
+        // The memory wrapModel() told the collector about is given back.
+        if (&rt == self->home_ && thisVal.isObject()) thisVal.getObject(rt).setExternalMemoryPressure(rt, 0);
         std::shared_ptr<Model> released;
         {
           std::lock_guard<std::mutex> lock(self->mu_);
@@ -514,6 +596,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
           .call(rt, jsi::String::createFromUtf8(rt, m->metadata));
     }
     if (name == "targets") return jsi::Value(static_cast<double>(m->targets));
+    if (name == "numFeatures") return jsi::Value(static_cast<double>(m->numFeatures()));
     if (name == "methods") return stringArray(rt, m->methods);
     if (name == "featureNames") {
       std::vector<std::string> names;
@@ -582,7 +665,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
 
   std::vector<jsi::PropNameID> getPropertyNames(jsi::Runtime& rt) override {
     std::vector<jsi::PropNameID> names;
-    for (const char* n : {"schemaVersion", "exporterVersion", "sklearnVersion", "task", "classes", "outputClasses", "outputNames", "targets",
+    for (const char* n : {"schemaVersion", "exporterVersion", "sklearnVersion", "task", "classes", "outputClasses", "outputNames", "targets", "numFeatures",
                           "metadata", "featureNames", "featureTypes", "featureCategories", "optionalFeatures", "featureNamesOut",
                           "featureTypesOut", "steps", "methods", "hasSample", "isDisposed", "dispose", "selfTest"}) {
       names.push_back(jsi::PropNameID::forAscii(rt, n));
@@ -639,17 +722,13 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
       if (!args[i].isObject() || !isInstanceOf(rt, args[i].asObject(rt), "Float64Array")) {
         throwJs(rt, std::string("score takes ") + what + " as a Float64Array");
       }
-      const jsi::Object obj = args[i].asObject(rt);
-      const size_t length = static_cast<size_t>(obj.getProperty(rt, "length").asNumber());
+      const Float64View view = float64View(rt, args[i].asObject(rt), what);
+      const size_t length = view.length;
       if (length != expected) {
         throwJs(rt, std::string(what) + " has " + std::to_string(length) + " values; the " +
                         std::to_string(call.in.rows) + " rows need " + std::to_string(expected));
       }
-      const size_t offset = static_cast<size_t>(obj.getProperty(rt, "byteOffset").asNumber());
-      jsi::ArrayBuffer buffer = obj.getProperty(rt, "buffer").asObject(rt).getArrayBuffer(rt);
-      if (offset + length * sizeof(double) > buffer.size(rt)) throwJs(rt, std::string(what) + " is out of bounds of its buffer");
-      const auto* p = reinterpret_cast<const double*>(buffer.data(rt) + offset);
-      out.assign(p, p + length);
+      if (length > 0) out.assign(view.data, view.data + length);
     };
     if (scoreTakesTargets(m)) numbers(1, "y", call.in.rows * m.targets, call.y);
     numbers(2, "sampleWeight", call.in.rows, call.weights);
@@ -804,8 +883,16 @@ jsi::Value infoObject(jsi::Runtime& rt, const ModelInfo& info) {
   return o;
 }
 
+// The model as JS sees it. To the collector a host object is a few bytes,
+// whatever it holds, so a dropped model would wait for a collection the
+// small JS heap gives no reason for: it is told the model's size (its
+// file's, which is near enough), until dispose().
 jsi::Value wrapModel(jsi::Runtime& rt, std::shared_ptr<Model> m, const JsDispatcher& dispatcher) {
-  return jsi::Object::createFromHostObject(rt, std::make_shared<ModelHostObject>(std::move(m), dispatcher, rt));
+  const size_t bytes = m->sourceBytes;
+  jsi::Object object =
+      jsi::Object::createFromHostObject(rt, std::make_shared<ModelHostObject>(std::move(m), dispatcher, rt));
+  if (bytes > 0) object.setExternalMemoryPressure(rt, bytes);
+  return object;
 }
 
 }  // namespace

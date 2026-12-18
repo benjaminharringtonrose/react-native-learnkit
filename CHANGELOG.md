@@ -4,6 +4,17 @@
 
 Every model.
 
+- `model.numFeatures`: the number of input columns, without building
+  `featureNames`. The worklet functions and `kneighbors`, `decisionPath` and
+  the staged methods count a `Float64Array`'s rows with it, where they built
+  every feature name on each call.
+- Async calls run on a fixed set of threads (as many as the worker pool's,
+  at most 4) and queue for them in order. Each call used to start a thread
+  of its own, so many `loadModelAsync` calls at once parsed at once.
+- The JavaScript engine is told each model's size, so a model dropped
+  without `dispose()` is collected as native memory adds up.
+- A `Float64Array` whose `length` or `byteOffset` has been redefined can no
+  longer pass the bounds check by overflowing it.
 - The other clusterers with a `predict`: `AffinityPropagation` and
   `MeanShift` (the nearest centre), `Birch` (the nearest subcluster's
   cluster; `transform`, the distance to each subcluster) and

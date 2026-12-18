@@ -92,7 +92,7 @@ forest's `numThreads` has no counterpart. Sync calls run on the calling thread. 
 |---|---|
 | `format` | `metadata.library` (`'xgboost'` or `'lightgbm'`) |
 | `objective` | `metadata.objective` |
-| `numFeatures`, `featureNames` | `featureNames.length`, `featureNames` |
+| `numFeatures`, `featureNames` | the same |
 | `numOutputs` | `classes.length` for a classifier, `targets` for a regressor |
 | `numTrees`, `numIterations`, `memoryUsage` | not available |
 | `dispose()` | `dispose()` |

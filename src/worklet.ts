@@ -526,7 +526,7 @@ export function workletInverseTransform(model: WorkletModel, input: InverseRows)
 /** `decisionPath` inside a worklet, shaped as `LearnkitModel.decisionPath`. */
 export function workletDecisionPath(model: WorkletModel, input: Rows): number[][][] {
   'worklet';
-  const rows = input instanceof Float64Array ? input.length / model.featureNames.length : input.length;
+  const rows = input instanceof Float64Array ? input.length / model.numFeatures : input.length;
   return pathsOf(model.decisionPath(input), rows);
 }
 
@@ -539,31 +539,33 @@ export function workletRadiusNeighbors(model: WorkletModel, input: Rows): KNeigh
 /** `stagedPredict` inside a worklet, shaped as `LearnkitModel.stagedPredict`. */
 export function workletStagedPredict<P = Prediction>(model: WorkletModel, input: Rows): P[][] {
   'worklet';
-  const rows = input instanceof Float64Array ? input.length / model.featureNames.length : input.length;
-  const classes = model.classes && model.classes.length > 0 ? model.classes : null;
+  const rows = input instanceof Float64Array ? input.length / model.numFeatures : input.length;
+  // Read once: the model builds the array on each read.
+  const labels = model.classes;
+  const classes = labels && labels.length > 0 ? labels : null;
   return stagedOf(model.stagedPredict(input), rows, 1, classes, true) as P[][];
 }
 
 /** `stagedPredictProba` inside a worklet, shaped as `LearnkitModel.stagedPredictProba`. */
 export function workletStagedPredictProba(model: WorkletModel, input: Rows): number[][][] {
   'worklet';
-  const rows = input instanceof Float64Array ? input.length / model.featureNames.length : input.length;
-  const n = model.classes ? model.classes.length : 0;
+  const rows = input instanceof Float64Array ? input.length / model.numFeatures : input.length;
+  const n = (model.classes ?? []).length;
   return stagedOf(model.stagedPredictProba(input), rows, n, null, false) as number[][][];
 }
 
 /** `stagedDecisionFunction` inside a worklet, shaped as `LearnkitModel.stagedDecisionFunction`. */
 export function workletStagedDecisionFunction(model: WorkletModel, input: Rows): DecisionValues[] {
   'worklet';
-  const rows = input instanceof Float64Array ? input.length / model.featureNames.length : input.length;
-  const n = model.classes ? model.classes.length : 0;
+  const rows = input instanceof Float64Array ? input.length / model.numFeatures : input.length;
+  const n = (model.classes ?? []).length;
   return stagedOf(model.stagedDecisionFunction(input), rows, n > 2 ? n : 1, null, true) as DecisionValues[];
 }
 
 /** `kneighbors` inside a worklet, shaped as `LearnkitModel.kneighbors`. */
 export function workletKNeighbors(model: WorkletModel, input: Rows): KNeighbors {
   'worklet';
-  const rows = input instanceof Float64Array ? input.length / model.featureNames.length : input.length;
+  const rows = input instanceof Float64Array ? input.length / model.numFeatures : input.length;
   return neighborsOf(model.kneighbors(input), rows);
 }
 
