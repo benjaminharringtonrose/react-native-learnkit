@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+Closed-form projections.
+
+- `FastICA`, `FactorAnalysis`, `GaussianRandomProjection`,
+  `SparseRandomProjection`, `NeighborhoodComponentsAnalysis` and `PLSSVD`:
+  `transform`, and `inverse_transform` for FastICA and the random
+  projections. Like `PCA`, they match scikit-learn within the parity
+  tolerance (it multiplies through BLAS).
+- `LinearDiscriminantAnalysis` (every solver): `predict`, `predict_proba`,
+  `predict_log_proba`, `decision_function` and `transform`. Before the final
+  step of a pipeline, or in a `ColumnTransformer`, it runs as its
+  `transform`.
+- `PLSRegression`, `PLSCanonical` and `CCA`: `predict` (one target or
+  several) and `transform`.
+
 ## 0.16.0
 
 The rest of preprocessing.

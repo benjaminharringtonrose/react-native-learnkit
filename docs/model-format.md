@@ -79,6 +79,7 @@ Some of scikit-learn's methods are computed from what a file already holds, so f
 | `predict_log_proba` (0.13) | the final step is `FixedThresholdClassifier` or `TunedThresholdClassifierCV` whose estimator's final step is in one of the rows above | its estimator's `predict_log_proba` |
 | `predict_log_proba` (0.14) | the file lists `predict_proba`, and the final step is `AdaBoostClassifier` | `log(predict_proba)`, as above |
 | `predict_log_proba` (0.14) | the final step is `CategoricalNB`, `NearestCentroid` (Euclidean) or `BaggingClassifier` | `CategoricalNB`: as the other naive Bayes models. `NearestCentroid`: scikit-learn's log-softmax of the scores (`s - max(s)`, then minus `log(sum(exp(...)))`). `BaggingClassifier`: see [Ensembles](#ensembles) |
+| `predict_log_proba` (0.17) | the final step is `LinearDiscriminantAnalysis` | `log(predict_proba)`, a probability of 0 raised to the smallest normal number first, as scikit-learn does |
 | `predict_joint_log_proba` (0.14) | the final step is `GaussianNB`, `MultinomialNB`, `BernoulliNB`, `ComplementNB` or `CategoricalNB`, after any other steps (scikit-learn's `Pipeline` doesn't pass it on; the runtime does) | the joint log likelihood `jll` of [Naive Bayes](#naive-bayes), one value per class |
 | `inverse_transform` (0.11) | a pipeline of transformers, each with an inverse (below), whose `transform` writes numbers only | each step's inverse, last step first, as scikit-learn's `Pipeline.inverse_transform` runs them |
 | `kneighbors` (0.11) | the final step is `KNeighborsClassifier`, `KNeighborsRegressor` or `LocalOutlierFactor`, after any other steps | the `n_neighbors` nearest stored points, as [Nearest neighbours](#nearest-neighbours) finds them |
@@ -106,6 +107,7 @@ Some of scikit-learn's methods are computed from what a file already holds, so f
 | `VarianceThreshold`, `Select*`, `GenericUnivariateSelect`, `RFE`, `RFECV`, `SequentialFeatureSelector` | the kept columns back in place, 0 in the others. A leading selector's dropped columns aren't features of the file, so they aren't in the output |
 | `PCA`, `IncrementalPCA` | `x[j] = sum over i of y[i] * components[i][j]`, then `+ mean[j]`; whitened, each component times `inverse_scale[i]` first. Within the parity tolerance (BLAS). Needs `mean` (files from 0.11) |
 | `TruncatedSVD` | `x[j] = sum over i of y[i] * components[i][j]`. Within the parity tolerance |
+| `FastICA`, `GaussianRandomProjection`, `SparseRandomProjection` | the projection's `inverse` maps, then `* scale` and `+ mean` where present ([Projections](#projections)). Within the parity tolerance |
 
 The other transformers have no `inverse_transform` in scikit-learn (`Binarizer`, `Normalizer`, `PolynomialFeatures`, `ColumnTransformer`, `TargetEncoder`, `TfidfTransformer`, `HashingVectorizer`, the clusterers' distances). The text vectorizers have one that returns each row's terms, which the runtime doesn't offer.
 
@@ -236,7 +238,38 @@ on the machine (see [Parity](#parity)).
 | `PowerTransformer` | `method` (`"yeo-johnson"` or `"box-cox"`), `lambdas` (per column), `mean`, `scale` (per column, the internal `StandardScaler`'s, or both `null` when `standardize=False`) | Yeo-Johnson as scipy writes it: for `x >= 0`, `log1p(x)` when `abs(l) < DBL_EPSILON`, else `expm1(l * log1p(x)) / l`; for `x < 0`, `-expm1((2 - l) * log1p(-x)) / (2 - l)`, or `-log1p(-x)` when `abs(l - 2) <= DBL_EPSILON`. Box-Cox: `log(x)` when `abs(l) < 1e-19`, else `expm1(l * log(x)) / l`. Then `x = x - mean`, `x = x / scale` |
 | `PCA`, `IncrementalPCA` | `components` (`components_`: one row per output column, one value per input column), `offset` (`mean_ @ components_.T`, as scikit-learn subtracts it), `scale` (`sqrt(explained_variance_)`, at least `DBL_EPSILON`, when `whiten=True`; else `null`); for `inverse_transform` (0.11, optional: older files have no `inverse_transform`), `mean` (`mean_`) and `inverse_scale` (`sqrt(explained_variance_)` when `whiten=True`, else `null`) | `y[i] = sum(x * components[i])`, then `y[i] = y[i] - offset[i]`, then `y[i] = y[i] / scale[i]` when `scale` |
 | `TruncatedSVD` | `components` | `y[i] = sum(x * components[i])` |
+| `FastICA`, `FactorAnalysis`, `GaussianRandomProjection`, `SparseRandomProjection`, `NeighborhoodComponentsAnalysis`, `PLSSVD` (0.17) | a [projection](#projections) | as below |
 | `VarianceThreshold`, `SelectKBest`, `SelectPercentile`, `SelectFpr`, `SelectFdr`, `SelectFwe`, `GenericUnivariateSelect`, `SelectFromModel`, `RFE`, `RFECV`, `SequentialFeatureSelector` | `support` (the input columns kept, as `get_support(indices=True)` gives them: increasing, at least one), `allow_nan` (the selector's `allow_nan` tag) | The kept columns, in order. NaN and infinities pass through when `allow_nan`, and are refused otherwise, as in scikit-learn |
+
+### Projections
+
+From 0.17, steps that multiply by fitted matrices share these fields:
+
+- `mean`: `null`, or one number per input column, subtracted first;
+- `scale`: `null`, or one non-zero number per input column, divided by next;
+- `maps`: one or more (at most 8) products applied in turn, each
+  `{"weights": [...], "offset": null | [...]}` with one row of weights per
+  output (as many values as the previous map's outputs, or the input's
+  columns for the first): `y[i] = sum over j of x[j] * weights[i][j]`,
+  summed in order, then `+ offset[i]`;
+- `inverse` (optional): `{"maps": [...]}` from the output back to the input's
+  width, after which the runtime multiplies by `scale` and adds `mean`
+  (`inverse_transform`).
+
+Output columns are named as scikit-learn's: the class name in lower case
+and the index (`fastica0`, ...). scikit-learn computes the products through
+BLAS, so they match within the [parity tolerance](#parity), whose scale is
+the size of the terms behind the output: `(abs(x) + abs(mean)) / abs(scale)`
+per input column, carried through each map as `sum of size[j] * abs(weights[i][j])`
+plus `abs(offset[i])`. They refuse NaN and infinities, as scikit-learn does.
+
+| `type` | `mean` | `scale` | `maps` | `inverse` |
+| --- | --- | --- | --- | --- |
+| `FastICA` | `mean_` when whitened, else `null` | `null` | `components_` | `mixing_` |
+| `FactorAnalysis` | `mean_` | `null` | `components_ / noise_variance_`, then `cov_z.T` as `transform` computes it (`inv(I + Wpsi @ components_.T)`) | none |
+| `GaussianRandomProjection`, `SparseRandomProjection` | `null` | `null` | `components_` (written out in full) | `inverse_components_`, or the pseudo-inverse scikit-learn computes when it wasn't kept |
+| `NeighborhoodComponentsAnalysis` | `null` | `null` | `components_` | none |
+| `PLSSVD` | `_x_mean` | `_x_std` | `x_weights_.T` | none |
 
 `Binarizer`, `Normalizer`, `KBinsDiscretizer` and `PolynomialFeatures` refuse
 NaN and infinities, as scikit-learn does. `PowerTransformer` passes NaN
@@ -330,6 +363,8 @@ within the [parity tolerance](#parity), not bit for bit.
 | `LinearRegression`, `Ridge`, `Lasso`, `ElasticNet`, `SGDRegressor`, `RidgeCV`, `LassoCV`, `ElasticNetCV`, `Lars`, `LarsCV`, `LassoLars`, `LassoLarsCV`, `LassoLarsIC`, `OrthogonalMatchingPursuit`, `OrthogonalMatchingPursuitCV`, `HuberRegressor`, `QuantileRegressor`, `TheilSenRegressor`, `ARDRegression`, `BayesianRidge`, `LinearSVR`, `PassiveAggressiveRegressor`, `MultiTaskLasso`, `MultiTaskElasticNet`, `MultiTaskLassoCV`, `MultiTaskElasticNetCV` | `coef` (per column), `intercept` (number) | `predict` = the decision. The exporter writes a model fitted on several targets as a `MultiOutputRegressor` of one model per target |
 | `PoissonRegressor`, `GammaRegressor`, `TweedieRegressor` | as above, plus `link`: `"log"` or `"identity"` | `predict`: `exp(decision)` for `"log"`, the decision for `"identity"`. The exporter writes the link `predict` inverts: `"log"` for Poisson and Gamma; for Tweedie, its `link`, where `"auto"` is `"identity"` for `power <= 0` and `"log"` above. Other regressors may carry `"link": "identity"` |
 | `LogisticRegression`, `LogisticRegressionCV`, `SGDClassifier`, `LinearSVC`, `RidgeClassifier`, `RidgeClassifierCV`, `Perceptron`, `PassiveAggressiveClassifier` | `coef` (one row of per-column values for two classes, else one row per class), `intercept` (one per row), `proba` (optional, below) | `decision_function` = the decisions (one number per row for two classes). `predict`: `classes[1]` when the decision is above 0 for two classes, else the class with the largest decision (the first on a tie). `predict_proba` when `proba` is present. A multilabel `RidgeClassifier` (`output.classes` a `[0, 1]` per label; from 0.16) has a row per label, two labels included, and no `proba`: `predict` is 1 for each label whose decision is above 0 |
+| `LinearDiscriminantAnalysis` (0.17) | as `LogisticRegression`, with `proba` `"logistic"` for two classes and `"softmax"` for more; `transform`: a [projection](#projections) (`mean` `xbar_` for `solver="svd"`, `null` for `"eigen"`; one map, `scalings_[:, :_max_components].T`), or `null` for `"lsqr"` | `predict`, `decision_function`, `predict_proba` as above; `predict_log_proba` the log of `predict_proba`, a probability of 0 raised to the smallest normal number first; `transform`. Before the final step (in a pipeline or a `ColumnTransformer`) it runs as a transformer: its `transform` |
+| `PLSRegression`, `PLSCanonical`, `CCA` (0.17) | `predict`: a [projection](#projections) to the targets (`mean` `_x_mean`, one map `coef_` with `offset` `intercept_`); `transform`: one to the components (`mean` `_x_mean`, `scale` `_x_std`, one map `x_rotations_.T`) | `predict` (one value per target; `output.targets` for several), `transform` (one target only). They can't come before another step: scikit-learn's `fit_transform` returns both scores |
 | `SGDOneClassSVM` | `coef` (per column), `offset` (`offset_`) | `decision_function` = `sum_j coef[j] * x[j] - offset`. `score_samples`: `decision + offset`. `predict`: 1 when the decision is 0 or above, else -1 |
 
 `RANSACRegressor` has no step of its own: the exporter writes its fitted
@@ -683,8 +718,8 @@ memory) or `"l2"` (numpy's `einsum`, whose SIMD order depends on the CPU),
 between maths libraries), `TfidfTransformer` and `TfidfVectorizer` with
 `norm="l2"` or `sublinear_tf`, and `HashingVectorizer` with `norm="l2"`
 (the compiled sum of squares may use fused multiply-adds; `log`, as
-above), and `PCA`, `IncrementalPCA` and `TruncatedSVD`
-(scikit-learn multiplies through BLAS, whose summation order depends on the
+above), and `PCA`, `IncrementalPCA`, `TruncatedSVD` and the
+[projections](#projections) (scikit-learn multiplies through BLAS, whose summation order depends on the
 library and CPU). Those match within the tolerance above, as does any
 pipeline that contains one. For the projections, `scale` is the size of the
 terms behind the output, `sum |x * components[i]|` plus `|offset[i]|`,

@@ -99,6 +99,10 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `SplineTransformer` (every `extrapolation`, `knots`, `degree`, `include_bias`, `handle_missing`; `sparse_output` written out in full) | `transform` |
 | `FunctionTransformer` with an element-wise numpy function each way (`np.log1p`, `np.exp`, `np.sqrt`, ...; the list is in the model format), or none | `transform`, `inverse_transform` |
 | `PCA`, `IncrementalPCA` (with or without `whiten`), `TruncatedSVD` | `transform`, `inverse_transform` (`PCA` files from 0.11) |
+| `FastICA` (whitened or not), `GaussianRandomProjection`, `SparseRandomProjection` (from v0.17) | `transform`, `inverse_transform` |
+| `FactorAnalysis` (any `rotation`), `NeighborhoodComponentsAnalysis`, `PLSSVD` (from v0.17) | `transform` |
+| `LinearDiscriminantAnalysis` (every `solver` and `shrinkage`; from v0.17) | `predict`, `predict_proba`, `predict_log_proba`, `decision_function`, `transform` (not with `"lsqr"`); before the final step, `transform` |
+| `PLSRegression`, `PLSCanonical`, `CCA` (one target or several; from v0.17) | `predict`, `transform` (one target) |
 | `TargetEncoder` (binary, multiclass and continuous targets; string and number categories) | `transform` |
 | Feature selectors: `VarianceThreshold`, `SelectKBest`, `SelectPercentile`, `SelectFpr`, `SelectFdr`, `SelectFwe`, `GenericUnivariateSelect`, `SelectFromModel`, `RFE`, `RFECV`, `SequentialFeatureSelector` | `transform`, `inverse_transform` |
 

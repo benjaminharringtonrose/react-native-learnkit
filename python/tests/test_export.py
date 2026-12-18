@@ -12,7 +12,7 @@ import pytest
 import sklearn
 from sklearn.cluster import KMeans
 from sklearn.datasets import load_breast_cancer, load_iris
-from sklearn.decomposition import FastICA
+from sklearn.manifold import Isomap
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge, SGDClassifier
@@ -60,8 +60,8 @@ def test_compat_files_from_every_released_exporter():
 
 def test_refuses_unsupported_steps_by_name():
     X, y = iris_frame()
-    pipe = make_pipeline(StandardScaler(), FastICA(n_components=2, random_state=0), LogisticRegression(max_iter=500)).fit(X, y)
-    with pytest.raises(UnsupportedStepError, match=r"step 1 \(FastICA\) is not supported"):
+    pipe = make_pipeline(StandardScaler(), Isomap(n_components=2), LogisticRegression(max_iter=500)).fit(X, y)
+    with pytest.raises(UnsupportedStepError, match=r"step 1 \(Isomap\) is not supported"):
         export(pipe)
 
 
@@ -444,11 +444,11 @@ def test_refuses_boolean_categories():
 
 def test_unsupported_step_inside_column_transformer():
     from sklearn.compose import make_column_transformer
-    from sklearn.decomposition import FastICA
+    from sklearn.manifold import Isomap
 
     X, y = churn_frame()
-    ct = make_column_transformer((FastICA(n_components=1, random_state=0), ["age", "tier"]))
-    with pytest.raises(ExportError, match="ColumnTransformer transformer 'fastica' step 0 \\(FastICA\\) is not supported"):
+    ct = make_column_transformer((Isomap(n_components=1), ["age", "tier"]))
+    with pytest.raises(ExportError, match="ColumnTransformer transformer 'isomap' step 0 \\(Isomap\\) is not supported"):
         build_document(make_pipeline(ct, LogisticRegression()).fit(X, y))
 
 
@@ -634,8 +634,8 @@ def test_refuses_an_unsupported_member_by_name():
     from sklearn.ensemble import VotingRegressor
 
     X, y = iris_frame()
-    model = VotingRegressor([("ica", make_pipeline(FastICA(n_components=2, random_state=0), Ridge()))]).fit(X, y)
-    with pytest.raises(ExportError, match="VotingRegressor estimator 'ica' step 0 \\(FastICA\\) is not supported"):
+    model = VotingRegressor([("iso", make_pipeline(Isomap(n_components=2), Ridge()))]).fit(X, y)
+    with pytest.raises(ExportError, match="VotingRegressor estimator 'iso' step 0 \\(Isomap\\) is not supported"):
         build_document(model)
 
 
@@ -1563,3 +1563,29 @@ def test_dict_vectorizer_keys_are_optional_features():
         build_document(DictVectorizer(dtype=np.float32).fit(X))
     with pytest.raises(ExportError, match="list of strings"):
         build_document(DictVectorizer().fit(X), sample=[{"city": ["a", "b"]}])
+
+
+def test_projections_refuse_float32_fits():
+    from sklearn.decomposition import FastICA
+
+    X, _ = iris_frame()
+    model = FastICA(n_components=2, random_state=0).fit(X.to_numpy(dtype=np.float32))
+    with pytest.raises(ExportError, match="FastICA was fitted on float32 data"):
+        build_document(model)
+
+
+def test_lda_lsqr_has_no_transform():
+    from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
+
+    X, y = iris_frame()
+    doc = build_document(LinearDiscriminantAnalysis(solver="lsqr").fit(X, y))
+    assert "transform" not in doc["output"]["methods"] and doc["steps"][0]["transform"] is None
+
+
+def test_pls_with_several_targets_predicts_each():
+    from sklearn.cross_decomposition import PLSRegression
+
+    X, _ = iris_frame()
+    Y = np.column_stack([X.iloc[:, 0] * 2, X.iloc[:, 1] - 1])
+    doc = build_document(PLSRegression(n_components=2).fit(X.iloc[:, 2:], Y))
+    assert doc["output"]["targets"] == 2 and doc["output"]["methods"] == ["predict"]

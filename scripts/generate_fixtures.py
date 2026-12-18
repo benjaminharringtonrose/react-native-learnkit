@@ -48,7 +48,10 @@ from sklearn.ensemble import (
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer, TransformedTargetRegressor, make_column_transformer
 from sklearn.cluster import KMeans, MiniBatchKMeans
-from sklearn.decomposition import PCA, IncrementalPCA, TruncatedSVD
+from sklearn.cross_decomposition import CCA, PLSSVD, PLSCanonical, PLSRegression
+from sklearn.decomposition import PCA, FactorAnalysis, FastICA, IncrementalPCA, TruncatedSVD
+from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
+from sklearn.random_projection import GaussianRandomProjection, SparseRandomProjection
 from sklearn.feature_extraction import DictVectorizer
 from sklearn.feature_extraction.text import CountVectorizer, HashingVectorizer, TfidfTransformer, TfidfVectorizer
 from sklearn.experimental import enable_iterative_imputer  # noqa: F401
@@ -112,6 +115,7 @@ from sklearn.neighbors import (
     KNeighborsRegressor,
     LocalOutlierFactor,
     NearestNeighbors,
+    NeighborhoodComponentsAnalysis,
     RadiusNeighborsClassifier,
     RadiusNeighborsRegressor,
 )
@@ -1119,6 +1123,39 @@ def fixtures():
         ),
         diabetes(),
     )
+
+    # v0.17's linear projections (within the tolerance, as PCA).
+    add("fast_ica", FastICA(n_components=4, random_state=0), diabetes())
+    add("fast_ica_unwhitened", FastICA(n_components=3, whiten=False, random_state=0, max_iter=400), diabetes())
+    add("fast_ica_logistic", make_pipeline(StandardScaler(), FastICA(n_components=5, random_state=0),
+                                           LogisticRegression(max_iter=1000)), cancer())
+    add("factor_analysis", FactorAnalysis(n_components=3, random_state=0), diabetes())
+    add("factor_analysis_varimax_ridge", make_pipeline(FactorAnalysis(n_components=4, rotation="varimax",
+                                                                      random_state=0), Ridge()), diabetes())
+    add("gaussian_random_projection", GaussianRandomProjection(n_components=5, random_state=0), diabetes())
+    add("sparse_random_projection", SparseRandomProjection(n_components=6, density=0.5, random_state=0),
+        cancer())
+    add("sparse_random_projection_logistic",
+        make_pipeline(StandardScaler(), SparseRandomProjection(n_components=8, random_state=0),
+                      LogisticRegression(max_iter=1000)), cancer())
+    add("nca_logistic", make_pipeline(StandardScaler(), NeighborhoodComponentsAnalysis(n_components=2, random_state=0),
+                                      LogisticRegression(max_iter=1000)), iris())
+    add("nca", NeighborhoodComponentsAnalysis(random_state=0, max_iter=30), iris())
+    add("pls_svd", PLSSVD(n_components=2), two_targets())
+    add("pls_regression", PLSRegression(n_components=3), diabetes())
+    add("pls_regression_unscaled", PLSRegression(n_components=2, scale=False), diabetes())
+    add("pls_regression_two_targets", PLSRegression(n_components=4), two_targets())
+    add("pls_canonical", PLSCanonical(n_components=2), two_targets())
+    add("cca", CCA(n_components=1), diabetes())
+    add("lda", LinearDiscriminantAnalysis(), iris())
+    add("lda_binary", LinearDiscriminantAnalysis(), cancer())
+    add("lda_eigen_shrinkage", LinearDiscriminantAnalysis(solver="eigen", shrinkage="auto"), iris())
+    add("lda_lsqr", LinearDiscriminantAnalysis(solver="lsqr", shrinkage=0.2), cancer())
+    add("lda_then_logistic", make_pipeline(StandardScaler(), LinearDiscriminantAnalysis(n_components=1),
+                                           LogisticRegression(max_iter=1000)), iris())
+    add("lda_in_column_transformer",
+        make_pipeline(ColumnTransformer([("lda", LinearDiscriminantAnalysis(n_components=2), [0, 1, 2, 3])]),
+                      LogisticRegression(max_iter=1000)), iris())
 
     # Ensembles: members are whole pipelines.
     def scaled_logistic():

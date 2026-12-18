@@ -529,6 +529,122 @@ def _truncated_svd(step):
     return {"type": "TruncatedSVD", "components": _components(step, "TruncatedSVD")}
 
 
+def _matrix(values, what, name):
+    """A float64 matrix as rows, refusing a fit computed in float32 (where
+    scikit-learn then projects in float32, which the runtime doesn't repeat)."""
+    arr = values.toarray() if sp.issparse(values) else np.asarray(values)
+    if np.issubdtype(arr.dtype, np.floating) and arr.dtype != np.float64:
+        raise ExportError(
+            f"{name} was fitted on {arr.dtype} data; scikit-learn then projects in {arr.dtype}, which the runtime "
+            "doesn't repeat. Fit it on float64 data"
+        )
+    return [_floats(row, what) for row in np.atleast_2d(arr)]
+
+
+def _projection(name, maps, mean=None, scale=None, inverse=None):
+    """The projection fields (docs/model-format.md, "Projections"): x - mean,
+    / scale, then each (weights, offset) map in turn, weights one row per
+    output; `inverse` the maps back, after which the runtime multiplies by
+    scale and adds mean."""
+
+    def write(ms):
+        return [{"weights": _matrix(w, f"{name} weights", name),
+                 "offset": _optional_floats(o, f"{name} offset")} for w, o in ms]
+
+    doc = {
+        "mean": _optional_floats(mean, f"{name} mean"),
+        "scale": _optional_floats(scale, f"{name} scale"),
+        "maps": write(maps),
+    }
+    if inverse is not None:
+        doc["inverse"] = {"maps": write(inverse)}
+    return doc
+
+
+@register("FastICA")
+def _fast_ica(step):
+    # transform: (X - mean_) @ components_.T (mean only when whitened);
+    # inverse_transform: X @ mixing_.T (+ mean_).
+    mean = step.mean_ if step.whiten else None
+    return {"type": "FastICA", **_projection("FastICA", [(step.components_, None)], mean=mean,
+                                               inverse=[(step.mixing_, None)])}
+
+
+@register("FactorAnalysis")
+def _factor_analysis(step):
+    # transform: ((X - mean_) @ Wpsi.T) @ cov_z, with Wpsi and cov_z as
+    # FactorAnalysis.transform computes them on every call.
+    from scipy import linalg
+
+    comps = np.asarray(step.components_)
+    _matrix(comps, "FactorAnalysis.components_", "FactorAnalysis")
+    Wpsi = comps / step.noise_variance_
+    cov_z = linalg.inv(np.eye(len(comps)) + np.dot(Wpsi, comps.T))
+    return {"type": "FactorAnalysis", **_projection("FactorAnalysis", [(Wpsi, None), (cov_z.T, None)],
+                                                      mean=step.mean_)}
+
+
+@register("GaussianRandomProjection", "SparseRandomProjection")
+def _random_projection(step):
+    # transform: X @ components_.T; inverse_transform: X @ inverse_components_.T,
+    # computed as scikit-learn does when it wasn't kept.
+    name = type(step).__name__
+    inverse = getattr(step, "inverse_components_", None)
+    if inverse is None:
+        inverse = step._compute_inverse_components()
+    return {"type": name, **_projection(name, [(step.components_, None)], inverse=[(inverse, None)])}
+
+
+@register("NeighborhoodComponentsAnalysis")
+def _nca(step):
+    # transform: X @ components_.T
+    return {"type": "NeighborhoodComponentsAnalysis",
+            **_projection("NeighborhoodComponentsAnalysis", [(step.components_, None)])}
+
+
+@register("PLSSVD")
+def _pls_svd(step):
+    # transform: ((X - _x_mean) / _x_std) @ x_weights_
+    return {"type": "PLSSVD", **_projection("PLSSVD", [(np.asarray(step.x_weights_).T, None)],
+                                              mean=step._x_mean, scale=step._x_std)}
+
+
+@register("PLSRegression", "PLSCanonical", "CCA")
+def _pls(step):
+    # predict: (X - _x_mean) @ coef_.T + intercept_; transform:
+    # ((X - _x_mean) / _x_std) @ x_rotations_. (A PLS model can't come
+    # before another step: its fit_transform returns x and y scores.)
+    name = type(step).__name__
+    coef = np.atleast_2d(step.coef_)
+    return {
+        "type": name,
+        "predict": _projection(name, [(coef, np.broadcast_to(step.intercept_, (coef.shape[0],)))],
+                               mean=step._x_mean),
+        "transform": _projection(name, [(np.asarray(step.x_rotations_).T, None)], mean=step._x_mean,
+                                 scale=step._x_std),
+    }
+
+
+@register("LinearDiscriminantAnalysis")
+def _lda(step):
+    # decision_function: X @ coef_.T + intercept_; predict_proba: expit for
+    # two classes ([1 - p, p]), softmax for more; transform: (X - xbar_) @
+    # scalings_ ("svd") or X @ scalings_ ("eigen"), its first
+    # _max_components columns; "lsqr" has none.
+    doc = _classifier(step, "logistic" if len(step.classes_) == 2 else "softmax")
+    doc["transform"] = None
+    if step.solver in ("svd", "eigen"):
+        scalings = np.asarray(step.scalings_)[:, : step._max_components]
+        mean = step.xbar_ if step.solver == "svd" else None
+        doc["transform"] = _projection("LinearDiscriminantAnalysis", [(scalings.T, None)], mean=mean)
+    return doc
+
+
+# Estimators that the runtime runs as a transformer (their transform) when
+# they aren't the final step.
+TRANSFORMING_ESTIMATORS = ("LinearDiscriminantAnalysis",)
+
+
 SELECTORS = (
     "VarianceThreshold",
     "SelectKBest",
@@ -2010,12 +2126,16 @@ def _branch_steps(owner, name, steps):
     docs = []
     for k, inner in enumerate(steps):
         fn = exporter_for(inner)
-        if fn is None or not hasattr(inner, "transform") or hasattr(inner, "predict"):
+        predicts = hasattr(inner, "predict") and type(inner).__name__ not in TRANSFORMING_ESTIMATORS
+        if fn is None or not hasattr(inner, "transform") or predicts:
             raise ExportError(
                 f"{owner} transformer {name!r} step {k} ({type(inner).__name__}) is not supported by "
                 f"learnkit-export; supported steps: {', '.join(supported_steps())}"
             )
-        docs.append(fn(inner))
+        doc = fn(inner)
+        if doc.get("transform", True) is None:
+            raise ExportError(f"{owner} transformer {name!r} step {k} ({type(inner).__name__}) has no transform")
+        docs.append(doc)
     return docs
 
 

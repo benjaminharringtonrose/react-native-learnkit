@@ -21,6 +21,7 @@ set(LEARNKIT_CORE
   ${LEARNKIT_CPP}/Model.cpp
   ${LEARNKIT_CPP}/Clustering.cpp
   ${LEARNKIT_CPP}/Decomposition.cpp
+  ${LEARNKIT_CPP}/Projections.cpp
   ${LEARNKIT_CPP}/Preprocessing.cpp
   ${LEARNKIT_CPP}/Steps.cpp
   ${LEARNKIT_CPP}/Trees.cpp

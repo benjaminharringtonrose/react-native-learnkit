@@ -28,6 +28,7 @@ from ._packed import pack_arrays
 from ._targets import decode
 from ._steps import (
     SELECTORS,
+    TRANSFORMING_ESTIMATORS,
     _unfrozen,
     dict_keys,
     exporter_for,
@@ -499,7 +500,10 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
         # The runtime runs every step but the last as a transformer (a
         # selector such as RFE has its estimator's predict too, but is
         # written as the columns it keeps).
-        kind = "transform" if type(step).__name__ in SELECTORS else _task(step)
+        name = type(step).__name__
+        kind = "transform" if name in SELECTORS or name in TRANSFORMING_ESTIMATORS else _task(step)
+        if name == "LinearDiscriminantAnalysis" and exported[index]["transform"] is None:
+            raise ExportError(f"step {index} (LinearDiscriminantAnalysis) has no transform with solver='lsqr'")
         if kind != "transform":
             raise ExportError(
                 f"step {index} ({type(step).__name__}) is a {kind.replace('_', ' ')} model in the middle of the "
@@ -523,6 +527,8 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
         # A pipeline of transformers runs transform only (PCA's
         # score_samples, a log-likelihood, isn't something the runtime computes).
         methods = ["transform"]
+    if exported[-1]["type"] == "LinearDiscriminantAnalysis" and exported[-1]["transform"] is None:
+        methods.remove("transform")  # solver="lsqr" has none
     if type(final).__name__ in _BOOSTER_METHODS:
         methods = list(_BOOSTER_METHODS[type(final).__name__])
     if type(final).__name__ == "VotingClassifier" and final.voting == "soft" and not final.flatten_transform:
@@ -530,6 +536,8 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
     targets = 1
     if exported[-1]["type"] in ("MultiOutputRegressor", "RegressorChain"):
         targets = len(exported[-1]["estimators"])
+    elif exported[-1]["type"] in ("PLSRegression", "PLSCanonical", "CCA"):
+        targets = len(exported[-1]["predict"]["maps"][0]["weights"])
     elif exported[-1]["type"] == "MLPRegressor":
         targets = len(exported[-1]["layers"][-1]["intercept"])  # one output unit per target
     if targets > 1:
