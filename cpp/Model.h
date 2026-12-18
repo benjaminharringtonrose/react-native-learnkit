@@ -38,8 +38,10 @@ constexpr int kWeightsSchemaVersion = 4;
 // The most columns one row of a method's output may have (2^16).
 constexpr size_t kMaxOutputColumns = 65536;
 
-// number: a number or null. category: a string or null.
-enum class FeatureType { Number, Category, Text };
+// number: a number or null. category: a string or null. text: a string.
+// hashed (0.20): what FeatureHasher takes, a dict of names to numbers or
+// strings, a list of names, or a list of [name, value] pairs.
+enum class FeatureType { Number, Category, Text, Hashed };
 
 struct Feature {
   std::string name;
@@ -52,6 +54,18 @@ struct Feature {
   // doesn't know: absentValue().
   bool optional = false;
 };
+
+// A hashed feature's value as the JSON its column's string holds: the app's
+// and the sample's values go through it, so both give the same bits. NaN is
+// null and infinities are 1e999 and -1e999 (which read back as themselves);
+// a finite number is written so that it reads back exactly.
+std::string hashedNumber(double v);
+std::string hashedString(const std::string& s);
+// A sample's value, from the file (`path` names it in errors).
+std::string hashedJson(const Value& v, const std::string& path);
+// How deep a hashed value's arrays and objects may nest (a list of pairs is
+// 2); readers refuse deeper ones before writing them.
+constexpr int kMaxHashedDepth = 8;
 
 // The value a row that leaves out optional feature `f` holds there.
 inline double absentValue(const Feature& f) {

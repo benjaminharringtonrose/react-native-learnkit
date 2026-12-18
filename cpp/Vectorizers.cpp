@@ -332,6 +332,128 @@ class HashingVectorizer : public Transformer {
   Norm norm_ = Norm::L2;
 };
 
+// FeatureHasher (0.20): "n_features", "alternate_sign" and "input_type"
+// ("dict", "pair" or "string"). Reads one hashed column: each row's features
+// as JSON (hashedJson() in Model.h), parsed here. As _hashing_fast.transform:
+// a feature with a string value v is the name "f=v" with value 1, a
+// "string" input's names each have value 1, a value of 0 is skipped, and
+// murmurhash3 of the name's UTF-8 picks the column |h| % n_features, the
+// sign (with alternate_sign) negative when h is; then the duplicates are
+// summed, in column order (sum_duplicates). NaN (null) and infinities pass
+// through, as scikit-learn's transform gives them. Bit-identical.
+class FeatureHasher : public Transformer {
+ public:
+  enum class Input { Dict, Pair, String };
+
+  explicit FeatureHasher(const StepInput& in) : Transformer(in), strings_(in.strings) {
+    if (in.width() != 1 || in.kinds[0] != ColumnKind::Hashed) {
+      fail(in.label + " reads one hashed column, but it receives " +
+           (in.width() == 1 ? "'" + in.names[0] + "', which isn't hashed features"
+                            : std::to_string(in.width()) + " columns"));
+    }
+    label_ = in.label;
+    column_ = in.names[0];
+    nFeatures_ = static_cast<size_t>(
+        wholeNumber(number(in.json, "n_features", in.path), in.path + "n_features", 1, kMaxHashFeatures));
+    alternateSign_ = boolean(in.json, "alternate_sign", in.path);
+    const std::string& type = string(in.json, "input_type", in.path);
+    if (type == "dict") {
+      input_ = Input::Dict;
+    } else if (type == "pair") {
+      input_ = Input::Pair;
+    } else if (type == "string") {
+      input_ = Input::String;
+    } else {
+      fail("'" + in.path + "input_type' must be 'dict', 'pair' or 'string' (got '" + type + "')");
+    }
+    outputNames_ = ColumnNames::numbered("hash", nFeatures_);
+    outputKinds_.assign(nFeatures_, ColumnKind::Number);
+  }
+
+  bool acceptsMissing() const override { return false; }
+  bool acceptsText() const override { return true; }
+  bool sparseOutput() const override { return true; }
+
+  void transform(const double* in, double* out) const override {
+    SparseRow row;
+    transformToSparse(in, row);
+    row.toDense(out);
+  }
+
+  void transformToSparse(const double* in, SparseRow& out) const override {
+    out.reset(nFeatures_);
+    const std::string* json = textOf(strings_, in[0]);
+    if (!json) throw ValueError("'" + column_ + "' holds no features " + label_);
+    Value v;
+    try {
+      v = parseJson(json->data(), json->size());
+    } catch (const std::exception& e) {
+      throw ValueError("'" + column_ + "' doesn't hold features " + label_ + ": " + e.what());
+    }
+    const int64_t n = static_cast<int64_t>(nFeatures_);
+    std::string name;
+    const auto add = [&](const std::string& key, const Value& value) {
+      double x = 0;
+      name = key;
+      if (value.isString()) {
+        name += '=';
+        name += value.string();
+        x = 1;
+      } else if (value.isNull()) {
+        x = std::nan("");
+      } else if (value.isNumber()) {
+        x = value.number();
+      } else {
+        throw ValueError("'" + column_ + "' has a feature ('" + key + "') whose value isn't a number or a string " +
+                         label_);
+      }
+      if (x == 0) return;
+      const int32_t h = murmurhash3(name, 0);
+      const int64_t index = h == INT32_MIN ? (INT64_C(2147483647) - (n - 1)) % n : std::abs(int64_t{h}) % n;
+      if (alternateSign_) x *= h >= 0 ? 1 : -1;
+      out.index.push_back(static_cast<size_t>(index));
+      out.value.push_back(x);
+    };
+    const Value one(1.0);
+    switch (input_) {
+      case Input::Dict:
+        if (!v.isObject()) throw ValueError("'" + column_ + "' must hold a dict of features " + label_);
+        for (const auto& kv : v.members()) add(kv.first, kv.second);
+        break;
+      case Input::Pair:
+        if (v.type() != Value::Type::Array && !(v.isArray() && v.size() == 0)) {
+          throw ValueError("'" + column_ + "' must hold a list of [name, value] pairs " + label_);
+        }
+        for (size_t k = 0; k < v.size(); ++k) {
+          const Value& pair = v.at(k);
+          if (pair.type() != Value::Type::Array || pair.size() != 2 || !pair.at(0).isString()) {
+            throw ValueError("'" + column_ + "' must hold a list of [name, value] pairs " + label_);
+          }
+          add(pair.at(0).string(), pair.at(1));
+        }
+        break;
+      case Input::String:
+        if (v.type() != Value::Type::Array && !(v.isArray() && v.size() == 0)) {
+          throw ValueError("'" + column_ + "' must hold a list of names " + label_);
+        }
+        for (size_t k = 0; k < v.size(); ++k) {
+          if (!v.at(k).isString()) throw ValueError("'" + column_ + "' must hold a list of names " + label_);
+          add(v.at(k).string(), one);
+        }
+        break;
+    }
+    sumDuplicates(out);
+  }
+
+ private:
+  const StringTable& strings_;
+  std::string label_;
+  std::string column_;
+  size_t nFeatures_ = 0;
+  bool alternateSign_ = true;
+  Input input_ = Input::Dict;
+};
+
 // TfidfTransformer.transform on a CSR row (its stored values, in column
 // order): log(x) + 1 with sublinear_tf, times idf_ with use_idf, then the
 // row's l1 or l2 norm, as sklearn's _inplace_csr_row_normalize_l1/l2 compute
@@ -441,6 +563,10 @@ std::unique_ptr<Transformer> makeCountVectorizer(const StepInput& in) {
 
 std::unique_ptr<Transformer> makeHashingVectorizer(const StepInput& in) {
   return std::make_unique<HashingVectorizer>(in);
+}
+
+std::unique_ptr<Transformer> makeFeatureHasher(const StepInput& in) {
+  return std::make_unique<FeatureHasher>(in);
 }
 
 // sklearn.utils.murmurhash3_32(key, seed), for the tests.

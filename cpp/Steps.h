@@ -133,10 +133,13 @@ const char* methodName(Method m);
 // doesn't compute.
 bool methodFromName(const std::string& name, Method* out);
 
-// What a column holds: numbers, category strings, or text (a document a
-// vectorizer reads). String and text columns hold each value as its id in the
-// model's StringTable, or in the call's strings (NaN for missing).
-enum class ColumnKind : unsigned char { Number, String, Text };
+// What a column holds: numbers, category strings, text (a document a
+// vectorizer reads), or hashed features (FeatureHasher's dict or list, as its
+// JSON: hashedJson() in Model.h). String, text and hashed columns hold each
+// value as its id in the model's StringTable, or in the call's strings (NaN
+// for missing). A step that takes text (acceptsText()) passes hashed columns
+// on too.
+enum class ColumnKind : unsigned char { Number, String, Text, Hashed };
 
 // The category strings a model knows: every string a step was fitted with
 // gets an id, a whole number from 0. A string column holds these ids. An
@@ -502,6 +505,7 @@ std::unique_ptr<Transformer> makeFeatureUnion(const StepInput& in);
 std::unique_ptr<Transformer> makeCountVectorizer(const StepInput& in);
 std::unique_ptr<Transformer> makeTfidfVectorizer(const StepInput& in);
 std::unique_ptr<Transformer> makeHashingVectorizer(const StepInput& in);
+std::unique_ptr<Transformer> makeFeatureHasher(const StepInput& in);
 // sklearn.utils.murmurhash3_32(key, seed): HashingVectorizer's hash.
 int32_t murmurhash3_32(const std::string& key, uint32_t seed);
 std::unique_ptr<Transformer> makeTfidfTransformer(const StepInput& in);

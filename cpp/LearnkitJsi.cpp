@@ -86,8 +86,55 @@ struct Input {
   std::shared_ptr<RowStrings> strings;
 };
 
+// A hashed feature's value (an object or array of plain values) as the JSON
+// its column's string holds: hashedJson()'s rules (Model.h), so the app's and
+// the sample's values give the same bits.
+void writeHashed(jsi::Runtime& rt, const jsi::Value& v, std::string& out, int depth, size_t r, const std::string& name) {
+  const auto bad = [&](const std::string& why) {
+    throwJs(rt, "row " + std::to_string(r) + ": '" + name + "' " + why);
+  };
+  if (depth > kMaxHashedDepth) bad("is nested too deeply");
+  if (v.isNull()) {
+    out += "null";
+  } else if (v.isBool()) {
+    out += v.getBool() ? "true" : "false";
+  } else if (v.isNumber()) {
+    out += hashedNumber(v.getNumber());
+  } else if (v.isString()) {
+    out += hashedString(v.getString(rt).utf8(rt));
+  } else if (v.isObject()) {
+    jsi::Object o = v.getObject(rt);
+    if (o.isFunction(rt)) bad("holds a function");
+    if (o.isArray(rt)) {
+      jsi::Array a = o.getArray(rt);
+      const size_t n = a.size(rt);
+      out += '[';
+      for (size_t i = 0; i < n; ++i) {
+        if (i) out += ',';
+        writeHashed(rt, a.getValueAtIndex(rt, i), out, depth + 1, r, name);
+      }
+      out += ']';
+    } else {
+      jsi::Array keys = o.getPropertyNames(rt);
+      const size_t n = keys.size(rt);
+      out += '{';
+      for (size_t i = 0; i < n; ++i) {
+        const std::string key = keys.getValueAtIndex(rt, i).toString(rt).utf8(rt);
+        if (i) out += ',';
+        out += hashedString(key);
+        out += ':';
+        writeHashed(rt, o.getProperty(rt, jsi::PropNameID::forUtf8(rt, key)), out, depth + 1, r, name);
+      }
+      out += '}';
+    }
+  } else {
+    bad("holds undefined, which isn't a feature's value");
+  }
+}
+
 // Reads one row object: every feature by name. A number feature takes a
-// number, a category or text feature a string, any of them null (missing).
+// number, a category or text feature a string, a hashed feature an object or
+// array (what FeatureHasher takes), any of them null (missing).
 // An optional feature may be left out (absentValue()). Other keys are
 // ignored.
 void readRowObject(jsi::Runtime& rt, const jsi::Object& row, size_t r, const Model& m,
@@ -99,7 +146,11 @@ void readRowObject(jsi::Runtime& rt, const jsi::Object& row, size_t r, const Mod
     if (v.isNull()) continue;
     if (type == FeatureType::Number && v.isNumber()) {
       out[j] = v.getNumber();
-    } else if (type != FeatureType::Number && v.isString()) {
+    } else if (type == FeatureType::Hashed && v.isObject()) {
+      std::string json;
+      writeHashed(rt, v, json, 0, r, m.features[j].name);
+      out[j] = strings.id(json);
+    } else if (type != FeatureType::Number && type != FeatureType::Hashed && v.isString()) {
       out[j] = strings.id(v.getString(rt).utf8(rt));
     } else if (v.isUndefined() && m.features[j].optional) {
       out[j] = absentValue(m.features[j]);
@@ -108,7 +159,10 @@ void readRowObject(jsi::Runtime& rt, const jsi::Object& row, size_t r, const Mod
     } else {
       const char* got = v.isString() ? "a string" : v.isNumber() ? "a number" : v.isBool() ? "a boolean" : "an object";
       throwJs(rt, "row " + std::to_string(r) + ": '" + m.features[j].name + "' must be " +
-                      (type == FeatureType::Number ? "a number" : "a string") + " or null (got " + got + ")");
+                      (type == FeatureType::Number   ? "a number"
+                       : type == FeatureType::Hashed ? "an object or an array"
+                                                     : "a string") +
+                      " or null (got " + got + ")");
     }
   }
 }
@@ -174,7 +228,7 @@ Input readInput(jsi::Runtime& rt, const Model& m, Method method, const jsi::Valu
       if (!inverse && m.hasCategories()) {
         for (const auto& f : m.features) {
           if (f.type != FeatureType::Number) {
-            throwJs(rt, "this model has " + std::string(f.type == FeatureType::Text ? "text" : "category") +
+            throwJs(rt, "this model has " + std::string(featureTypeName(f.type)) +
                             " features ('" + f.name +
                             "'), which a Float64Array can't hold; pass an array of row objects");
           }
@@ -625,7 +679,10 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
       if (!supports(*m, Method::Transform)) return jsi::Value::undefined();
       std::vector<std::string> types;
       for (ColumnKind k : transformKinds(*m)) {
-        types.push_back(k == ColumnKind::String ? "category" : k == ColumnKind::Text ? "text" : "number");
+        types.push_back(k == ColumnKind::String   ? "category"
+                        : k == ColumnKind::Text   ? "text"
+                        : k == ColumnKind::Hashed ? "hashed"
+                                                  : "number");
       }
       return stringArray(rt, types);
     }

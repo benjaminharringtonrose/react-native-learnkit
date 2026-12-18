@@ -44,9 +44,9 @@ from .errors import ExportError, UnsupportedStepError
 
 def _requires_fit(estimator):
     """False for a step that learns nothing. scikit-learn 1.6's
-    check_is_fitted calls a HashingVectorizer unfitted; later versions
-    don't."""
-    return type(estimator).__name__ != "HashingVectorizer"
+    check_is_fitted calls a HashingVectorizer or FeatureHasher unfitted;
+    later versions don't."""
+    return type(estimator).__name__ not in ("HashingVectorizer", "FeatureHasher")
 
 
 def _exporter_version():
@@ -107,7 +107,7 @@ def _booster_encoded(step):
     return type(step).__name__.startswith(("XGB", "LGBM")) and booster_encoder(step) is not None
 
 
-def _input_schema(estimator, steps, text_feature):
+def _input_schema(estimator, steps, text_feature, hashed_feature="features"):
     """The input features, and the indices of input columns no step reads
     (columns a leading ColumnTransformer drops), which the file leaves out."""
     names = getattr(estimator, "feature_names_in_", None)
@@ -116,6 +116,8 @@ def _input_schema(estimator, steps, text_feature):
         names = dict_keys(steps[0])[0]  # its rows are dicts: each key a feature a row may leave out
     if names is None and input_kinds(steps[0]) == ["text"]:
         names = [text_feature]  # a vectorizer first: the input is a list of strings
+    if names is None and input_kinds(steps[0]) == ["hashed"]:
+        names = [hashed_feature]  # FeatureHasher first: the input is a list of dicts or lists
     if names is None:
         n = getattr(estimator, "n_features_in_", None)
         if n is None and type(steps[0]).__name__ == "IsotonicRegression":
@@ -190,6 +192,28 @@ def _task(final):
     raise ExportError(
         f"{type(final).__name__} is not a classifier, regressor, outlier detector, clusterer or transformer"
     )
+
+
+def _is_frame(X, pd):
+    return pd is not None and isinstance(X, (pd.DataFrame, pd.Series))
+
+
+def _hashed_value(value, name, depth=0):
+    """A FeatureHasher sample (a dict of names to numbers or strings, a list
+    of names, or a list of (name, value) pairs) as JSON: NaN as null, and an
+    infinity, which strict JSON can't hold, refused."""
+    if depth > 8:
+        raise ExportError(f"sample column {name!r} is nested too deeply")
+    if isinstance(value, collections.abc.Mapping):
+        out = {}
+        for k, v in value.items():
+            if not isinstance(k, str):
+                raise ExportError(f"sample column {name!r} has a feature name that isn't a string: {k!r}")
+            out[k] = _hashed_value(v, name, depth + 1)
+        return out
+    if isinstance(value, (list, tuple, np.ndarray)):
+        return [_hashed_value(v, name, depth + 1) for v in (value.tolist() if isinstance(value, np.ndarray) else value)]
+    return _plain(value)
 
 
 def _plain(value):
@@ -413,6 +437,8 @@ def _sample(estimator, X, methods, feature_names, features):
             if absent:
                 raise ExportError(f"sample has no column {absent[0]!r}, which the model takes")
             rows = X.to_dict(orient="records")
+    elif len(features) == 1 and features[0]["type"] == "hashed" and not _is_frame(X, pd):
+        rows = [{features[0]["name"]: x} for x in X]  # FeatureHasher's samples, as it takes them
     elif (
         isinstance(X, (list, tuple, np.ndarray))
         and np.ndim(X) == 1
@@ -445,8 +471,11 @@ def _sample(estimator, X, methods, feature_names, features):
         rows = [dict(zip([str(n) for n in names], row)) for row in arr]
     keep = set(feature_names)
     numeric = {f["name"] for f in features if f["type"] == "number"}
+    hashed = {f["name"] for f in features if f["type"] == "hashed"}
 
     def cell(name, v):
+        if name in hashed:
+            return _hashed_value(v, name)
         # A boolean column (pd.get_dummies writes them) is 0 and 1 to
         # scikit-learn; the file has numbers.
         if name in numeric and isinstance(v, (bool, np.bool_)):
@@ -650,7 +679,16 @@ def _metadata(metadata):
     return copy
 
 
-def build_document(estimator, *, sample=None, metadata=None, text_feature="text", packed=False, target_encoder=None):
+def build_document(
+    estimator,
+    *,
+    sample=None,
+    metadata=None,
+    text_feature="text",
+    packed=False,
+    target_encoder=None,
+    hashed_feature="features",
+):
     """Returns the .lk.json document for a fitted estimator or Pipeline, as a dict.
 
     `metadata` is an optional dict of your own fields (a model version, the
@@ -661,6 +699,11 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
     vectorizer and was fitted on a list of strings: rows in the app hold the
     text under this name (`{text: "..."}` by default). A vectorizer inside a
     ColumnTransformer reads a named DataFrame column instead.
+
+    `hashed_feature` names the input of a pipeline that starts with a
+    FeatureHasher: rows in the app hold each sample (a dict, a list of names,
+    or a list of [name, value] pairs) under this name
+    (`{features: {...}}` by default).
 
     `packed=True` writes the steps' long lists of numbers (coefficients,
     tree nodes, stored training points) as base64 of their binary values:
@@ -712,7 +755,7 @@ def build_document(estimator, *, sample=None, metadata=None, text_feature="text"
                 "pipeline; the runtime runs only transformers before the final step"
             )
 
-    input_schema, dropped = _input_schema(estimator, steps, text_feature)
+    input_schema, dropped = _input_schema(estimator, steps, text_feature, hashed_feature)
     if dropped:
         _renumber_columns(exported[0], dropped)
 
@@ -821,6 +864,7 @@ def export(
     packed=False,
     target_encoder=None,
     binary=None,
+    hashed_feature="features",
 ):
     """Writes a fitted estimator or Pipeline to `path` as .lk.json, or as a
     binary file (.lkb).
@@ -834,6 +878,8 @@ def export(
 
     `text_feature` names the text input of a pipeline that starts with a
     vectorizer (see build_document). Its sample is a list of strings.
+    `hashed_feature` names the input of one that starts with a FeatureHasher;
+    its sample is a list of what FeatureHasher takes.
 
     `packed=True` writes long lists of numbers as base64, for a smaller file
     that loads faster in react-native-learnkit 0.8 or later (see
@@ -860,6 +906,7 @@ def export(
         text_feature=text_feature,
         packed=packed,
         target_encoder=target_encoder,
+        hashed_feature=hashed_feature,
     )
     if binary is None:
         binary = path is not None and str(path).endswith(".lkb")

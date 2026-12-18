@@ -82,6 +82,10 @@ def _docs_table(heading):
 @pytest.mark.parametrize("heading,listed", [("Won't be supported", "WONT_SUPPORT"), ("Planned for", "LATER")])
 def test_docs_give_each_reason(heading, listed):
     reasons = getattr(_steps, listed)
+    if not reasons:
+        text = DOCS.read_text()
+        assert heading not in text[text.index("## Every scikit-learn estimator") :], f"{listed} is empty"
+        return
     documented = {}
     for names, reason in _docs_table(heading):
         for name in names:

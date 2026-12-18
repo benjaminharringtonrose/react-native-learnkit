@@ -51,9 +51,14 @@ Every model.
   `all_estimators()` on scikit-learn 1.6 to 1.10 and fails on any that is
   neither supported nor listed, with its reason, as won't be supported (13:
   the clusterers and embeddings with no `predict` or `transform` for new
-  rows, `KernelCenterer`, `PatchExtractor`) or planned for later
-  (`FeatureHasher`). Supported models lists them, and exporting one raises
-  `UnsupportedStepError` with the reason.
+  rows, `KernelCenterer`, `PatchExtractor`). Supported models lists them,
+  and exporting one raises `UnsupportedStepError` with the reason.
+- `FeatureHasher` (`input_type` `"dict"`, `"pair"` and `"string"`): a new
+  feature type, `"hashed"`, takes its samples, names the model never saw
+  included (`{ features: { city: "paris" } }`, or a list of names or
+  pairs). learnkit-export's `hashed_feature` names the input of a pipeline
+  that starts with one; inside a `ColumnTransformer` it reads a named
+  column. Older runtimes refuse these files.
 
 ## 0.19.0
 

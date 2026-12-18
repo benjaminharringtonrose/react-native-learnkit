@@ -35,6 +35,7 @@ export type {
   ClassLabel,
   DecisionValues,
   FeatureType,
+  HashedValue,
   FeatureValue,
   InverseRows,
   KNeighbors,
