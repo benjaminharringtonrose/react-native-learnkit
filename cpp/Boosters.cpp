@@ -39,13 +39,6 @@ namespace {
 
 using params::fail;
 
-// XGBoost's float32 log of its base score, correctly rounded: in double,
-// rounded once. Emscripten's logf (musl's) is an ulp off Apple's and glibc's
-// for some base scores, and the base margin is in every prediction.
-float log32(float x) {
-  return static_cast<float>(std::log(static_cast<double>(x)));
-}
-
 // How raw scores (margins) become predictions.
 enum class Transform : uint8_t {
   Identity,
@@ -283,12 +276,12 @@ std::vector<double> parseBaseScore(const Value& v, const std::string& path) {
 float probToMargin(const std::string& objective, float p, const std::string& path) {
   if (objective == "binary:logistic" || objective == "reg:logistic") {
     if (!(p > 0 && p < 1)) fail("'" + path + "' must be between 0 and 1 for " + objective);
-    return -log32(1.0f / p - 1.0f);
+    return -std::log(1.0f / p - 1.0f);
   }
   if (objective == "count:poisson" || objective == "reg:gamma" || objective == "reg:tweedie" ||
       objective == "survival:cox" || objective == "survival:aft") {
     if (!(p > 0)) fail("'" + path + "' must be positive for " + objective);
-    return log32(p);
+    return std::log(p);
   }
   return p;
 }
@@ -1016,23 +1009,48 @@ class Booster : public Estimator {
     return true;
   }
 
-  // XGBoost's exp is libm's expf, which differs by an ulp between platforms
-  // (Apple's, glibc's, Emscripten's musl), as do XGBoost's own builds: an
-  // output after exp (probabilities, exp and logistic regressions) is
-  // XGBoost's within two float32 roundings.
-  void alignOutput(Method method, const double*, const double* expected, double* actual) const override {
-    if (!m_.xgboost || m_.transform == Transform::Identity) return;
-    if (method != Method::PredictProba && !(method == Method::Predict && numClasses_ == 0 && labels_ == 0)) return;
+  // XGBoost's builds differ from each other: its base margin (logf) and
+  // transforms (expf) use the platform's float32 libm, whose results differ
+  // by an ulp between Apple's, glibc's and Emscripten's, and its Linux build
+  // sums a multi-output tree's leaves a float32 step apart from the macOS
+  // one. So an XGBoost margin is XGBoost's within two float32 steps at the
+  // row's magnitude (as the library tests allow), and an output after the
+  // transform within that error carried through it (at most twice it,
+  // relative, for a softmax) plus two steps of its own.
+  void alignOutput(Method method, const double* x, const double* expected, double* actual) const override {
+    if (!m_.xgboost) return;
+    const bool margin = method == Method::DecisionFunction || (method == Method::Predict && numClasses_ == 0 &&
+                                                               labels_ == 0 && m_.transform == Transform::Identity);
+    const bool transformed =
+        (method == Method::PredictProba && !m_.classesOnly) ||
+        (method == Method::Predict && numClasses_ == 0 && labels_ == 0 && m_.transform != Transform::Identity);
+    if (!margin && !transformed) return;
+    const float scale = static_cast<float>(termSum(x));
+    const double step =
+        static_cast<double>(std::nextafter(scale, std::numeric_limits<float>::infinity()) - scale);  // one ulp
     const size_t n = width(method);
     for (size_t k = 0; k < n; ++k) {
       const double e = expected[k], a = actual[k];
-      if (std::isfinite(e) && std::isfinite(a) && std::fabs(e - a) <= 0x1p-22 * std::max(std::fabs(e), std::fabs(a))) {
-        actual[k] = e;
-      }
+      if (!std::isfinite(e) || !std::isfinite(a)) continue;
+      const double size = std::max(std::fabs(e), std::fabs(a));
+      const double allowed = margin ? 2 * step : size * (4 * step + 0x1p-22);
+      if (std::fabs(e - a) <= allowed) actual[k] = e;
     }
   }
 
   double magnitude(const double* x) const override {
+    const double largest = termSum(x);
+    if (!m_.xgboost || m_.treeWeights.empty()) return largest;
+    // XGBoost DART: XGBoost's own builds differ by up to one float32 rounding
+    // (2^-24 of the sum) per tree, fused multiply-add or not. As a scale for
+    // the 1e-12 term of the parity rule, that's this much.
+    return largest * static_cast<double>(m_.numTrees()) * (0x1p-24 / 1e-12);
+  }
+
+ private:
+  // |base margin| + sum |leaf| over the leaves row x reaches, the largest
+  // over outputs.
+  double termSum(const double* x) const {
     std::vector<double> s(m_.numGroups);
     for (size_t g = 0; g < m_.numGroups; ++g) s[g] = std::fabs(m_.baseMargin[g]);
     for (size_t t = 0; t < m_.numTrees(); ++t) {
@@ -1043,15 +1061,9 @@ class Booster : public Estimator {
         s[g] += std::fabs(v);
       }
     }
-    const double largest = *std::max_element(s.begin(), s.end());
-    if (!m_.xgboost || m_.treeWeights.empty()) return largest;
-    // XGBoost DART: XGBoost's own builds differ by up to one float32 rounding
-    // (2^-24 of the sum) per tree, fused multiply-add or not. As a scale for
-    // the 1e-12 term of the parity rule, that's this much.
-    return largest * static_cast<double>(m_.numTrees()) * (0x1p-24 / 1e-12);
+    return *std::max_element(s.begin(), s.end());
   }
 
- private:
   // The library's prediction for row x: one value per output; with `raw`,
   // the scores before the objective's transform.
   void outputs(const double* x, double* out, bool raw = false) const {

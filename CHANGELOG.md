@@ -32,10 +32,10 @@ Every model.
   `XGBClassifier`s. LightGBM linear trees (`linear_tree=True`). Files
   with several targets, multilabel or linear trees need this runtime
   (older ones refuse them).
-- XGBoost's base score margin is now the correctly rounded float32 `log`,
-  which Emscripten's `logf` missed by an ulp for some base scores; and
-  `selfTest` allows the ulp by which libraries' `expf` differ in XGBoost's
-  probabilities.
+- `selfTest` allows XGBoost the float32 steps by which XGBoost's own
+  builds differ (the platform's `logf` and `expf`, and the Linux build's
+  sums for multi-output trees): two at the row's scale for margins, that
+  error carried through the transform for probabilities.
 
 ## 0.19.0
 

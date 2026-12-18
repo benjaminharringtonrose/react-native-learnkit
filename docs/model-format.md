@@ -651,11 +651,13 @@ alone on a DataFrame names its columns as LightGBM keeps them, each space
 an underscore (`mean radius` becomes `mean_radius`); in a `Pipeline` the
 first step keeps the original names.
 
-XGBoost's `exp` is the platform's `expf`, which differs by an ulp between
-libraries (Apple's, glibc's, Emscripten's), as XGBoost's own builds do: an
-XGBoost output after `exp` (probabilities, and `predict` for the
-exp and logistic objectives) passes `selfTest` within 2^-22 of its size. The
-base score's margin is the correctly rounded float32 `log`.
+XGBoost's own builds differ from each other: the base margin's `log` and
+the transforms' `exp` are the platform's float32 libm (Apple's, glibc's and
+Emscripten's round a few inputs an ulp apart), and its Linux build sums a
+multi-output tree's leaves a float32 step apart from the macOS one. So for
+XGBoost, `selfTest` takes a margin (`decision_function`, `predict` without a
+transform) within two float32 steps at `scale` (the plain sum, for DART
+too), and an output after the transform within `size * (4 step + 2^-22)`.
 
 A booster fitted on pandas categorical columns (XGBoost's
 `enable_categorical=True`, LightGBM's `pandas_categorical`) reads codes: the
