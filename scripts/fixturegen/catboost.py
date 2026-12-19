@@ -51,6 +51,16 @@ def add_fixtures(add):
             fit={"group_id": np.arange(len(sales)) // 10})
         add("catboost_classifier_binary", catboost.CatBoostClassifier(**cb), cancer_named(), extra=with_nan,
             native="json")
+        # 0.22: a probability threshold (predict: raw score above its logit),
+        # also through CatBoost's own JSON; and RMSEWithUncertainty. A slow
+        # learning rate keeps rows between 0.5 and the threshold.
+        slow = dict(cb, learning_rate=0.05)
+        add("catboost_classifier_threshold", catboost.CatBoostClassifier(**slow), cancer_named(), extra=with_nan,
+            native="json", after=lambda m: m.set_probability_threshold(0.93))
+        add("catboost_classifier_threshold_low", catboost.CatBoostClassifier(**slow), with_missing(),
+            after=lambda m: m.set_probability_threshold(0.06))
+        add("catboost_regressor_uncertainty", catboost.CatBoostRegressor(loss_function="RMSEWithUncertainty", **cb),
+            diabetes(), extra=with_nan, native="json")
         add("catboost_classifier_missing", catboost.CatBoostClassifier(**cb), with_missing())
         add("catboost_classifier_multiclass", catboost.CatBoostClassifier(**cb), iris_named(), native="json")
         add("catboost_classifier_one_vs_all", catboost.CatBoostClassifier(loss_function="MultiClassOneVsAll", **cb),

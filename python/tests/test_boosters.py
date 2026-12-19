@@ -119,16 +119,31 @@ def test_catboost_refusals():
     catboost = _catboost()
     X, y = _shops()
     small = dict(iterations=4, depth=2, verbose=0, thread_count=1, allow_writing_files=False)
-    with pytest.raises(ExportError, match="CatBoostRegressor with loss_function 'RMSEWithUncertainty' isn't supported"):
-        build_document(catboost.CatBoostRegressor(loss_function="RMSEWithUncertainty", **small).fit(X[["price"]], y))
-    moved = catboost.CatBoostClassifier(**small).fit(X[["price"]], y)
-    moved.set_probability_threshold(0.3)
-    with pytest.raises(ExportError, match="a probability threshold of 0.3 isn't supported"):
-        build_document(moved)
+    with pytest.raises(ExportError, match="CatBoostRegressor with loss_function 'Cox' isn't supported"):
+        build_document(catboost.CatBoostRegressor(loss_function="Cox", **small).fit(X[["price"]], y + 1))
     words = X.assign(note=np.where(y == 1, "fine thanks", "too dear by far"))
     texts = catboost.CatBoostClassifier(text_features=["note"], cat_features=["shop"], **small).fit(words, y)
-    with pytest.raises(ExportError, match="CatBoostClassifier with text features isn't supported"):
+    with pytest.raises(ExportError, match="CatBoostClassifier with text features isn't supported .CatBoost saves"):
         build_document(texts)
+
+
+def test_catboost_threshold_and_uncertainty(tmp_path):
+    """0.22: set_probability_threshold is written (and makes the file schema
+    version 5, since an older runtime would ignore it); RMSEWithUncertainty
+    predicts the mean and the variance and has no score."""
+    catboost = _catboost()
+    X, y = _shops()
+    small = dict(iterations=8, depth=2, verbose=0, thread_count=1, allow_writing_files=False, cat_features=["shop"])
+    moved = catboost.CatBoostClassifier(**small).fit(X, y)
+    moved.set_probability_threshold(0.3)
+    doc = export(moved, tmp_path / "moved.lk.json", sample=X[:40])
+    assert doc["steps"][0]["probability_threshold"] == 0.3 and doc["schema_version"] == 5
+    plain = build_document(catboost.CatBoostClassifier(**small).fit(X, y))
+    assert "probability_threshold" not in plain["steps"][0] and plain["schema_version"] < 5
+    spread = catboost.CatBoostRegressor(loss_function="RMSEWithUncertainty", **small).fit(X, X["price"])
+    doc = export(spread, tmp_path / "spread.lk.json", sample=X[:40])
+    assert doc["output"]["targets"] == 2 and "score" not in doc["output"]["methods"]
+    _runtime_checks(tmp_path)
 
 
 def test_xgboost_objectives_and_gblinear(tmp_path):

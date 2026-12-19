@@ -15,6 +15,8 @@ _CATBOOST_LOSSES = {
     "CatBoostRegressor": {
         "RMSE", "MAE", "Quantile", "LogLinQuantile", "MAPE", "Lq", "Huber", "Expectile", "LogCosh", "Poisson",
         "Tweedie", "MultiRMSE", "MultiQuantile",
+        # 0.22: predict is [mean, variance], exp(2 * raw) the second.
+        "RMSEWithUncertainty",
     },
     # 0.22: predict is the raw score for every ranking loss.
     "CatBoostRanker": {
@@ -81,7 +83,11 @@ def _catboost(step):
     name = type(step).__name__
     for what, indices in (("text", step.get_text_feature_indices()), ("embedding", step.get_embedding_feature_indices())):
         if len(indices):
-            raise ExportError(f"{name} with {what} features isn't supported")
+            # CatBoost saves these models only in its binary .cbm format, not JSON.
+            raise ExportError(
+                f"{name} with {what} features isn't supported (CatBoost saves such a model only in its binary "
+                "format, not the JSON the exporter reads)"
+            )
     raw = _catboost_json(step)
     try:
         loss = raw["model_info"]["params"]["loss_function"]["type"]
@@ -90,13 +96,13 @@ def _catboost(step):
     if loss not in _CATBOOST_LOSSES[name]:
         allowed = ", ".join(sorted(_CATBOOST_LOSSES[name]))
         raise ExportError(f"{name} with loss_function {loss!r} isn't supported (supported: {allowed})")
+    options = {}
     if name == "CatBoostClassifier":
+        # 0.22: set_probability_threshold (predict compares the raw score with
+        # its logit). Written only when set: the file is then schema_version 5.
         threshold = step.get_probability_threshold() if hasattr(step, "get_probability_threshold") else 0.5
-        if threshold != 0.5:
-            raise ExportError(
-                f"{name} with a probability threshold of {threshold!r} isn't supported: the runtime's predict is "
-                "the class with the largest probability"
-            )
+        if threshold is not None and float(threshold) != 0.5:
+            options["probability_threshold"] = float(threshold)
     info = raw.get("features_info", {})
     if any(info.get(k) for k in ("text_features", "embedding_features", "estimated_features")):
         raise ExportError(f"{name} with text or embedding features isn't supported")
@@ -121,4 +127,4 @@ def _catboost(step):
         model["ctr_data"] = {k: v for k, v in (raw.get("ctr_data") or {}).items() if k in used}
     scale, bias = raw.get("scale_and_bias", [1, [0]])
     model["scale_and_bias"] = [scale, bias if isinstance(bias, list) else [bias]]
-    return {"type": name, "loss": loss, "model": _catboost_finite(model, name)}
+    return {"type": name, "loss": loss, **options, "model": _catboost_finite(model, name)}
