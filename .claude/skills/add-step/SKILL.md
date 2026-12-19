@@ -55,7 +55,11 @@ trailing underscore. Derive values from scikit-learn's own outputs (e.g.
 call `transform` on probe inputs) rather than private attributes wherever
 you can; private attributes change between versions.
 
-## 1. Exporter (`python/learnkit_export/_steps.py`)
+## 1. Exporter (`python/learnkit_export/_steps/`)
+
+The step goes in its family's module (`linear.py`, `trees.py`,
+`neighbors.py`, ...: named after the C++ file that runs it); a new family
+gets a new module, imported in `_steps/__init__.py`.
 
 ```python
 @register("NewStep")
@@ -68,7 +72,7 @@ def _new_step(step):
     }
 ```
 
-- Use the helpers at the top of the file (`_floats`, `_optional_floats`,
+- Use the helpers in `_steps/_base.py` (`_floats`, `_optional_floats`,
   ...): they write NaN as `null` and refuse infinities, which keeps the
   file strict JSON.
 - A setting the runtime doesn't support raises `ExportError` naming the
@@ -153,7 +157,7 @@ tolerances are part of the format's promise (`docs/model-format.md`,
   exporter list the same names, and reads `docs/supported-models.md` too,
   so do step 5's docs before expecting it to pass. `tests/test_coverage.py`
   checks every scikit-learn estimator is registered or listed: a class
-  that was on `LATER` or `WONT_SUPPORT` in `_steps.py` (and in the tables at
+  that was on `LATER` or `WONT_SUPPORT` in `_steps/coverage.py` (and in the tables at
   the end of `docs/supported-models.md`) comes off both.
   `test_refuses_unsupported_steps_by_name` uses `PCA` as its example of an
   unsupported step: when adding PCA, switch it to a class that's still

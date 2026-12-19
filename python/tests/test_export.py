@@ -1289,11 +1289,11 @@ def test_one_vs_rest_records_old_tie_rules(monkeypatch, version, fields):
     # scikit-learn before 1.8 takes the last of tied classes; before 1.7 its
     # predict_proba divides a row summing to 0 by 0.
     from sklearn.multiclass import OneVsRestClassifier
-    from learnkit_export import _steps
+    from learnkit_export._steps import _base
 
     X, y = load_iris(return_X_y=True)
     model = OneVsRestClassifier(LogisticRegression(max_iter=500)).fit(X, y)
-    monkeypatch.setattr(_steps, "sklearn_version", lambda: version)
+    monkeypatch.setattr(_base, "sklearn_version", lambda: version)
     step = build_document(model)["steps"][0]
     assert {k: step[k] for k in ("ties", "zero_sum") if k in step} == fields
 

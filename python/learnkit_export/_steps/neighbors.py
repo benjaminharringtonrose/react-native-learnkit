@@ -1,0 +1,228 @@
+"""Nearest neighbours, the neighbour-based transformers and manifold transforms (cpp/Neighbors.cpp,
+cpp/Projections.cpp)."""
+
+import copy
+import math
+import numpy as np
+import scipy.sparse as sp
+from ..errors import ExportError
+from ._base import _float, _float64_coef, _floats, _matrix, register
+from .ensembles import _per_output
+
+
+# ---------------------------------------------------------------------------
+# Nearest neighbours: the stored training points and what each one votes for
+# or predicts. The runtime searches them by brute force, whatever algorithm
+# sklearn used.
+# ---------------------------------------------------------------------------
+
+_METRICS = {
+    "euclidean": "euclidean", "l2": "euclidean",
+    "manhattan": "manhattan", "l1": "manhattan", "cityblock": "manhattan",
+    "chebyshev": "chebyshev", "infinity": "chebyshev",
+    "minkowski": "minkowski",
+    "cosine": "cosine",
+}
+
+
+def _neighbors_base(step):
+    name = type(step).__name__
+    weights = getattr(step, "weights", "uniform") or "uniform"
+    if callable(weights) or weights not in ("uniform", "distance"):
+        raise ExportError(f"{name}(weights={step.weights!r}) is not supported: use 'uniform' or 'distance'")
+    metric = step.effective_metric_
+    params = {k: v for k, v in (step.effective_metric_params_ or {}).items() if v is not None}
+    if callable(metric) or metric not in _METRICS:
+        raise ExportError(
+            f"{name}(metric={step.metric!r}) is not supported: use 'euclidean', 'manhattan', 'chebyshev', "
+            "'minkowski' or 'cosine'"
+        )
+    metric = _METRICS[metric]
+    p = params.pop("p", None)
+    if metric == "minkowski":
+        if p is None:
+            p = step.p
+        if p == 1:
+            metric = "manhattan"
+        elif p == 2:
+            metric = "euclidean"
+        elif math.isinf(p):
+            metric = "chebyshev"
+    if metric == "minkowski" and not p >= 1:
+        raise ExportError(f"{name}(p={p!r}) is not supported: Minkowski distances need p >= 1")
+    if params:
+        raise ExportError(f"{name}(metric_params={step.metric_params!r}) is not supported (no weighted metrics)")
+    if sp.issparse(step._fit_X):
+        raise ExportError(f"{name} fitted on a sparse matrix is not supported: fit it on a dense array")
+    if np.asarray(step._fit_X).dtype != np.float64:
+        raise ExportError(
+            f"{name} fitted on {np.asarray(step._fit_X).dtype} data is not supported: fit it on float64 "
+            "(sklearn computes its distances in that type)"
+        )
+    doc = {
+        "type": name,
+        "points": [_floats(r, f"{name} training points") for r in step._fit_X],
+        "metric": metric,
+    }
+    if name not in ("LocalOutlierFactor", "NearestNeighbors"):
+        doc["weights"] = weights
+    if metric == "minkowski":
+        doc["p"] = _float(p, f"{name}.p")
+    if hasattr(step, "radius") and name.startswith("Radius"):
+        doc["radius"] = _float(step.radius, f"{name}.radius")
+    elif name == "LocalOutlierFactor":
+        doc["n_neighbors"] = int(step.n_neighbors_)  # n_neighbors, at most n_samples - 1
+    else:
+        n = len(step._fit_X)
+        if step.n_neighbors > n:
+            raise ExportError(f"{name}(n_neighbors={step.n_neighbors}) asks for more neighbours than its {n} points")
+        doc["n_neighbors"] = int(step.n_neighbors)
+    return doc
+
+
+@register("KNeighborsTransformer", "RadiusNeighborsTransformer")
+def _neighbors_transformer(step):
+    # transform: kneighbors_graph (n_neighbors, plus one in "distance" mode)
+    # or radius_neighbors_graph, written out densely: a column per point.
+    doc = _neighbors_base(step)
+    doc["mode"] = step.mode
+    if type(step).__name__ == "KNeighborsTransformer" and step.mode == "distance":
+        n = len(step._fit_X)
+        if step.n_neighbors + 1 > n:
+            raise ExportError(
+                f"KNeighborsTransformer(n_neighbors={step.n_neighbors}, mode='distance') asks for "
+                f"{step.n_neighbors + 1} neighbours of its {n} points"
+            )
+        doc["n_neighbors"] = int(step.n_neighbors) + 1
+    return doc
+
+
+def _search_of(step, name):
+    # The neighbour search a manifold step runs on new rows: its nbrs_, with
+    # its own n_neighbors (or, for Isomap, radius).
+    nbrs = step.nbrs_
+    radius = getattr(step, "n_neighbors", 0) is None
+    if radius:
+        nbrs = copy.copy(nbrs)
+        nbrs.n_neighbors = 1
+    doc = _neighbors_base(nbrs)
+    doc["type"] = name
+    if radius:
+        doc["n_neighbors"] = None
+        doc["radius"] = _float(step.radius, f"{name}.radius")
+    else:
+        doc.pop("radius", None)
+        doc["n_neighbors"] = int(step.n_neighbors)
+    return doc
+
+
+@register("Isomap")
+def _isomap(step):
+    # transform: neighbours, G[j] = min over them of dist_matrix_[i, j] + d_i,
+    # G = -G**2 / 2, into kernel_pca_ (precomputed kernel; its centring and
+    # scaled eigenvectors, as for KernelPCA).
+    doc = _search_of(step, "Isomap")
+    kpca = step.kernel_pca_
+    non_zeros = np.flatnonzero(kpca.eigenvalues_)
+    scaled = np.zeros_like(kpca.eigenvectors_)
+    scaled[:, non_zeros] = kpca.eigenvectors_[:, non_zeros] / np.sqrt(kpca.eigenvalues_[non_zeros])
+    doc.update({
+        "geodesic": _matrix(step.dist_matrix_, "Isomap.dist_matrix_", "Isomap"),
+        "center": {
+            "fit_rows": _floats(kpca._centerer.K_fit_rows_, "Isomap K_fit_rows_"),
+            "fit_all": _float(kpca._centerer.K_fit_all_, "Isomap K_fit_all_"),
+        },
+        "maps": [{"weights": _matrix(scaled.T, "Isomap eigenvectors_", "Isomap"), "offset": None}],
+    })
+    return doc
+
+
+@register("LocallyLinearEmbedding")
+def _locally_linear_embedding(step):
+    # transform: the k nearest training points, barycenter_weights (reg),
+    # then embedding_[neighbours].T @ weights. Every method embeds new rows
+    # this way.
+    doc = _search_of(step, "LocallyLinearEmbedding")
+    doc["reg"] = _float(step.reg, "LocallyLinearEmbedding.reg")
+    doc["embedding"] = _matrix(step.embedding_, "LocallyLinearEmbedding.embedding_", "LocallyLinearEmbedding")
+    return doc
+
+
+@register("NearestCentroid")
+def _nearest_centroid(step):
+    # predict takes the nearest centroid when the priors are uniform (as
+    # np.isclose decides in NearestCentroid.predict), else the largest score.
+    metric = step.metric
+    if metric not in ("euclidean", "manhattan"):
+        raise ExportError(f"NearestCentroid metric={metric!r} isn't supported (euclidean and manhattan are)")
+    prior = np.asarray(step.class_prior_, dtype=float)
+    return {
+        "type": "NearestCentroid",
+        "metric": metric,
+        "centroids": [_floats(c, "NearestCentroid.centroids_") for c in np.asarray(step.centroids_, dtype=float)],
+        "std": _floats(step.within_class_std_dev_, "NearestCentroid.within_class_std_dev_"),
+        "class_prior": _floats(prior, "NearestCentroid.class_prior_"),
+        "uniform": bool(np.isclose(prior, 1 / len(step.classes_)).all()),
+    }
+
+
+@register("KNeighborsClassifier", "RadiusNeighborsClassifier")
+def _neighbors_classifier(step, output=None):
+    name = type(step).__name__
+    if output is None and step.outputs_2d_:
+        return _per_output(step, np.asarray(step._y).shape[1], _neighbors_classifier)
+    k = output or 0
+    classes = step.classes_[k] if output is not None else step.classes_
+    doc = _neighbors_base(step)
+    y = np.asarray(step._y)
+    doc["labels"] = [int(c) for c in (y[:, k] if output is not None else y.reshape(-1))]
+    if name == "RadiusNeighborsClassifier":
+        outlier = step.outlier_label_[k] if step.outlier_label_ is not None else None
+        if outlier is None:
+            doc["outlier_class"] = None
+        else:
+            matches = np.flatnonzero(classes == outlier)
+            if matches.size != 1:
+                raise ExportError(
+                    f"{name}(outlier_label={step.outlier_label!r}) is not one of the classes: the runtime "
+                    "predicts classes only"
+                )
+            doc["outlier_class"] = int(matches[0])
+    return doc
+
+
+@register("KNeighborsRegressor", "RadiusNeighborsRegressor")
+def _neighbors_regressor(step):
+    name = type(step).__name__
+    y = np.asarray(step._y)
+    if y.ndim > 1:
+        raise ExportError(f"{name} fitted on several targets (or a 2-D y) is not supported: fit it on a 1-D y")
+    _float64_coef(step, y)  # a float32 y: scikit-learn averages in float32
+    doc = _neighbors_base(step)
+    doc["targets"] = _floats(y, f"{name} training targets")
+    return doc
+
+
+@register("LocalOutlierFactor")
+def _local_outlier_factor(step):
+    if not step.novelty:
+        raise ExportError(
+            "LocalOutlierFactor(novelty=False) has no predict for new rows: fit it with novelty=True "
+            "(scikit-learn's fit_predict labels only the training data)"
+        )
+    doc = _neighbors_base(step)
+    k = step.n_neighbors_
+    # Each training point's distance to its k-th neighbour and its local
+    # reachability density, as fit() computed them.
+    doc["k_distance"] = _floats(np.asarray(step._distances_fit_X_)[:, k - 1], "LocalOutlierFactor k-distances")
+    doc["lrd"] = _floats(step._lrd, "LocalOutlierFactor local reachability densities")
+    doc["offset"] = _float(step.offset_, "LocalOutlierFactor.offset_")
+    return doc
+
+
+@register("NearestNeighbors")
+def _nearest_neighbors(step):
+    doc = _neighbors_base(step)
+    # For radius_neighbors; runtimes before it ignore the field.
+    doc["radius"] = _float(step.radius, "NearestNeighbors.radius")
+    return doc

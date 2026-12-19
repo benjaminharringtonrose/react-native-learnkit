@@ -43,7 +43,7 @@ def test_every_estimator_is_accounted_for():
     assert not unknown, (
         f"scikit-learn {sklearn.__version__} has estimators learnkit-export doesn't account for: "
         f"{', '.join(unknown)}. Support each (register a step), or add it to WONT_SUPPORT or LATER in "
-        "_steps.py with its reason, and to docs/supported-models.md"
+        "_steps/coverage.py with its reason, and to docs/supported-models.md"
     )
 
 
