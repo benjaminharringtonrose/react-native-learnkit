@@ -54,6 +54,8 @@ function watchToc(page) {
 // Search: every word must appear; title hits rank above body hits.
 const q = document.getElementById('q');
 const results = document.getElementById('results');
+// On a narrow screen the box is a magnifier until it's in use (style.css).
+const searchBox = q.closest('.search');
 let hits = [];
 let sel = 0;
 
@@ -126,7 +128,14 @@ function closeSearch() {
   results.hidden = true;
   q.value = '';
   q.blur();
+  searchBox.classList.remove('open');
 }
+
+q.addEventListener('focus', () => searchBox.classList.add('open'));
+// Kept open while it holds a query, so its results can still be tapped.
+q.addEventListener('blur', () => {
+  if (!q.value) searchBox.classList.remove('open');
+});
 
 q.addEventListener('input', renderResults);
 q.addEventListener('keydown', (ev) => {
@@ -149,7 +158,10 @@ results.addEventListener('click', (ev) => {
   if (ev.target.closest('a')) closeSearch();
 });
 document.addEventListener('click', (ev) => {
-  if (!ev.target.closest('.search')) results.hidden = true;
+  if (!ev.target.closest('.search')) {
+    results.hidden = true;
+    searchBox.classList.remove('open');
+  }
 });
 document.addEventListener('keydown', (ev) => {
   if (ev.key === '/' && document.activeElement !== q && !ev.target.closest?.('input,textarea')) {
