@@ -55,7 +55,7 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `ios/LearnkitModuleProvider.*` | iOS module provider (wired by `codegenConfig.ios.modulesProvider`) |
 | `cpp/sources.cmake` | The C++ sources, listed once (the core, and the two JSI files); `cpp/CMakeLists.txt` (Android), `test/cpp`, `test/jsi` and `test/fuzz` include it, and configuring fails on a `cpp/*.cpp` it doesn't list. The podspec, `Package.swift` and the WebAssembly build take the directory |
 | `react-native.config.js` | Android autolinking of `cpp/CMakeLists.txt` as a pure C++ module |
-| `python/learnkit_export/` | Exporter: `build_document`/`export`, step registry in `_steps.py`, constants in `_format.py`, target decoders (`target_encoder=`: `LabelEncoder`, `LabelBinarizer`, `MultiLabelBinarizer`) in `_targets.py` |
+| `python/learnkit_export/` | Exporter: `build_document`/`export`, step registry in `_steps/` (a module per family, named after the C++ file that runs it; `_base.py` holds `register` and the value helpers, `coverage.py` the won't-support list), constants in `_format.py`, target decoders (`target_encoder=`: `LabelEncoder`, `LabelBinarizer`, `MultiLabelBinarizer`) in `_targets.py` |
 | `example/` | React Native 0.89 app (SPM on iOS); `scripts/train_models.py` writes its models; `learnkitexample://parity` (Android) or launch argument `-LearnkitParity YES` (iOS) runs `selfTest()` on every fixture |
 | `example-expo/` | Expo SDK 58 development build (CocoaPods); runs the parity check, the `loadModelFromFile` checks (an asset, a written file) and the worklet checks (UI and worker runtimes) on launch; a Worklets tab with a gesture and a VisionCamera frame-processor demo (`scripts/train_worklet_models.py` writes their models); a Messages tab with a text classifier scored as you type (`scripts/train_message_model.py`), also checked on launch; native folders come from `expo prebuild` and aren't committed. On the web (`npm run web`) Metro picks `App.web.tsx` (parity in the Web Worker, the web's checks, the Messages tab), and `npm run check:web` (CI) exports it and runs it in headless Chrome; `metro.config.js` resolves the library to `../src` on every platform |
 | `benchmark/` | Expo app comparing the churn pipeline with onnxruntime-react-native, plus the v0.1 targets and v0.7's (one message through a 20,000-term TF-IDF classifier); `npm run models` writes its models (not committed); results (Pixel 7, iPhone 17) in its README. ONNX Runtime runs on both platforms: on iOS `plugins/withOnnx.js` takes the `onnxruntime-c` pod from Microsoft's NuGet package (the pod's own host has a bad TLS certificate) and `scripts/patch-onnxruntime.js` patches the package for the New Architecture; results are also written to `Documents/learnkit-bench.json` |
@@ -116,7 +116,7 @@ cmake -S test/fuzz -B build/fuzz && cmake --build build/fuzz -j && ASAN_OPTIONS=
   `schema_version` lives in `kSchemaVersion` (`cpp/Model.h`) and
   `SCHEMA_VERSION` (`_format.py`); a test checks they agree.
 - **A new step kind is registered twice:** `stepKinds()` in `cpp/Model.cpp`
-  and `_steps.py` in the exporter (a test checks they match). Document its
+  and in the exporter's family module under `_steps/` (a test checks they match). Document its
   parameters in `docs/model-format.md`, list it in `docs/supported-models.md`,
   and add fixtures.
 - **Keep the core C++17.** `test/cpp` builds `JsonValue`/`Model` as C++17.

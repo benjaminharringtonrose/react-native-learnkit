@@ -19,7 +19,7 @@ Homepage = "https://github.com/benjaminharringtonrose/react-native-learnkit"
 Documentation = "https://benjaminharringtonrose.github.io/react-native-learnkit/#exporting-models"
 
 [tool.setuptools]
-packages = ["learnkit_export"]
+packages = ["learnkit_export", "learnkit_export._steps"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

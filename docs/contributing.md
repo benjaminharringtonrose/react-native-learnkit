@@ -96,7 +96,7 @@ These pages are the Markdown files in `docs/`, each with `title` and `group` fro
 
 A new scikit-learn class touches both sides of the format:
 
-1. **The exporter:** an export function in `python/learnkit_export/_steps.py`, registered in its step table.
+1. **The exporter:** an export function in its family's module under `python/learnkit_export/_steps/` (named after the C++ file, such as `trees.py`), registered with `@register`.
 2. **The runtime:** a factory in `cpp/` registered in `stepKinds()` in `cpp/Model.cpp`. A test checks that the two registries agree.
 3. **The spec:** its parameters and formula in [Model file format](model-format.md#steps), and a row in [Supported models](supported-models.md).
 4. **Fixtures:** cases in `scripts/generate_fixtures.py` covering its parameters, then regenerate.
