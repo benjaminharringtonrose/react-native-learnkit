@@ -163,7 +163,7 @@ loop and sample it (`sample <pid> 5` on macOS).
   with `grep -rn '<old number>' docs benchmark/README.md`.
 - The native library size: `unzip -l android/app/build/outputs/apk/release/app-release.apk | grep arm64-v8a`
   (`libappmodules.so` holds learnkit plus the app's own glue; target under
-  500 KB).
+  2 MB, 1.7 MB in December 2026).
 - A regression or a newly missed target is a finding: say it in the README
   and the changelog, and tell the user, rather than leaving the number to
   speak for itself.

@@ -32,7 +32,10 @@ Files with a CatBoost step need this version; older runtimes refuse them by
 name. Files written by earlier exporters load unchanged.
 
 Faster, with the same outputs bit for bit (measured on the iOS simulator, the
-Android emulator and Chrome; see `benchmark/README.md`).
+Android emulator and Chrome, then on a Pixel 7 and an iPhone 17; see
+`benchmark/README.md`). On the phones, 10,000 rows through the churn
+pipeline take 26 ms async on the Pixel 7 (52 ms in v0.8) and 6.6 ms on the
+iPhone, now faster than ONNX Runtime on both (47 ms and 20 ms).
 
 - Tree models are 2.5 to 4.5 times faster per row: random forests, extra
   trees, gradient boosting, histogram gradient boosting, isolation forests,
@@ -58,6 +61,9 @@ Android emulator and Chrome; see `benchmark/README.md`).
   added since v0.8, what a call costs, JSON against packed JSON against
   binary files, and swapping a model in while the old one answers. A web
   benchmark (`benchmark/web/run.mjs`) runs the same measures in Chrome.
+- Native code is 1.7 MB per Android ABI in the benchmark app (859 KB in
+  v0.8; about 760 KB compressed): the steps added since v0.8 account for
+  it. The size target set in v0.1, 500 KB, is restated as under 2 MB.
 - The benchmark app runs ONNX Runtime on iOS as well as Android: it takes
   the `onnxruntime-c` framework from Microsoft's NuGet package, since the
   CocoaPod's own host fails its TLS check, and patches

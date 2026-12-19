@@ -72,7 +72,7 @@ Import the file and Metro bundles it as a JavaScript object:
 import churnFile from './models/churn.lk.json';
 ```
 
-This is the simplest way, and fine for models up to about 1 MB. For larger ones it costs time twice: the object is built when the bundle loads, and the loader turns it back into text before parsing it in C++. For a 9.9 MB forest on a Pixel 7, loading from the imported object takes 285 ms, against 95 ms from a file. The JS thread is blocked for about 200 ms of it.
+This is the simplest way, and fine for models up to about 1 MB. For larger ones it costs time twice: the object is built when the bundle loads, and the loader turns it back into text before parsing it in C++. For a 9.9 MB forest on a Pixel 7, loading from the imported object takes about 410 ms, against 87–195 ms from a file (42 ms from a binary file). The JS thread is blocked for about 200 ms of it.
 
 For large models, ship the file as an asset and load it from a file. With Expo, give the model an extension Metro treats as an asset rather than as JSON (here `.lkmodel`, added to `resolver.assetExts` in `metro.config.js`), then let expo-asset put it on disk:
 
@@ -87,7 +87,7 @@ The file is read and parsed in native code, off the JS thread, and its text neve
 
 ## Binary files for large models
 
-For a large model, mostly a big tree ensemble, export a [binary file](model-format.md#binary-files) instead: `export(model, "forest.lkb")`. Its lists of numbers are stored as raw values, so loading copies them rather than parsing text: a 400-tree forest of 2.2 million nodes loads in 69 ms instead of 283 ms on a Mac (the phone numbers are in proportion). It loads the same way as JSON from a file or from bytes, `loadModelFromFile*` or `loadModel*` with an `ArrayBuffer` or `Uint8Array`, and gives the same bits. It can't be imported as an object: bundle it as an asset (add `'lkb'` to `resolver.assetExts` in `metro.config.js`), or download it.
+For a large model, mostly a big tree ensemble, export a [binary file](model-format.md#binary-files) instead: `export(model, "forest.lkb")`. Its lists of numbers are stored as raw values, so loading copies them rather than parsing text: a 400-tree forest of 2.2 million nodes loads in 69 ms instead of 283 ms on a Mac. On a Pixel 7 a 75-tree forest loads in 42 ms from a 6.4 MB binary file against 87 ms from 10.5 MB of JSON, and on an iPhone 17 in 6.8 ms against 34 ms. It loads the same way as JSON from a file or from bytes, `loadModelFromFile*` or `loadModel*` with an `ArrayBuffer` or `Uint8Array`, and gives the same bits. It can't be imported as an object: bundle it as an asset (add `'lkb'` to `resolver.assetExts` in `metro.config.js`), or download it.
 
 ```ts
 const [asset] = await Asset.loadAsync(require('./models/forest.lkb'));

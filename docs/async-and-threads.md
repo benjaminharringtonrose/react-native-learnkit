@@ -13,17 +13,18 @@ Release builds of the [benchmark app](example-apps.md#benchmark), for the exampl
 
 | Work | Pixel 7 | iPhone 17 |
 |---|---|---|
-| One row, `predictProbaOne` | 6.1 µs | 4.4 µs |
-| 10,000 rows, `predictProba` (sync) | 90 ms | 58 ms |
-| 10,000 rows, `predictProbaAsync` | 52 ms, mostly off the JS thread | 18 ms |
-| 100,000 rows, `predictProbaAsync` | about 270 ms | about 180 ms |
-| Load a 1 MB model (imported) | 53 ms | 32 ms |
-| Load a 9.9 MB model from a file | 95 ms | 29 ms |
-| Load a 50 MB nearest-neighbours model from a file (packed) | 255 ms | 42 ms |
+| One row, `predictProbaOne` | 5.1 µs | 1.7 µs |
+| 10,000 rows, `predictProba` (sync) | 54 ms | 17 ms |
+| 10,000 rows, `predictProbaAsync` | 26 ms, mostly off the JS thread | 6.6 ms |
+| 100,000 rows, `predictProbaAsync` | about 210 ms | about 95 ms |
+| Load a 1 MB model (imported) | 33 ms | 32 ms |
+| Load a 9.9 MB model from a file | 87–195 ms (Android picks the cores) | 30 ms |
+| Load the same model as a binary `.lkb` file | 42 ms | 6.8 ms |
+| Load a 50 MB nearest-neighbours model from a file (packed) | 235 ms | 38 ms |
 
 A rule of thumb: sync for one row or a few hundred, async for thousands of rows and for models over a few hundred KB. To score on another thread synchronously, as a gesture callback or a camera frame processor needs, see [Worklets](worklets.md).
 
-Async calls keep the JS thread free on large batches too. During a call on 100,000 row objects, or on a 100,000-row `Float64Array`, the longest pause on the JS thread was 17 ms on an iPhone 17, what an idle app shows, and 20–33 ms on a Pixel 7, where an idle app shows 12 ms ([below](#measuring-it-yourself)). Row objects can only be read on the JS thread: 100,000 take about 270 ms in all on the Pixel 7, against 180 ms on the iPhone. Hermes's garbage collector can still pause the JS thread for 20–40 ms in an app with a large heap, as it can during any JavaScript.
+Async calls keep the JS thread free on large batches too. During a call on 100,000 row objects, or on a 100,000-row `Float64Array`, the longest pause on the JS thread was 17 ms on an iPhone 17, what an idle app shows, and 12–23 ms on a Pixel 7, where an idle app shows 12 ms ([below](#measuring-it-yourself)). Row objects can only be read on the JS thread: 100,000 take about 210 ms in all on the Pixel 7, against 95 ms on the iPhone. Hermes's garbage collector can still pause the JS thread for 20–40 ms in an app with a large heap, as it can during any JavaScript.
 
 ## Async APIs
 
@@ -52,4 +53,4 @@ An async call holds its own reference to the model, so calling `dispose()` while
 
 ## Measuring it yourself
 
-The [benchmark app](example-apps.md#benchmark) measures the longest gap between timer callbacks on the JS thread during a call. `setTimeout(0)` fires on frame boundaries, so even an idle app shows gaps of about 12 ms on a Pixel 7 and 17 ms on an iPhone 17. An async call of 100,000 row objects stays within a millisecond of that on the iPhone. On the Pixel 7 it did too when measured for v0.3, but by December 2026 reading a fixed 2,500-row chunk took 20–30 ms there (with the library's v0.3 code as well as v0.7's: the phone or the toolchain changed), and the call left gaps of 33–56 ms. Since v0.8 chunks are sized by how fast rows read, which brought the longest gap to 20–22 ms; most of what is left is garbage collection during the read. A sync call of 10,000 rows blocks for its whole 60–90 ms.
+The [benchmark app](example-apps.md#benchmark) measures the longest gap between timer callbacks on the JS thread during a call. `setTimeout(0)` fires on frame boundaries, so even an idle app shows gaps of about 12 ms on a Pixel 7 and 17 ms on an iPhone 17. An async call of 100,000 row objects stays within a millisecond of that on the iPhone. On the Pixel 7 it did too when measured for v0.3, but by December 2026 reading a fixed 2,500-row chunk took 20–30 ms there (with the library's v0.3 code as well as v0.7's: the phone or the toolchain changed), and the call left gaps of 33–56 ms. Since v0.8 chunks are sized by how fast rows read, which brought the longest gap to 20–22 ms, and 14–23 ms (16 ms median) since the faster calls of December 2026; most of what is left is garbage collection during the read. A sync call of 10,000 rows blocks for its whole 17 ms (iPhone) to 54 ms (Pixel 7).

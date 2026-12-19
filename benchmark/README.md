@@ -8,7 +8,7 @@ react-native-learnkit and through
 - one row through a pipeline faster than ONNX Runtime;
 - async calls that block the JS thread for less than a frame (16 ms);
 - a 10 MB model loading in under 200 ms;
-- native code under 500 KB per Android ABI.
+- native code under 2 MB per Android ABI (500 KB until December 2026).
 
 It also checks v0.7's: one message through a TF-IDF + logistic regression
 text classifier in under 1 ms on a Pixel 7; and v0.8's: a 50 MB
@@ -54,8 +54,14 @@ npm run android   # release build; or: npm run ios
 ```
 
 Use a release build: in a debug build the C++ runs unoptimized and the JS
-without bytecode. The app runs once on launch, shows the results, and logs
-them as JSON on one line starting with `[learnkit-bench]`.
+without bytecode. The app runs once on launch and shows the results. It
+logs each section as JSON on a line starting with `[learnkit-bench-section]`
+(logcat cuts longer lines), then `[learnkit-bench] done`, and writes them
+all to `Documents/learnkit-bench.json`, which is how to get them from an
+iPhone (see [ONNX Runtime on iOS](#onnx-runtime-on-ios)).
+
+The [`device-bench` skill](../.claude/skills/device-bench/SKILL.md) has the
+steps for three runs on each phone and `summarize.py` for the medians.
 
 The models (`src/models/`, about 18 MB) aren't committed: `npm run models`
 writes them, the same every run, and CI builds them before it typechecks
@@ -92,9 +98,6 @@ and bundles the app.
   The same patch script makes it use the `RCTBridgeProxy` that the interop
   layer hands it. The plugin also adds the package's pod, which Expo's
   autolinking skips.
-
-Until December 2026 the app linked ONNX Runtime on Android only, so the
-iPhone results below have no ONNX column.
 - **Autolinking.** Expo's autolinking skips the package because it ships a
   `unimodule.json`. [`react-native.config.js`](react-native.config.js)
   registers its Android package.
@@ -200,96 +203,50 @@ Android: Gradle doesn't watch `../src`, so after a change there run
 
 ## Results
 
-Release builds, December 2026, median of three runs (ranges where runs
-spread). The first table is from v0.3; the load and JS-thread tables were
-measured again for v0.8.
+Release builds of `main` after 0.20.0 (CatBoost merged), December 2026,
+median of three runs, with the range where runs spread. Both phones run
+learnkit and ONNX Runtime 1.24.3 from the same build.
 
-- **Pixel 7** (Android 16, Tensor G2): the Android numbers, learnkit and ONNX
-  Runtime.
-- **iPhone 17** (iOS 27.2): learnkit only; ONNX Runtime wasn't linked on
-  iOS when these were measured (see above).
+- **Pixel 7** (Android 16, Tensor G2).
+- **iPhone 17** (iOS 27.2).
 
-| Measure | learnkit, Pixel 7 | learnkit, iPhone 17 | ONNX Runtime, Pixel 7 |
-|---|---|---|---|
-| Parity with scikit-learn, 1,000 rows | identical | identical | largest difference 0.015; 971 rows off by more than 1e-9 |
-| One row (`predictProbaOne` / `session.run`) | **6.1 µs** | **4.4 µs** | 561 µs |
-| 10,000 rows, async | 52 ms | 18 ms | 49 ms |
-| 10,000 rows, sync | 90 ms | 58 ms | (no sync API) |
-| Load the churn pipeline (1 MB, imported object) | 53 ms | 32 ms | 58 ms, plus 89 ms to decode the bundled bytes |
-| Native code, arm64-v8a | 486 KB in v0.3, 859 KB in v0.8 (`libappmodules.so`, which also holds the app's own native glue) | | 36.3 MB (`libonnxruntime.so`) |
+### The churn pipeline against ONNX Runtime
 
-Load a 9.9 MB model (target: under 200 ms):
+| Measure | learnkit, Pixel 7 | ONNX Runtime, Pixel 7 | learnkit, iPhone 17 | ONNX Runtime, iPhone 17 |
+|---|---|---|---|---|
+| Parity with scikit-learn, 1,000 rows | identical | off by up to 0.015; 971 rows by more than 1e-9 | identical | off by up to 0.015; 978 rows by more than 1e-9 |
+| One row (`predictProbaOne` / `session.run`) | **5.1 µs** (5.1–6.4) | 566 µs | **1.7 µs** | 45 µs |
+| 10,000 rows, async | **26 ms** (18–32) | 47 ms (39–47) | **6.6 ms** (6.3–7.5) | 20 ms |
+| 10,000 rows, sync | 54 ms (42–54) | (no sync API) | 17 ms | (no sync API) |
+| Load the pipeline (1 MB) | **33 ms** (29–65), imported object | 74 ms (63–79), plus 84 ms to decode the bundled bytes | 32 ms, imported object | **16 ms**, plus 54 ms to decode the bundled bytes |
+| Native code, arm64-v8a | 1.7 MB (`libappmodules.so`, with the app's own glue) | 36.3 MB (`libonnxruntime.so`) | | |
 
-| How | Pixel 7 | iPhone 17 | Longest JS-thread block (Pixel 7) |
-|---|---|---|---|
-| `loadModelFromFileAsync(path)` | **95 ms** (95–96) | **29 ms** | 12 ms (no more than idle) |
-| `loadModelFromFile(path)`, sync | 164 ms (159–171) | 28 ms | the whole call |
-| `loadModelAsync(string)` | 158 ms (136–180) | 48 ms | 51 ms (copying the string out of JS) |
-| `loadModel(string)`, sync | 121 ms (115–139) | 45 ms | the whole call |
-| `loadModelAsync(imported object)` | 285 ms (276–359) | 88 ms | 204–223 ms (`JSON.stringify` alone takes about 120 ms) |
+learnkit is 110× faster for one row on the Pixel 7 and 27× on the iPhone.
+Since the faster trees and calls (changelog, "Unreleased") it is also faster on the batch (in v0.8, 52 ms
+against ONNX Runtime's 49 ms on the Pixel 7).
 
-JS thread during an async call on 100,000 rows (target: under 16 ms). In
-React Native a `setTimeout(0)` fires on a frame boundary, so even with no
-work running the longest gap between ticks is 12 ms (Pixel 7) or 17 ms
-(iPhone): this test shows only whether a call costs frames beyond that.
-
-| Call | Pixel 7, longest gap | iPhone 17, longest gap |
-|---|---|---|
-| idle (no work) | 12 ms | 17 ms |
-| `predictProbaAsync`, row objects | 20 ms (20–22); 43 ms (33–56) before v0.8's fix | 17 ms |
-| `predictAsync`, 75-tree forest, `Float64Array` | 28 ms (13–33) | 17 ms |
-
-In all, 100,000 row objects take 270 ms on the Pixel 7 and 177 ms on the
-iPhone (184 ms with v0.3's fixed chunks); the forest on
-100,000 rows takes 820 ms. In v0.2 the Pixel 7's longest gaps were 49 ms
-(row objects) and 82 ms (`Float64Array`); in v0.3, 12 ms and 17 ms.
-The benchmark notes each gap's start, and Hermes's garbage collections, to
-show where a stall comes from.
-
-### Text (v0.7)
-
-The TF-IDF + logistic regression classifier (words and word pairs, 20,000
-terms, 10 classes, 4.9 MB), on 1,000 held-out messages of 5 to 80 words.
-Release builds of v0.7, December 2026, median of three runs.
-
-| Measure | Pixel 7 | iPhone 17 |
-|---|---|---|
-| Parity with scikit-learn, largest difference | 5.6e-16 (within the tolerance: `norm="l2"` takes a square root) | 5.6e-16 |
-| One message (`predictProbaOne`), mean over the 1,000 | **23 µs** (23–29) | **8.1 µs** |
-| The longest message (80 words) | 51 µs (49–51) | 18 µs |
-| 1,000 messages, `predictProba` (sync) | 23 ms (21–24) | 6.7 ms |
-| 1,000 messages, `predictProbaAsync` | 24 ms (22–26) | 7.9 ms |
-| Load (`loadModelAsync`, imported object) | 105 ms (98–125) | 31 ms |
-
-On an M-series Mac a larger model (50,000 terms, 20 classes) scores one
-message in 7 µs.
-
-### Nearest neighbours and an SVC against ONNX Runtime (v0.8)
-
-Both pipelines on the 1,000 held-out rows, release builds of v0.8,
-December 2026, median of three runs. ONNX Runtime runs on the Pixel 7
-only.
+### k-NN and an SVC against ONNX Runtime
 
 k-nearest neighbours (5,000 points, 16 features, 10 neighbours, distance
 weights):
 
-| Measure | learnkit, Pixel 7 | learnkit, iPhone 17 | ONNX Runtime, Pixel 7 |
-|---|---|---|---|
-| Parity with scikit-learn, largest difference | 2.2e-16 | 2.2e-16 | 0.072 |
-| One row | **47 µs** | **18 µs** | 24.7 ms (24.3–25.5) |
-| 1,000 rows, sync (row objects / `Float64Array`) | 41 ms / 40 ms | 17 ms / 17 ms | (no sync API) |
-| 1,000 rows, async | 27 ms (23–39) | 10 ms | 205 ms (195–226) |
-| Load (imported object / `InferenceSession.create`) | 30 ms (14–30) | 3.9 ms | 42 ms |
+| Measure | learnkit, Pixel 7 | ONNX Runtime, Pixel 7 | learnkit, iPhone 17 | ONNX Runtime, iPhone 17 |
+|---|---|---|---|---|
+| Parity with scikit-learn, largest difference | 2.2e-16 | 0.072 | 2.2e-16 | 0.072 |
+| One row | **55 µs** | 31 ms (25–32) | **24 µs** | 3.4 ms |
+| 1,000 rows, sync (row objects / `Float64Array`) | 51 ms / 50 ms | (no sync API) | 24 ms / 24 ms | (no sync API) |
+| 1,000 rows, async | **32 ms** (31–38) | 209 ms (180–251) | **14 ms** | 81 ms (75–91) |
+| Load (imported object / `InferenceSession.create`) | 15 ms | 43 ms | 4.3 ms | 13 ms |
 
 SVC (RBF kernel, 2,322 support vectors, Platt probabilities):
 
-| Measure | learnkit, Pixel 7 | learnkit, iPhone 17 | ONNX Runtime, Pixel 7 |
-|---|---|---|---|
-| Parity with scikit-learn, largest difference | 5.9e-14 | 5.9e-14 | 1.2e-6 |
-| One row | **40 µs** (39–42) | **14 µs** | 1,055 µs (957–1,093) |
-| 1,000 rows, sync (row objects / `Float64Array`) | 33 ms / 32 ms | 13 ms / 13 ms | (no sync API) |
-| 1,000 rows, async | 29 ms (28–42) | 7.4 ms | 47 ms (44–53) |
-| Load (imported object / `InferenceSession.create`) | 86 ms (60–96) | 6.5 ms | 35 ms |
+| Measure | learnkit, Pixel 7 | ONNX Runtime, Pixel 7 | learnkit, iPhone 17 | ONNX Runtime, iPhone 17 |
+|---|---|---|---|---|
+| Parity with scikit-learn, largest difference | 5.9e-14 | 1.2e-6 | 5.9e-14 | 1.2e-6 |
+| One row | **37 µs** | 1,058 µs | **16 µs** | 45 µs |
+| 1,000 rows, sync (row objects / `Float64Array`) | 33 ms / 33 ms | (no sync API) | 15 ms / 15 ms | (no sync API) |
+| 1,000 rows, async | **20 ms** | 47 ms | **7.6 ms** | 11 ms (10.5–12) |
+| Load (imported object / `InferenceSession.create`) | 88 ms (55–98) | **24 ms** | **4.5 ms** | 7.8 ms |
 
 ONNX Runtime's k-NN graph (skl2onnx 1.21) is a float32 distance matrix
 then `TopK`; ties and float32 rounding pick different neighbours for some
@@ -298,88 +255,205 @@ k-NN matches scikit-learn's own rounding; its SVC is within the
 tolerance for BLAS sums (libsvm and learnkit add the kernel terms in
 different orders).
 
-### A 50 MB model (v0.8)
+### One model per family
 
-`KNeighborsClassifier` (5 neighbours) on 150,000 points of 32 features,
-packed arrays, 50.3 MB on disk, loaded with `loadModelFromFileAsync` from
-an app asset. Release builds of v0.8, median of three runs.
+One model per family on one 16-feature, 3-class problem
+(`scripts/build_family_models.py`): one row object through
+`predictProbaOne`, and the cost per row inside a 1,000-row `Float64Array`.
+
+| Model | Pixel 7, one row · per row in a batch | iPhone 17, one row · per row in a batch |
+|---|---|---|
+| LogisticRegression | 2.3 µs · 0.12 µs | 0.79 µs · 0.06 µs |
+| GaussianNB | 2.4 µs · 0.23 µs | 0.81 µs · 0.10 µs |
+| DecisionTreeClassifier | 2.4 µs · 0.12 µs | 0.82 µs · 0.05 µs |
+| RandomForestClassifier, 100 trees | 7.1 µs · 4.4 µs | 2.5 µs · 1.8 µs |
+| ExtraTreesClassifier, 100 trees | 6.5 µs · 4.0 µs | 2.4 µs · 1.6 µs |
+| GradientBoostingClassifier, 100 × 3 | 6.0 µs · 3.5 µs | 2.3 µs · 1.4 µs |
+| HistGradientBoostingClassifier, 100 × 3 | 14 µs · 11 µs | 5.8 µs · 5.1 µs |
+| AdaBoostClassifier, 50 stumps | 8.8 µs · 6.2 µs | 2.5 µs · 1.8 µs |
+| IsolationForest, 100 trees | 4.6 µs · 2.5 µs | 1.8 µs · 1.1 µs |
+| XGBClassifier, 100 × 3 | 12 µs · 9.3 µs | 4.4 µs · 3.7 µs |
+| LGBMClassifier, 100 × 3 | 16 µs · 13 µs | 6.1 µs · 5.3 µs |
+| MLPClassifier (64, 32) | 3.4 µs · 1.1 µs | 1.4 µs · 0.63 µs |
+| QuadraticDiscriminantAnalysis | 2.8 µs · 0.62 µs | 1.1 µs · 0.32 µs |
+| GaussianMixture, 8 full | 5.1 µs · 2.5 µs | 2.3 µs · 1.7 µs |
+| GaussianProcessClassifier, 400 points | 226 µs · 222 µs | 139 µs · 140 µs |
+| GaussianProcessRegressor, 1,000 points | 43 µs · 39 µs | 11 µs · 12 µs |
+| KernelRidge (rbf), 1,000 points | 23 µs · 20 µs | 9.1 µs · 8.9 µs |
+| LocalOutlierFactor, 5,000 points | 54 µs · 51 µs | 24 µs · 26 µs |
+| KMeans, 8 | 2.0 µs · 0.13 µs | 0.63 µs · 0.06 µs |
+| PCA, 8 | 2.8 µs · 0.08 µs | 0.98 µs · 0.03 µs |
+| NMF, 8 (a solver per row) | 4.8 µs · 2.0 µs | 2.5 µs · 1.5 µs |
+| Isomap, 500 points | 11 µs · 8.6 µs | 4.8 µs · 4.4 µs |
+| KNNImputer + logistic (10% missing) | 2.5 µs · 0.22 µs | 0.81 µs · 0.10 µs |
+| Quantile + polynomial + select + logistic | 3.9 µs · 1.5 µs | 1.5 µs · 0.69 µs |
+| SplineTransformer + logistic | 3.8 µs · 1.6 µs | 1.5 µs · 0.72 µs |
+| CalibratedClassifierCV (LinearSVC) | 3.3 µs · 1.0 µs | 1.1 µs · 0.38 µs |
+| VotingClassifier (forest, logistic, NB) | 4.4 µs · 2.0 µs | 1.7 µs · 0.91 µs |
+| StackingClassifier (forest, k-NN, NB) | 56 µs · 52 µs | 26 µs · 26 µs |
+
+Runs agree within a few per cent. The ensemble of three cheap models
+costs little more than the forest in it; the stacking classifier's cost
+is its k-NN.
+
+### What a call costs
+
+Logistic regression on 16 features, whose own arithmetic is about 0.05 µs
+a row:
+
+| Call | Pixel 7 | iPhone 17 |
+|---|---|---|
+| `predictProbaOne(row object)` | 2.2 µs | 0.79 µs |
+| `predictOne(row object)` | 2.0 µs | 0.64 µs |
+| `predictProba(Float64Array)`, one row | 1.5 µs | 0.48 µs |
+| the native method alone, `Float64Array` | 2.1 µs | 0.65 µs |
+| the native method alone, `[row object]` | 3.4 µs | 1.1 µs |
+| `workletPredictProba` on the native model | 2.4 µs | 0.75 µs |
+| per row inside a 1,000-row `predictProba` | 0.11 µs | 0.05 µs |
+| a property read (`model.numFeatures`) | 0.53 µs | 0.20 µs |
+| churn pipeline, `predictProbaOne` | 4.9 µs | 1.8 µs |
+
+### Loading
+
+A 9.9 MB forest, loaded once each way in one run of the app (target: under
+200 ms):
+
+| How | Pixel 7 | iPhone 17 | Longest JS-thread block, Pixel 7 / iPhone 17 |
+|---|---|---|---|
+| `loadModelFromFileAsync(path)` | **194 ms** (135–196) | **30 ms** | 12 ms / 17 ms (no more than idle) |
+| `loadModelFromFile(path)`, sync | 171 ms (158–172) | 28 ms | the whole call |
+| `loadModelAsync(string)` | 206 ms (183–228) | 50 ms | 49–55 ms / 19–22 ms (copying the string out of JS) |
+| `loadModel(string)`, sync | 181 ms (142–186) | 48 ms | the whole call |
+| `loadModelAsync(imported object)` | 411 ms (287–425) | 90 ms | 185–249 ms / 61–68 ms (`JSON.stringify` alone: 145–173 ms / 43 ms) |
+
+The same file loaded five times in a row, and the other formats
+(`loadModelFromFileAsync`, median of five within a run):
+
+| File | Pixel 7 | iPhone 17 |
+|---|---|---|
+| 75-tree forest, JSON, 10.5 MB | 87 ms | 34 ms |
+| the same, packed JSON, 9.8 MB | 71 ms | 20 ms |
+| the same, binary `.lkb`, 6.4 MB | **42 ms** | **6.8 ms** |
+| 150,000 neighbours, packed JSON, 51.5 MB | 231 ms | 35 ms |
+| the same, binary `.lkb`, 38.6 MB | **151 ms** | **18 ms** |
+
+A single load on the Pixel 7 depends on the cores Android gives it.
+Measured outside the app (`taskset`), the 9.9 MB load takes 66 ms on the
+fast cores, 87 ms on the middle ones and about 365 ms on the slow ones,
+as in v0.8 (68 and 355 ms): the parser hasn't slowed. Inside the app the
+first load of a run lands on slower cores more often than the repeated
+ones, hence 135–196 ms once against 87 ms five times in a row.
+
+The 50 MB nearest-neighbours model (150,000 points of 32 features, packed
+arrays, an app asset, `loadModelFromFileAsync`; target: within 500 ms):
 
 | Measure | Pixel 7 | iPhone 17 |
 |---|---|---|
-| First load (cold file) | 300 ms (262–318) | 64 ms (54–88) |
-| Load, cached file (median of 3 per run) | **255 ms** (253–272) | **42 ms** |
-| Longest JS-thread gap during a load | 19 ms (18–20) | 17 ms (its idle baseline) |
+| First load (cold file) | 268 ms | 89 ms (53–112) |
+| Load, cached file (median of 3 per run) | **235 ms** | **38 ms** |
+| Longest JS-thread gap during a load | 17 ms (17–19) | 17 ms (its idle baseline) |
 | `selfTest()` | passed | passed |
-| One row (150,000 distances) | 2.5 ms | 0.91 ms |
-| 100 rows, `Float64Array` | 241 ms | 91 ms |
+| One row (150,000 distances) | 2.8 ms | 1.1 ms |
+| 100 rows, `Float64Array` | 277 ms | 112 ms |
 
-Before v0.8's parser changes the same load took 581 ms (578–590) on the
-Pixel 7. Most of it was the JSON parser copying the base64 strings one
-character at a time, and building a path string for each of the
-150,000 rows while checking their lengths.
+### Swapping a model in
+
+An app scores a row on every timer tick while a new version of its model
+loads, then switches to it and disposes of the old one.
+
+| Measure | Pixel 7 | iPhone 17 |
+|---|---|---|
+| 1 MB pipeline from downloaded text: new model ready after | 26 ms | 9.2 ms |
+| 1 MB pipeline from a file: ready after | 16 ms | 7.4 ms |
+| 10 MB forest, JSON file: ready after | 98 ms | 45 ms |
+| 10 MB forest, binary file: ready after | 53 ms | 15 ms |
+| slowest call on the old model meanwhile | 0.27–0.56 ms | 0.07–0.10 ms |
+| longest JS-thread gap during the load | 17–23 ms | 17 ms (idle) |
+| the switch and disposing of the old model, 1 MB / 10 MB | 0.1 ms / 4.8–5.9 ms | 0.01 ms / 0.01 ms |
+| first call on the new model | 0.14–0.46 ms | 0.01–0.15 ms |
+| 20 swaps of the binary forest, one after another | 1.09 s | 0.16 s |
+
+Disposing of the 10 MB forest frees its memory at once on the JS thread:
+5 ms on the Pixel 7, too little to see on the iPhone.
+
+### The JS thread during async calls
+
+On 100,000 rows (target: under 16 ms). In React Native a `setTimeout(0)`
+fires on a frame boundary, so even with no work running the longest gap
+between ticks is 12 ms (Pixel 7) or 17 ms (iPhone): this shows only whether
+a call costs frames beyond that.
+
+| Call | Pixel 7, longest gap | iPhone 17, longest gap |
+|---|---|---|
+| idle (no work) | 12 ms | 17 ms |
+| `predictProbaAsync`, row objects | 16 ms (14–23) | 17 ms (17–18) |
+| `predictAsync`, 75-tree forest, `Float64Array` | 12 ms | 17 ms (17–19) |
+| the same through the native method (no output shaping) | 31 ms (19–58) | 17 ms |
+
+In all, 100,000 row objects take 207 ms (165–217) on the Pixel 7 and 94 ms
+on the iPhone; the forest on 100,000 rows takes 357 ms and 71 ms. The
+native method's gaps on the Pixel 7 are Hermes's garbage collections (2
+a run, 7–47 ms); the wrapper's own path had none.
+
+### Text
+
+The TF-IDF + logistic regression classifier (words and word pairs, 20,000
+terms, 10 classes, 4.9 MB), on 1,000 held-out messages of 5 to 80 words:
+
+| Measure | Pixel 7 | iPhone 17 |
+|---|---|---|
+| Parity with scikit-learn, largest difference | 5.6e-16 (within the tolerance: `norm="l2"` takes a square root) | 5.6e-16 |
+| One message (`predictProbaOne`), mean over the 1,000 | **21 µs** (21–26) | **7.9 µs** |
+| The longest message (80 words) | 50 µs | 18 µs |
+| 1,000 messages, `predictProba` (sync) | 22 ms | 7.0 ms |
+| 1,000 messages, `predictProbaAsync` | 15 ms (14–18) | 4.7 ms |
+| Load (`loadModelAsync`, imported object) | 92 ms | 32 ms |
 
 ### Against the targets
 
-- **One row: met, about 92× faster than ONNX Runtime** on the Pixel 7. Most
-  of ONNX Runtime's time per call is fixed cost: building tensors and an
-  async round trip.
-- **Batches: close.** ONNX Runtime's float32 kernels take 49 ms for 10,000
-  rows on the Pixel 7, learnkit's double-precision trees 52 ms.
-- **10 MB load: met on both phones**, from a file (97 ms and 30 ms) or a
-  string. The first Pixel 7 run of v0.2 took about 400 ms: Android's
-  `strtod` spends about 400 ns on each 17-digit number, which is most of a
-  forest's thresholds and leaf values. The JSON parser now reads numbers
-  itself, exactly (Clinger's fast path and the Eisel–Lemire algorithm, as
-  in fast_float), and checks every result against `strtod` in the tests.
-  Loading from an imported object still misses on the Pixel 7, because the
-  object is turned back into a string first. Ship large models as files.
-- **JS-thread blocking: met on both phones** in v0.3 (v0.2 missed it on the
-  Pixel 7; the emulator had hidden it). Two things held the Pixel's JS
-  thread: reading 10,000 row objects at a time took 17–30 ms a chunk, and
-  `Array.from`, which Hermes runs slowly on typed arrays, took 36–94 ms to
-  turn 100,000 results into an array. Async calls now read 2,500 rows at a
-  time and let the event loop run after about 8 ms of reading, and results
-  are copied with a loop. A garbage collection can still pause the JS
-  thread for 20–40 ms in an app with a heap as large as this one's (it
-  holds the 9.9 MB model as an imported object).
-- **Native size: missed in v0.8, 859 KB** against 500 KB (486 KB in v0.3).
-  It grew step by step from v0.4 on; nothing measured it since v0.3. v0.8's
-  own additions (neighbours, SVMs, MLPs, packed arrays) are about 115 KB
-  of object code, and the JSI bindings alone are about 150 KB. Building
-  with `-O2 -ffunction-sections -fdata-sections` instead of `-O3` saves
-  only 40 KB. Getting back under 500 KB needs work of its own, chiefly in
-  the bindings; until then the target stands as missed.
-- **One message through a text classifier in under 1 ms (v0.7): met,
-  about 43× under on the Pixel 7** (23 µs; the longest message 51 µs) and
-  8 µs on the iPhone. A message costs the work of its own words: the
-  vectorizer's output stays sparse through TF-IDF and the linear model.
-
-- **50 MB packed neighbours model within 500 ms (v0.8): met, 255 ms on the
-  Pixel 7** (300 ms the first time) and 42 ms on the iPhone. The JS thread
-  stays free while it loads.
-- **k-NN and SVC against ONNX Runtime (v0.8): faster on every measure but
-  the SVC's load.** One row: 530× faster for k-NN and 27× for the SVC on
-  the Pixel 7; 1,000 rows async: 7.5× and 1.6×. ONNX Runtime creates the SVC
-  session in 35 ms against learnkit's 86 ms from an imported object.
-  learnkit matches scikit-learn; ONNX Runtime is off by up to 0.072 (k-NN)
-  and 1.2e-6 (SVC).
-- **JS-thread blocking: missed on the Pixel 7 by 4–8 ms, met on the
-  iPhone.** In v0.7 the Pixel 7's stalls came back: reading a 2,500-row
-  chunk had come to take 20–30 ms on the same phone (the app built with
-  v0.3.0's library stalled as much, so the phone or its toolchain changed,
-  not learnkit). v0.8 sizes chunks by measured reading time instead: at
-  most 1,000 rows, each sized for 2 ms at the slowest rate seen so far,
-  yielding before one that wouldn't fit in a 6 ms budget. That halved the
-  longest gap, from 43 ms to 20 ms (2,000-row chunks in an 8 ms budget
-  gave 29 ms), against an idle baseline of 12 ms.
-  What remains is mostly Hermes's garbage collection (3 collections, 23–28
-  ms in all, during the read) and, for the forest, shaping 100,000 results
-  into an array at the end (about 30 ms). The iPhone stays at its idle
-  baseline.
-
-Measured outside the app, a 9.9 MB load takes 68 ms on the Pixel 7's fast
-cores and 355 ms on its slow ones (`taskset`). That gap explains most of
-the spread between runs: Android decides which cores run the work.
+- **One row faster than ONNX Runtime: met,** 110× on the Pixel 7 (5.1 µs
+  against 566 µs) and 27× on the iPhone (1.7 µs against 45 µs). Most of
+  ONNX Runtime's time per call is fixed cost: building tensors and an
+  async round trip, cheaper on iOS than on Android.
+- **Batches: now faster than ONNX Runtime** on both phones (10,000 rows:
+  26 ms against 47 ms on the Pixel 7, 6.6 ms against 20 ms on the
+  iPhone). In v0.8 learnkit took 52 ms on the Pixel 7; the unreleased faster
+  trees and calls halved it.
+- **k-NN and SVC: faster on every measure but the SVC's load on the
+  Pixel 7.** One row: 560× (k-NN) and 29× (SVC) on the Pixel 7, 140× and
+  2.7× on the iPhone. ONNX Runtime creates the SVC session in 24 ms on
+  the Pixel 7 against learnkit's 88 ms from an imported object; on the
+  iPhone learnkit loads it first (4.5 ms against 7.8 ms). learnkit
+  matches scikit-learn; ONNX Runtime is off by up to 0.072 (k-NN) and
+  1.2e-6 (SVC).
+- **10 MB load under 200 ms: met from a file, barely on the Pixel 7 the
+  first time.** One load from a file, async, took 135–196 ms (95 ms in
+  v0.8's runs), and repeated loads 87 ms; 30 ms on the iPhone. The native
+  load per core is unchanged (above), so the spread is where Android runs
+  it. A binary file loads in 42 ms. From a string the first load missed
+  on the Pixel 7 in two runs of three (206 ms), and from an imported
+  object it misses as before (411 ms: the object is turned back into a
+  string first). Ship large models as files, binary for the largest.
+- **JS-thread blocking under 16 ms: met on the iPhone, close on the
+  Pixel 7.** Row objects: 16 ms median against an idle 12 ms (20 ms in
+  v0.8), one run of three at 23 ms; the forest's `Float64Array`: no more
+  than idle. What remains is garbage collection during the read.
+- **50 MB packed neighbours model within 500 ms: met,** 235 ms on the
+  Pixel 7 (268 ms the first time) and 38 ms on the iPhone; 151 ms and
+  18 ms as a binary file.
+- **One message through a text classifier under 1 ms: met,** 21 µs on the
+  Pixel 7 (the longest message 50 µs) and 7.9 µs on the iPhone.
+- **Native code under 2 MB per Android ABI: met, 1.7 MB** (about
+  760 KB compressed, which is what the Play Store sends a phone). The
+  target was 500 KB from v0.1, when the library ran one pipeline: 486 KB
+  in v0.3, 859 KB in v0.8. `libappmodules.so` holds the app's glue too,
+  but learnkit's own object files hold most of it: every step since v0.8
+  (transformers, solvers, Gaussian processes, the probabilistic models,
+  XGBoost, LightGBM, CatBoost) added code. Restated in December 2026 as
+  under 2 MB: next to React Native's own 7.0 MB and Hermes's 2.7 MB in
+  the same APK, and ONNX Runtime's 36.3 MB, more coverage was worth more
+  than the size, and building for size (`-Os`) would cost the trees their
+  speed. The target stays so that growth is noticed.
 
 An Android 16 emulator (Pixel 9 image, 4 cores, Apple-silicon Mac) gave the
 v0.1 numbers. It ran about twice as fast as the Pixel 7, and showed none of
