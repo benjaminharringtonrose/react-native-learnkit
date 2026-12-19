@@ -29,10 +29,10 @@ def add_fixtures(add):
     # Nearest neighbours: brute force over the stored points. Sample rows
     # include held-out rows (halves()); rows sklearn's rounding can't settle
     # (a tie at the k-th neighbour or on the radius) aren't compared.
-    def neighbours(name, model, data, far=None, packed=False):
+    def neighbours(name, model, data, far=None, packed=False, float32=False):
         train, held = halves(data)
         extra = held if far is None else (lambda X: stack(held(X), X.iloc[:3] * 0 + far))
-        add(name, model, train, extra=extra, packed=packed)
+        add(name, model, train, extra=extra, packed=packed, float32=float32)
 
     neighbours("knn_classifier", KNeighborsClassifier(), iris())
     neighbours("knn_classifier_distance_manhattan",
@@ -97,6 +97,12 @@ def add_fixtures(add):
     sparse_held("nearest_neighbors_sparse", NearestNeighbors(n_neighbors=4, radius=0.6), sparse_counts())
     add("knn_tfidf_cosine", make_pipeline(TfidfVectorizer(), KNeighborsClassifier(n_neighbors=5, metric="cosine")),
         messages(), extra=unseen_text)
+
+    # 0.22: fitted and scored on float32 data (scikit-learn computes in float32;
+    # the sample is held to float32's precision).
+    neighbours("knn_classifier_float32", KNeighborsClassifier(weights="distance"), iris(), float32=True)
+    neighbours("knn_regressor_float32", KNeighborsRegressor(n_neighbors=6), diabetes(), float32=True)
+    neighbours("nearest_neighbors_float32", NearestNeighbors(n_neighbors=4, radius=0.08), diabetes(), float32=True)
 
     # Packed arrays (with formats.py's): the stored points as base64.
     neighbours("packed_knn_classifier", make_pipeline(StandardScaler(), KNeighborsClassifier(weights="distance")),

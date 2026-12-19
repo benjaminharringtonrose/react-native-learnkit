@@ -85,21 +85,19 @@ def test_mlp_refusals():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         float32 = MLPRegressor(max_iter=5, random_state=0).fit(X.astype(np.float32), y.astype(np.float32))
-    with pytest.raises(ExportError, match="float32"):
-        build_document(float32)
+    assert build_document(float32)["steps"][0]["fit_dtype"] == "float32"
 
 
-def test_refuses_a_one_class_svm_fitted_on_float32():
+def test_marks_a_one_class_svm_fitted_on_float32():
     # Its coef_ stays float32, and scikit-learn then scores float32 rows in
-    # float32 (a float32 encoder before it gives such rows).
+    # float32 (a float32 encoder before it gives such rows): marked (0.22).
     from sklearn.linear_model import SGDOneClassSVM
     from sklearn.preprocessing import OneHotEncoder
 
     X, _ = load_iris(return_X_y=True)
-    with pytest.raises(ExportError, match="SGDOneClassSVM was fitted on float32 data"):
-        build_document(SGDOneClassSVM(random_state=0).fit(X.astype(np.float32)))
+    fitted = SGDOneClassSVM(random_state=0).fit(X.astype(np.float32))
+    assert build_document(fitted)["steps"][0]["fit_dtype"] == "float32"
     df = pd.DataFrame({"c": ["x", "y", "z", "x"] * 10, "d": ["p", "q"] * 20})
     encoded = make_pipeline(OneHotEncoder(dtype=np.float32, sparse_output=False), SGDOneClassSVM(random_state=0))
-    with pytest.raises(ExportError, match="SGDOneClassSVM was fitted on float32 data"):
-        build_document(encoded.fit(df))
+    assert build_document(encoded.fit(df))["steps"][1]["fit_dtype"] == "float32"
     build_document(SGDOneClassSVM(random_state=0).fit(X))

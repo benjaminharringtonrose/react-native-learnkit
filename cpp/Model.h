@@ -36,7 +36,8 @@ constexpr int kMultiOutputSchemaVersion = 3;
 constexpr int kWeightsSchemaVersion = 4;
 // The first schema_version whose steps may use 0.22's options through a field
 // older runtimes would ignore: a text vectorizer's "analyzer" other than "word",
-// or its "strip_accents"; a CatBoost classifier's "probability_threshold".
+// or its "strip_accents"; a CatBoost classifier's "probability_threshold"; a
+// step's "fit_dtype" (fitted on float32 data: the sample's tolerance).
 constexpr int kOptionsSchemaVersion = 5;
 
 // The most columns one row of a method's output may have (2^16).
@@ -132,6 +133,9 @@ struct Model {
   std::vector<std::string> methods;  // sklearn method names, e.g. "predict_proba"
   size_t sourceBytes = 0;            // the size of the file it was read from
   bool hasSample = false;            // a parity sample is embedded
+  // A step was fitted on float32 data (its "fit_dtype", 0.22): selfTest()
+  // holds the model to float32's precision (kFloat32RelTol).
+  bool float32 = false;
   Sample sample;
 
   // The pipeline: transformers in order, then the final estimator (null for a

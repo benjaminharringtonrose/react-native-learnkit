@@ -19,8 +19,8 @@ MULTI_OUTPUT_SCHEMA_VERSION = 3
 WEIGHTS_SCHEMA_VERSION = 4
 # Options from 0.22 that change a step's arithmetic through a field older
 # runtimes would ignore (a text vectorizer's "analyzer" other than "word", or
-# its "strip_accents"; a CatBoost classifier's "probability_threshold";
-# kOptionsSchemaVersion, 0.22 and later).
+# its "strip_accents"; a CatBoost classifier's "probability_threshold"; a step's
+# "fit_dtype"; kOptionsSchemaVersion, 0.22 and later).
 OPTIONS_SCHEMA_VERSION = 5
 
 # scikit-learn method names a model file can declare, in this order.

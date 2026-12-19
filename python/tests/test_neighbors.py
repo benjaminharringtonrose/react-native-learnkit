@@ -62,7 +62,9 @@ def test_neighbors_refusals(model, message):
 def test_neighbors_refuse_float32_and_several_targets():
     X, y = load_iris(return_X_y=True)
     with pytest.raises(ExportError, match="float32"):
-        build_document(KNeighborsRegressor().fit(X.astype(np.float32), y))
+        build_document(KNeighborsRegressor().fit(X, y.astype(np.float32)))
+    # Points fitted as float32: scikit-learn's distances are float64, so no mark.
+    assert "fit_dtype" not in build_document(KNeighborsRegressor().fit(X.astype(np.float32), y))["steps"][0]
     with pytest.raises(ExportError, match="several targets"):
         build_document(KNeighborsRegressor().fit(X, np.column_stack([y, y])))
     doc = build_document(KNeighborsClassifier().fit(X, np.column_stack([y, y % 2])))

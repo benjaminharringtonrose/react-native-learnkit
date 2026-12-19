@@ -13,12 +13,9 @@ from ._base import _floats, register
 
 def _mlp(step):
     name = type(step).__name__
+    # Fitted on float32 data (0.22) the weights are float32: register marks
+    # the step.
     coefs = [np.asarray(c) for c in step.coefs_]
-    if any(c.dtype != np.float64 for c in coefs):
-        raise ExportError(
-            f"{name} fitted on {coefs[0].dtype} data is not supported: fit it on float64 "
-            "(scikit-learn keeps the weights in the input's type)"
-        )
     return {
         "type": name,
         "activation": step.activation,

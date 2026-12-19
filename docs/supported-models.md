@@ -25,6 +25,13 @@ classifier and regressor, k-means, the Gaussian mixtures, `KernelDensity`,
 with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 `decision_path` is offered for the decision trees and forests below; see
 [Predicting](predicting.md#decisionpath).
+From v0.22, a model fitted on float32 data runs too: k-means, the linear
+models, the MLPs, the decompositions and the mixtures, which scikit-learn
+then computes in float32, match within float32's precision (see
+[Parity](model-format.md#parity)); the others, which scikit-learn computes
+in float64 anyway (the neighbour models), within the usual tolerance. Not
+`PowerTransformer` (float32 `lambdas_`), `IsotonicRegression`, a neighbour
+regressor with float32 targets, or a vectorizer or encoder writing float32.
 
 | Component | Methods |
 | --- | --- |
@@ -52,7 +59,7 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `HistGradientBoostingClassifier`, `HistGradientBoostingRegressor`, including categorical features | `predict`, `predict_proba`, `decision_function`, `staged_predict`, `staged_predict_proba`, `staged_decision_function` |
 | `IsolationForest` | `predict`, `score_samples`, `decision_function` |
 | `RandomTreesEmbedding` (`sparse_output` either way) | `transform` (alone, or into a model); `apply` when it is the last step (from 0.16) |
-| `LocalOutlierFactor` with `novelty=True` (the neighbours' metrics; fitted on dense float64 data) | `predict`, `score_samples`, `decision_function`, `kneighbors` |
+| `LocalOutlierFactor` with `novelty=True` (the neighbours' metrics; fitted on dense data) | `predict`, `score_samples`, `decision_function`, `kneighbors` |
 | `KMeans`, `MiniBatchKMeans` (task `clustering`) | `predict` (the cluster number), `transform` (the distance to each centre) |
 | `BisectingKMeans` (task `clustering`; both `bisecting_strategy` values; from v0.20) | `predict` (down its bisection tree), `transform` (the distance to each centre) |
 | `Birch` (task `clustering`; `n_clusters` a number, `None` or a clusterer; from v0.20) | `predict` (the nearest subcluster's cluster), `transform` (the distance to each subcluster) |
@@ -96,7 +103,7 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `SVC`, `NuSVC` (`kernel` `linear`, `poly`, `rbf` or `sigmoid`; `decision_function_shape` `"ovr"` or `"ovo"`; `break_ties`; `probability=True`; fitted on dense data, or from v0.22 on a sparse matrix, as after a text vectorizer) | `predict`, `decision_function`, `predict_proba` (with `probability=True`) |
 | `SVR`, `NuSVR` (the same kernels) | `predict` |
 | `OneClassSVM` (the same kernels) | `predict`, `decision_function`, `score_samples` |
-| `MLPClassifier` (binary and multiclass, and multilabel below; any `activation`; fitted on float64 data) | `predict`, `predict_proba` |
+| `MLPClassifier` (binary and multiclass, and multilabel below; any `activation`) | `predict`, `predict_proba` |
 | `MLPRegressor` (one target or several) | `predict` (an array per row for several targets) |
 | `GaussianNB`, `BernoulliNB`, `MultinomialNB`, `ComplementNB` | `predict`, `predict_proba`, `predict_log_proba`, and from v0.14 `predict_joint_log_proba` |
 | `CategoricalNB` (category codes from 0; after an `OrdinalEncoder` for strings) | `predict`, `predict_proba`, `predict_log_proba`, `predict_joint_log_proba` |
@@ -104,8 +111,8 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `LGBMClassifier`, `LGBMRegressor` (`gbdt`, `dart`, `goss`, `rf`; `binary`, `multiclass`, `multiclassova`; the regression objectives, `poisson`, `gamma`, `tweedie`, `cross_entropy`, `cross_entropy_lambda`, `reg_sqrt`; numeric categorical features and pandas categorical columns; linear trees (`linear_tree=True`); `zero_as_missing`, `use_missing`) | `predict`, `predict_proba`, `decision_function` (the raw scores, `raw_score=True`), `apply` (each tree's leaf, `pred_leaf=True`) |
 | `XGBRanker` (`rank:ndcg`, `rank:pairwise`, `rank:map`), `LGBMRanker` (`lambdarank`, `rank_xendcg`), `CatBoostRanker` (`YetiRank`, `YetiRankPairwise`, `PairLogit`, `PairLogitPairwise`, `QueryRMSE`, `QuerySoftMax`, `LambdaMart`, `StochasticRank`); the options of their regressors; from v0.22 | `predict` (the raw score, a number per row), `decision_function` (the same), `apply`; no `score` (theirs is a ranking metric over query groups) |
 | `CatBoostClassifier`, `CatBoostRegressor` (symmetric, `Depthwise` and `Lossguide` trees; `Logloss`, `CrossEntropy`, `MultiClass`, `MultiClassOneVsAll`; `RMSE`, `MAE`, `Quantile`, `LogLinQuantile`, `MAPE`, `Lq`, `Huber`, `Expectile`, `LogCosh`, `Poisson`, `Tweedie`, `MultiRMSE`, `MultiQuantile`, and from v0.22 `RMSEWithUncertainty` (the mean and the variance); from v0.22 a probability threshold (`set_probability_threshold`); categorical features as strings, one-hot and with CTRs, feature combinations included; NaN as the missing value, `nan_mode` `Min` and `Max`; not text or embedding features, which CatBoost saves only in its binary format; from v0.21) | `predict`, `predict_proba`, `predict_log_proba`, `decision_function` (the raw scores, `prediction_type="RawFormulaVal"`), `apply` (each tree's leaf, `calc_leaf_indexes`; symmetric trees only) |
-| `KNeighborsClassifier`, `KNeighborsRegressor`, `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` (single output; `weights` `"uniform"` or `"distance"`; `metric` `euclidean`, `manhattan`, `chebyshev`, `minkowski` with any `p >= 1`, or `cosine`; fitted on float64 data, dense or from v0.22 a sparse matrix) | `predict`, `predict_proba` (classifiers), `kneighbors` (the `KNeighbors*` models), `radius_neighbors` (the `RadiusNeighbors*` models) |
-| `NearestNeighbors` (task `neighbors`; the same metrics; fitted on float64 data, dense or from v0.22 a sparse matrix) | `kneighbors`, `radius_neighbors` |
+| `KNeighborsClassifier`, `KNeighborsRegressor`, `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` (single output; `weights` `"uniform"` or `"distance"`; `metric` `euclidean`, `manhattan`, `chebyshev`, `minkowski` with any `p >= 1`, or `cosine`; fitted on dense data or from v0.22 a sparse matrix) | `predict`, `predict_proba` (classifiers), `kneighbors` (the `KNeighbors*` models), `radius_neighbors` (the `RadiusNeighbors*` models) |
+| `NearestNeighbors` (task `neighbors`; the same metrics; fitted on dense data or from v0.22 a sparse matrix) | `kneighbors`, `radius_neighbors` |
 | `Binarizer`, `Normalizer` (`"l1"`, `"l2"`, `"max"`) | `transform` |
 | `KBinsDiscretizer` (every strategy; `"ordinal"`, `"onehot"`, `"onehot-dense"`; `dtype` float64 or float32) | `transform`, `inverse_transform` |
 | `PolynomialFeatures` (`degree` a number or `(min, max)`, `interaction_only`, `include_bias`) | `transform` |

@@ -10,11 +10,6 @@ from .linear import _classifier
 
 def _components(step, name):
     comps = np.asarray(step.components_)
-    if comps.dtype != np.float64:
-        raise ExportError(
-            f"{name} was fitted on {comps.dtype} data; scikit-learn then projects in {comps.dtype}, which the runtime "
-            "doesn't repeat. Fit it on float64 data"
-        )
     return [_floats(row, f"{name}.components_") for row in comps]
 
 
@@ -211,8 +206,6 @@ def _sparse_pca(step):
     # X @ components_ + mean_.
     name = type(step).__name__
     C = np.asarray(step.components_, dtype=np.float64)
-    if np.asarray(step.components_).dtype != np.float64:
-        _matrix(step.components_, f"{name}.components_", name)  # refuses float32
     A = C @ C.T
     A.flat[:: len(A) + 1] += step.ridge_alpha
     weights = np.linalg.solve(A, C)

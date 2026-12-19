@@ -6,7 +6,7 @@ import math
 import numpy as np
 import scipy.sparse as sp
 from ..errors import ExportError
-from ._base import _float, _float64_coef, _floats, _matrix, register
+from ._base import _float, _floats, _matrix, _refuse_float32, register
 from .ensembles import _per_output
 
 
@@ -53,12 +53,9 @@ def _neighbors_base(step):
     if params:
         raise ExportError(f"{name}(metric_params={step.metric_params!r}) is not supported (no weighted metrics)")
     # Fitted on a sparse matrix (0.22): the points written densely.
+    # Fitted on float32 data (0.22): the points are exact as float64, and
+    # scikit-learn computes the distances in float64.
     points = step._fit_X.toarray() if sp.issparse(step._fit_X) else np.asarray(step._fit_X)
-    if points.dtype != np.float64:
-        raise ExportError(
-            f"{name} fitted on {points.dtype} data is not supported: fit it on float64 "
-            "(sklearn computes its distances in that type)"
-        )
     doc = {
         "type": name,
         "points": [_floats(r, f"{name} training points") for r in points],
@@ -197,7 +194,7 @@ def _neighbors_regressor(step):
     y = np.asarray(step._y)
     if y.ndim > 1:
         raise ExportError(f"{name} fitted on several targets (or a 2-D y) is not supported: fit it on a 1-D y")
-    _float64_coef(step, y)  # a float32 y: scikit-learn averages in float32
+    _refuse_float32(step, y, "scikit-learn then averages the targets in float32")
     doc = _neighbors_base(step)
     doc["targets"] = _floats(y, f"{name} training targets")
     return doc

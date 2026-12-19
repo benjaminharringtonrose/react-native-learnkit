@@ -778,15 +778,28 @@ double score(const Model& m, const double* X, size_t rows, const double* y, cons
   fail("this model has no score");
 }
 
+namespace {
+thread_local bool tlFloat32Tolerance = false;
+}  // namespace
+
+Float32Tolerance::Float32Tolerance(bool float32) : previous_(tlFloat32Tolerance) {
+  tlFloat32Tolerance = previous_ || float32;
+}
+
+Float32Tolerance::~Float32Tolerance() { tlFloat32Tolerance = previous_; }
+
 bool closeEnough(double expected, double actual, double scale) {
   if (std::isnan(expected) || std::isnan(actual)) return std::isnan(expected) && std::isnan(actual);
   if (expected == actual) return true;  // includes equal infinities
   const double diff = std::fabs(expected - actual);
-  return diff <= kRelTol * std::max(std::fabs(expected), std::fabs(actual)) + kAbsTol * scale;
+  const double rel = tlFloat32Tolerance ? kFloat32RelTol : kRelTol;
+  const double abs = tlFloat32Tolerance ? kFloat32AbsTol : kAbsTol;
+  return diff <= rel * std::max(std::fabs(expected), std::fabs(actual)) + abs * scale;
 }
 
 SelfTestResult selfTest(const Model& m) {
   if (!m.hasSample) fail("model has no parity sample; export it with sample=... to use selfTest()");
+  const Float32Tolerance tolerance(m.float32);
   const Sample& s = m.sample;
   const size_t nf = m.numFeatures();
   SelfTestResult result;
@@ -930,7 +943,13 @@ SelfTestResult selfTest(const Model& m) {
         scale *= carried[r];
       }
       for (size_t k = 0; k < o.width; ++k) {
-        if (!closeEnough(expected[k], actual[k], scale)) record(o, r, k, expected[k], actual[k]);
+        // A float32 model's log-probability is held to the tolerance of its
+        // probability: scikit-learn forms a small one as 1 - p in float32,
+        // whose rounding (float32's epsilon) its log magnifies by 1 / p.
+        const double s = m.float32 && o.method == Method::PredictLogProba
+                             ? scale * std::exp(std::fmin(-std::fmin(expected[k], actual[k]), 700.0))
+                             : scale;
+        if (!closeEnough(expected[k], actual[k], s)) record(o, r, k, expected[k], actual[k]);
       }
     }
   }

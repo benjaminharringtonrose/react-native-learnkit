@@ -2,7 +2,7 @@
 
 import numpy as np
 from ..errors import ExportError
-from ._base import _float, _float64_coef, _floats, _optional_floats, register, sklearn_version
+from ._base import _float, _floats, _optional_floats, _refuse_float32, register, sklearn_version
 
 
 # ---------------------------------------------------------------------------
@@ -100,7 +100,7 @@ def _power_transformer(step):
     # transform: scipy's Yeo-Johnson or Box-Cox with lambdas_, then the
     # internal StandardScaler when standardize=True.
     scaler = step._scaler if step.standardize else None
-    _float64_coef(step, np.asarray(step.lambdas_))  # scipy computes in float32 with float32 lambdas
+    _refuse_float32(step, np.asarray(step.lambdas_), "scipy then computes in float32 with float32 lambdas")
     return {
         "type": "PowerTransformer",
         "method": step.method,

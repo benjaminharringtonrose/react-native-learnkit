@@ -415,6 +415,14 @@ Chain readChain(const Value& parent, const std::string& path, const std::string&
     const StepKind* kind = findStepKind(type);
     if (!kind) fail(label + " is not supported by this version of react-native-learnkit; see docs/supported-models.md");
     if (chain.estimator) fail(label + " comes after the final estimator (" + chain.types.back() + ")");
+    // "fit_dtype" (optional, 0.22): "float32" when the step was fitted on
+    // float32 data ("float64", or no field, otherwise); fittedOnFloat32()
+    // finds it.
+    if (const Value* f = json.find("fit_dtype"); f && !f->isNull()) {
+      if (!f->isString() || (f->string() != "float32" && f->string() != "float64")) {
+        fail("'" + stepPath + "fit_dtype' must be \"float32\" or \"float64\"");
+      }
+    }
     StepInput in{json, stepPath, label, names, kinds, strings, numClasses, outputClasses};
     if (kind->role == Role::Transformer || (kind->transformer && i + 1 < steps.size())) {
       auto t = kind->transformer(in);
@@ -449,6 +457,23 @@ Chain readChain(const Value& parent, const std::string& path, const std::string&
     chain.types.push_back(type);
   }
   return chain;
+}
+
+// Whether a step under `v`, at any depth (a ColumnTransformer's branches, an
+// ensemble's pipelines), says "fit_dtype": "float32".
+bool fittedOnFloat32(const Value& v) {
+  if (v.isObject()) {
+    const Value* f = v.find("fit_dtype");
+    if (f && f->isString() && f->string() == "float32" && v.find("type")) return true;
+    for (const auto& [key, member] : v.members()) {
+      if (fittedOnFloat32(member)) return true;
+    }
+  } else if (v.type() == Value::Type::Array) {
+    for (size_t i = 0; i < v.size(); ++i) {
+      if (fittedOnFloat32(v.at(i))) return true;
+    }
+  }
+  return false;
 }
 
 // Builds the pipeline. Runs after readOutput: classifiers need the classes.
@@ -1178,6 +1203,7 @@ std::shared_ptr<Model> loadModel(const char* data, size_t size, const std::strin
   readInput(root, *m);
   readOutput(root, *m);
   readSteps(root, *m);
+  m->float32 = fittedOnFloat32(root["steps"]);
   checkMethods(*m);
   deriveMethods(*m);
   readSample(root, *m);
