@@ -83,6 +83,11 @@ bool isInstanceOf(jsi::Runtime& rt, const jsi::Object& obj, const char* ctor) {
 // call. A method's function keeps one, filled on its first call, so it
 // belongs to that function's runtime and is freed with the function: the
 // model itself still holds nothing of any runtime.
+//
+// The engine frees a host function when its collector finalizes it, which
+// may be on another thread (JSI: createFromHostFunction), so these handles
+// are released there. Hermes releases a handle by decrementing an atomic
+// count, from any thread; test/jsi/tsan.supp says why TSan still reports it.
 struct CallCache {
   std::optional<jsi::PropNameID> length, byteOffset, buffer;
   std::optional<jsi::Function> float64Array;
