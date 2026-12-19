@@ -269,7 +269,7 @@ jobs:
       - run: pip install -e python -r benchmark/scripts/requirements.txt
       - name: Build the models
         working-directory: benchmark
-        run: python scripts/build_models.py
+        run: python scripts/build_models.py && python scripts/build_family_models.py
       - run: npm ci
       - run: npm run build
       - run: npm ci
