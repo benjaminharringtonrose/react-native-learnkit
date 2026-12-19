@@ -403,11 +403,13 @@ Every other transform listed on this page is exact.
 - Version 5 adds a text vectorizer's `analyzer`, `"char"` or `"char_wb"`, and
   its `strip_accents`, a CatBoost classifier's `probability_threshold`, a
   step's `fit_dtype`, boolean classes, a `DummyClassifier`'s `decision`, a
-  `BaggingRegressor`'s `targets` and a `RadiusNeighborsClassifier`'s
-  `outlier_zeros` (react-native-learnkit 0.22): an older runtime would
-  ignore the fields, split the text into words, keep its accents, predict at
-  0.5, hold a float32 model's sample to float64's tolerance, read booleans as
-  numbers, and run the rest with the wrong widths or methods. The exporter
+  `BaggingRegressor`'s `targets`, a `RadiusNeighborsClassifier`'s
+  `outlier_zeros` and Minkowski's weights `w` (react-native-learnkit 0.22):
+  an older runtime would ignore the fields, split the text into words, keep
+  its accents, predict at 0.5, hold a float32 model's sample to float64's
+  tolerance, read booleans as numbers, run the rest with the wrong widths or
+  methods, and leave the distances unweighted. (0.22's new metrics and
+  kernels need no new version: an older runtime refuses them by name.) The exporter
   writes 5 only for such a file.
 - Adding an optional field doesn't change the version. Changing the meaning of
   a field, or adding a required one, does. A new step kind doesn't: an older

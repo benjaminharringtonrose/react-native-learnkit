@@ -9,7 +9,7 @@ from sklearn.covariance import (
 )
 from sklearn.gaussian_process import GaussianProcessClassifier, GaussianProcessRegressor
 from sklearn.gaussian_process.kernels import (
-    RBF, ConstantKernel, DotProduct, ExpSineSquared, Matern, RationalQuadratic, WhiteKernel,
+    RBF, ConstantKernel, DotProduct, ExpSineSquared, Matern, PairwiseKernel, RationalQuadratic, WhiteKernel,
 )
 from sklearn.discriminant_analysis import QuadraticDiscriminantAnalysis
 from sklearn.kernel_ridge import KernelRidge
@@ -20,7 +20,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.multiclass import OneVsRestClassifier
 from sklearn.semi_supervised import LabelPropagation, LabelSpreading
 
-from .data import cancer, diabetes, iris, iris_named, nudged, places, two_targets, whole_numbers
+from .data import as_arrays, binary_features, cancer, diabetes, iris, iris_named, nudged, places, two_targets, whole_numbers
 
 
 def add_fixtures(add):
@@ -45,6 +45,11 @@ def add_fixtures(add):
         add(f"kernel_ridge_{kernel}", make_pipeline(StandardScaler(), KernelRidge(
             alpha=1.0, kernel=kernel, gamma=0.1 if kernel in ("rbf", "sigmoid", "laplacian") else None)), diabetes())
     add("kernel_ridge_two_targets", KernelRidge(kernel="rbf", gamma=2.0, alpha=0.1), two_targets())
+    # 0.22: the chi2 kernels; kernel_params, which a named kernel ignores.
+    add("kernel_ridge_chi2", KernelRidge(kernel="chi2", gamma=0.5, alpha=0.1), as_arrays(iris()))
+    add("kernel_ridge_additive_chi2", KernelRidge(kernel="additive_chi2", alpha=1.0), as_arrays(iris()))
+    add("kernel_ridge_kernel_params", make_pipeline(StandardScaler(), KernelRidge(
+        kernel="rbf", gamma=0.1, kernel_params={"gamma": 5.0})), diabetes())
     for kernel in ("gaussian", "tophat", "epanechnikov", "exponential", "linear", "cosine"):
         add(f"kernel_density_{kernel}", KernelDensity(kernel=kernel, bandwidth=0.8), iris(), extra=nudged)
     add("kernel_density_scott_manhattan", KernelDensity(bandwidth="scott", metric="manhattan"), iris())
@@ -57,6 +62,16 @@ def add_fixtures(add):
         kernel="epanechnikov", bandwidth=2.0, metric="mahalanobis", metric_params={"V": np.cov(Xi.T)}), iris())
     add("kernel_density_minkowski", make_pipeline(StandardScaler(), KernelDensity(
         bandwidth=0.5, metric="minkowski", metric_params={"p": 3})), diabetes())
+    # 0.22: the ball tree's other metrics, Minkowski's weights and p below 1.
+    add("kernel_density_braycurtis", KernelDensity(bandwidth=0.05, metric="braycurtis"), iris())
+    add("kernel_density_canberra_tophat", KernelDensity(kernel="tophat", bandwidth=0.4, metric="canberra"), iris())
+    add("kernel_density_jaccard", KernelDensity(bandwidth=0.2, metric="jaccard"), binary_features())
+    add("kernel_density_hamming_linear", KernelDensity(kernel="linear", bandwidth=0.47, metric="hamming"),
+        binary_features())
+    add("kernel_density_weighted_minkowski", KernelDensity(bandwidth=0.6, metric="minkowski",
+                                                           metric_params={"p": 2, "w": np.array([1, 2, 0.5, 1.0])}),
+        iris())
+    add("kernel_density_p_half", KernelDensity(bandwidth=1.5, metric="minkowski", metric_params={"p": 0.5}), iris())
     # Rows far from the data, where scikit-learn's tree loses precision:
     # selfTest() leaves them out and compares the rest.
     add("kernel_density_far_rows", KernelDensity(bandwidth=0.3), iris(), extra=lambda X: X.iloc[:6] * 3)
@@ -113,6 +128,21 @@ def add_fixtures(add):
         Matern(nu=2.5), random_state=0)), few(iris(), 5))
     add("gaussian_process_classifier_matern_07", make_pipeline(StandardScaler(), GaussianProcessClassifier(
         Matern(nu=0.7), random_state=0)), few(cancer(), 6))
+    # 0.22: PairwiseKernel (pairwise_kernels' kernels, and their kwargs), and
+    # one-vs-one classification (predict only, as in scikit-learn).
+    add("gaussian_process_pairwise_laplacian", make_pipeline(StandardScaler(), GaussianProcessRegressor(
+        ConstantKernel() * PairwiseKernel(metric="laplacian", gamma=0.1) + WhiteKernel(), normalize_y=True,
+        random_state=0)), few(diabetes(), 7))
+    add("gaussian_process_pairwise_poly", make_pipeline(StandardScaler(), GaussianProcessRegressor(
+        PairwiseKernel(metric="poly", gamma=0.1, pairwise_kernels_kwargs={"degree": 2, "coef0": 1.5})
+        + WhiteKernel(), normalize_y=True, optimizer=None)), few(diabetes(), 7))
+    add("gaussian_process_pairwise_rbf_chi2", GaussianProcessRegressor(
+        PairwiseKernel(metric="rbf", gamma=0.5) + PairwiseKernel(metric="chi2", gamma=0.2) + WhiteKernel(),
+        normalize_y=True, random_state=0), as_arrays(few(iris(), 2)))  # chi2: non-negative; numpy (as_arrays)
+    add("gaussian_process_classifier_pairwise", make_pipeline(StandardScaler(), GaussianProcessClassifier(
+        PairwiseKernel(metric="cosine") * 2.0, random_state=0)), few(cancer(), 6))
+    add("gaussian_process_classifier_one_vs_one", make_pipeline(StandardScaler(), GaussianProcessClassifier(
+        1.0 * RBF(), multi_class="one_vs_one", random_state=0)), few(iris_named(), 2))
     # Inside a wrapper: the exporter cleans its L_ there too.
     add("gaussian_process_classifier_one_vs_rest", OneVsRestClassifier(GaussianProcessClassifier(
         1.0 * RBF(), random_state=0)), few(iris(), 2))

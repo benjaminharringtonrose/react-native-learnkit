@@ -27,6 +27,13 @@ def _gp_kernel(kernel, name):
         return {"kind": "white", "noise_level": _float(kernel.noise_level, f"{name} noise_level")}
     if isinstance(kernel, k.DotProduct):
         return {"kind": "dot_product", "sigma_0": _float(kernel.sigma_0, f"{name} sigma_0")}
+    if isinstance(kernel, k.PairwiseKernel):
+        return _pairwise_kernel(kernel, name)
+    if isinstance(kernel, k.CompoundKernel):
+        raise ExportError(
+            f"{name}: a CompoundKernel gives a kernel matrix per kernel, which a Gaussian process can't be fitted "
+            "on", reason="invalid"
+        )
     scales = _floats(np.atleast_1d(np.asarray(getattr(kernel, "length_scale", 1.0), dtype=np.float64)),
                      f"{name} length_scale")
     # Matern is a subclass of RBF: test it first.
@@ -48,9 +55,31 @@ def _gp_kernel(kernel, name):
         return {"kind": "exp_sine_squared", "length_scale": scales,
                 "periodicity": _float(kernel.periodicity, f"{name} periodicity")}
     raise ExportError(
-        f"{name}: kernel {type(kernel).__name__} is not supported; use RBF, Matern, RationalQuadratic, "
-        "ExpSineSquared, DotProduct, ConstantKernel, WhiteKernel and their sums, products and powers", reason="not_yet"
+        f"{name}: kernel {type(kernel).__name__} is a kernel class of your own, which is Python code; use "
+        "scikit-learn's kernels and their sums, products and powers", reason="python_code"
     )
+
+
+def _pairwise_kernel(kernel, name):
+    """PairwiseKernel (0.22): pairwise_kernels with its metric and gamma;
+    degree and coef0 from pairwise_kernels_kwargs, with their defaults (3
+    and 1), for the kernels that take them (filter_params)."""
+    from .decomposition import KERNELS
+
+    metric = kernel.metric
+    if callable(metric):
+        raise ExportError(f"{name}: a PairwiseKernel with a Python function as its metric", reason="python_code")
+    if metric == "polynomial":
+        metric = "poly"
+    if metric not in KERNELS:
+        raise ExportError(f"{name}: PairwiseKernel(metric={metric!r}) is not one of pairwise_kernels' kernels",
+                          reason="invalid")
+    kwargs = kernel.pairwise_kernels_kwargs or {}
+    degree = kwargs.get("degree", 3)
+    coef0 = kwargs.get("coef0", 1)
+    return {"kind": "pairwise", "metric": metric, "gamma": _float(kernel.gamma, f"{name} PairwiseKernel gamma"),
+            "degree": _float(3 if degree is None else degree, f"{name} PairwiseKernel degree"),
+            "coef0": _float(1 if coef0 is None else coef0, f"{name} PairwiseKernel coef0")}
 
 
 def _lower_rows(L, what, name):
@@ -113,8 +142,13 @@ def _gaussian_process_classifier(step):
     elif step.multi_class == "one_vs_rest":
         estimators = list(base.estimators_)
     else:
-        raise ExportError(
-            f"{name}(multi_class={step.multi_class!r}) is not supported: one_vs_one has no predict_proba; use "
-            "one_vs_rest", reason="not_yet"
-        )
+        # one_vs_one (0.22): a OneVsOneClassifier of the binary models, each
+        # fitted on a pair of classes (0 for the first, 1 for the second),
+        # voting with predict_proba[:, 1] as its confidence. scikit-learn
+        # gives no predict_proba for it.
+        classes = [str(c) for c in step.classes_]
+        pairs = [(a, b) for i, a in enumerate(classes) for b in classes[i + 1 :]]
+        members = [{"name": f"{a} vs {b}", "steps": [{"type": name, "estimators": [_laplace(e, name)]}]}
+                   for (a, b), e in zip(pairs, base.estimators_)]
+        return {"type": "OneVsOneClassifier", "response": "predict_proba", "estimators": members}
     return {"type": name, "estimators": [_laplace(e, name) for e in estimators]}

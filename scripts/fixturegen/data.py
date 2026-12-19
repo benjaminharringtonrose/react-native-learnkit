@@ -180,6 +180,44 @@ def partly_labelled():
     return X, y.where(np.arange(len(y)) % 3 == 0, -1)
 
 
+def as_arrays(data):
+    """data as writable numpy arrays: scikit-learn's chi2 kernels can't take
+    the read-only arrays pandas 3 gives for a DataFrame."""
+    X, y = data
+    return X.to_numpy(copy=True), y.to_numpy(copy=True)
+
+
+def binary_features(n=240, width=24, seed=11):
+    """0/1 columns (and some other nonzero values, which the boolean metrics
+    read as true) in three groups, each with its own likely columns: the
+    boolean and Hamming metrics' data."""
+    rng = np.random.default_rng(seed)
+    y = rng.integers(0, 3, n)
+    odds = rng.uniform(0.1, 0.9, (3, width))
+    X = (rng.random((n, width)) < odds[y]).astype(np.float64)
+    X[rng.random((n, width)) < 0.05] *= 2.5
+    return pd.DataFrame(X, columns=[f"f{j}" for j in range(width)]), pd.Series(y, name="group")
+
+
+def precomputed(data):
+    """data as precomputed Euclidean distances: training rows (the even
+    ones) by their distances to each other, and an extra that gives 20 odd
+    rows by their distances to the training rows."""
+    from sklearn.metrics import pairwise_distances
+
+    X, y = data
+    train, held = X.iloc[::2], X.iloc[1::2]
+    held = held.iloc[np.linspace(0, len(held) - 1, 20).astype(int)]
+    columns = [f"to{i}" for i in range(len(train))]
+    D = pd.DataFrame(pairwise_distances(train), columns=columns)
+    ys = y.iloc[::2].reset_index(drop=True)
+
+    def extra(_):
+        return pd.DataFrame(pairwise_distances(held, train), columns=columns)
+
+    return (D, ys), extra
+
+
 def with_missing(seed=0, rate=0.15):
     """Breast cancer data with values knocked out at random."""
     X, y = cancer()

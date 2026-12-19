@@ -737,8 +737,9 @@ def _new_options(node):
     """Whether a step uses a 0.22 option that older runtimes would ignore
     (OPTIONS_SCHEMA_VERSION): a text analyzer other than "word",
     strip_accents, a CatBoost classifier's probability_threshold, a step
-    fitted on float32 data ("fit_dtype": its sample's tolerance), or a
-    DummyClassifier's "decision" (a constant member)."""
+    fitted on float32 data ("fit_dtype": its sample's tolerance), a
+    DummyClassifier's "decision" (a constant member), a BaggingRegressor's
+    "targets", "outlier_zeros", or Minkowski's weights "w"."""
     if isinstance(node, dict):
         if node.get("fit_dtype") == "float32" and "type" in node:
             return True
@@ -752,6 +753,8 @@ def _new_options(node):
             return True  # several targets
         if node.get("type") == "RadiusNeighborsClassifier" and node.get("outlier_zeros"):
             return True  # an outlier_label outside an ensemble's classes
+        if node.get("metric") == "minkowski" and "w" in node:
+            return True  # a weighted Minkowski distance
         return any(_new_options(v) for v in node.values())
     if isinstance(node, list):
         return any(_new_options(v) for v in node)
@@ -1021,6 +1024,10 @@ def build_document(
         # too (the runtime derives it from the DummyClassifier: 0).
         proba = type(final).__name__ not in _ONE_CLASS_NO_PROBA and hasattr(final, "predict_log_proba")
         methods = [m for m in methods if m in ("predict", "score") or (proba and m in ("predict_proba",))]
+    if type(final).__name__ == "GaussianProcessClassifier" and exported[-1]["type"] == "OneVsOneClassifier":
+        # multi_class="one_vs_one" (0.22): scikit-learn's predict_proba
+        # refuses it, and it has no decision_function.
+        methods = [m for m in methods if m in ("predict", "score")]
     if type(final).__name__ == "VotingClassifier" and final.voting == "soft" and not final.flatten_transform:
         methods.remove("transform")  # one 2-D array per member, not rows
     targets = 1

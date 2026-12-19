@@ -105,6 +105,15 @@ void testGaussianProcess19() {
              "run() refuses predict_cov, which pairs rows");
   throwsWith([&] { gpr("{\"kind\": \"laplacian\"}", "[[2]]", "[[1]]"); }, "kind' must be sum, product",
              "an unknown kernel kind");
+  throwsWith([&] { gpr("{\"kind\": \"pairwise\", \"metric\": \"precomputed\", \"gamma\": 1, \"degree\": 3, "
+                       "\"coef0\": 1}", "[[2]]", "[[1]]"); },
+             "kernel.metric' must be linear, poly, rbf", "a pairwise kernel's unknown metric");
+  {
+    // PairwiseKernel (0.22): laplacian, exp(-gamma |x - y|).
+    auto m = gpr("{\"kind\": \"pairwise\", \"metric\": \"laplacian\", \"gamma\": 0.5, \"degree\": 3, "
+                 "\"coef0\": 1}", "[[2]]", "[[1]]");
+    check(std::fabs(runRows(*m, Method::Predict, {4})[0] - (2 * std::exp(-2.0) + 10)) < 1e-12, "a pairwise laplacian kernel");
+  }
   // Matern with other nu (0.22): the Bessel function, against scikit-learn's
   // kernel (scipy's kv); at distance 0, the eps scikit-learn adds.
   auto matern = gpr("{\"kind\": \"matern\", \"length_scale\": [1], \"nu\": 1}", "[[2]]", "[[1]]");
@@ -443,8 +452,19 @@ void testKernels17() {
     throwsWith([&] { pipeline(2, "[{\"type\": \"Nystroem\", " + fields + "}]", kTransform); }, message, what);
   };
   const std::string params = "\"gamma\": 1, \"degree\": 3, \"coef0\": 1, ";
-  kernelError("\"kernel\": \"chi2\", " + params + "\"points\": [[1, 0]], \"maps\": [{\"weights\": [[1]]}]",
-              "must be linear, poly, rbf, sigmoid, cosine or laplacian", "an unknown kernel");
+  kernelError("\"kernel\": \"precomputed\", " + params + "\"points\": [[1, 0]], \"maps\": [{\"weights\": [[1]]}]",
+              "must be linear, poly, rbf, sigmoid, cosine, laplacian, chi2 or additive_chi2", "an unknown kernel");
+  kernelError("\"kernel\": \"chi2\", " + params + "\"points\": [[1, -1]], \"maps\": [{\"weights\": [[1]]}]",
+              "'steps[0].points' must hold numbers of at least 0 for the chi2 kernel", "a negative chi2 point");
+  {
+    // chi2 (0.22): exp(gamma * -sum (x - p)^2 / (x + p)), skipping x + p = 0.
+    auto m = pipeline(2,
+                      "[{\"type\": \"Nystroem\", \"kernel\": \"chi2\", \"gamma\": 0.5, \"degree\": 3, \"coef0\": 1, "
+                      "\"points\": [[1, 0]], \"maps\": [{\"weights\": [[1]], \"offset\": null}]}]",
+                      kTransform);
+    check(sameValues(runRows(*m, Method::Transform, {3, 0}), {std::exp(0.5 * -(4.0 / 4))}), "the chi2 kernel");
+    throwsWith([&] { runRows(*m, Method::Transform, {3, -1}); }, "column 2 is negative", "a negative chi2 input");
+  }
   kernelError("\"kernel\": \"rbf\", " + params + "\"points\": [[1, 0, 2]], \"maps\": [{\"weights\": [[1]]}]",
               "must have 2 values", "points of the wrong width");
   kernelError("\"kernel\": \"rbf\", " + params + "\"points\": [[1, 0]], \"maps\": [{\"weights\": [[1, 2]]}]",

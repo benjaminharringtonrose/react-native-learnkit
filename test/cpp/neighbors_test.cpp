@@ -198,9 +198,11 @@ void testNeighbors() {
   bad("\"points\": [[0], [1]], \"labels\": [0], \"metric\": \"euclidean\", \"weights\": \"uniform\","
       " \"n_neighbors\": 1",
       "steps[0].labels", "too few labels");
-  bad("\"points\": [[0]], \"labels\": [0], \"metric\": \"jaccard\", \"weights\": \"uniform\", \"n_neighbors\": 1",
+  bad("\"points\": [[0]], \"labels\": [0], \"metric\": \"kulsinski\", \"weights\": \"uniform\", \"n_neighbors\": 1",
       "'steps[0].metric' must be 'euclidean', 'manhattan', 'chebyshev', 'minkowski', 'cosine', 'seuclidean', "
-      "'mahalanobis' or 'haversine' (got 'jaccard')",
+      "'mahalanobis', 'haversine', 'sqeuclidean', 'nan_euclidean', 'correlation', 'braycurtis', 'canberra', "
+      "'hamming', 'jaccard', 'dice', 'rogerstanimoto', 'russellrao', 'sokalmichener', 'sokalsneath', 'yule' or "
+      "'precomputed' (got 'kulsinski')",
       "an unknown metric");
   // 0.22's metrics: their parameters and shapes.
   bad("\"points\": [[0]], \"labels\": [0], \"metric\": \"haversine\", \"weights\": \"uniform\", \"n_neighbors\": 1",
@@ -213,9 +215,48 @@ void testNeighbors() {
   bad("\"points\": [[0]], \"labels\": [0], \"metric\": \"mahalanobis\", \"VI\": [[1, 0]], \"weights\": \"uniform\", "
       "\"n_neighbors\": 1",
       "'steps[0].VI[0]' has 2 values", "mahalanobis with a VI of the wrong shape");
-  bad("\"points\": [[0]], \"labels\": [0], \"metric\": \"minkowski\", \"p\": 0.5, \"weights\": \"uniform\","
+  bad("\"points\": [[0]], \"labels\": [0], \"metric\": \"minkowski\", \"p\": 0, \"weights\": \"uniform\","
       " \"n_neighbors\": 1",
-      "'steps[0].p' must be a finite number of at least 1", "p below 1");
+      "'steps[0].p' must be a finite number above 0", "p of 0");
+  bad("\"points\": [[0]], \"labels\": [0], \"metric\": \"minkowski\", \"p\": 3, \"w\": [-1], "
+      "\"weights\": \"uniform\", \"n_neighbors\": 1",
+      "'steps[0].w' must hold finite numbers of at least 0", "a negative Minkowski weight");
+  bad("\"points\": [[0]], \"labels\": [0], \"metric\": \"minkowski\", \"p\": 3, \"w\": [1, 2], "
+      "\"weights\": \"uniform\", \"n_neighbors\": 1",
+      "'steps[0].w'", "Minkowski weights of the wrong length");
+  bad("\"points\": [[null]], \"labels\": [0], \"metric\": \"euclidean\", \"weights\": \"uniform\", "
+      "\"n_neighbors\": 1",
+      "'steps[0].points' must hold finite numbers", "a missing point without nan_euclidean");
+  {
+    // 0.22's other metrics, by hand: the distances kneighbors gives.
+    const auto nn = [&](const std::string& metric, const std::string& points, size_t width) {
+      return pipeline(width,
+                      "[{\"type\": \"NearestNeighbors\", " + points + "\"metric\": \"" + metric +
+                          "\", \"n_neighbors\": 2, \"radius\": 1}]",
+                      "{\"task\": \"neighbors\", \"methods\": [\"kneighbors\"]}");
+    };
+    const std::string two = "\"points\": [[1, 0], [-1, 3]], ";
+    const auto first = [&](const std::string& metric, std::vector<double> row) {
+      auto m = nn(metric, two, 2);
+      return runRows(*m, Method::KNeighbors, row);
+    };
+    // To [1, 0] and [-1, 3] from [2, 0]:
+    check(sameValues(first("braycurtis", {2, 0}), {1.0 / 3, 6.0 / 6, 0, 1}), "braycurtis (|x| + |y|)");
+    check(sameValues(first("canberra", {2, 0}), {1.0 / 3, 3.0 / 3 + 1, 0, 1}), "canberra");
+    check(sameValues(first("sqeuclidean", {2, 0}), {1, 18, 0, 1}), "sqeuclidean");
+    check(sameValues(first("hamming", {1, 3}), {0.5, 0.5, 0, 1}), "hamming");
+    check(sameValues(first("jaccard", {0, 5}), {1.0 / 2, 1, 1, 0}), "jaccard (nonzero is true)");
+    check(sameValues(first("russellrao", {2, 0}), {0.5, 0.5, 0, 1}), "russellrao");
+    check(sameValues(first("dice", {2, 0}), {0, 1.0 / 3, 0, 1}), "dice");
+    auto nan = nn("nan_euclidean", "\"points\": [[1, null], [4, 4]], ", 2);
+    check(sameValues(runRows(*nan, Method::KNeighbors, {1, 0}), {0, 5, 0, 1}), "nan_euclidean skips a missing value");
+    check(nan->estimator->unsettled(std::vector<double>{NAN, 0}.data()), "nan_euclidean with no column in common");
+    auto pre = nn("precomputed", "", 3);
+    check(sameValues(runRows(*pre, Method::KNeighbors, {3, 1, 2}), {1, 2, 1, 2}), "precomputed distances");
+    throwsWith([&] { runRows(*pre, Method::KNeighbors, {3, -1, 2}); }, "'x1' is negative", "a negative distance");
+    auto w = nn("minkowski", two + "\"p\": 1, \"w\": [2, 0.5], ", 2);
+    check(sameValues(runRows(*w, Method::KNeighbors, {2, 0}), {2, 7.5, 0, 1}), "weighted Minkowski");
+  }
   bad("\"points\": [[0]], \"labels\": [0], \"metric\": \"euclidean\", \"weights\": \"gaussian\", \"n_neighbors\": 1",
       "'steps[0].weights' must be 'uniform' or 'distance' (got 'gaussian')", "unknown weights");
   throwsWith([&] { rnc("2"); }, "steps[0].outlier_class", "an outlier class past the classes");

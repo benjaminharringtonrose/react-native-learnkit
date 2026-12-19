@@ -52,7 +52,7 @@ From 0.17. All but `FeatureAgglomeration` match within the
 
 | Field | Meaning |
 | --- | --- |
-| `kernel` | `"linear"`, `"poly"`, `"rbf"`, `"sigmoid"`, `"cosine"` or `"laplacian"` |
+| `kernel` | `"linear"`, `"poly"`, `"rbf"`, `"sigmoid"`, `"cosine"` or `"laplacian"`, or from 0.22 `"chi2"` or `"additive_chi2"` (`Nystroem`, `KernelRidge`) |
 | `gamma`, `degree`, `coef0` | Resolved: `KernelPCA`'s `gamma_`; for `Nystroem`, scikit-learn's defaults `1 / n_features`, 3 and 1 where they are `None` |
 | `points` | `X_fit_` or `components_`, at most 2^20 rows |
 | `center` | `KernelPCA`: `{"fit_rows": K_fit_rows_, "fit_all": K_fit_all_}`; else absent |
@@ -63,7 +63,11 @@ From 0.17. All but `FeatureAgglomeration` match within the
 `"linear"` `x . p`; `"poly"` `(x . p * gamma + coef0) ** degree`; `"rbf"` `exp(max(-2 x . p +
 sum(x^2) + sum(p^2), 0) * -gamma)`; `"sigmoid"` `tanh(x . p * gamma + coef0)`; `"cosine"` the dot
 product of `x` and `p` each divided by its norm (a norm under `10 * DBL_EPSILON` counts as 1);
-`"laplacian"` `exp(-gamma * sum(abs(x - p)))`. With `center`, `K[i] = K[i] - fit_rows[i] - mean(K) +
+`"laplacian"` `exp(-gamma * sum(abs(x - p)))`; `"additive_chi2"` `-sum((x - p)^2 / (x + p))` over the
+columns where `x + p` isn't 0, and `"chi2"` `exp(that * gamma)` (both for values of at least 0: a
+negative one is an error, as in scikit-learn). The exporter reads `Nystroem`'s `kernel_params`
+(0.22), with `gamma`, `degree` and `coef0` over them as scikit-learn does; `KernelRidge` ignores
+them for a named kernel, as scikit-learn does. With `center`, `K[i] = K[i] - fit_rows[i] - mean(K) +
 fit_all`. Then the maps.
 
 ### `RBFSampler`, `SkewedChi2Sampler`

@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "Metrics.h"
 #include "Model.h"
 #include "Params.h"
 #include "Steps.h"
@@ -612,7 +613,10 @@ class KernelRidge : public Estimator {
 enum class DensityKernel { Gaussian, Tophat, Epanechnikov, Exponential, Linear, Cosine };
 // SEuclidean, Mahalanobis and Haversine (0.22): scikit-learn's DistanceMetric
 // (its ball tree; the kd tree takes none of them).
-enum class DensityMetric { Euclidean, Manhattan, Chebyshev, Minkowski, SEuclidean, Mahalanobis, Haversine };
+// Also from 0.22: the ball tree's other metrics (Metrics.h: Bray-Curtis,
+// Canberra, Hamming, the boolean ones), and Minkowski's weights "w" and p
+// below 1.
+enum class DensityMetric { Euclidean, Manhattan, Chebyshev, Minkowski, SEuclidean, Mahalanobis, Haversine, Ratio };
 
 class KernelDensity : public Estimator {
  public:
@@ -648,7 +652,16 @@ class KernelDensity : public Estimator {
     } else if (metric == "minkowski") {
       metric_ = DensityMetric::Minkowski;
       p_ = number(in.json, "p", path);
-      if (!(p_ >= 1) || !std::isfinite(p_)) fail("'" + path + "p' must be a finite number from 1");
+      if (!(p_ > 0) || !std::isfinite(p_)) fail("'" + path + "p' must be a finite number above 0");
+      if (const Value* wv = in.json.find("w"); wv && !wv->isNull()) {
+        w_ = columns(in.json, "w", path, d_);
+        for (double v : w_) {
+          if (!(v >= 0) || !std::isfinite(v)) fail("'" + path + "w' must hold finite numbers of at least 0");
+        }
+      }
+    } else if (metrics::ratioOf(metric) != metrics::Ratio::None && metric != "yule") {
+      metric_ = DensityMetric::Ratio;  // yule: scipy's, which no tree takes
+      ratio_ = metrics::ratioOf(metric);
     } else if (metric == "seuclidean") {
       metric_ = DensityMetric::SEuclidean;
       v_ = columns(in.json, "V", path, d_);
@@ -663,8 +676,9 @@ class KernelDensity : public Estimator {
       if (d_ != 2) fail("'" + path + "metric' haversine needs 2 columns (latitude, longitude), not " +
                         std::to_string(d_));
     } else {
-      fail("'" + path + "metric' must be euclidean, manhattan, chebyshev, minkowski, seuclidean, mahalanobis or " +
-           "haversine (got '" + metric + "')");
+      fail("'" + path + "metric' must be euclidean, manhattan, chebyshev, minkowski, seuclidean, mahalanobis, " +
+           "haversine, braycurtis, canberra, hamming, jaccard, dice, rogerstanimoto, russellrao, sokalmichener " +
+           "or sokalsneath (got '" + metric + "')");
     }
     const Value* w = in.json.find("weights");
     double total = static_cast<double>(n_);
@@ -772,8 +786,9 @@ class KernelDensity : public Estimator {
         for (size_t j = 0; j < d_; ++j) s = std::fmax(s, std::fabs(x[j] - p[j]));
         return s;
       case DensityMetric::Minkowski:
-        for (size_t j = 0; j < d_; ++j) s += std::pow(std::fabs(x[j] - p[j]), p_);
-        return std::pow(s, 1.0 / p_);
+        return std::pow(metrics::minkowskiReduced(x, p, d_, p_, w_.empty() ? nullptr : w_.data()), 1.0 / p_);
+      case DensityMetric::Ratio:
+        return metrics::ratioDistance(ratio_, x, p, d_);
       case DensityMetric::SEuclidean:
         for (size_t j = 0; j < d_; ++j) {
           const double t = x[j] - p[j];
@@ -882,6 +897,8 @@ class KernelDensity : public Estimator {
   DensityKernel kernel_ = DensityKernel::Gaussian;
   DensityMetric metric_ = DensityMetric::Euclidean;
   std::vector<double> v_, vi_;  // seuclidean's variances, mahalanobis's inverse covariance
+  std::vector<double> w_;       // Minkowski's weights (empty: none)
+  metrics::Ratio ratio_ = metrics::Ratio::None;
 };
 
 // ---------------------------------------------------------------------------

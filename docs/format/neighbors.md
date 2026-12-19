@@ -38,7 +38,10 @@ points in full; the neighbour-based transformers, `Isomap`, `KernelPCA` and
   refuses the row (`schema_version` 5)
 - the metric's fields (0.22): `V` for `"seuclidean"` (one variance per column, above 0), `VI`
   for `"mahalanobis"` (the inverse covariance, a row per column); `"haversine"` takes two columns,
-  latitude and longitude in radians
+  latitude and longitude in radians; `w` (optional, `schema_version` 5) for `"minkowski"`, a
+  weight of at least 0 per column
+- `"precomputed"` (0.22): no `points`; the step's columns are a row's distances to the training
+  points, one per point, at least 0
 
 **Output:** `predict_proba`: each neighbour adds its weight to its class, nearest first, then the
 row is divided by its sum (numpy's). `predict`: the class with the largest total, the first on a
@@ -104,8 +107,18 @@ index first on a tie, or every point at a distance up to and including
 - `euclidean`: `sqrt(sum (x - y)^2)`;
 - `manhattan`: `sum |x - y|`;
 - `chebyshev`: `max |x - y|`;
-- `minkowski`: `(sum |x - y|^p)^(1 / p)`, `p >= 1` (the exporter writes `p` 1, 2 and infinity as the three above);
-- `cosine`: `1 - sum (x / |x|) (y / |y|)`, clipped to `[0, 2]` (a zero row keeps norm 1, as scikit-learn's `normalize` leaves it).
+- `minkowski`: `(sum w |x - y|^p)^(1 / p)`, `p` above 0 (below 1 from 0.22, as scikit-learn's brute force takes it), `w` 1 without weights (the exporter writes `p` 1, 2 and infinity without weights as the three above);
+- `cosine`: `1 - sum (x / |x|) (y / |y|)`, clipped to `[0, 2]` (a zero row keeps norm 1, as scikit-learn's `normalize` leaves it);
+- `seuclidean`, `mahalanobis`, `haversine` (0.22): as scikit-learn's `DistanceMetric`;
+- from 0.22, as scikit-learn's searches compute them:
+  - `sqeuclidean`: `sum (x - y)^2`;
+  - `nan_euclidean`: `sqrt(sum (x - y)^2 / count * n)` over the `count` columns neither row is missing (of `n`); the points and rows may have missing values (`null`), and a point with no column in common has no distance (scikit-learn's NaN): such a row isn't compared;
+  - `correlation`: `1 - (x - mean x) . (y - mean y) / (|x - mean x| |y - mean y|)`, clipped to `[0, 2]` (scipy's), the means numpy's; a constant row has none, as above;
+  - `braycurtis`: `sum |x - y| / sum (|x| + |y|)`, 0 when the sum is 0 (scikit-learn's `DistanceMetric`, which its ball tree and brute force both use; scipy's divides by `sum |x + y|`);
+  - `canberra`: `sum |x - y| / (|x| + |y|)` over the columns where `|x| + |y|` isn't 0;
+  - `hamming`: the share of columns where `x != y`;
+  - the boolean metrics, on `x != 0` and `y != 0` (a missing value is true), with `tt`, `tf`, `ft`, `ff` the counts of each pairing, `neq = tf + ft` and `n` the columns: `jaccard` `neq / (tt + neq)` (0 when that is 0), `dice` `neq / (2 tt + neq)`, `rogerstanimoto` and `sokalmichener` `2 neq / (n + neq)`, `russellrao` `(n - tt) / n`, `sokalsneath` `neq / (0.5 tt + neq)`, `yule` `2 tf ft / (tt ff + tf ft)` (0 when `tf ft` is 0);
+  - `precomputed`: the row's value for that point (a negative one is an error, as in scikit-learn).
 
 Each is summed over the columns in order. `"distance"` weights are `1 / d`;
 when any neighbour is at distance 0, those neighbours get weight 1 and the
@@ -118,9 +131,10 @@ than zero from itself. Where that can change the answer, the row is
 *unsettled* and `selfTest()` doesn't compare it: two points that give
 different answers (classes or targets) tied within the tolerance at the
 `n_neighbors`-th place, a point within the tolerance of `radius`, or, with
-`"distance"` weights and the Euclidean or cosine metric, a neighbour closer
-than `1e-5` (squared, relative to `sum(x * x) + sum(y * y)`), whose weight
-scikit-learn's rounding decides. Distances are compared with `scale` set to
+`"distance"` weights and the Euclidean (`sqeuclidean`, `nan_euclidean`) or
+cosine (`correlation`) metric, a neighbour closer than `1e-5` (squared,
+relative to `sum(x * x) + sum(y * y)`), whose weight scikit-learn's
+rounding decides. Distances are compared with `scale` set to
 the size of their terms (`sum x^2 + sum y^2`, `sum |x| + sum |y|`, ...).
 Other rows match within the tolerance: `scale` is 1 for probabilities and
 the largest neighbour target for a regressor. A `LocalOutlierFactor` score
@@ -135,8 +149,9 @@ points' indices (in the order of `points`, scikit-learn's training rows),
 as scikit-learn's `(distances, indices)`; a `NearestNeighbors` sample holds
 each row's two arrays one after the other. A distance matches
 scikit-learn's when the two are within the tolerance, or, for the
-Euclidean metric, their squares differ by at most `16 * DBL_EPSILON *
-(sum x^2 + sum y^2)`, or, for the cosine metric, they differ by at most
+Euclidean metric (and `nan_euclidean`), their squares differ by at most
+`16 * DBL_EPSILON * (sum x^2 + sum y^2)` (`sqeuclidean`: the distances
+themselves), or, for the cosine metric (and `correlation`), they differ by at most
 `16 * DBL_EPSILON` per column (scikit-learn's errors through BLAS are a
 few times smaller). An index matches when it is scikit-learn's, or when the
 point scikit-learn lists there is at a matching distance from the row:

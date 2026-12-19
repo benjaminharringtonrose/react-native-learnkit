@@ -250,6 +250,134 @@ class DotProduct : public GpKernel {
   double sigma0_;
 };
 
+// PairwiseKernel (0.22): scikit-learn's pairwise_kernels between two rows,
+// its "metric" one of linear, poly, rbf, laplacian, sigmoid, cosine, chi2,
+// additive_chi2, with "gamma", "degree" and "coef0" (the kernels that take
+// them read them).
+class Pairwise : public GpKernel {
+ public:
+  enum class Kind { Linear, Poly, Rbf, Laplacian, Sigmoid, Cosine, Chi2, AdditiveChi2 };
+  Pairwise(const Value& json, const std::string& path, size_t width) : width_(width) {
+    const std::string& metric = string(json, "metric", path);
+    if (metric == "linear") {
+      kind_ = Kind::Linear;
+    } else if (metric == "poly" || metric == "polynomial") {
+      kind_ = Kind::Poly;
+    } else if (metric == "rbf") {
+      kind_ = Kind::Rbf;
+    } else if (metric == "laplacian") {
+      kind_ = Kind::Laplacian;
+    } else if (metric == "sigmoid") {
+      kind_ = Kind::Sigmoid;
+    } else if (metric == "cosine") {
+      kind_ = Kind::Cosine;
+    } else if (metric == "chi2") {
+      kind_ = Kind::Chi2;
+    } else if (metric == "additive_chi2") {
+      kind_ = Kind::AdditiveChi2;
+    } else {
+      fail("'" + path + "metric' must be linear, poly, rbf, laplacian, sigmoid, cosine, chi2 or additive_chi2 (got '" +
+           metric + "')");
+    }
+    gamma_ = finiteNumber(json, "gamma", path);
+    degree_ = finiteNumber(json, "degree", path);
+    coef0_ = finiteNumber(json, "coef0", path);
+  }
+
+  double value(const double* x, const double* y, bool same, double* size) const override {
+    double dot = 0, s = 0;
+    switch (kind_) {
+      case Kind::Rbf: {
+        // euclidean_distances: |x|^2 + |y|^2 - 2 x.y, at least 0, and 0
+        // for a row with itself.
+        double xx = 0, yy = 0;
+        for (size_t j = 0; j < width_; ++j) {
+          xx += x[j] * x[j];
+          yy += y[j] * y[j];
+          dot += x[j] * y[j];
+        }
+        double d = same ? 0.0 : std::fmax(xx + yy - 2 * dot, 0.0);
+        const double k = std::exp(-gamma_ * d);
+        if (size) *size = k + k * gamma_ * (xx + yy + 2 * std::fabs(dot));
+        return k;
+      }
+      case Kind::Laplacian: {
+        for (size_t j = 0; j < width_; ++j) s += std::fabs(x[j] - y[j]);
+        const double k = std::exp(-gamma_ * s);
+        if (size) *size = k + k * gamma_ * s;
+        return k;
+      }
+      case Kind::Chi2:
+      case Kind::AdditiveChi2: {
+        // _chi2_kernel_fast: -sum (x - y)^2 / (x + y), where x + y isn't 0.
+        for (size_t j = 0; j < width_; ++j) {
+          if (x[j] < 0 || y[j] < 0) {
+            throw ValueError("column " + std::to_string(j + 1) +
+                             " is negative, and the chi2 kernels take values of at least 0 (as in scikit-learn)");
+          }
+          const double d = x[j] - y[j];
+          const double t = x[j] + y[j];
+          if (t != 0) s += d * d / t;
+        }
+        if (kind_ == Kind::AdditiveChi2) {
+          if (size) *size = s;
+          return -s;
+        }
+        double e = -s;
+        e *= gamma_;
+        const double k = std::exp(e);
+        if (size) *size = k + k * gamma_ * s;
+        return k;
+      }
+      case Kind::Cosine: {
+        // normalize() each row (a zero norm leaves it), then the dot.
+        double nx = 0, ny = 0;
+        for (size_t j = 0; j < width_; ++j) {
+          nx += x[j] * x[j];
+          ny += y[j] * y[j];
+        }
+        nx = std::sqrt(nx);
+        ny = std::sqrt(ny);
+        if (nx < 10 * DBL_EPSILON) nx = 1;
+        if (ny < 10 * DBL_EPSILON) ny = 1;
+        for (size_t j = 0; j < width_; ++j) {
+          dot += (x[j] / nx) * (y[j] / ny);
+          s += std::fabs((x[j] / nx) * (y[j] / ny));
+        }
+        if (size) *size = s;
+        return dot;
+      }
+      default:
+        break;
+    }
+    for (size_t j = 0; j < width_; ++j) {
+      dot += x[j] * y[j];
+      s += std::fabs(x[j] * y[j]);
+    }
+    if (kind_ == Kind::Linear) {
+      if (size) *size = s;
+      return dot;
+    }
+    double b = dot;
+    b *= gamma_;
+    b += coef0_;
+    const double sb = gamma_ * s + std::fabs(coef0_);
+    if (kind_ == Kind::Sigmoid) {
+      const double k = std::tanh(b);
+      if (size) *size = std::fabs(k) + sb;
+      return k;
+    }
+    const double k = std::pow(b, degree_);
+    if (size) *size = std::fabs(k) + std::fabs(degree_) * std::pow(std::fmax(std::fabs(b), sb), degree_ - 1) * sb;
+    return k;
+  }
+
+ private:
+  size_t width_;
+  Kind kind_ = Kind::Linear;
+  double gamma_ = 1, degree_ = 3, coef0_ = 1;
+};
+
 class Combined : public GpKernel {
  public:
   enum class Op { Sum, Product };
@@ -304,6 +432,7 @@ std::unique_ptr<GpKernel> readKernel(const Value& json, const std::string& path,
   if (kind == "constant") return std::make_unique<ConstantKernel>(json, path);
   if (kind == "white") return std::make_unique<WhiteKernel>(json, path);
   if (kind == "dot_product") return std::make_unique<DotProduct>(json, path, width);
+  if (kind == "pairwise") return std::make_unique<Pairwise>(json, path, width);
   if (kind == "rbf") return std::make_unique<Stationary>(json, path, width, Stationary::Kind::Rbf);
   if (kind == "matern") return std::make_unique<Stationary>(json, path, width, Stationary::Kind::Matern);
   if (kind == "rational_quadratic") {
@@ -313,7 +442,7 @@ std::unique_ptr<GpKernel> readKernel(const Value& json, const std::string& path,
     return std::make_unique<Stationary>(json, path, width, Stationary::Kind::ExpSineSquared);
   }
   fail("'" + path +
-       "kind' must be sum, product, exponentiation, constant, white, dot_product, rbf, matern, "
+       "kind' must be sum, product, exponentiation, constant, white, dot_product, pairwise, rbf, matern, "
        "rational_quadratic or exp_sine_squared (got '" +
        kind + "')");
 }

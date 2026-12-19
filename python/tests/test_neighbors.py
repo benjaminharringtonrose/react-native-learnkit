@@ -45,8 +45,7 @@ def test_neighbors_documents():
     [
         (KNeighborsClassifier(weights=lambda d: d), "weights="),
         (KNeighborsClassifier(metric="haversine", algorithm="brute"), "metric='haversine'"),
-        (KNeighborsClassifier(p=0.5, algorithm="brute"), "p >= 1"),
-        (KNeighborsClassifier(metric="minkowski", metric_params={"w": np.ones(4)}), "metric_params"),
+        (KNeighborsClassifier(metric=lambda a, b: 0.0, algorithm="brute"), "Python function"),
         # A label outside the classes (0.22) must be of their type.
         (RadiusNeighborsClassifier(outlier_label=-1), "must be of the classes' type"),
     ],
@@ -143,3 +142,35 @@ def test_nearest_centroid_records_how_predict_decides():
     X, y = load_breast_cancer(return_X_y=True)
     assert build_document(NearestCentroid().fit(X, y))["steps"][0]["uniform"] is True
     assert build_document(NearestCentroid(priors="empirical").fit(X, y))["steps"][0]["uniform"] is False
+
+
+def test_other_metrics_and_distance_metric_objects():
+    from sklearn.metrics import DistanceMetric
+
+    X, y = load_iris(return_X_y=True)
+    # 0.22: every metric scikit-learn's searches take, under its own name.
+    for metric in ("braycurtis", "canberra", "hamming", "jaccard", "sqeuclidean", "correlation", "yule"):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            step = build_document(KNeighborsClassifier(metric=metric).fit(X, y))["steps"][0]
+        assert step["metric"] == metric
+    # Weighted Minkowski (schema_version 5: an older runtime would ignore w);
+    # p below 1.
+    doc = build_document(KNeighborsClassifier(p=1, metric_params={"w": np.array([1.0, 2, 3, 4])}).fit(X, y))
+    assert doc["steps"][0]["metric"] == "minkowski" and doc["steps"][0]["w"] == [1, 2, 3, 4]
+    assert doc["schema_version"] == 5
+    assert build_document(KNeighborsClassifier(p=0.5, algorithm="brute").fit(X, y))["steps"][0]["p"] == 0.5
+    # A DistanceMetric, by its class and parameters.
+    obj = DistanceMetric.get_metric("seuclidean", V=np.array([1.0, 2, 3, 4]))
+    step = build_document(KNeighborsClassifier(metric=obj).fit(X, y))["steps"][0]
+    assert step["metric"] == "seuclidean" and step["V"] == [1, 2, 3, 4]
+    # Precomputed: no points, a column per training point.
+    D = np.abs(X[:, :1] - X[:, :1].T)
+    doc = build_document(KNeighborsClassifier(metric="precomputed").fit(D, y))
+    assert doc["steps"][0]["metric"] == "precomputed" and "points" not in doc["steps"][0]
+    assert len(doc["input"]["features"]) == len(X)
+    # nan_euclidean keeps missing training values.
+    Xm = X.copy()
+    Xm[0, 1] = np.nan
+    step = build_document(KNeighborsClassifier(metric="nan_euclidean").fit(Xm, y))["steps"][0]
+    assert step["points"][0][1] is None

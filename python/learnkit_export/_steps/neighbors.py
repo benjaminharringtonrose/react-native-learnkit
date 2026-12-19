@@ -21,10 +21,52 @@ _METRICS = {
     "euclidean": "euclidean", "l2": "euclidean",
     "manhattan": "manhattan", "l1": "manhattan", "cityblock": "manhattan",
     "chebyshev": "chebyshev", "infinity": "chebyshev",
-    "minkowski": "minkowski",
+    "minkowski": "minkowski", "p": "minkowski",
     "cosine": "cosine",
     "seuclidean": "seuclidean", "mahalanobis": "mahalanobis", "haversine": "haversine",
+    # 0.22: the rest scikit-learn's searches take.
+    **{m: m for m in ("sqeuclidean", "nan_euclidean", "correlation", "braycurtis", "canberra", "hamming", "jaccard",
+                      "dice", "rogerstanimoto", "russellrao", "sokalmichener", "sokalsneath", "yule", "precomputed")},
 }
+
+# A DistanceMetric object as the metric, by its class: the name it stands for.
+_METRIC_CLASSES = {
+    "EuclideanDistance": "euclidean", "SEuclideanDistance": "seuclidean", "ManhattanDistance": "manhattan",
+    "ChebyshevDistance": "chebyshev", "MinkowskiDistance": "minkowski", "MahalanobisDistance": "mahalanobis",
+    "HaversineDistance": "haversine", "HammingDistance": "hamming", "CanberraDistance": "canberra",
+    "BrayCurtisDistance": "braycurtis", "JaccardDistance": "jaccard", "DiceDistance": "dice",
+    "RogersTanimotoDistance": "rogerstanimoto", "RussellRaoDistance": "russellrao",
+    "SokalMichenerDistance": "sokalmichener", "SokalSneathDistance": "sokalsneath",
+}
+
+
+def _metric_object(name, metric, width):
+    """A DistanceMetric passed as the metric: its name and parameters (the
+    p, vec and mat it reports for pickling: Minkowski's p and w,
+    seuclidean's V, mahalanobis's VI)."""
+    kind = type(metric).__name__
+    if kind == "PyFuncDistance64" or kind == "PyFuncDistance32":
+        raise ExportError(f"{name}: a DistanceMetric of a Python function is Python code", reason="python_code")
+    if kind.endswith("32"):
+        raise ExportError(
+            f"{name}: a {kind} computes its distances in float32; pass the metric's name instead",
+            reason="unmatchable",
+        )
+    base = kind[:-2] if kind.endswith("64") else kind
+    if base not in _METRIC_CLASSES:
+        raise ExportError(f"{name}: {kind} is not a DistanceMetric scikit-learn's searches take", reason="invalid")
+    p, vec, mat = metric.__reduce__()[2][:3]
+    found = _METRIC_CLASSES[base]
+    params = {}
+    if found == "minkowski":
+        params["p"] = float(p)
+        if np.size(vec) == width and np.any(vec):
+            params["w"] = np.asarray(vec, dtype=np.float64)
+    elif found == "seuclidean":
+        params["V"] = np.asarray(vec, dtype=np.float64)
+    elif found == "mahalanobis":
+        params["VI"] = np.asarray(mat, dtype=np.float64)
+    return found, params
 
 
 def _metric_params(name, metric, params, width):
@@ -67,44 +109,53 @@ def _neighbors_base(step):
         )
     metric = step.effective_metric_
     params = {k: v for k, v in (step.effective_metric_params_ or {}).items() if v is not None}
-    if callable(metric) or metric not in _METRICS:
-        raise ExportError(
-            f"{name}(metric={step.metric!r}) is not supported: use 'euclidean', 'manhattan', 'chebyshev', "
-            "'minkowski', 'cosine', 'seuclidean', 'mahalanobis' or 'haversine'", reason="not_yet"
-        )
+    width = step.n_features_in_
+    if callable(metric):
+        raise ExportError(f"{name}(metric={step.metric!r}) is a Python function", reason="python_code")
+    if not isinstance(metric, str):
+        metric, params = _metric_object(name, metric, width)
+    if metric not in _METRICS:
+        raise ExportError(f"{name}(metric={step.metric!r}) is not a metric scikit-learn's searches take",
+                          reason="invalid")
     metric = _METRICS[metric]
-    extra = _metric_params(name, metric, params, step._fit_X.shape[1])
+    extra = _metric_params(name, metric, params, width)
     p = params.pop("p", None)
+    w = params.pop("w", None)
     if metric == "minkowski":
         if p is None:
             p = step.p
-        if p == 1:
+        if w is None and p == 1:
             metric = "manhattan"
-        elif p == 2:
+        elif w is None and p == 2:
             metric = "euclidean"
-        elif math.isinf(p):
+        elif w is None and math.isinf(p):
             metric = "chebyshev"
-    if metric == "minkowski" and not p >= 1:
-        raise ExportError(f"{name}(p={p!r}) is not supported: Minkowski distances need p >= 1", reason="not_yet")
+    elif w is not None:
+        params["w"] = w  # only Minkowski takes weights
     if params:
         raise ExportError(
-            f"{name}(metric_params={step.metric_params!r}) is not supported (no weighted metrics)",
-            reason="not_yet",
+            f"{name}(metric_params={step.metric_params!r}): metric {metric!r} takes no {sorted(params)}",
+            reason="invalid",
         )
     # Fitted on a sparse matrix (0.22): the points written densely.
     # Fitted on float32 data (0.22): the points are exact as float64, and
-    # scikit-learn computes the distances in float64.
-    points = step._fit_X.toarray() if sp.issparse(step._fit_X) else np.asarray(step._fit_X)
-    doc = {
-        "type": name,
-        "points": [_floats(r, f"{name} training points") for r in points],
-        "metric": metric,
-        **extra,
-    }
+    # scikit-learn computes the distances in float64. Precomputed (0.22):
+    # no points; a row is its distances to the training points.
+    doc = {"type": name}
+    if metric != "precomputed":
+        points = step._fit_X.toarray() if sp.issparse(step._fit_X) else np.asarray(step._fit_X)
+        doc["points"] = [_floats(r, f"{name} training points") for r in points]
+    doc.update({"metric": metric, **extra})
     if name not in ("LocalOutlierFactor", "NearestNeighbors"):
         doc["weights"] = weights
     if metric == "minkowski":
         doc["p"] = _float(p, f"{name}.p")
+        if w is not None:
+            w = np.asarray(w, dtype=np.float64).ravel()
+            if len(w) != width or np.any(w < 0):
+                raise ExportError(f"{name}: Minkowski's w must hold {width} weights of at least 0",
+                                  reason="invalid")
+            doc["w"] = _floats(w, f"{name} w")
     if hasattr(step, "radius") and name.startswith("Radius"):
         doc["radius"] = _float(step.radius, f"{name}.radius")
     elif name == "LocalOutlierFactor":
