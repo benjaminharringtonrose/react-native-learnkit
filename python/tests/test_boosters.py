@@ -1,0 +1,206 @@
+"""XGBoost, LightGBM and CatBoost."""
+
+import subprocess
+
+import numpy as np
+import pandas as pd
+import pytest
+from sklearn.datasets import load_breast_cancer, load_iris
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+from learnkit_export import ExportError, UnsupportedStepError, build_document, export
+
+from support import ROOT, _booster_libraries, _catboost
+
+
+def test_booster_refusals():
+    xgboost, lightgbm = _booster_libraries()
+    X, y = load_breast_cancer(return_X_y=True)
+    small = dict(n_estimators=3, max_depth=2)
+    with pytest.raises(ExportError, match="missing=0"):
+        build_document(xgboost.XGBClassifier(missing=0.0, **small).fit(X, y))
+    with pytest.raises(ExportError, match="objective 'binary:hinge' isn't supported"):
+        build_document(xgboost.XGBClassifier(objective="binary:hinge", **small).fit(X, y))
+    # pandas categories must reach the booster as the app's rows hold them.
+    frame = pd.DataFrame({"a": pd.Categorical(["x", "y"] * 50), "b": np.arange(100.0)})
+    from sklearn.compose import ColumnTransformer
+
+    keep = ColumnTransformer([("keep", "passthrough", ["a", "b"])], verbose_feature_names_out=False)
+    piped = make_pipeline(keep.set_output(transform="pandas"), xgboost.XGBClassifier(enable_categorical=True, **small))
+    with pytest.raises(ExportError, match="pandas categorical columns must be the first step"):
+        build_document(piped.fit(frame, np.arange(100) % 2))
+    with pytest.raises(ExportError, match="LGBMRegressor with objective 'binary' isn't supported"):
+        build_document(lightgbm.LGBMRegressor(objective="binary", verbose=-1, **small).fit(X, y))
+
+
+def test_booster_pandas_categories():
+    """0.20: a booster fitted on pandas categories gets a ColumnTransformer
+    in front that codes them, as the library does: XGBoost refuses an unseen
+    category, LightGBM reads it as missing."""
+    xgboost, lightgbm = _booster_libraries()
+    frame = pd.DataFrame(
+        {"n": np.arange(120.0), "plan": pd.Categorical(["pro", "free", "team"] * 40), "size": pd.Categorical([3, 1] * 60)}
+    )
+    y = (frame["plan"] == "pro").astype(int) + (frame["size"] == 3)
+    for model, unknown_error in (
+        (xgboost.XGBRegressor(enable_categorical=True, n_estimators=3, max_depth=2), True),
+        (lightgbm.LGBMRegressor(n_estimators=3, verbose=-1, min_data_per_group=5), False),
+    ):
+        doc = build_document(model.fit(frame, y), sample=frame.iloc[:6])
+        assert [s["type"] for s in doc["steps"]] == ["ColumnTransformer", type(model).__name__]
+        features = doc["input"]["features"]
+        assert features[0] == {"name": "n", "type": "number"}
+        assert features[1] == {"name": "plan", "type": "category", "categories": ["free", "pro", "team"]}
+        assert features[2]["type"] == "number"  # numbers as categories: the app passes the numbers
+        ct = doc["steps"][0]
+        encoders = [t["steps"][0] for t in ct["transformers"] if t["steps"]]
+        assert [e["categories"][0][:-1] for e in encoders] == [["free", "pro", "team"], [1, 3]]
+        assert all(e["unknown_error"] is unknown_error for e in encoders)
+
+
+def test_booster_documents():
+    xgboost, lightgbm = _booster_libraries()
+    X, y = load_iris(return_X_y=True)
+    doc = build_document(xgboost.XGBClassifier(n_estimators=4, max_depth=2).fit(X, y))
+    assert doc["output"]["methods"] == ["predict", "predict_proba", "decision_function", "apply"]
+    learner = doc["steps"][0]["booster"]["learner"]
+    assert set(learner) == {"learner_model_param", "objective", "gradient_booster"}
+    tree = learner["gradient_booster"]["model"]["trees"][0]
+    assert "loss_changes" not in tree and "sum_hessian" not in tree
+    # The sample's raw scores and leaves are the libraries' own.
+    xgb = xgboost.XGBClassifier(n_estimators=4, max_depth=2).fit(X, y)
+    outputs = build_document(xgb, sample=X[:5])["sample"]["outputs"]
+    assert outputs["decision_function"] == xgb.predict(X[:5], output_margin=True).tolist()
+    assert outputs["apply"] == xgb.apply(X[:5]).tolist()
+    lgbm = make_pipeline(StandardScaler(), lightgbm.LGBMClassifier(n_estimators=4, verbose=-1)).fit(X, y)
+    outputs = build_document(lgbm, sample=X[:5])["sample"]["outputs"]
+    Xt = lgbm[0].transform(X[:5])
+    assert outputs["apply"] == lgbm[-1].predict(Xt, pred_leaf=True).tolist()
+    assert outputs["decision_function"] == lgbm[-1].predict(Xt, raw_score=True).tolist()
+    text = build_document(lightgbm.LGBMClassifier(n_estimators=4, verbose=-1).fit(X, y))["steps"][0]["booster"]
+    assert "split_gain=" not in text and "leaf_value=" in text and text.endswith("end of trees\n")
+
+
+def test_boosters_export_the_early_stopping_iteration(tmp_path):
+    xgboost, lightgbm = _booster_libraries()
+    binary = ROOT / "build" / "test" / "learnkit_test"
+    if not binary.exists():
+        pytest.skip("run `npm run test:cpp` first to build the C++ tests")
+    X, y = load_breast_cancer(return_X_y=True)
+    fit, valid = slice(0, 400), slice(400, None)
+    xgb = xgboost.XGBClassifier(n_estimators=300, learning_rate=0.5, early_stopping_rounds=3)
+    xgb.fit(X[fit], y[fit], eval_set=[(X[valid], y[valid])], verbose=False)
+    assert xgb.best_iteration < 299
+    doc = build_document(xgb)
+    assert len(doc["steps"][0]["booster"]["learner"]["gradient_booster"]["model"]["trees"]) == xgb.best_iteration + 1
+    lgbm = lightgbm.LGBMClassifier(n_estimators=300, learning_rate=0.5, verbose=-1)
+    lgbm.fit(X[fit], y[fit], eval_set=[(X[valid], y[valid])], callbacks=[lightgbm.early_stopping(3, verbose=False)])
+    assert lgbm.best_iteration_ < 300
+    assert build_document(lgbm)["steps"][0]["booster"].count("Tree=") == lgbm.best_iteration_
+    export(xgb, tmp_path / "xgb.lk.json", sample=X[valid])
+    export(lgbm, tmp_path / "lgbm.lk.json", sample=X[valid])
+    result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _shops(n=120, seed=0):
+    rng = np.random.default_rng(seed)
+    X = pd.DataFrame({
+        "shop": rng.choice(["north", "south", "east"], n).astype(object),
+        "floor": rng.integers(0, 4, n),
+        "price": rng.gamma(2.0, 10.0, n).round(2),
+    })
+    y = (X["price"] > 18).astype(int) ^ (X["shop"] == "east").astype(int)
+    return X, y
+
+
+def test_catboost_refusals():
+    catboost = _catboost()
+    X, y = _shops()
+    small = dict(iterations=4, depth=2, verbose=0, thread_count=1, allow_writing_files=False)
+    with pytest.raises(ExportError, match="CatBoostRegressor with loss_function 'RMSEWithUncertainty' isn't supported"):
+        build_document(catboost.CatBoostRegressor(loss_function="RMSEWithUncertainty", **small).fit(X[["price"]], y))
+    moved = catboost.CatBoostClassifier(**small).fit(X[["price"]], y)
+    moved.set_probability_threshold(0.3)
+    with pytest.raises(ExportError, match="a probability threshold of 0.3 isn't supported"):
+        build_document(moved)
+    words = X.assign(note=np.where(y == 1, "fine thanks", "too dear by far"))
+    texts = catboost.CatBoostClassifier(text_features=["note"], cat_features=["shop"], **small).fit(words, y)
+    with pytest.raises(ExportError, match="CatBoostClassifier with text features isn't supported"):
+        build_document(texts)
+    with pytest.raises(UnsupportedStepError, match="CatBoostRanker"):
+        build_document(catboost.CatBoostRanker(**small).fit(X[["price"]], y, group_id=np.arange(len(y)) // 10))
+
+
+def test_catboost_categories_are_strings(tmp_path):
+    """A CatBoost model's categorical columns are category features: the
+    app passes strings, and a whole-number category as its digits. A model
+    read back with load_model exports as the fitted one."""
+    catboost = _catboost()
+    X, y = _shops()
+    small = dict(iterations=6, depth=3, verbose=0, thread_count=1, allow_writing_files=False, random_seed=0)
+    model = catboost.CatBoostClassifier(cat_features=["shop", "floor"], **small).fit(X, y)
+    doc = build_document(model, sample=X.iloc[:20])
+    assert doc["input"]["features"] == [
+        {"name": "shop", "type": "category"},
+        {"name": "floor", "type": "category"},
+        {"name": "price", "type": "number"},
+    ]
+    assert doc["steps"][0]["type"] == "CatBoostClassifier" and doc["steps"][0]["loss"] == "Logloss"
+    assert set(doc["steps"][0]["model"]) <= {"features_info", "oblivious_trees", "ctr_data", "scale_and_bias"}
+    assert all(isinstance(row["floor"], str) and row["floor"].isdigit() for row in doc["sample"]["inputs"])
+    assert doc["output"]["methods"] == ["predict", "predict_proba", "decision_function", "apply"]
+
+    model.save_model(str(tmp_path / "model.cbm"))
+    again = catboost.CatBoostClassifier().load_model(str(tmp_path / "model.cbm"))
+    assert build_document(again, sample=X.iloc[:20]) == doc
+
+    # Trees that aren't symmetric keep no leaf numbers, so no apply.
+    grown = catboost.CatBoostRegressor(grow_policy="Lossguide", **small).fit(X[["price"]], y)
+    assert build_document(grown)["output"]["methods"] == ["predict", "decision_function"]
+
+    binary = ROOT / "build" / "test" / "learnkit_test"
+    if binary.exists():
+        export(model, tmp_path / "shops.lk.json", sample=X.iloc[:20])
+        export(make_pipeline(StandardScaler(), catboost.CatBoostRegressor(**small)).fit(X[["price"]], y),
+               tmp_path / "piped.lk.json", sample=X[["price"]].iloc[:20])
+        (tmp_path / "model.cbm").unlink()
+        result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_lightgbm_keeps_its_column_names():
+    _, lightgbm = _booster_libraries()
+    X, y = load_breast_cancer(return_X_y=True, as_frame=True)
+    model = lightgbm.LGBMClassifier(n_estimators=3, verbose=-1).fit(X, y)
+    doc = build_document(model, sample=X.iloc[:3])
+    names = [f["name"] for f in doc["input"]["features"]]
+    assert names[0] == "mean_radius"  # as LightGBM keeps it
+    assert set(doc["sample"]["inputs"][0]) == set(names)
+    # In a pipeline the first step keeps the original names.
+    piped = make_pipeline(StandardScaler(), lightgbm.LGBMClassifier(n_estimators=3, verbose=-1)).fit(X, y)
+    assert build_document(piped)["input"]["features"][0]["name"] == "mean radius"
+
+
+def test_ransac_around_a_booster_takes_a_sample():
+    # The booster's raw scores and leaves, which RANSACRegressor doesn't pass on.
+    from sklearn.linear_model import RANSACRegressor
+
+    xgboost, lightgbm = _booster_libraries()
+    X, _ = load_iris(return_X_y=True)
+    X, y = X[:, :3], X[:, 3]
+    small = dict(min_samples=60, random_state=0)
+    xgb = RANSACRegressor(xgboost.XGBRegressor(n_estimators=4, max_depth=2), **small).fit(X, y)
+    doc = build_document(xgb, sample=X[:5])
+    assert doc["steps"][0]["type"] == "XGBRegressor"
+    assert doc["output"]["methods"] == ["predict", "decision_function", "apply"]
+    assert doc["sample"]["outputs"]["predict"] == xgb.predict(X[:5]).tolist()
+    assert doc["sample"]["outputs"]["apply"] == xgb.estimator_.apply(X[:5]).tolist()
+    lgbm = make_pipeline(
+        StandardScaler(), RANSACRegressor(lightgbm.LGBMRegressor(n_estimators=4, verbose=-1), **small)
+    ).fit(X, y)
+    outputs = build_document(lgbm, sample=X[:5])["sample"]["outputs"]
+    Xt = lgbm[0].transform(X[:5])
+    assert outputs["apply"] == lgbm[-1].estimator_.predict(Xt, pred_leaf=True).tolist()
+    assert outputs["decision_function"] == lgbm[-1].estimator_.predict(Xt, raw_score=True).tolist()

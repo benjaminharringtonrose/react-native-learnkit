@@ -12,7 +12,7 @@ group: Internals
 | `src/` | the TypeScript API: loaders, `useModel`, `LearnkitModel` |
 | `cpp/` | the C++ core (C++17, no dependencies) and the JSI bindings |
 | `ios/` | the iOS module provider |
-| `python/` | `learnkit-export` |
+| `python/` | `learnkit-export`; its tests in `python/tests/`, a file per family |
 | `docs/` | these pages; `scripts/build-docs.mjs` builds the site |
 | `test/cpp/` | C++ core tests: `main()` in `learnkit_test.cpp`, a file per area (`steps_test.cpp`, `trees_test.cpp`, ...), shared helpers in `TestSupport.h` |
 | `test/jsi/` | a Hermes host that runs `jsi_test.js` against the bindings and the built TypeScript |
