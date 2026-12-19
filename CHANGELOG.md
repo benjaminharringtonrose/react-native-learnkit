@@ -1,8 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.21.0
 
-CatBoost models run on the phone.
+CatBoost models run on the phone (#110), tree models and calls are 2 to 4
+times faster (#109), and the benchmarks are measured again on phones, with
+ONNX Runtime on iOS as well as Android (#113).
+
+The file format is unchanged: files written for 0.20 load in 0.21.0. Files
+with a CatBoost step need 0.21.0; older runtimes refuse them by name.
+learnkit-export 0.21.0 exports CatBoost models.
 
 - CatBoost: `CatBoostClassifier` and `CatBoostRegressor` export and run,
   alone or as a pipeline's final step, with `predict`, `predict_proba`,
@@ -27,9 +33,6 @@ CatBoost models run on the phone.
   and `ntree_end`.
 - The loader keeps the text of a parity sample's category strings that no
   step lists, so `selfTest` can pass them to a step that reads text.
-
-Files with a CatBoost step need this version; older runtimes refuse them by
-name. Files written by earlier exporters load unchanged.
 
 Faster, with the same outputs bit for bit (measured on the iOS simulator, the
 Android emulator and Chrome, then on a Pixel 7 and an iPhone 17; see
@@ -68,6 +71,17 @@ iPhone, now faster than ONNX Runtime on both (47 ms and 20 ms).
   the `onnxruntime-c` framework from Microsoft's NuGet package, since the
   CocoaPod's own host fails its TLS check, and patches
   onnxruntime-react-native's iOS module for the New Architecture.
+
+Docs:
+
+- A support policy, on the installation page (#112): the two latest React
+  Native minors (0.88 and 0.89 today), and scikit-learn releases of the
+  last two years (1.6 to 1.10). A new scikit-learn release is added in a
+  patch release; dropping one is a minor release. Files keep loading
+  either way.
+- When to export packed JSON and when a binary file (#111): packed JSON
+  can still be imported as an object; a binary file is smaller and faster
+  for a large model shipped as an asset.
 
 ## 0.20.0
 
