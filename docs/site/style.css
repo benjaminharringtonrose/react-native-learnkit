@@ -25,9 +25,11 @@ pre,.scroll{overflow-x:auto}
 .menu span,.menu span::before,.menu span::after{display:block;width:20px;height:2px;background:currentColor;position:relative;content:""}
 .menu span::before{position:absolute;top:-6px}.menu span::after{position:absolute;top:6px}
 .search{position:relative;flex:1;max-width:440px;margin-left:auto}
-#q{width:100%;height:38px;border:0;border-radius:8px;padding:0 12px;font:16px Inter,system-ui,sans-serif;background:rgba(255,255,255,.16);color:#fff}
+/* The box stays in the strip's colours when focused (the strip is teal in both themes). */
+#q{-webkit-appearance:none;appearance:none;width:100%;height:38px;border:0;border-radius:8px;padding:0 12px 0 36px;font:16px Inter,system-ui,sans-serif;color:#fff;background:rgba(255,255,255,.16) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='M15.5 15.5 20 20'/%3E%3C/svg%3E") no-repeat 11px 50%/16px}
 #q::placeholder{color:rgba(255,255,255,.75)}
-#q:focus{background:#fff;color:#0a1411;outline:none}
+#q:focus{background-color:rgba(255,255,255,.24);box-shadow:inset 0 0 0 2px rgba(255,255,255,.7);outline:none}
+#q::-webkit-search-cancel-button{-webkit-appearance:none;width:16px;height:16px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6 6 18'/%3E%3C/svg%3E") center/14px no-repeat;cursor:pointer}
 #results{position:absolute;top:44px;left:0;right:0;max-height:70vh;overflow:auto;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 32px rgba(8,20,16,.25);padding:6px}
 #results a{display:block;padding:10px 12px;border-radius:6px;color:inherit;text-decoration:none}
 #results a[aria-selected=true],#results a:hover{background:var(--zone)}
@@ -133,6 +135,13 @@ td code{white-space:nowrap}
   .facts div{border-right:0;border-bottom:1px solid var(--line)}
   .facts div:last-child{border-bottom:0}
   .brand small{display:none}
+  /* Search: a magnifier beside the title, across the whole strip while in use (app.js sets .open). */
+  .search{flex:0 0 40px}
+  .search:not(.open) #q{padding:0;color:transparent;background-position:center}
+  .search:not(.open) #q::placeholder{color:transparent}
+  .search:not(.open) #q::-webkit-search-cancel-button{display:none}
+  .search.open{position:absolute;inset:0;max-width:none;padding:9px 12px;background:var(--strip)}
+  .search.open #results{top:53px;left:12px;right:12px}
   table{font-size:13px}
   th,td{padding:8px}
   .pn{grid-template-columns:minmax(0,1fr)}.pn .nx{grid-column:1}
