@@ -34,8 +34,8 @@ def _unicode_version():
 
 
 # The analyzers the runtime repeats. "char" and "char_wb" from 0.22: a file
-# with one is written as schema_version 5, which older runtimes refuse
-# (they would read it as "word").
+# with one, or with strip_accents, is written as schema_version 5, which older
+# runtimes refuse (they would read it as "word", or keep the accents).
 ANALYZERS = ("word", "char", "char_wb")
 
 
@@ -56,8 +56,14 @@ def _word_analyzer(step):
             raise ExportError(
                 f"{name}({param}=...) is Python code, which the runtime can't run: use the default {param}"
             )
-    if step.strip_accents:
-        raise ExportError(f"{name}(strip_accents={step.strip_accents!r}) is not supported yet")
+    if callable(step.strip_accents):
+        raise ExportError(f"{name}(strip_accents=...) is Python code, which the runtime can't run: use 'unicode' or "
+                          "'ascii'")
+    if step.strip_accents not in (None, "unicode", "ascii"):
+        raise ExportError(f"{name}(strip_accents={step.strip_accents!r}) is not supported: use 'unicode' or 'ascii'")
+    # From 0.22 (schema_version 5); written only when set, so other files
+    # still load in older runtimes.
+    accents = {"strip_accents": step.strip_accents} if step.strip_accents else {}
     if step.input != "content":
         raise ExportError(f"{name}(input={step.input!r}) is not supported: the app passes the text itself")
     if words and step.token_pattern not in TOKEN_PATTERNS:
@@ -73,12 +79,14 @@ def _word_analyzer(step):
         return {
             "analyzer": step.analyzer,
             "lowercase": bool(step.lowercase),
+            **accents,
             "ngram_range": [int(lo), int(hi)],
             "unicode_version": _unicode_version(),
         }
     stop = step.get_stop_words()
     return {
         "lowercase": bool(step.lowercase),
+        **accents,
         "token_pattern": step.token_pattern,
         "ngram_range": [int(lo), int(hi)],
         "stop_words": sorted(str(w) for w in stop) if stop is not None else None,

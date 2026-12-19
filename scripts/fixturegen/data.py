@@ -442,6 +442,16 @@ def messages_frame():
     return frame, y
 
 
+def accented_text(X):
+    """unseen_text(), and texts that accent stripping changes: the training
+    words with and without their accents, combining accents, compatibility
+    forms, Hangul and Greek."""
+    rows = list(unseen_text(np.array([""], dtype=object))) + [
+        "REMBOURSÉ remboursé rembourse", "Rückerstattung ruckerstattung", "cafe\u0301 café cafe", "naïve naive",
+        "ﬁne Ångström ǅ", "한국어 배송", "ΕΠΙΣΤΡΟΦΉ ἐπιστροφή", "Ⅻ ① ｶﾌｪ", "\u0301\u0302 alone"]
+    return np.array(rows, dtype=object)
+
+
 def spaced_text(X):
     """unseen_text(), and texts whose whitespace the character analyzers
     collapse (a run of two or more becomes one space; a lone tab or newline

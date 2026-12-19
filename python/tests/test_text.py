@@ -55,7 +55,7 @@ def test_text_pipeline_is_written_with_its_unicode_version():
         ({"analyzer": "char_wb", "ngram_range": (1, 40)}, r"n-grams of 1 to 32 characters"),
         ({"tokenizer": str.split, "token_pattern": None}, r"tokenizer=\.\.\.\) is Python code"),
         ({"preprocessor": str.lower}, r"preprocessor=\.\.\.\) is Python code"),
-        ({"strip_accents": "unicode"}, r"strip_accents='unicode'\) is not supported"),
+        ({"strip_accents": lambda t: t}, r"strip_accents=\.\.\.\) is Python code"),
         ({"token_pattern": r"\w+"}, r"token_pattern='\\\\w\+'\) is not supported"),
     ],
 )
@@ -90,6 +90,22 @@ def test_character_analyzers_are_written_as_schema_5(tmp_path, analyzer):
     assert build_document(make_pipeline(CountVectorizer(), LogisticRegression()).fit(TEXTS, INTENTS))[
         "schema_version"] == 1
     export(pipe, tmp_path / f"{analyzer}.lk.json", sample=TEXTS + ["  two   spaces\tand tab ", ""])
+    _runtime_checks(tmp_path)
+
+
+@pytest.mark.parametrize("mode", ["unicode", "ascii"])
+def test_strip_accents_is_written_as_schema_5(tmp_path, mode):
+    """0.22: strip_accents, written only when set (schema_version 5: an
+    older runtime would keep the accents)."""
+    from sklearn.feature_extraction.text import CountVectorizer
+
+    texts = TEXTS + ["Remboursé café", "naïve Ångström", "ﬁne 한국어"]
+    pipe = make_pipeline(CountVectorizer(strip_accents=mode), LogisticRegression()).fit(texts, INTENTS + ["refund"] * 3)
+    doc = build_document(pipe, sample=texts + ["cafe\u0301 remboursé"])
+    assert doc["schema_version"] == 5 and doc["steps"][0]["strip_accents"] == mode
+    plain = build_document(make_pipeline(CountVectorizer(), LogisticRegression()).fit(TEXTS, INTENTS))
+    assert "strip_accents" not in plain["steps"][0]
+    export(pipe, tmp_path / f"{mode}.lk.json", sample=texts + ["cafe\u0301 remboursé"])
     _runtime_checks(tmp_path)
 
 

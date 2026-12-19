@@ -4,7 +4,9 @@ scikit-learn's default token_pattern `(?u)\\b\\w\\w+\\b` and with
 `(?u)\\b\\w+\\b`, both on the lowered text; and the character analyzers'
 n-grams of the lowered text (scikit-learn's `_char_ngrams` with n from 1 to 3
 and `_char_wb_ngrams` with n from 2 to 4, copied here: the Pythons uv runs
-have no scikit-learn, and the parity fixtures check them against it).
+have no scikit-learn, and the parity fixtures check them against it); and
+`strip_accents_unicode` and `strip_accents_ascii` of the lowered text (also
+copied).
 
 Hand-picked strings cover the known traps; random ones draw from many
 scripts and from every plane. Each case holds the newest Python's answers,
@@ -60,13 +62,26 @@ def char_wb_ngrams(text_document, ngram_range):  # scikit-learn's _char_wb_ngram
                 break
     return ngrams
 
+def strip_accents_unicode(s):  # scikit-learn's
+    try:
+        s.encode("ASCII", errors="strict")
+        return s
+    except UnicodeEncodeError:
+        normalized = unicodedata.normalize("NFKD", s)
+        return "".join([c for c in normalized if not unicodedata.combining(c)])
+
+def strip_accents_ascii(s):  # scikit-learn's
+    nkfd_form = unicodedata.normalize("NFKD", s)
+    return nkfd_form.encode("ASCII", "ignore").decode("ASCII")
+
 texts = json.load(sys.stdin)
 out = []
 for t in texts:
     low = t.lower()
     out.append({"lower": low, "words2": re.findall(r"(?u)\b\w\w+\b", low),
                 "words1": re.findall(r"(?u)\b\w+\b", low),
-                "char13": char_ngrams(low, (1, 3)), "charwb24": char_wb_ngrams(low, (2, 4))})
+                "char13": char_ngrams(low, (1, 3)), "charwb24": char_wb_ngrams(low, (2, 4)),
+                "unicode": strip_accents_unicode(low), "ascii": strip_accents_ascii(low)})
 json.dump({"unicode": unicodedata.unidata_version, "answers": out}, sys.stdout)
 '''
 
@@ -83,6 +98,10 @@ CRAFTED = [
     # one space, a lone tab or newline stays; leading, trailing, only spaces.
     "a  b\t\tc\n d", " lead", "trail ", "   ", "\n", "x\u3000\u3000y", "p\u2028q\u2029\u2029r",
     "\x1c\x1d\x1e\x1f", "abc", "a b c",
+    # Accent stripping: precomposed and combining accents, compatibility forms,
+    # Hangul syllables, a decomposition into several characters, marks alone.
+    "Ångström Ærøskøbing", "ǅ ǈ ǋ ﬀ ﬃ ﬅ", "x\u0301\u0327y\u0308", "\u0301\u0302", "한국어 강", "\ufdfa \u2474 \u33a1",
+    "\u1e9b\u0323 \u0344 \u0f73 ᾅ", "Ⅻ ⅷ ① ⒜ ﹏ ｶ ㌀", "𝔄𝔅 𝟘𝟙 \U0001F130",
     # Changed between Unicode versions: U+1734 stopped being case-ignorable
     # in 14.0; Vithkuqi letters (14.0) are new word characters with case;
     # CJK Extension H (15.0) and Garay (16.0) are new word characters.

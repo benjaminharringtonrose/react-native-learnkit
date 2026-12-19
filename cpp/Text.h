@@ -42,6 +42,12 @@ std::vector<std::u32string> words(std::u32string_view s, size_t minLength, int u
 // splits at.
 bool isSpace(char32_t c, int unicode);
 
+// scikit-learn's strip_accents, after lowercasing (0.22): "unicode"
+// (strip_accents_unicode) keeps the characters of NFKD that aren't combining,
+// "ascii" (strip_accents_ascii) its ASCII ones.
+enum class Accents { Keep, Unicode, Ascii };
+std::u32string stripAccents(std::u32string_view s, Accents mode, int unicode);
+
 // scikit-learn's character analyzers, on text already preprocessed (lowered):
 // first each run of two or more whitespace characters becomes one space (a
 // lone one stays as it is), as `_white_spaces.sub(" ", text)` does.

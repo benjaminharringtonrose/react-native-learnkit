@@ -169,6 +169,34 @@ std::u32string lower(std::u32string_view s, int u) {
   return out;
 }
 
+std::u32string stripAccents(std::u32string_view s, Accents mode, int u) {
+  if (mode == Accents::Keep) return std::u32string(s);
+  std::u32string out;
+  out.reserve(s.size());
+  const auto keep = [&](char32_t c) {
+    if (mode == Accents::Ascii ? c < 0x80 : !inRanges(unicode::kCombining, c, u)) out.push_back(c);
+  };
+  for (char32_t c : s) {
+    // Hangul syllables decompose to their jamo, none of them combining or ASCII.
+    if (c >= 0xAC00 && c <= 0xD7A3) {
+      const char32_t index = c - 0xAC00;
+      keep(0x1100 + index / 588);
+      keep(0x1161 + (index % 588) / 28);
+      if (index % 28) keep(0x11A7 + index % 28);
+      continue;
+    }
+    const auto* end = std::end(unicode::kStrip);
+    const auto* e = std::lower_bound(std::begin(unicode::kStrip), end, c,
+                                     [](const unicode::StripEntry& x, char32_t cp) { return x.cp < cp; });
+    if (e != end && e->cp == c && u >= e->since) {
+      for (size_t k = 0; k < e->length; ++k) keep(static_cast<char32_t>(unicode::kStripData[e->offset + k]));
+    } else {
+      keep(c);
+    }
+  }
+  return out;
+}
+
 bool isSpace(char32_t c, int u) {
   return inRanges(unicode::kSpace, c, u);
 }
