@@ -76,13 +76,14 @@ pipeline = make_pipeline(CountVectorizer(ngram_range=(1, 2)), LogisticRegression
 export(pipeline, "intents.lk.json", sample=held_out_texts[:50], text_feature="message")
 ```
 
-The app splits text into words as Python does: `str.lower()` and the words
-of the token pattern, by the Unicode rules of the Python you export with.
-Python 3.10 to 3.14 work; export with the Python you trained with, since
-the rules changed between them for some rare characters. Settings the
-runtime can't repeat are refused by name: character n-grams
-(`analyzer="char"`), a custom `tokenizer` or `preprocessor` (Python code),
-`strip_accents`, and token patterns other than the default
+The app reads text as Python does: `str.lower()`, `strip_accents`
+(`"unicode"` or `"ascii"`), then the words of the token pattern
+(`analyzer="word"`) or character n-grams (`"char"`, `"char_wb"`), by the
+Unicode rules of the Python you export with. Python 3.10 to 3.14 work;
+export with the Python you trained with, since the rules changed between
+them for some rare characters. Settings the runtime can't repeat are refused
+by name: a custom `analyzer`, `tokenizer`, `preprocessor` or `strip_accents`
+(Python code), and token patterns other than the default
 `r"(?u)\b\w\w+\b"` and `r"(?u)\b\w+\b"`.
 
 `TfidfVectorizer`, and `TfidfTransformer` after a `CountVectorizer`, export

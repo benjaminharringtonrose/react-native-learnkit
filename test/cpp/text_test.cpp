@@ -4,7 +4,8 @@
 
 namespace lktest {
 
-// Python's lower(), re word splitting and the character analyzers' n-grams,
+// Python's lower(), re word splitting, the character analyzers' n-grams and
+// accent stripping,
 // against test/text/cases.json
 // (written by Python: scripts/generate_text_cases.py).
 // FeatureHasher (0.20): a hashed column's JSON, hashed as scikit-learn's
@@ -110,7 +111,9 @@ void testText(const std::string& formatDir) {
                       text::encodeUtf8(low) == want("lower").string() && same(text::words(low, 2, u), want("words2")) &&
                       same(text::words(low, 1, u), want("words1")) &&
                       same(text::charNgrams(low, 1, 3, u), want("char13")) &&
-                      same(text::charWbNgrams(low, 2, 4, u), want("charwb24"));
+                      same(text::charWbNgrams(low, 2, 4, u), want("charwb24")) &&
+                      text::encodeUtf8(text::stripAccents(low, text::Accents::Unicode, u)) == want("unicode").string() &&
+                      text::encodeUtf8(text::stripAccents(low, text::Accents::Ascii, u)) == want("ascii").string();
       if (!ok && bad++ < 5) {
         std::printf("  text case %zu, Unicode %s: lower '%s' (want '%s')\n", i, versions[u].c_str(),
                     text::encodeUtf8(low).c_str(), want("lower").string().c_str());
@@ -205,6 +208,18 @@ void testVectorizer() {
         "char: a lone tab stays a tab; the token pattern isn't read");
   check(sameValues(counts(vocab + ", \"analyzer\": \"word\", \"ngram_range\": [1, 1]", text), {3, 2, 1, 0, 0}),
         "analyzer \"word\" is the default");
+  // strip_accents (0.22), after lowercasing: "Café" lowers to "café", then "unicode" gives "cafe";
+  // "ascii" also drops what has no ASCII form ("Σ" lowers to "σ", which goes).
+  const std::string accented = "\"vocabulary\": [\"cafe\", \"café\", \"a\"]";
+  check(sameValues(counts(accented + ", \"ngram_range\": [1, 1]", "Café cafe\xcc\x81"), {1, 1, 0}),
+        "no strip_accents: é is a word character, a combining accent ends the word");
+  check(sameValues(counts(accented + ", \"ngram_range\": [1, 1], \"strip_accents\": \"unicode\"", "Café cafe\xcc\x81"),
+                   {2, 0, 0}),
+        "strip_accents unicode: precomposed and combining accents both go");
+  check(sameValues(counts(accented + ", \"ngram_range\": [1, 1], \"strip_accents\": \"ascii\", \"analyzer\": \"char\"",
+                          "\xce\xa3\xc3\x81"),
+                   {0, 0, 1}),
+        "strip_accents ascii: what has no ASCII form goes, before character n-grams");
 
   const auto refused = [&](const std::string& fields, const std::string& message, const std::string& what) {
     throwsWith([&] { withFeatures({{"message", "text"}}, step(fields), kTransform); }, message, what);
@@ -226,6 +241,9 @@ void testVectorizer() {
   refused(vocab + ngrams + ", \"analyzer\": \"chars\"",
           "'steps[0].analyzer' is 'chars'; this runtime knows \"word\", \"char\" and \"char_wb\"", "an unknown analyzer");
   refused(vocab + ngrams + ", \"analyzer\": 1", "'steps[0].analyzer' must be", "a number analyzer");
+  refused(vocab + ngrams + ", \"strip_accents\": \"latin\"",
+          "'steps[0].strip_accents' must be null, \"unicode\" or \"ascii\"", "an unknown strip_accents");
+  refused(vocab + ngrams + ", \"strip_accents\": true", "'steps[0].strip_accents' must be null", "strip_accents true");
   refused(vocab + ngrams + ", \"analyzer\": \"char\", \"stop_words\": [\"the\"]",
           "'steps[0].stop_words' must be null for a character analyzer", "stop words with characters");
   throwsWith([&] { withFeatures({{"message", "number"}}, step(vocab + ngrams), kTransform); },

@@ -18,7 +18,7 @@ from sklearn.tree import DecisionTreeClassifier
 
 from .data import (
     dicts, messages, messages_frame, pair_rows, sparse_counts, tags_frame, token_lists, unseen_dicts,
-    spaced_text, unseen_dicts_with_nan, unseen_pairs, unseen_text, unseen_tokens,
+    accented_text, spaced_text, unseen_dicts_with_nan, unseen_pairs, unseen_text, unseen_tokens,
 )
 
 
@@ -75,6 +75,21 @@ def add_fixtures(add):
         make_pipeline(TfidfVectorizer(analyzer="char", ngram_range=(3, 3), lowercase=False, min_df=2),
                       MultinomialNB()),
         messages(), extra=spaced_text)
+    # 0.22: strip_accents after lowercasing, "unicode" (NFKD without its
+    # combining characters) or "ascii" (NFKD's ASCII characters), with words
+    # and with characters.
+    add("count_strip_unicode_logistic",
+        make_pipeline(CountVectorizer(strip_accents="unicode"), LogisticRegression(max_iter=1000)), messages(),
+        extra=accented_text)
+    add("tfidf_strip_ascii_transform", TfidfVectorizer(strip_accents="ascii", ngram_range=(1, 2)), messages(),
+        extra=accented_text)
+    add("count_char_wb_strip_unicode_transform",
+        CountVectorizer(analyzer="char_wb", strip_accents="unicode", ngram_range=(2, 3)), messages(),
+        extra=accented_text)
+    add("hashing_strip_ascii_nb",
+        make_pipeline(HashingVectorizer(strip_accents="ascii", alternate_sign=False, n_features=2**10),
+                      MultinomialNB()),
+        messages(), extra=accented_text)
     add("hashing_char_wb_svc",
         make_pipeline(HashingVectorizer(analyzer="char_wb", ngram_range=(1, 3), n_features=2**10),
                       LinearSVC(random_state=0)),

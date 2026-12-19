@@ -7,6 +7,13 @@ vectorizers depend on, as each Python that can run them applies them.
   `str.isspace()` and `str.split()` take (the probe checks they agree): the
   character analyzers collapse runs of it (`\\s\\s+`) and `char_wb` splits
   words at it.
+- Accent stripping (`strip_accents`): scikit-learn's `'unicode'` keeps the
+  characters of NFKD that aren't combining (`unicodedata.combining`), and
+  `'ascii'` the ASCII ones. Canonical reordering only moves combining
+  characters among themselves, so both are the same character by character:
+  the tables hold each code point's NFKD without its combining characters
+  (when that isn't the code point itself; Hangul syllables are computed),
+  and the combining set. The probe checks every code point both ways.
 - Lowercasing: `str.lower()` of each code point, and the two sets its
   Greek final sigma rule reads (CPython's handle_capital_sigma): a capital
   sigma lowercases to final `ς` when the nearest character before it that
@@ -42,7 +49,8 @@ def cased(c):
     return (c + "Σ").lower()[-1] == "ς"
 def ignorable(c):
     return not cased(c) and ("A" + c + "Σ").lower()[-1] == "ς"
-out = {"unicode": unicodedata.unidata_version, "word": [], "space": [], "cased": [], "ignorable": [], "lower": {}}
+out = {"unicode": unicodedata.unidata_version, "word": [], "space": [], "cased": [], "ignorable": [], "lower": {},
+       "combining": [], "strip": {}}
 for cp in range(sys.maxunicode + 1):
     if 0xD800 <= cp <= 0xDFFF:
         continue
@@ -53,6 +61,16 @@ for cp in range(sys.maxunicode + 1):
     if S.match(c): out["space"].append(cp)
     if cased(c): out["cased"].append(cp)
     elif ignorable(c): out["ignorable"].append(cp)
+    comb = unicodedata.combining(c) != 0
+    if comb: out["combining"].append(cp)
+    nfkd = unicodedata.normalize("NFKD", c)
+    kept = "".join(x for x in nfkd if not unicodedata.combining(x))
+    if comb and kept:
+        raise SystemExit(f"U+{cp:04X}: a combining character whose NFKD keeps {kept!r}")
+    if kept.encode("ascii", "ignore") != nfkd.encode("ascii", "ignore"):
+        raise SystemExit(f"U+{cp:04X}: its NFKD's ASCII characters aren't its non-combining ones' ")
+    if not comb and kept != c and not 0xAC00 <= cp <= 0xD7A3:
+        out["strip"][cp] = [ord(x) for x in kept]
     low = c.lower()
     if low != c: out["lower"][cp] = [ord(x) for x in low]
 json.dump(out, sys.stdout)
@@ -115,6 +133,17 @@ def main():
     cased = ranges(spans([set(f["cased"]) for f in found], "cased"))
     ignorable = ranges(spans([set(f["ignorable"]) for f in found], "case-ignorable"))
 
+    combining = ranges(spans([set(f["combining"]) for f in found], "combining"))
+    strips = [{int(k): tuple(v) for k, v in f["strip"].items()} for f in found]
+    strip = {}
+    for i, mapping in enumerate(strips):
+        for cp, kept in mapping.items():
+            if cp in strip and strip[cp][0] != kept:
+                raise SystemExit(f"U+{cp:04X} strips differently in Unicode {versions[i]}")
+            strip.setdefault(cp, (kept, i))
+        if i and set(strips[i - 1]) - set(mapping):
+            raise SystemExit(f"Unicode {versions[i]} drops a decomposition")
+
     lowers = [{int(k): tuple(v) for k, v in f["lower"].items()} for f in found]
     lower = {}
     for i, mapping in enumerate(lowers):
@@ -158,6 +187,32 @@ def main():
     for i in range(0, len(items), 4):
         print("    " + " ".join(f"{{0x{cp:X}, 0x{low[0]:X}, 0x{low[1] if len(low) > 1 else 0:X}, {v}}},"
                                 for cp, (low, v) in items[i : i + 4]))
+    print("};")
+    print()
+    print("// What unicodedata.combining() says is combining (strip_accents drops it).")
+    emit_ranges("kCombining", combining, len(versions))
+    data, entries = [], []
+    for cp, (kept, v) in sorted(strip.items()):
+        entries.append((cp, len(data), len(kept), v))
+        data.extend(kept)
+    if len(data) >= 1 << 16 or max(e[2] for e in entries) >= 1 << 8:
+        raise SystemExit("the strip table outgrew its 16-bit offsets or 8-bit lengths")
+    print("// Each code point's NFKD without its combining characters, where that isn't the code point")
+    print(f"// itself (Hangul syllables aside): {{code point, offset into kStripData, length, version index}}; "
+          f"{len(entries)} entries.")
+    print("struct StripEntry {")
+    print("  uint32_t cp;")
+    print("  uint16_t offset;")
+    print("  uint8_t length;")
+    print("  uint8_t since;")
+    print("};")
+    print("constexpr StripEntry kStrip[] = {")
+    for i in range(0, len(entries), 4):
+        print("    " + " ".join(f"{{0x{cp:X}, {o}, {n}, {v}}}," for cp, o, n, v in entries[i : i + 4]))
+    print("};")
+    print("constexpr uint32_t kStripData[] = {")
+    for i in range(0, len(data), 12):
+        print("    " + " ".join(f"0x{c:X}," for c in data[i : i + 12]))
     print("};")
     print()
     print("}  // namespace unicode")

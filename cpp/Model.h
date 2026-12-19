@@ -35,7 +35,8 @@ constexpr int kMultiOutputSchemaVersion = 3;
 // "weight" (transformer_weights), which older runtimes would ignore.
 constexpr int kWeightsSchemaVersion = 4;
 // The first schema_version whose steps may use 0.22's options through a field
-// older runtimes would ignore: a text vectorizer's "analyzer" other than "word".
+// older runtimes would ignore: a text vectorizer's "analyzer" other than "word",
+// or its "strip_accents".
 constexpr int kOptionsSchemaVersion = 5;
 
 // The most columns one row of a method's output may have (2^16).

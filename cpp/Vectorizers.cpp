@@ -2,10 +2,11 @@
 //
 // A text column holds string ids (Steps.h); the vectorizer reads the text
 // back with textOf() and repeats sklearn's analyzer (_VectorizerMixin.
-// build_analyzer). analyzer="word": lowercase (str.lower()), the words of the
+// build_analyzer). The preprocessor: lowercase (str.lower()), then
+// strip_accents (0.22). analyzer="word": the words of the
 // token pattern (re.findall), stop words dropped, then n-grams joined by a
-// space. "char" and "char_wb" (0.22): lowercase, then n-grams of code points
-// (text::charNgrams, text::charWbNgrams). Each term in the vocabulary is
+// space. "char" and "char_wb" (0.22): n-grams of the preprocessed text's
+// code points (text::charNgrams, text::charWbNgrams). Each term in the vocabulary is
 // counted. Counts are whole numbers, so the output is exact.
 //
 // Core file: C++17.
@@ -51,8 +52,10 @@ constexpr int64_t kMaxNgram = 32;
 
 // sklearn's analyzers: "analyzer" ("word", "char" or "char_wb"; optional,
 // "word" when absent, 0.22), "lowercase", "ngram_range" [min_n, max_n],
-// "unicode_version", the Unicode version of the Python that fitted it
-// (str.lower(), \w and \s follow it), and for "word" also "token_pattern" and
+// "strip_accents" (optional, 0.22: null, "unicode" or "ascii", after
+// lowercasing), "unicode_version", the Unicode version of the Python that
+// fitted it (str.lower(), \w, \s and NFKD follow it), and for "word" also
+// "token_pattern" and
 // "stop_words" (a list or null; scikit-learn ignores both for characters).
 // Reads one text column.
 class Analyzer {
@@ -83,6 +86,16 @@ class Analyzer {
         kind_ = Kind::CharWb;
       } else if (k != "word") {
         fail("'" + in.path + "analyzer' is '" + k + "'; this runtime knows \"word\", \"char\" and \"char_wb\"");
+      }
+    }
+    if (const Value* strip = in.json.find("strip_accents"); strip && !strip->isNull()) {
+      const std::string what = strip->isString() ? strip->string() : "";
+      if (what == "unicode") {
+        accents_ = text::Accents::Unicode;
+      } else if (what == "ascii") {
+        accents_ = text::Accents::Ascii;
+      } else {
+        fail("'" + in.path + "strip_accents' must be null, \"unicode\" or \"ascii\"");
       }
     }
     if (kind_ == Kind::Word) minWord_ = minWordLength(string(in.json, "token_pattern", in.path), in.path);
@@ -117,6 +130,7 @@ class Analyzer {
     if (!doc) throw ValueError("'" + column_ + "' holds no text " + label_);
     std::u32string chars = text::decodeUtf8(*doc);
     if (lowercase_) chars = text::lower(chars, unicode_);
+    if (accents_ != text::Accents::Keep) chars = text::stripAccents(chars, accents_, unicode_);
     if (kind_ != Kind::Word) {
       const auto grams = kind_ == Kind::Char ? text::charNgrams(chars, minN_, maxN_, unicode_)
                                              : text::charWbNgrams(chars, minN_, maxN_, unicode_);
@@ -151,6 +165,7 @@ class Analyzer {
   std::string label_, column_;
   int unicode_ = 0;
   Kind kind_ = Kind::Word;
+  text::Accents accents_ = text::Accents::Keep;
   bool lowercase_ = true;
   size_t minWord_ = 2;
   size_t minN_ = 1;
