@@ -9,9 +9,9 @@ from sklearn.datasets import load_breast_cancer, load_iris
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from learnkit_export import ExportError, UnsupportedStepError, build_document, export
+from learnkit_export import ExportError, build_document, export
 
-from support import ROOT, _booster_libraries, _catboost
+from support import ROOT, _booster_libraries, _catboost, _runtime_checks
 
 
 def test_booster_refusals():
@@ -20,8 +20,8 @@ def test_booster_refusals():
     small = dict(n_estimators=3, max_depth=2)
     with pytest.raises(ExportError, match="missing=0"):
         build_document(xgboost.XGBClassifier(missing=0.0, **small).fit(X, y))
-    with pytest.raises(ExportError, match="objective 'binary:hinge' isn't supported"):
-        build_document(xgboost.XGBClassifier(objective="binary:hinge", **small).fit(X, y))
+    with pytest.raises(ExportError, match="objective 'reg:squarederror' isn't supported"):
+        build_document(xgboost.XGBClassifier(objective="reg:squarederror", **small).fit(X, y))
     # pandas categories must reach the booster as the app's rows hold them.
     frame = pd.DataFrame({"a": pd.Categorical(["x", "y"] * 50), "b": np.arange(100.0)})
     from sklearn.compose import ColumnTransformer
@@ -119,18 +119,87 @@ def test_catboost_refusals():
     catboost = _catboost()
     X, y = _shops()
     small = dict(iterations=4, depth=2, verbose=0, thread_count=1, allow_writing_files=False)
-    with pytest.raises(ExportError, match="CatBoostRegressor with loss_function 'RMSEWithUncertainty' isn't supported"):
-        build_document(catboost.CatBoostRegressor(loss_function="RMSEWithUncertainty", **small).fit(X[["price"]], y))
-    moved = catboost.CatBoostClassifier(**small).fit(X[["price"]], y)
-    moved.set_probability_threshold(0.3)
-    with pytest.raises(ExportError, match="a probability threshold of 0.3 isn't supported"):
-        build_document(moved)
+    with pytest.raises(ExportError, match="CatBoostRegressor with loss_function 'Cox' isn't supported"):
+        build_document(catboost.CatBoostRegressor(loss_function="Cox", **small).fit(X[["price"]], y + 1))
     words = X.assign(note=np.where(y == 1, "fine thanks", "too dear by far"))
     texts = catboost.CatBoostClassifier(text_features=["note"], cat_features=["shop"], **small).fit(words, y)
-    with pytest.raises(ExportError, match="CatBoostClassifier with text features isn't supported"):
+    with pytest.raises(ExportError, match="CatBoostClassifier with text features isn't supported .CatBoost saves"):
         build_document(texts)
-    with pytest.raises(UnsupportedStepError, match="CatBoostRanker"):
-        build_document(catboost.CatBoostRanker(**small).fit(X[["price"]], y, group_id=np.arange(len(y)) // 10))
+
+
+def test_catboost_threshold_and_uncertainty(tmp_path):
+    """0.22: set_probability_threshold is written (and makes the file schema
+    version 5, since an older runtime would ignore it); RMSEWithUncertainty
+    predicts the mean and the variance and has no score."""
+    catboost = _catboost()
+    X, y = _shops()
+    small = dict(iterations=8, depth=2, verbose=0, thread_count=1, allow_writing_files=False, cat_features=["shop"])
+    moved = catboost.CatBoostClassifier(**small).fit(X, y)
+    moved.set_probability_threshold(0.3)
+    doc = export(moved, tmp_path / "moved.lk.json", sample=X[:40])
+    assert doc["steps"][0]["probability_threshold"] == 0.3 and doc["schema_version"] == 5
+    plain = build_document(catboost.CatBoostClassifier(**small).fit(X, y))
+    assert "probability_threshold" not in plain["steps"][0] and plain["schema_version"] < 5
+    spread = catboost.CatBoostRegressor(loss_function="RMSEWithUncertainty", **small).fit(X, X["price"])
+    doc = export(spread, tmp_path / "spread.lk.json", sample=X[:40])
+    assert doc["output"]["targets"] == 2 and "score" not in doc["output"]["methods"]
+    _runtime_checks(tmp_path)
+
+
+def test_xgboost_objectives_and_gblinear(tmp_path):
+    """0.22: XGBClassifier with binary:logitraw (no predict_proba: XGBoost's
+    is only the margin), binary:hinge and multi:softmax (the wrapper's
+    predict_proba, marked "probabilities"); XGBRegressor with several
+    quantiles and survival:cox; gblinear (no apply). The runtime reproduces
+    each sample."""
+    xgboost, _ = _booster_libraries()
+    X, y = load_breast_cancer(return_X_y=True)
+    Xi, yi = load_iris(return_X_y=True)
+    small = dict(n_estimators=5, max_depth=2)
+    models = {
+        "logitraw": xgboost.XGBClassifier(objective="binary:logitraw", **small).fit(X, y),
+        "hinge": xgboost.XGBClassifier(objective="binary:hinge", **small).fit(X, y),
+        "softmax": xgboost.XGBClassifier(objective="multi:softmax", **small).fit(Xi, yi),
+        "quantiles": xgboost.XGBRegressor(objective="reg:quantileerror", quantile_alpha=[0.2, 0.8], **small).fit(X, y),
+        "cox": xgboost.XGBRegressor(objective="survival:cox", **small).fit(X, np.where(y, 1.0, -2.0) * (1 + X[:, 0])),
+        "linear": xgboost.XGBClassifier(booster="gblinear", n_estimators=5).fit(Xi, yi),
+    }
+    docs = {}
+    for name, model in models.items():
+        rows = Xi[:20] if name in ("softmax", "linear") else X[:20]
+        docs[name] = export(model, tmp_path / f"{name}.lk.json", sample=rows)
+    assert docs["logitraw"]["output"]["methods"] == ["predict", "decision_function", "apply"]
+    assert docs["hinge"]["steps"][0]["probabilities"] is True and "probabilities" not in docs["logitraw"]["steps"][0]
+    assert "predict_proba" in docs["softmax"]["output"]["methods"]
+    assert docs["quantiles"]["output"]["targets"] == 2
+    assert docs["linear"]["output"]["methods"] == ["predict", "predict_proba", "decision_function"]
+    assert docs["linear"]["steps"][0]["booster"]["learner"]["gradient_booster"]["name"] == "gblinear"
+    _runtime_checks(tmp_path)
+
+
+def test_rankers_predict_their_raw_scores(tmp_path):
+    """0.22: XGBRanker, LGBMRanker and CatBoostRanker. predict is the raw
+    score, so the file is a regression whose methods have no score (a
+    ranker's is a ranking metric over query groups); the runtime reproduces
+    the sample, and the step keeps the ranker's name."""
+    xgboost, lightgbm = _booster_libraries()
+    catboost = _catboost()
+    X, y = load_breast_cancer(return_X_y=True)
+    grade = (y * 2 + (X[:, 0] > 14)).astype(int)
+    query = np.arange(len(y)) // 15
+    rankers = {
+        "XGBRanker": xgboost.XGBRanker(n_estimators=5, max_depth=3).fit(X, grade, qid=query),
+        "LGBMRanker": lightgbm.LGBMRanker(n_estimators=5, verbose=-1).fit(X, grade, group=np.bincount(query)),
+        "CatBoostRanker": catboost.CatBoostRanker(iterations=5, depth=3, verbose=0, allow_writing_files=False).fit(
+            X, grade, group_id=query),
+    }
+    for name, ranker in rankers.items():
+        doc = export(ranker, tmp_path / f"{name}.lk.json", sample=X[:30])
+        assert doc["steps"][-1]["type"] == name
+        assert doc["output"] == {"task": "regression", "methods": ["predict", "decision_function", "apply"]}
+        np.testing.assert_array_equal(np.asarray(doc["sample"]["outputs"]["predict"]).ravel(),
+                                      np.asarray(ranker.predict(X[:30]), dtype=np.float64).ravel())
+    _runtime_checks(tmp_path)
 
 
 def test_catboost_categories_are_strings(tmp_path):

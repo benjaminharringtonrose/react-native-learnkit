@@ -255,6 +255,45 @@ void testCatBoost() {
                      {-std::log(1. + std::exp(-1.25)), -std::log(1. + std::exp(1.25))}),
       "CatBoost Logloss: probabilities, labels and CatBoost's own log probabilities");
 
+  // set_probability_threshold (0.22): CatBoost's own file keeps it in
+  // model_info as text; predict compares the score with its logit. Rows
+  // score -1.25 and 1.75; logit(0.2) is -1.39 and logit(0.9) is 2.20.
+  std::string lowText = catboostJson("\"scale_and_bias\": [1, [10]]", "\"scale_and_bias\": [1, [-2.5]]", "Logloss");
+  lowText.replace(lowText.find("\"catboost_version_info\""), 0, "\"binclass_probability_threshold\": \"0.2\", ");
+  std::string highText = lowText;
+  highText.replace(highText.find("\"0.2\""), 5, "\"0.9\"");
+  auto low = load(lowText);
+  auto high = load(highText);
+  const double xs = low->strings.intern("x");
+  check(sameValues(runRows(*low, Method::Predict, {0.25, kUnknownString, 0.75, xs}), {1, 1}) &&
+            sameValues(runRows(*high, Method::Predict, {0.25, kUnknownString, 0.75, high->strings.intern("x")}),
+                       {0, 0}) &&
+            sameValues(runRows(*low, Method::PredictProba, {0.25, kUnknownString}),
+                       runRows(*cls, Method::PredictProba, {0.25, kUnknownString})),
+        "CatBoost: predict compares the score with the threshold's logit; probabilities don't change");
+  const std::string thresholdStep = "[{\"type\": \"CatBoostClassifier\", \"loss\": \"Logloss\", "
+                                    "\"probability_threshold\": 1, \"model\": " +
+                                    catboostJson("", "", "Logloss") + "}]";
+  const std::string predictOut = R"({"task": "classification", "classes": [0, 1], "methods": ["predict"]})";
+  throwsWith([&] { pipeline(2, thresholdStep, predictOut); },
+             "'steps[0].probability_threshold' must be between 0 and 1", "CatBoost: a threshold of 1");
+  std::string badText = lowText;
+  badText.replace(badText.find("\"0.2\""), 5, "\"most\"");
+  throwsWith([&] { load(badText); }, "binclass_probability_threshold must be a number",
+             "CatBoost: a threshold that isn't a number");
+
+  // RMSEWithUncertainty (0.22): [mean, exp(2 * raw)], and no score.
+  std::string twoText = catboostJson("[1, 2, 3, 4]", "[1, 0.5, 2, 0.5, 3, 0.5, 4, 0.5]", "RMSEWithUncertainty");
+  twoText.replace(twoText.find("[0.25]"), 6, "[0.25, 0.25]");
+  twoText.replace(twoText.find("[1, [10]]"), 9, "[1, [10, 0.5]]");
+  auto two = load(twoText);
+  check(two->methods == std::vector<std::string>{"predict", "decision_function", "apply"} &&
+            sameValues(runRows(*two, Method::Predict, {0.25, kUnknownString}), {11.25, std::exp(2 * 1.25)}) &&
+            sameValues(runRows(*two, Method::DecisionFunction, {0.25, kUnknownString}), {11.25, 1.25}),
+        "CatBoost RMSEWithUncertainty: the mean and the variance, exp(2 * raw); no score");
+  throwsWith([] { load(catboostJson("", "", "RMSEWithUncertainty")); },
+             "has 1 output with loss 'RMSEWithUncertainty', which has 2", "CatBoost: RMSEWithUncertainty, one output");
+
   // A whole number in a categorical column is hashed as its digits.
   const std::string numberStep = "[{\"type\": \"CatBoostRegressor\", \"loss\": \"RMSE\", \"model\": " +
                                  catboostJson("-784473192]", std::to_string(-784473192) + "]") + "}]";
@@ -277,8 +316,17 @@ void testCatBoost() {
              "names column 0 a second time", "CatBoost: two features on one column");
   throwsWith([] { load(catboostJson("\"flat_feature_index\": 1", "\"flat_feature_index\": 5")); },
              "flat_feature_index' must be a whole number from 0 to 1", "CatBoost: a column past the features");
-  throwsWith([] { load(catboostJson("", "", "YetiRank")); },
-             "loss' is 'YetiRank', which isn't a regressor's loss this runtime knows", "CatBoost: a ranking loss");
+  // A ranking loss (0.22) loads as CatBoostRanker: the raw score, and no score method.
+  auto ranker = load(catboostJson("", "", "YetiRank"));
+  check(ranker->methods == std::vector<std::string>{"predict", "decision_function", "apply"} &&
+            sameValues(runRows(*ranker, Method::Predict, {0.25, y}), {11.25}),
+        "CatBoost: a ranking loss loads as a ranker, without score");
+  throwsWith([] { load(catboostJson("", "", "YetiRankish")); },
+             "loss' is 'YetiRankish', which isn't a regressor's loss this runtime knows", "CatBoost: an unknown loss");
+  throwsWith([] { pipeline(1, "[{\"type\": \"CatBoostRanker\", \"loss\": \"RMSE\", \"model\": {}}]",
+                        "{\"task\": \"regression\", \"methods\": [\"predict\"]}"); },
+             "'steps[0].loss' is 'RMSE', which isn't a ranking loss this runtime knows (YetiRank,",
+             "CatBoostRanker with a regressor's loss");
   throwsWith([] { load(catboostJson("\"params\"", "\"other\"")); }, "CatBoost model: can't tell its loss function",
              "CatBoost JSON without its parameters");
   throwsWith([] { load(catboostJson("\"scale_and_bias\": [1, [10]]", "\"scale_and_bias\": [1, 10]")); },
@@ -393,6 +441,54 @@ void testBoosters20() {
       reg1, "leaf_features and leaf_coeff must hold num_features values per leaf", "too few linear coefficients");
   bad("LGBMRegressor", jsonString(lgbmText("regression", "2", "is_linear=1\nleaf_const=1\nnum_features=0 0\n")), reg1,
       "leaf_const and num_features must have num_leaves values", "a leaf_const per leaf missing");
+}
+
+// gblinear (0.22): two features, weights then the bias; and the wrapper's
+// classifiers that predict classes.
+void testXGBoostLinear() {
+  std::printf("xgboost gblinear\n");
+  const double nan = std::nan("");
+  const auto linear = [](const std::string& weights, const std::string& numClass = "0",
+                         const std::string& objective = "reg:squarederror") {
+    return R"({"learner": {"learner_model_param": {"num_feature": "2", "num_class": ")" + numClass +
+           R"(", "base_score": "[5E-1]"}, "objective": {"name": ")" + objective +
+           R"("}, "gradient_booster": {"name": "gblinear", "model": {"weights": )" + weights + "}}}}";
+  };
+  auto m = load(linear("[0.1, 0.2, 0.3]"));
+  check(m->methods == std::vector<std::string>{"predict", "decision_function", "score"},
+        "gblinear: no apply, as it has no trees");
+  float psum = 0.3f + 0.5f;  // bias + base margin
+  psum += static_cast<float>(2.0) * 0.1f;
+  psum += static_cast<float>(0.7) * 0.2f;
+  check(sameValues(runRows(*m, Method::Predict, {2.0, 0.7}), {static_cast<double>(psum)}),
+        "gblinear: bias + base margin, then x * w in float32, feature by feature");
+  float skip = 0.3f + 0.5f;
+  skip += static_cast<float>(0.7) * 0.2f;
+  check(sameValues(runRows(*m, Method::Predict, {nan, 0.7}), {static_cast<double>(skip)}),
+        "gblinear: a missing feature adds nothing");
+  throwsWith([&] { load(linear("[0.1, 0.2]")); }, "weights' must have (num_feature + 1) * 1 values; it has 2",
+             "gblinear: too few weights");
+  throwsWith([&] { load(linear("[0.1, 0.2, 0.3, 0.4, 0.5, 0.6]", "3", "multi:softprob")); },
+             "weights' must have (num_feature + 1) * 3 values; it has 6", "gblinear: too few weights for the classes");
+  throwsWith([&] { load(linear("[0.1, null, 0.3]")); }, "model.weights[1]' must be a number",
+             "gblinear: a null weight");
+
+  // The wrapper's predict_proba for binary:hinge: offered only with "probabilities".
+  const std::string hinge = linear("[1, 0, -1]", "0", "binary:hinge");
+  const std::string probaOut =
+      "{\"task\": \"classification\", \"classes\": [0, 1], \"methods\": [\"predict\", \"predict_proba\"]}";
+  auto wrapped =
+      pipeline(2, "[{\"type\": \"XGBClassifier\", \"probabilities\": true, \"booster\": " + hinge + "}]", probaOut);
+  check(sameValues(runRows(*wrapped, Method::PredictProba, {2, 0, 0, 0}), {0, 1, 1, 0}) &&
+            sameValues(runRows(*wrapped, Method::Predict, {2, 0, 0, 0}), {1, 0}),
+        "binary:hinge through XGBClassifier: predict_proba [1 - class, class]");
+  throwsWith([&] { pipeline(2, "[{\"type\": \"XGBClassifier\", \"booster\": " + hinge + "}]", probaOut); },
+             "lists 'predict_proba', which this version of react-native-learnkit can't compute",
+             "binary:hinge without \"probabilities\" has no predict_proba");
+  auto own = load(hinge);
+  check(own->methods == std::vector<std::string>{"predict", "decision_function", "score"} &&
+            !supports(*own, Method::PredictProba),
+        "XGBoost's own binary:hinge file predicts classes only");
 }
 
 void testNativeModels() {

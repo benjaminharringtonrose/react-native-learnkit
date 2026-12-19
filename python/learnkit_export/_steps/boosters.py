@@ -13,7 +13,10 @@ from ._base import _floats, register
 # here: a fitted step brings its own.
 
 _XGB_OBJECTIVES = {
-    "XGBClassifier": {"binary:logistic", "multi:softprob"},
+    # binary:logitraw, binary:hinge and multi:softmax from 0.22, as
+    # XGBClassifier gives them (predict_proba: [1 - p, p] of the hinge's
+    # class, scipy's softmax of the margins; logitraw's is only the margin).
+    "XGBClassifier": {"binary:logistic", "multi:softprob", "binary:logitraw", "binary:hinge", "multi:softmax"},
     "XGBRegressor": {
         "reg:squarederror",
         "reg:squaredlogerror",
@@ -23,7 +26,14 @@ _XGB_OBJECTIVES = {
         "count:poisson",
         "reg:gamma",
         "reg:tweedie",
+        # 0.22: several quantiles (an output each, sorted), and Cox's hazard
+        # ratio, exp(margin). survival:aft needs label bounds the wrapper
+        # can't pass, so it isn't fitted through it.
+        "reg:quantileerror",
+        "survival:cox",
     },
+    # 0.22: predict is the ranking objective's raw score.
+    "XGBRanker": {"rank:ndcg", "rank:pairwise", "rank:map"},
 }
 _XGB_TREE_FIELDS = (
     "left_children",
@@ -60,12 +70,13 @@ def _xgb_model(model, name):
     return doc
 
 
-@register("XGBClassifier", "XGBRegressor", "XGBRFClassifier", "XGBRFRegressor")
+@register("XGBClassifier", "XGBRegressor", "XGBRFClassifier", "XGBRFRegressor", "XGBRanker")
 def _xgboost(step):
     import json
 
     name = type(step).__name__
-    kind = "XGBClassifier" if name in ("XGBClassifier", "XGBRFClassifier") else "XGBRegressor"
+    kind = {"XGBClassifier": "XGBClassifier", "XGBRFClassifier": "XGBClassifier", "XGBRanker": "XGBRanker"}.get(
+        name, "XGBRegressor")
     missing = getattr(step, "missing", np.nan)
     if missing is not None and not (isinstance(missing, float) and math.isnan(missing)):
         raise ExportError(f"{name} with missing={missing!r} isn't supported: only NaN marks a missing value")
@@ -90,11 +101,17 @@ def _xgboost(step):
         booster_doc = {"name": "dart", "gbtree": {"model": _xgb_model(gb["gbtree"]["model"], name)}}
         if "weight_drop" in gb:
             booster_doc["weight_drop"] = _floats(gb["weight_drop"], f"{name} weight_drop")
+    elif gb["name"] == "gblinear":  # 0.22: a weight per feature per output, the biases last
+        booster_doc = {"name": "gblinear", "model": {"weights": _floats(gb["model"]["weights"], f"{name} weights")}}
     else:
-        raise ExportError(f"{name} with booster={gb['name']!r} isn't supported: use 'gbtree' or 'dart'")
+        raise ExportError(f"{name} with booster={gb['name']!r} isn't supported: use 'gbtree', 'dart' or 'gblinear'")
     keep = ("num_feature", "num_class", "num_target", "base_score")
+    # 0.22: XGBClassifier's predict_proba for objectives whose booster
+    # predicts classes (the runtime offers it only with this field).
+    wrapped = {"probabilities": True} if objective in ("binary:hinge", "multi:softmax") else {}
     return {
         "type": name,
+        **wrapped,
         "booster": {
             "learner": {
                 "learner_model_param": {k: lmp[k] for k in keep if k in lmp},
@@ -120,6 +137,8 @@ _LGBM_OBJECTIVES = {
         "cross_entropy",
         "cross_entropy_lambda",
     },
+    # 0.22: predict is the ranking objective's raw score.
+    "LGBMRanker": {"lambdarank", "rank_xendcg"},
 }
 _LGBM_HEADER_KEYS = ("num_class", "num_tree_per_iteration", "max_feature_idx", "objective")
 _LGBM_TREE_KEYS = (
@@ -166,7 +185,7 @@ def _lgbm_text(text):
     return "\n".join(out) + "\n"
 
 
-@register("LGBMClassifier", "LGBMRegressor")
+@register("LGBMClassifier", "LGBMRegressor", "LGBMRanker")
 def _lightgbm(step):
     name = type(step).__name__
     booster = step.booster_

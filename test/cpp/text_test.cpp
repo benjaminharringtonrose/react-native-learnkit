@@ -112,7 +112,8 @@ void testText(const std::string& formatDir) {
                       same(text::words(low, 1, u), want("words1")) &&
                       same(text::charNgrams(low, 1, 3, u), want("char13")) &&
                       same(text::charWbNgrams(low, 2, 4, u), want("charwb24")) &&
-                      text::encodeUtf8(text::stripAccents(low, text::Accents::Unicode, u)) == want("unicode").string() &&
+                      text::encodeUtf8(text::stripAccents(low, text::Accents::Unicode, u)) ==
+                          want("unicode").string() &&
                       text::encodeUtf8(text::stripAccents(low, text::Accents::Ascii, u)) == want("ascii").string();
       if (!ok && bad++ < 5) {
         std::printf("  text case %zu, Unicode %s: lower '%s' (want '%s')\n", i, versions[u].c_str(),
@@ -288,7 +289,8 @@ void testVectorizer() {
   refused(vocab + ngrams + ", \"stop_words\": \"english\"", "'steps[0].stop_words' must be an array of strings",
           "stop words by name");
   refused(vocab + ngrams + ", \"analyzer\": \"chars\"",
-          "'steps[0].analyzer' is 'chars'; this runtime knows \"word\", \"char\" and \"char_wb\"", "an unknown analyzer");
+          "'steps[0].analyzer' is 'chars'; this runtime knows \"word\", \"char\" and \"char_wb\"",
+          "an unknown analyzer");
   refused(vocab + ngrams + ", \"analyzer\": 1", "'steps[0].analyzer' must be", "a number analyzer");
   refused(vocab + ngrams + ", \"strip_accents\": \"latin\"",
           "'steps[0].strip_accents' must be null, \"unicode\" or \"ascii\"", "an unknown strip_accents");

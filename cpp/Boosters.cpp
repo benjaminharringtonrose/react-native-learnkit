@@ -1,5 +1,5 @@
-// XGBoost and LightGBM: XGBClassifier, XGBRegressor, LGBMClassifier and
-// LGBMRegressor, from the library's own model. An XGBoost step carries the
+// XGBoost and LightGBM: XGBClassifier, XGBRegressor, LGBMClassifier,
+// LGBMRegressor and (0.22) the rankers, from the library's own model. An XGBoost step carries the
 // booster's JSON (Booster.save_raw("json"), trimmed by the exporter to the
 // fields read here); a LightGBM step carries the model text
 // (Booster.model_to_string()). Both are lowered into one node array.
@@ -93,6 +93,11 @@ struct Ensemble {
   // binary:hinge (class 1 when the margin is above 0) and multi:softmax (the
   // largest margin).
   bool classesOnly = false;
+  // XGBoost's gblinear (0.22): no trees, a weight per feature per output and
+  // a bias per output, weights[feature * numGroups + g] and
+  // weights[numFeatures * numGroups + g].
+  bool linear = false;
+  std::vector<float> weights;
 
   std::vector<Node> nodes;
   std::vector<uint32_t> treeRoots;
@@ -406,6 +411,44 @@ bool lowerXGBoostTree(Ensemble& m, const Value& tree, const std::string& path) {
   return vector;
 }
 
+// The base margin of each output: base_score, kept by XGBoost in float32 and
+// turned into a margin there.
+void setBaseMargin(Ensemble& m, const Value& lmp, const std::string& lp) {
+  std::vector<double> base =
+      parseBaseScore(at(lmp, "base_score", lp + ".learner_model_param"), lp + ".learner_model_param.base_score");
+  if (base.size() == 1) base.resize(m.numGroups, base[0]);
+  if (base.size() != m.numGroups) fail("'" + lp + ".learner_model_param.base_score' must have one value per output");
+  m.baseMargin.resize(m.numGroups);
+  for (size_t g = 0; g < m.numGroups; ++g) {
+    m.baseMargin[g] = static_cast<double>(
+        probToMargin(m.objective, static_cast<float>(base[g]), lp + ".learner_model_param.base_score"));
+  }
+}
+
+// gblinear (0.22): model.weights, (num_feature + 1) * outputs float32
+// values, the biases last; the outputs are as many as the weights say,
+// checked against num_class and num_target.
+Ensemble loadXGBoostLinear(Ensemble& m, const Value& model, const std::string& mp, int64_t numClass,
+                           int64_t numTarget, const Value& lmp, const std::string& lp) {
+  const std::vector<double> w = numbersAt(model, "weights", mp);
+  const size_t perOutput = m.numFeatures + 1;
+  const size_t groups = static_cast<size_t>(std::max<int64_t>({numClass, numTarget, 1}));
+  if (w.size() / perOutput != groups || w.size() % perOutput != 0) {
+    fail("'" + mp + ".weights' must have (num_feature + 1) * " + std::to_string(groups) + " values; it has " +
+         std::to_string(w.size()));
+  }
+  m.linear = true;
+  m.numGroups = groups;
+  m.weights.reserve(w.size());
+  for (double v : w) {
+    if (!std::isfinite(v)) fail("'" + mp + ".weights' must hold finite numbers");
+    m.weights.push_back(static_cast<float>(v));
+  }
+  setBaseMargin(m, lmp, lp);
+  m.treesPerIteration = 1;
+  return m;
+}
+
 Ensemble loadXGBoost(const Value& doc, const std::string& path) {
   Ensemble m;
   m.xgboost = true;
@@ -447,8 +490,10 @@ Ensemble loadXGBoost(const Value& doc, const std::string& path) {
     model = &at(at(gb, "gbtree", gp), "model", gp + ".gbtree");
     mp = gp + ".gbtree.model";
     weightDrop = gb.find("weight_drop");
+  } else if (gbName.string() == "gblinear") {
+    return loadXGBoostLinear(m, at(gb, "model", gp), gp + ".model", numClass, numTarget, lmp, lp);
   } else {
-    fail("XGBoost booster '" + gbName.string() + "' isn't supported (only the tree boosters, gbtree and dart)");
+    fail("XGBoost booster '" + gbName.string() + "' isn't supported (gbtree, dart and gblinear are)");
   }
 
   const Value& trees = at(*model, "trees", mp);
@@ -466,17 +511,7 @@ Ensemble loadXGBoost(const Value& doc, const std::string& path) {
     fail("the XGBoost model has " + std::to_string(groups) + " outputs but " + std::to_string(trees.size()) + " trees");
   }
   m.numGroups = static_cast<size_t>(groups);
-
-  std::vector<double> base =
-      parseBaseScore(at(lmp, "base_score", lp + ".learner_model_param"), lp + ".learner_model_param.base_score");
-  if (base.size() == 1) base.resize(m.numGroups, base[0]);
-  if (base.size() != m.numGroups) fail("'" + lp + ".learner_model_param.base_score' must have one value per output");
-  m.baseMargin.resize(m.numGroups);
-  for (size_t g = 0; g < m.numGroups; ++g) {
-    // XGBoost keeps base_score in float32 and turns it into a margin there.
-    m.baseMargin[g] = static_cast<double>(
-        probToMargin(m.objective, static_cast<float>(base[g]), lp + ".learner_model_param.base_score"));
-  }
+  setBaseMargin(m, lmp, lp);
 
   int64_t numParallel = 1;
   if (const Value* p = model->find("gbtree_model_param")) {
@@ -914,7 +949,13 @@ double leafValue(const Ensemble& m, const Node& n, const double* x, size_t g = 0
 
 class Booster : public Estimator {
  public:
-  Booster(const StepInput& in, bool xgboost, size_t numClasses) : Estimator(in), numClasses_(numClasses) {
+  ScoreKind scoreKind() const override { return ranker_ ? ScoreKind::None : ScoreKind::Default; }
+  Booster(const StepInput& in, bool xgboost, size_t numClasses, bool ranker = false)
+      : Estimator(in), numClasses_(numClasses), ranker_(ranker) {
+    // "probabilities" (optional, 0.22): an XGBClassifier with binary:hinge or
+    // multi:softmax offers predict_proba as the wrapper gives it. The
+    // library's own file doesn't: XGBoost's predict gives classes.
+    probabilities_ = in.json.find("probabilities") && params::boolean(in.json, "probabilities", in.path);
     const Value& booster = params::member(in.json, "booster", in.path);
     const std::string path = in.path + "booster";
     if (xgboost) {
@@ -945,7 +986,9 @@ class Booster : public Estimator {
         fail("the model has " + std::to_string(m_.numGroups) + " outputs, but " + std::to_string(numClasses_) +
              " classes need " + std::to_string(expected));
       }
-      const bool binary = numClasses_ == 2 && (m_.transform == Transform::Sigmoid || m_.classesOnly);
+      // binary:logitraw (0.22): XGBClassifier's [1 - margin, margin], class 1 above 0.5.
+      const bool binary = numClasses_ == 2 && (m_.transform == Transform::Sigmoid || m_.classesOnly ||
+                                               (xgboost && m_.objective == "binary:logitraw"));
       const bool multi = numClasses_ > 2 && (m_.transform == Transform::Softmax || m_.classesOnly ||
                                              (!xgboost && m_.objective == "multiclassova"));
       if (!binary && !multi) fail("objective '" + m_.objective + "' doesn't give classes");
@@ -956,7 +999,7 @@ class Booster : public Estimator {
 
   bool isClassifier() const override { return numClasses_ > 0 || labels_ > 0; }
   bool acceptsMissing() const override { return true; }
-  size_t iterations() const override { return m_.numTrees() / m_.treesPerIteration; }
+  size_t iterations() const override { return m_.linear ? 0 : m_.numTrees() / m_.treesPerIteration; }
   // XGBoost's iteration_range, LightGBM's start_iteration and num_iteration:
   // the trees of rounds [begin, end). The base margin stays; a LightGBM
   // random forest averages over the rounds kept.
@@ -976,9 +1019,13 @@ class Booster : public Estimator {
   // decision_function: the raw scores (XGBoost's output_margin, LightGBM's
   // raw_score); apply: the leaf each tree reaches (XGBoost's apply,
   // LightGBM's pred_leaf).
+  // binary:hinge and multi:softmax have predict_proba too when the file says
+  // so (0.22, "probabilities"), as XGBClassifier gives it: [1 - class,
+  // class], and scipy's softmax of the margins. gblinear has no leaves to
+  // apply.
   bool supports(Method m) const override {
-    return m == Method::Predict || m == Method::DecisionFunction || m == Method::Apply ||
-           ((numClasses_ > 0 || labels_ > 0) && !m_.classesOnly && m == Method::PredictProba);
+    return m == Method::Predict || m == Method::DecisionFunction || (m == Method::Apply && !m_.linear) ||
+           ((numClasses_ > 0 || labels_ > 0) && (!m_.classesOnly || probabilities_) && m == Method::PredictProba);
   }
   size_t width(Method m) const override {
     switch (m) {
@@ -1013,6 +1060,16 @@ class Booster : public Estimator {
     }
     if (numClasses_ == 0) {
       for (size_t g = 0; g < m_.numGroups; ++g) out[g] = o[g];
+      return;
+    }
+    if (m_.classesOnly && method == Method::PredictProba) {  // o holds the margins
+      if (numClasses_ == 2) {
+        const double p = o[0] > 0 ? 1 : 0;  // binary:hinge's prediction, expanded as XGBClassifier does
+        out[0] = 1 - p;
+        out[1] = p;
+      } else {
+        scipySoftmax(o.data(), out);
+      }
       return;
     }
     if (m_.classesOnly) {  // o holds the margins
@@ -1077,7 +1134,7 @@ class Booster : public Estimator {
     const bool margin = method == Method::DecisionFunction || (method == Method::Predict && numClasses_ == 0 &&
                                                                labels_ == 0 && m_.transform == Transform::Identity);
     const bool transformed =
-        (method == Method::PredictProba && !m_.classesOnly) ||
+        (method == Method::PredictProba && (!m_.classesOnly || numClasses_ > 2)) ||
         (method == Method::Predict && numClasses_ == 0 && labels_ == 0 && m_.transform != Transform::Identity);
     if (!margin && !transformed) return;
     const float scale = static_cast<float>(termSum(x));
@@ -1108,6 +1165,16 @@ class Booster : public Estimator {
   double termSum(const double* x) const {
     std::vector<double> s(m_.numGroups);
     for (size_t g = 0; g < m_.numGroups; ++g) s[g] = std::fabs(m_.baseMargin[g]);
+    if (m_.linear) {
+      const size_t groups = m_.numGroups;
+      for (size_t g = 0; g < groups; ++g) {
+        s[g] += std::fabs(static_cast<double>(m_.weights[m_.numFeatures * groups + g]));
+        for (size_t f = 0; f < m_.numFeatures; ++f) {
+          if (std::isnan(x[f])) continue;
+          s[g] += std::fabs(static_cast<double>(static_cast<float>(x[f])) * m_.weights[f * groups + g]);
+        }
+      }
+    }
     forEachLeaf(m_, together_, x, [&](size_t t, const Node& leaf) {
       const uint32_t group = m_.treeGroups[t];
       for (size_t g = group == kAllGroups ? 0 : group; g < (group == kAllGroups ? m_.numGroups : group + 1u); ++g) {
@@ -1128,6 +1195,19 @@ class Booster : public Estimator {
       std::vector<float> heap;
       float* acc = groups <= kMaxStack ? margin : (heap.resize(groups), heap.data());
       for (size_t g = 0; g < groups; ++g) acc[g] = static_cast<float>(m_.baseMargin[g]);
+      if (m_.linear) {
+        // gblinear's Pred: psum = bias + base margin, then psum += x * w over
+        // the features present (NaN is missing), in feature order, in float32.
+        for (size_t g = 0; g < groups; ++g) {
+          float psum = m_.weights[m_.numFeatures * groups + g] + acc[g];
+          for (size_t f = 0; f < m_.numFeatures; ++f) {
+            if (std::isnan(x[f])) continue;
+            const float term = static_cast<float>(x[f]) * m_.weights[f * groups + g];
+            psum += term;
+          }
+          acc[g] = psum;
+        }
+      }
       forEachLeaf(m_, together_, x, [&](size_t t, const Node& leaf) {
         const uint32_t group = m_.treeGroups[t];
         // A multi-output tree adds its leaf vector, a value to each output.
@@ -1166,6 +1246,22 @@ class Booster : public Estimator {
       for (size_t g = 0; g < groups; ++g) out[g] /= iterations;
     }
     if (!raw) transformLightGBM(out);
+  }
+
+  // scipy.special.softmax of float32 margins, as XGBClassifier.predict_proba
+  // gives it for multi:softmax: exp(x - max) in float32, their float32 sum
+  // in order (numpy's for a short row), each divided by it.
+  void scipySoftmax(const double* o, double* out) const {
+    const size_t n = numClasses_;
+    float top = static_cast<float>(o[0]);
+    for (size_t k = 1; k < n; ++k) top = std::max(top, static_cast<float>(o[k]));
+    std::vector<float> e(n);
+    float sum = 0;
+    for (size_t k = 0; k < n; ++k) {
+      e[k] = std::exp(static_cast<float>(o[k]) - top);
+      sum += e[k];
+    }
+    for (size_t k = 0; k < n; ++k) out[k] = static_cast<double>(e[k] / sum);
   }
 
   // XGBoost's PredTransform, in float32.
@@ -1233,6 +1329,8 @@ class Booster : public Estimator {
 
   static constexpr size_t kMaxStack = 64;
   size_t numClasses_;  // 0 for a regressor and a multilabel classifier
+  bool ranker_;        // XGBRanker, LGBMRanker: no score
+  bool probabilities_ = false;
   size_t labels_ = 0;  // a multilabel classifier's labels
   Ensemble m_;
   bool together_ = false;  // numericOnly(m_)
@@ -1273,7 +1371,7 @@ void put(Value& obj, const char* key, Value v) {
 // `probabilities`: a classifier offers predict_proba; `targets`: a
 // regressor's outputs per row.
 Value boosterDocument(const char* type, size_t numClasses, bool probabilities, size_t targets,
-                      const std::vector<std::string>& names, Value booster, Value metadata) {
+                      const std::vector<std::string>& names, Value booster, Value metadata, bool leaves = true) {
   Value doc = Value::makeObject();
   put(doc, "format", text("learnkit"));
   put(doc, "schema_version", Value(1.0));
@@ -1310,7 +1408,7 @@ Value boosterDocument(const char* type, size_t numClasses, bool probabilities, s
     if (targets > 1) put(output, "targets", Value(static_cast<double>(targets)));
   }
   methods.mutableArray().push_back(text("decision_function"));
-  methods.mutableArray().push_back(text("apply"));
+  if (leaves) methods.mutableArray().push_back(text("apply"));
   put(output, "methods", std::move(methods));
   put(doc, "output", std::move(output));
   return doc;
@@ -1371,8 +1469,11 @@ Value xgboostDocument(Value booster) {
   }
   put(metadata, "objective", text(name));
   const bool probabilities = name != "binary:hinge" && name != "multi:softmax";
+  const Value* gb = learner.find("gradient_booster");
+  const Value* gbName = gb && gb->isObject() ? gb->find("name") : nullptr;
+  const bool leaves = !(gbName && gbName->isString() && gbName->string() == "gblinear");
   return boosterDocument(numClasses ? "XGBClassifier" : "XGBRegressor", numClasses, probabilities,
-                         static_cast<size_t>(numTarget), names, std::move(booster), std::move(metadata));
+                         static_cast<size_t>(numTarget), names, std::move(booster), std::move(metadata), leaves);
 }
 
 Value lightgbmDocument(std::string model) {
@@ -1454,6 +1555,14 @@ std::unique_ptr<Estimator> makeLGBMClassifier(const StepInput& in) {
 
 std::unique_ptr<Estimator> makeLGBMRegressor(const StepInput& in) {
   return std::make_unique<Booster>(in, false, 0);
+}
+
+std::unique_ptr<Estimator> makeXGBRanker(const StepInput& in) {
+  return std::make_unique<Booster>(in, true, 0, true);
+}
+
+std::unique_ptr<Estimator> makeLGBMRanker(const StepInput& in) {
+  return std::make_unique<Booster>(in, false, 0, true);
 }
 
 }  // namespace learnkit

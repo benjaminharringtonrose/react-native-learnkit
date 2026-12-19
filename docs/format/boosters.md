@@ -24,6 +24,11 @@ then what the runtime computes from them; the rules every step follows are under
 - `tree_info` (each tree's output)
 - optionally `gbtree_model_param.num_parallel_tree` and `weight_drop` (XGBoost 3.4 keeps DART
   weights here). The exporter keeps only these fields
+- or (0.22) `{"name": "gblinear", "model": {"weights": [...]}}`: `(num_feature + 1) * outputs`
+  float32 weights, `weights[feature * outputs + g]`, then each output's bias
+- `probabilities` (optional, 0.22): `true` for an `XGBClassifier` with `binary:hinge` or
+  `multi:softmax`, whose `predict_proba` is then the wrapper's (below); without it such a model
+  predicts classes only, as XGBoost's own file does
 
 **Output:** XGBoost's arithmetic, in float32: a feature is rounded to float32 and goes left when `x
 < split_condition`, a missing one by `default_left`. Each output starts at `base_score` turned into
@@ -39,6 +44,15 @@ as float32), added to every output. A multilabel `XGBClassifier` (classes `[0, 1
 `binary:logistic`): `predict_proba` each label's probability, `predict` 1 where it is above 0.5.
 `decision_function`: the margins before the transform (`output_margin=True`), one per output.
 `apply`: per tree, the number of the leaf it reaches, as XGBoost numbers nodes (`apply`).
+
+From 0.22, `gblinear`: each output is `psum = bias + base margin`, then `psum += x * w` for each
+feature in order, skipping missing ones, in float32 (XGBoost's `Pred`); no `apply`. The objectives
+the wrapper fits beyond those above: `binary:logitraw` (`predict` class 1 when the margin is above
+0.5, as `XGBClassifier` has it; no `predict_proba`), `binary:hinge` (`predict` class 1 when the
+margin is above 0; `predict_proba` `[1 - c, c]` of that class), `multi:softmax` (`predict` the
+largest margin, the first on a tie; `predict_proba` scipy's `softmax` of the float32 margins:
+`exp(m - max)` in float32, their float32 sum, each divided by it), `reg:quantileerror` with several
+`quantile_alpha` (an output each, sorted ascending), and `survival:cox` (`exp(m)`).
 
 ### `LGBMClassifier`, `LGBMRegressor`
 
@@ -62,6 +76,16 @@ softmax (`multiclass`), `exp(s)` (`poisson`, `gamma`, `tweedie`), `sign(s) * s^2
 `decision_function`: the sums before the transform, not averaged for random forests
 (`raw_score=True`), one per output. `apply`: per tree, the number of the leaf it reaches, as
 LightGBM numbers leaves (`pred_leaf=True`).
+
+### `XGBRanker`, `LGBMRanker`
+
+- the fields of `XGBRegressor` and `LGBMRegressor`, with a ranking objective: `rank:ndcg`,
+  `rank:pairwise` or `rank:map` for XGBoost, `lambdarank` or `rank_xendcg` for LightGBM
+
+**Output:** as the regressor's, from 0.22: no transform follows the trees, so `predict` and
+`decision_function` are both the raw score, one per row; `apply` as the regressor's. The file's task
+is `regression`, without `score`: a ranker's own `score` is a ranking metric over query groups,
+which the rows of a call don't carry.
 
 
 Both match scikit-learn's wrappers exactly. Both take missing values (NaN)
@@ -103,7 +127,11 @@ categories in the model from 3.1; LightGBM in `pandas_categorical`.
 
 - `loss`: the model's loss function (`Logloss`, `CrossEntropy`, `MultiClass`, `MultiClassOneVsAll`
   for a classifier; `RMSE`, `MAE`, `Quantile`, `LogLinQuantile`, `MAPE`, `Lq`, `Huber`, `Expectile`,
-  `LogCosh`, `Poisson`, `Tweedie`, `MultiRMSE`, `MultiQuantile` for a regressor)
+  `LogCosh`, `Poisson`, `Tweedie`, `MultiRMSE`, `MultiQuantile` and from 0.22 `RMSEWithUncertainty`
+  for a regressor)
+- `probability_threshold` (optional, 0.22): a binary classifier's `set_probability_threshold`,
+  between 0 and 1. A file with it is `schema_version` 5, since an older runtime would ignore it.
+  CatBoost's own JSON keeps it as text in `model_info.binclass_probability_threshold`
 - `model`: CatBoost's own model, the object `save_model(path, format="json")` writes, of which the
   exporter keeps what is read: `features_info.float_features` (`feature_index`,
   `flat_feature_index`, `borders`, `has_nans`, `nan_value_treatment`)
@@ -127,11 +155,24 @@ over the float features' borders, then the one-hot values, then the CTRs' border
 tree split `i` is bit `i` of the leaf's index; in the others a row goes right when the split passes.
 The raw score is `scale * (the leaves, added in tree order in double) + bias`, per output. `predict`
 is the raw score, its `exp` for `Poisson` and `Tweedie`, and for a classifier the class with the
-largest raw score (class 1 when a binary model's is above 0). `predict_proba`: `1 / (1 + exp(-raw))`
+largest raw score (class 1 when a binary model's is above 0, or from 0.22 above
+`log(t / (1 - t))` for a `probability_threshold` `t`; `predict_proba` doesn't change). For
+`RMSEWithUncertainty` (0.22) `predict` is `[raw mean, exp(2 * raw spread)]`, the mean and the
+variance, as `CatBoostRegressor.predict` gives them, and there's no `score`. `predict_proba`: `1 / (1 + exp(-raw))`
 for `Logloss`, `CrossEntropy` and each class of `MultiClassOneVsAll` (not normalised, as CatBoost),
 the softmax for `MultiClass`. `decision_function`: the raw scores
 (`prediction_type="RawFormulaVal"`). `apply` (symmetric trees only): each tree's leaf index,
 `calc_leaf_indexes`.
+
+### `CatBoostRanker`
+
+- the fields of `CatBoostRegressor`, with a ranking `loss`: `YetiRank`, `YetiRankPairwise`,
+  `PairLogit`, `PairLogitPairwise`, `QueryRMSE`, `QuerySoftMax`, `LambdaMart` or `StochasticRank`
+
+**Output:** from 0.22, the raw score for every loss: `predict` and `decision_function` are both
+`CatBoostRanker.predict` (`RawFormulaVal`), `apply` as the regressor's. The task is `regression`,
+without `score` (`CatBoostRanker.score` is NDCG over query groups). CatBoost's own JSON with a
+ranking loss loads as a `CatBoostRanker`.
 
 
 A categorical feature's value is text. Its hash is the low 32 bits of
@@ -160,9 +201,9 @@ Raw scores match CatBoost bit for bit, and so do the outputs computed from
 them on the builds tested (macOS arm64). CatBoost's x86 builds use a
 vectorised `exp` for probabilities, so those are held to the parity
 tolerance, not to the bit. `scale` is `|bias| + |scale| * sum |leaf|` over
-the leaves a row reaches. The exporter refuses text and embedding features,
-other loss functions (ranking, `RMSEWithUncertainty`, the survival losses),
-and a classifier whose probability threshold isn't 0.5. `score` is accuracy
+the leaves a row reaches. The exporter refuses text and embedding features
+(CatBoost saves such a model only in its binary `.cbm` format, not JSON) and
+the loss functions not listed (the survival losses among them). `score` is accuracy
 for a classifier and scikit-learn's R² for a regressor; with several
 targets that is the mean of each target's R², where CatBoost's own `score`
 pools the targets.

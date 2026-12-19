@@ -604,7 +604,11 @@ void testLibrary(const std::string& dir, bool otherPlatform) {
     };
     within(runRows(*m, Method::DecisionFunction, X), raw, rawWidth, "raw scores");
     check(sameValues(runRows(*m, Method::Apply, X), leaf), name + ": leaves as the library's");
-    if (m->task == Task::Classification && supports(*m, Method::PredictProba)) {
+    // The methods the model offers (a multi:softmax or binary:hinge file has
+    // no predict_proba, though the step can compute XGBClassifier's).
+    const bool offersProba =
+        std::find(m->methods.begin(), m->methods.end(), std::string("predict_proba")) != m->methods.end();
+    if (m->task == Task::Classification && offersProba) {
       std::vector<double> proba = runRows(*m, Method::PredictProba, X);
       if (predWidth == 1) {  // binary: the library predicts p, the second column
         std::vector<double> p;

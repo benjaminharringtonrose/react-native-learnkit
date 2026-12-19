@@ -2,7 +2,7 @@
 
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import OrdinalEncoder
+from sklearn.preprocessing import OrdinalEncoder, StandardScaler
 try:
     import xgboost
 except Exception:  # ImportError, or XGBoostError without OpenMP
@@ -14,7 +14,7 @@ except Exception:  # ImportError, or OSError without OpenMP
 
 from .data import (
     cancer, churn, churn_columns, churn_regression, diabetes, iris, missing_categories, multilabel,
-    pandas_categories, two_targets, unseen, unseen_categories, with_missing, with_nan,
+    pandas_categories, query_sizes, ranking, survival, two_targets, unseen, unseen_categories, with_missing, with_nan,
 )
 
 
@@ -38,6 +38,30 @@ def add_fixtures(add):
         add("xgb_classifier_multiclass", xgboost.XGBClassifier(**xgb), iris(), native="ubj")
         add("xgb_classifier_missing", xgboost.XGBClassifier(**xgb), with_missing())
         add("xgb_regressor", xgboost.XGBRegressor(**xgb), diabetes(), extra=with_nan, native="ubj")
+        # 0.22: the other objectives through the wrapper, and gblinear.
+        add("xgb_classifier_logitraw", xgboost.XGBClassifier(objective="binary:logitraw", **xgb), cancer(),
+            extra=with_nan)
+        add("xgb_classifier_hinge", xgboost.XGBClassifier(objective="binary:hinge", **xgb), cancer())
+        add("xgb_classifier_softmax", xgboost.XGBClassifier(objective="multi:softmax", **xgb), iris(), extra=with_nan)
+        add("xgb_regressor_quantiles",
+            xgboost.XGBRegressor(objective="reg:quantileerror", quantile_alpha=[0.1, 0.5, 0.9], **xgb), diabetes(),
+            extra=with_nan)
+        add("xgb_regressor_cox", xgboost.XGBRegressor(objective="survival:cox", **xgb), survival(), extra=with_nan)
+        # One thread: the default shotgun updater is parallel, so not repeatable with more.
+        linear = dict(booster="gblinear", n_estimators=40, random_state=0, n_jobs=1)
+        add("xgb_gblinear", xgboost.XGBRegressor(**linear), diabetes(), extra=with_nan, native="json")
+        add("xgb_gblinear_coord_descent",
+            xgboost.XGBRegressor(updater="coord_descent", feature_selector="greedy", top_k=4, **linear), diabetes())
+        add("xgb_gblinear_binary", make_pipeline(StandardScaler(), xgboost.XGBClassifier(**linear)), cancer(),
+            extra=with_nan)
+        add("xgb_gblinear_multiclass", xgboost.XGBClassifier(**linear), iris(), extra=with_nan, native="ubj")
+        add("xgb_gblinear_poisson", xgboost.XGBRegressor(objective="count:poisson", **linear), diabetes())
+        # Rankers (0.22): predict is the objective's raw score.
+        graded, query = ranking()
+        add("xgb_ranker_ndcg", xgboost.XGBRanker(**xgb), graded, extra=with_nan, fit={"qid": query})
+        add("xgb_ranker_pairwise", xgboost.XGBRanker(objective="rank:pairwise", **xgb), graded, fit={"qid": query})
+        add("xgb_ranker_map", xgboost.XGBRanker(objective="rank:map", **xgb), ranking(binary=True)[0],
+            fit={"qid": query})
         add("xgb_regressor_poisson", xgboost.XGBRegressor(objective="count:poisson", **xgb), diabetes())
         add("xgb_regressor_gamma", xgboost.XGBRegressor(objective="reg:gamma", **xgb), diabetes())
         add("xgb_regressor_logistic", xgboost.XGBRegressor(objective="reg:logistic", **xgb),
@@ -75,6 +99,11 @@ def add_fixtures(add):
             extra=lambda X: X.iloc[:5].fillna(0.0) * 0)
         add("lgbm_classifier_no_missing", lightgbm.LGBMClassifier(use_missing=False, **lgb), cancer(), extra=with_nan)
         add("lgbm_regressor", lightgbm.LGBMRegressor(**lgb), diabetes(), extra=with_nan, native="txt")
+        graded, query = ranking()
+        add("lgbm_ranker_lambdarank", lightgbm.LGBMRanker(**lgb), graded, extra=with_nan,
+            fit={"group": query_sizes(query)})
+        add("lgbm_ranker_xendcg", lightgbm.LGBMRanker(objective="rank_xendcg", **lgb), graded,
+            fit={"group": query_sizes(query)})
         add("lgbm_regressor_poisson", lightgbm.LGBMRegressor(objective="poisson", **lgb), diabetes())
         add("lgbm_regressor_sqrt", lightgbm.LGBMRegressor(reg_sqrt=True, **lgb), diabetes())
         add("lgbm_regressor_dart", lightgbm.LGBMRegressor(boosting_type="dart", **lgb), diabetes())
