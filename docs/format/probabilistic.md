@@ -132,7 +132,9 @@ distance. `EllipticEnvelope` has it too.
 
 - `kernel` (`"gaussian"`, `"tophat"`, `"epanechnikov"`, `"exponential"`, `"linear"`, `"cosine"`)
 - `bandwidth` (`bandwidth_`)
-- `metric` (`"euclidean"`, `"manhattan"`, `"chebyshev"`, `"minkowski"` with `p`)
+- `metric` (`"euclidean"`, `"manhattan"`, `"chebyshev"`, `"minkowski"` with `p`, and from 0.22
+  `"seuclidean"`, `"mahalanobis"` and `"haversine"` with their fields, as for the
+  [neighbour models](neighbors.md#nearest-neighbours))
 - `tree` (optional, from 0.19: `"kd_tree"` or `"ball_tree"`, the tree scikit-learn summed with)
 - `points` (the tree's data, at most 2^20 rows)
 - `weights` (`sample_weight`, or `null`). The exporter refuses `rtol` or `atol` other than 0, where
@@ -182,7 +184,7 @@ nest:
 | `white` | `noise_level` | `noise_level` for a row with itself (a call's own rows, `k(X)`'s diagonal), else 0 |
 | `dot_product` | `sigma_0` | `x . y + sigma_0^2` |
 | `rbf` | `length_scale` (1 value, or one per column) | `exp(-0.5 d^2)`, `d` the distance between `x / l` and `y / l` |
-| `matern` | `length_scale` (as `rbf`), `nu` (0.5, 1.5, 2.5, or `null` for infinity; the exporter refuses others, which need a Bessel function) | 0.5: `exp(-d)`; 1.5: `(1 + sqrt(3) d) exp(-sqrt(3) d)`; 2.5: `(1 + sqrt(5) d + 5 d^2 / 3) exp(-sqrt(5) d)`; infinity: `exp(-d^2 / 2)` |
+| `matern` | `length_scale` (as `rbf`), `nu` (above 0 and at most 100, or `null` for infinity; from 0.22 any such `nu`, before 0.5, 1.5 and 2.5 only) | 0.5: `exp(-d)`; 1.5: `(1 + sqrt(3) d) exp(-sqrt(3) d)`; 2.5: `(1 + sqrt(5) d + 5 d^2 / 3) exp(-sqrt(5) d)`; infinity: `exp(-d^2 / 2)`; any other: `t = sqrt(2 nu) d` (`DBL_EPSILON` where `d` is 0), `2^(1 - nu) / gamma(nu)`, times `t^nu`, times `K_nu(t)`, the modified Bessel function of the second kind (the runtime's own, within 1e-11 of scipy's `kv`), as scikit-learn multiplies them; a row with itself 1 |
 | `rational_quadratic` | `length_scale` (1 value), `alpha` | `(1 + |x - y|^2 / (2 alpha l^2)) ^ -alpha` |
 | `exp_sine_squared` | `length_scale` (1 value), `periodicity` | `exp(-2 (sin(pi |x - y| / periodicity) / l)^2)` |
 

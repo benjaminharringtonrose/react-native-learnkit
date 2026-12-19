@@ -610,7 +610,9 @@ class KernelRidge : public Estimator {
 // ---------------------------------------------------------------------------
 
 enum class DensityKernel { Gaussian, Tophat, Epanechnikov, Exponential, Linear, Cosine };
-enum class DensityMetric { Euclidean, Manhattan, Chebyshev, Minkowski };
+// SEuclidean, Mahalanobis and Haversine (0.22): scikit-learn's DistanceMetric
+// (its ball tree; the kd tree takes none of them).
+enum class DensityMetric { Euclidean, Manhattan, Chebyshev, Minkowski, SEuclidean, Mahalanobis, Haversine };
 
 class KernelDensity : public Estimator {
  public:
@@ -647,8 +649,22 @@ class KernelDensity : public Estimator {
       metric_ = DensityMetric::Minkowski;
       p_ = number(in.json, "p", path);
       if (!(p_ >= 1) || !std::isfinite(p_)) fail("'" + path + "p' must be a finite number from 1");
+    } else if (metric == "seuclidean") {
+      metric_ = DensityMetric::SEuclidean;
+      v_ = columns(in.json, "V", path, d_);
+      for (double v : v_) {
+        if (!(v > 0) || !std::isfinite(v)) fail("'" + path + "V' must hold positive finite numbers");
+      }
+    } else if (metric == "mahalanobis") {
+      metric_ = DensityMetric::Mahalanobis;
+      vi_ = finiteMatrix(in.json, "VI", path, d_, d_);
+    } else if (metric == "haversine") {
+      metric_ = DensityMetric::Haversine;
+      if (d_ != 2) fail("'" + path + "metric' haversine needs 2 columns (latitude, longitude), not " +
+                        std::to_string(d_));
     } else {
-      fail("'" + path + "metric' must be euclidean, manhattan, chebyshev or minkowski (got '" + metric + "')");
+      fail("'" + path + "metric' must be euclidean, manhattan, chebyshev, minkowski, seuclidean, mahalanobis or " +
+           "haversine (got '" + metric + "')");
     }
     const Value* w = in.json.find("weights");
     double total = static_cast<double>(n_);
@@ -758,6 +774,24 @@ class KernelDensity : public Estimator {
       case DensityMetric::Minkowski:
         for (size_t j = 0; j < d_; ++j) s += std::pow(std::fabs(x[j] - p[j]), p_);
         return std::pow(s, 1.0 / p_);
+      case DensityMetric::SEuclidean:
+        for (size_t j = 0; j < d_; ++j) {
+          const double t = x[j] - p[j];
+          s += (t * t / v_[j]);
+        }
+        return std::sqrt(s);
+      case DensityMetric::Mahalanobis:
+        for (size_t i = 0; i < d_; ++i) {
+          double t = 0;
+          for (size_t j = 0; j < d_; ++j) t += vi_[i * d_ + j] * (x[j] - p[j]);
+          s += t * (x[i] - p[i]);
+        }
+        return std::sqrt(s);
+      case DensityMetric::Haversine: {
+        const double s0 = std::sin(0.5 * (x[0] - p[0]));
+        const double s1 = std::sin(0.5 * (x[1] - p[1]));
+        return 2 * std::asin(std::sqrt((s0 * s0 + std::cos(x[0]) * std::cos(p[0]) * s1 * s1)));
+      }
     }
     return s;
   }
@@ -847,6 +881,7 @@ class KernelDensity : public Estimator {
   double radius_ = 0;
   DensityKernel kernel_ = DensityKernel::Gaussian;
   DensityMetric metric_ = DensityMetric::Euclidean;
+  std::vector<double> v_, vi_;  // seuclidean's variances, mahalanobis's inverse covariance
 };
 
 // ---------------------------------------------------------------------------

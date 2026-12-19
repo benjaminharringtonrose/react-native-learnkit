@@ -380,8 +380,23 @@ class MissingIndicator : public Transformer {
     const Value& json = in.json;
     const size_t width = in.width();
     const std::string& path = in.path;
-    missing_ = number(json, "missing_values", path);
-    missingIsNaN_ = std::isnan(missing_);
+    // A string (0.22: string columns) or a number, as SimpleImputer's.
+    const Value& missing = member(json, "missing_values", path);
+    if (missing.isString()) {
+      missing_ = in.strings.intern(missing.string());
+      missingIsNaN_ = false;
+      missingIsString_ = true;
+    } else {
+      missing_ = number(json, "missing_values", path);
+      missingIsNaN_ = std::isnan(missing_);
+    }
+    stringColumn_.resize(width);
+    for (size_t j = 0; j < width; ++j) {
+      stringColumn_[j] = in.kinds[j] == ColumnKind::String;
+      if (missingIsString_ && !stringColumn_[j]) {
+        fail("'" + path + "missing_values' is a string but column '" + in.names[j] + "' holds numbers");
+      }
+    }
     const std::vector<int64_t> features = integers(json, "features", path, 0, 0, static_cast<int64_t>(width) - 1);
     if (features.empty()) fail("'" + path + "features' must list at least one column");
     std::vector<bool> listed(width, false);
@@ -399,6 +414,7 @@ class MissingIndicator : public Transformer {
   }
 
   bool acceptsMissing() const override { return missingIsNaN_; }
+  bool acceptsStrings() const override { return true; }
 
   void transform(const double* in, double* out) const override {
     for (size_t j : unlisted_) {
@@ -412,9 +428,15 @@ class MissingIndicator : public Transformer {
   }
 
  private:
-  bool isMissing(size_t, double v) const { return missingIsNaN_ ? std::isnan(v) : v == missing_; }
+  bool isMissing(size_t j, double v) const {
+    if (missingIsNaN_) return std::isnan(v);
+    if (stringColumn_[j] && !missingIsString_) return false;
+    return v == missing_;
+  }
 
   double missing_ = 0;
+  bool missingIsString_ = false;
+  std::vector<bool> stringColumn_;
   bool missingIsNaN_ = true;
   std::vector<size_t> features_;
   std::vector<size_t> unlisted_;  // error_on_new: columns that must not be missing
@@ -886,6 +908,14 @@ class DummyRegressor : public Estimator {
 double expit(double x) {
   // scipy.special.expit
   return 1.0 / (1.0 + std::exp(-x));
+}
+
+double logit(double x) {
+  if (0.3 < x && x < 0.65) {
+    const double s = 2 * (x - 0.5);
+    return std::log1p(s) - std::log1p(-s);
+  }
+  return std::log(x / (1 - x));
 }
 
 const char* methodName(Method m) {

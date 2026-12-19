@@ -145,6 +145,10 @@ def _nested_pipeline(owner, name, est, task, classes=None, labels=None):
                 f"supported steps: {', '.join(supported_steps())}"
             )
         docs.append(fn(inner))
+    if docs and "outlier_label" in docs[-1]:
+        raise ExportError(
+            f"{owner} estimator {name!r}: a RadiusNeighborsClassifier's outlier_label must be one of its classes here"
+        )
     final = steps[-1]
     if task == "classification":
         if not is_classifier(final):
@@ -339,9 +343,10 @@ def _calibrated_classifier(step):
     return {"type": "CalibratedClassifierCV", "method": step.calibrated_classifiers_[0].method, "calibrated": folds}
 
 
-def _target_inverse(t):
+def _target_inverse(t, targets=1):
     """TransformedTargetRegressor's transformer_.inverse_transform as
-    operations in sklearn's order."""
+    operations in sklearn's order (a scaler's values per target, with
+    several)."""
     name = type(t).__name__
     if name == "FunctionTransformer":
         fn = t.inverse_func
@@ -359,6 +364,8 @@ def _target_inverse(t):
 
     def ops(op, values):
         v = np.asarray(values, dtype=float).ravel()
+        if targets > 1:
+            return [{"op": op, "value": _floats(v, f"TransformedTargetRegressor {name} {op}")}]
         return [{"op": op, "value": float(v[0])}]
 
     if name == "StandardScaler":  # X *= scale_ if with_std; X += mean_ if with_mean
@@ -492,11 +499,18 @@ def _threshold_classifier(step):
 
 @register("TransformedTargetRegressor")
 def _transformed_target(step):
-    if step._training_dim != 1:
-        raise ExportError("TransformedTargetRegressor: a target with several columns isn't supported yet")
+    # Several target columns (0.22): the regressor predicts one per target
+    # (a multi-target model is written as a MultiOutputRegressor), and a
+    # scaler's operations have a value per target.
     regressor = _nested_pipeline("TransformedTargetRegressor", "regressor", step.regressor_, "regression")
     del regressor["name"]
-    return {"type": "TransformedTargetRegressor", "regressor": regressor, "inverse": _target_inverse(step.transformer_)}
+    targets = 1 if step._training_dim == 1 else int(step.transformer_.n_features_in_)
+    doc = {"type": "TransformedTargetRegressor", "regressor": regressor,
+           "inverse": _target_inverse(step.transformer_, targets)}
+    if targets > 1:
+        doc["targets"] = targets
+    return doc
+
 
 
 @register("MultiOutputRegressor")

@@ -79,6 +79,11 @@ def input_kinds(step, after=()):
         return ["category" if j in categorical else "number" for j in range(len(step.feature_names_))]
     if name in ("OneHotEncoder", "OrdinalEncoder", "TargetEncoder"):
         return [_column_kind(c, f"{name}.categories_[{j}]") for j, c in enumerate(step.categories_)]
+    if name == "MissingIndicator":
+        # A string missing value (0.22): its columns hold strings. With NaN
+        # it reads either ("either"): another branch reading the column
+        # decides, numbers when none does.
+        return ["category" if isinstance(step.missing_values, str) else "either"] * step.n_features_in_
     if name == "SimpleImputer":
         stats = np.asarray(step.statistics_)
         if stats.dtype != object:
@@ -126,6 +131,8 @@ def input_kinds(step, after=()):
                 if inner is not None and inner[c] == "unused":
                     continue
                 kind = inner[c] if inner is not None else "number"
+                if kind == "either":
+                    continue
                 if read[c] is not None and read[c][0] != kind:
                     raise ExportError(
                         f"FeatureUnion: column {c} is read as {read[c][0]} by {read[c][1]!r} and as {kind} by "
@@ -153,6 +160,8 @@ def input_kinds(step, after=()):
                     kind = downstream[start + k]
                 else:
                     continue  # passed through to numbers, or to a step that reads anything
+                if kind == "either":
+                    continue  # a MissingIndicator on NaN: another branch decides
                 if read[c] is not None and read[c][0] != kind:
                     column = step.feature_names_in_[c] if hasattr(step, "feature_names_in_") else f"x{c}"
                     raise ExportError(

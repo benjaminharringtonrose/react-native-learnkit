@@ -338,6 +338,17 @@ class Transformer : public StepBase {
     (void)in;
     (void)out;
   }
+  // score_samples, likewise (0.22: PCA, FactorAnalysis, a GaussianScore):
+  // one value a row, and the size of its terms for the parity tolerance.
+  virtual bool hasScoreSamples() const { return false; }
+  virtual double scoreSample(const double* in) const {
+    (void)in;
+    return 0;
+  }
+  virtual double scoreSampleMagnitude(const double* in) const {
+    (void)in;
+    return 1;
+  }
   // For an inexact transform: the size of the terms summed for the outputs
   // of row `in` (as Estimator::magnitude), which scales the parity tolerance.
   // 1 for the rest.
@@ -533,6 +544,24 @@ std::unique_ptr<Transformer> makeFunctionTransformer(const StepInput& in);
 
 // Decomposition.cpp: PCA and IncrementalPCA, TruncatedSVD.
 std::unique_ptr<Transformer> makePCA(const StepInput& in);
+
+// A Gaussian's log-likelihood, PCA's and FactorAnalysis's score_samples
+// (0.22), from a step's optional "score_samples" field: {"mean", "precision"
+// (rows), "log_det"}, all from scikit-learn (get_precision(), fast_logdet()).
+// -0.5 * sum(xr * (xr @ precision)) - 0.5 * (n log(2 pi) - log_det), xr = x - mean.
+class GaussianScore {
+ public:
+  // Absent or null: no score_samples.
+  GaussianScore(const Value& step, const std::string& path, size_t width);
+  bool present() const { return !mean_.empty(); }
+  double score(const double* x) const;
+  double magnitude(const double* x) const;
+
+ private:
+  std::vector<double> mean_;
+  std::vector<double> precision_;  // width x width, row-major
+  double logDet_ = 0;
+};
 std::unique_ptr<Transformer> makeTruncatedSVD(const StepInput& in);
 
 // Projections.cpp: FastICA, FactorAnalysis, the random projections,
@@ -743,5 +772,8 @@ std::unique_ptr<Estimator> makeDiscreteNB(const StepInput& in);
 double numpySum(const double* a, size_t n);
 // scipy.special.expit: 1 / (1 + exp(-x)).
 double expit(double x);
+// scipy.special.logit: log(x / (1 - x)), and near 0.5 log1p(2(x - 0.5)) -
+// log1p(-2(x - 0.5)), which keeps its precision there.
+double logit(double x);
 
 }  // namespace learnkit

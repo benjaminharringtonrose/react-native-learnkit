@@ -231,8 +231,14 @@ def test_dict_vectorizer_keys_are_optional_features():
         build_document(DictVectorizer().fit([{"x": 1.0}, {"x": "a"}]))
     with pytest.raises(ExportError, match="dtype"):
         build_document(DictVectorizer(dtype=np.float32).fit(X))
-    with pytest.raises(ExportError, match="list of strings"):
-        build_document(DictVectorizer().fit(X), sample=[{"city": ["a", "b"]}])
+    # A key the sample gives lists (0.22): a hashed feature, each list's
+    # strings counted; a string there is a list of one.
+    lists = [{"tags": ["a", "b", "a"]}, {"tags": "b", "age": 2.0}, {}]
+    doc = build_document(DictVectorizer().fit(lists), sample=lists)
+    assert {f["name"]: f["type"] for f in doc["input"]["features"]} == {"age": "number", "tags": "hashed"}
+    assert doc["sample"]["inputs"][:2] == [{"tags": ["a", "b", "a"]}, {"tags": ["b"], "age": 2.0}]
+    with pytest.raises(ExportError, match="holds lists of strings"):
+        build_document(DictVectorizer().fit(lists), sample=[{"tags": ["a", 3]}])
 
 
 def test_knn_imputer_asks_for_no_more_neighbours_than_it_has():

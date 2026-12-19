@@ -47,7 +47,8 @@ def test_neighbors_documents():
         (KNeighborsClassifier(metric="haversine", algorithm="brute"), "metric='haversine'"),
         (KNeighborsClassifier(p=0.5, algorithm="brute"), "p >= 1"),
         (KNeighborsClassifier(metric="minkowski", metric_params={"w": np.ones(4)}), "metric_params"),
-        (RadiusNeighborsClassifier(outlier_label="nowhere"), "not one of the classes"),
+        # A label outside the classes (0.22) must be of their type.
+        (RadiusNeighborsClassifier(outlier_label=-1), "must be of the classes' type"),
     ],
 )
 def test_neighbors_refusals(model, message):

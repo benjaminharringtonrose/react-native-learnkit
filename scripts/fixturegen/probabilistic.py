@@ -20,7 +20,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.multiclass import OneVsRestClassifier
 from sklearn.semi_supervised import LabelPropagation, LabelSpreading
 
-from .data import cancer, diabetes, iris, iris_named, nudged, two_targets, whole_numbers
+from .data import cancer, diabetes, iris, iris_named, nudged, places, two_targets, whole_numbers
 
 
 def add_fixtures(add):
@@ -48,6 +48,13 @@ def add_fixtures(add):
     for kernel in ("gaussian", "tophat", "epanechnikov", "exponential", "linear", "cosine"):
         add(f"kernel_density_{kernel}", KernelDensity(kernel=kernel, bandwidth=0.8), iris(), extra=nudged)
     add("kernel_density_scott_manhattan", KernelDensity(bandwidth="scott", metric="manhattan"), iris())
+    # 0.22: haversine (on a map), seuclidean and mahalanobis.
+    add("kernel_density_haversine", KernelDensity(bandwidth=0.05, metric="haversine"), places())
+    Xi = iris()[0].to_numpy()
+    add("kernel_density_seuclidean", KernelDensity(bandwidth=0.9, metric="seuclidean",
+                                                   metric_params={"V": Xi.var(axis=0)}), iris())
+    add("kernel_density_mahalanobis_epanechnikov", KernelDensity(
+        kernel="epanechnikov", bandwidth=2.0, metric="mahalanobis", metric_params={"V": np.cov(Xi.T)}), iris())
     add("kernel_density_minkowski", make_pipeline(StandardScaler(), KernelDensity(
         bandwidth=0.5, metric="minkowski", metric_params={"p": 3})), diabetes())
     # Rows far from the data, where scikit-learn's tree loses precision:
@@ -84,7 +91,8 @@ def add_fixtures(add):
         ConstantKernel() * RBF() + WhiteKernel(), normalize_y=True, random_state=0), few(diabetes()))
     add("gaussian_process_regressor_default", make_pipeline(StandardScaler(), GaussianProcessRegressor(
         alpha=0.5)), few(diabetes(), 9), extra=lambda X: X.iloc[:4] * 2)
-    for nu in (0.5, 1.5, 2.5, np.inf):
+    # Other nu (0.22): through the Bessel function.
+    for nu in (0.5, 1.5, 2.5, np.inf, 0.8, 1.2, 4.0):
         name = "inf" if np.isinf(nu) else str(nu).replace(".", "")
         add(f"gaussian_process_matern_{name}", make_pipeline(StandardScaler(), GaussianProcessRegressor(
             ConstantKernel() * Matern(length_scale=np.ones(10), nu=nu) + WhiteKernel(), normalize_y=True,
@@ -103,6 +111,8 @@ def add_fixtures(add):
         1.0 * RBF(), random_state=0)), few(iris_named(), 2), packed=True)
     add("gaussian_process_classifier_matern", make_pipeline(StandardScaler(), GaussianProcessClassifier(
         Matern(nu=2.5), random_state=0)), few(iris(), 5))
+    add("gaussian_process_classifier_matern_07", make_pipeline(StandardScaler(), GaussianProcessClassifier(
+        Matern(nu=0.7), random_state=0)), few(cancer(), 6))
     # Inside a wrapper: the exporter cleans its L_ there too.
     add("gaussian_process_classifier_one_vs_rest", OneVsRestClassifier(GaussianProcessClassifier(
         1.0 * RBF(), random_state=0)), few(iris(), 2))

@@ -14,7 +14,7 @@ from sklearn.preprocessing import (
 
 from .data import (
     churn, churn_clean, churn_columns, churn_regression, churn_three, diabetes, dicts, numpy_regression, unseen,
-    unseen_dicts,
+    tagged_dicts, unseen_dicts, unseen_tags,
 )
 
 
@@ -24,6 +24,11 @@ def add_fixtures(add):
     add("dict_vectorizer", DictVectorizer(sparse=False), dicts(),
         extra=lambda X: np.concatenate([unseen_dicts(X), np.array([{"age": None, "city": "rome"}, {"spend": -1e300}],
                                                                  dtype=object)]))
+    # 0.22: a key holding lists of strings, each counted.
+    add("dict_vectorizer_lists", DictVectorizer(sparse=False), tagged_dicts(), extra=unseen_tags)
+    add("dict_vectorizer_lists_logistic", make_pipeline(DictVectorizer(), StandardScaler(with_mean=False),
+                                                        LogisticRegression(max_iter=2000)), tagged_dicts(seed=25),
+        extra=unseen_tags)
     add("dict_vectorizer_unsorted", DictVectorizer(separator=":", sort=False), dicts(seed=22), extra=unseen_dicts)
     add("dict_vectorizer_logistic", make_pipeline(DictVectorizer(), StandardScaler(with_mean=False),
                                                   LogisticRegression(max_iter=2000)), dicts(), extra=unseen_dicts)

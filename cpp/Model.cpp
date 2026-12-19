@@ -359,8 +359,10 @@ void readInput(const Value& root, Model& m) {
     if (const Value* opt = f.find("optional"); opt && !opt->isNull()) {
       if (opt->type() != Value::Type::Bool) fail("'" + path + "optional' must be true or false");
       feature.optional = opt->number() != 0;
-      if (feature.optional && (feature.type == FeatureType::Text || feature.type == FeatureType::Hashed)) {
-        fail("'" + path + "optional' is only for a number or category feature");
+      // A hashed one is a DictVectorizer's key that holds lists (0.22):
+      // left out, it's an empty list.
+      if (feature.optional && feature.type == FeatureType::Text) {
+        fail("'" + path + "optional' is only for a number, category or hashed feature");
       }
     }
     m.features.push_back(std::move(feature));
@@ -563,6 +565,12 @@ void deriveMethods(Model& m) {
     }
     // apply, from a last step that has it (RandomTreesEmbedding; from 0.16).
     if (m.transformers.back()->applyWidth() > 0) m.methods.push_back(methodName(Method::Apply));
+    // score_samples and score, their mean (PCA, FactorAnalysis; 0.22).
+    if (m.transformers.back()->hasScoreSamples()) {
+      m.methods.push_back(methodName(Method::ScoreSamples));
+      m.score = ScoreKind::MeanScoreSamples;
+      m.methods.push_back(kScoreMethod);
+    }
     return;
   }
   if (!m.estimator || m.steps.empty()) return;
@@ -1010,15 +1018,17 @@ std::unique_ptr<Transformer> makeTransformer(const std::string& type, const Step
 }
 
 std::unique_ptr<Estimator> readNestedPipeline(const Value& json, const std::string& path, const std::string& label,
-                                              const StepInput& in, Task task, const std::string& owner) {
+                                              const StepInput& in, Task task, const std::string& owner,
+                                              size_t outputs) {
   Chain chain = readChain(json, path, label + ": ", in.names, in.kinds, in.strings, in.numClasses, task,
                           owner + " needs " + taskName(task), in.outputClasses);
   if (!chain.estimator) fail(label + " has no final estimator");
-  // Every wrapper of regressors holds one value a member: a member that
-  // predicts several would write past it.
+  // Every wrapper of regressors holds `outputs` values a member: a member
+  // that predicts more would write past them.
   if (task == Task::Regression &&
-      (!chain.estimator->supports(Method::Predict) || chain.estimator->width(Method::Predict) != 1)) {
-    fail(label + " must predict one value per row");
+      (!chain.estimator->supports(Method::Predict) || chain.estimator->width(Method::Predict) != outputs)) {
+    fail(label + (outputs == 1 ? std::string(" must predict one value per row")
+                               : " must predict " + std::to_string(outputs) + " values per row ('targets')"));
   }
   StepInput self{json, path, label, in.names, in.kinds, in.strings, in.numClasses, in.outputClasses};
   return makePipelineEstimator(self, std::move(chain.transformers), std::move(chain.estimator));

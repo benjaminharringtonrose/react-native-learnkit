@@ -41,7 +41,9 @@ namespace {
 
 using namespace params;
 
-enum class Metric { Euclidean, Manhattan, Chebyshev, Minkowski, Cosine };
+// SEuclidean, Mahalanobis and Haversine (0.22) as scikit-learn's
+// DistanceMetric computes them (its ball tree and brute force).
+enum class Metric { Euclidean, Manhattan, Chebyshev, Minkowski, Cosine, SEuclidean, Mahalanobis, Haversine };
 
 // The stored points may be very many; one row's distances to them are kept
 // per thread rather than allocated on every call.
@@ -80,9 +82,28 @@ class Neighbors : public Estimator {
       if (!(p_ >= 1 && std::isfinite(p_))) fail("'" + in.path + "p' must be a finite number of at least 1");
     } else if (metric == "cosine") {
       metric_ = Metric::Cosine;
+    } else if (metric == "seuclidean") {
+      // "V": each column's variance; sum((x - y)^2 / V).
+      metric_ = Metric::SEuclidean;
+      v_ = columns(in.json, "V", in.path, w);
+      for (double v : v_) {
+        if (!(v > 0) || !std::isfinite(v)) fail("'" + in.path + "V' must hold positive finite numbers");
+      }
+    } else if (metric == "mahalanobis") {
+      // "VI": the inverse covariance, a row per column; (x - y)' VI (x - y).
+      metric_ = Metric::Mahalanobis;
+      vi_ = matrix(in.json, "VI", in.path, w, w);
+      for (double v : vi_) {
+        if (!std::isfinite(v)) fail("'" + in.path + "VI' must hold finite numbers");
+      }
+    } else if (metric == "haversine") {
+      // Two columns: latitude and longitude, in radians.
+      metric_ = Metric::Haversine;
+      if (w != 2) fail("'" + in.path + "metric' haversine needs 2 columns (latitude, longitude), not " +
+                       std::to_string(w));
     } else {
-      fail("'" + in.path + "metric' must be 'euclidean', 'manhattan', 'chebyshev', 'minkowski' or 'cosine' (got '" +
-           metric + "')");
+      fail("'" + in.path + "metric' must be 'euclidean', 'manhattan', 'chebyshev', 'minkowski', 'cosine', " +
+           "'seuclidean', 'mahalanobis' or 'haversine' (got '" + metric + "')");
     }
 
     if (weighted) {
@@ -347,7 +368,14 @@ class Neighbors : public Estimator {
           s += std::pow(a, p_);
           break;
         case Metric::Cosine:
+        case Metric::Haversine:
           s = 1;
+          break;
+        case Metric::SEuclidean:
+          s += a * a / v_[j];
+          break;
+        case Metric::Mahalanobis:
+          for (size_t i = 0; i < w; ++i) s += a * std::fabs(vi_[j * w + i]) * std::fabs(y[i]);
           break;
       }
     }
@@ -355,14 +383,23 @@ class Neighbors : public Estimator {
   }
 
   double toReduced(double d) const {
-    if (metric_ == Metric::Euclidean) return d * d;
+    if (metric_ == Metric::Euclidean || metric_ == Metric::SEuclidean || metric_ == Metric::Mahalanobis) {
+      return d * d;
+    }
     if (metric_ == Metric::Minkowski) return std::pow(d, p_);
+    if (metric_ == Metric::Haversine) {
+      const double t = std::sin(0.5 * d);
+      return t * t;
+    }
     return d;
   }
 
   double distanceOf(double reduced) const {
-    if (metric_ == Metric::Euclidean) return std::sqrt(reduced);
+    if (metric_ == Metric::Euclidean || metric_ == Metric::SEuclidean || metric_ == Metric::Mahalanobis) {
+      return std::sqrt(reduced);
+    }
     if (metric_ == Metric::Minkowski) return std::pow(reduced, 1.0 / p_);
+    if (metric_ == Metric::Haversine) return 2 * std::asin(std::sqrt(reduced));
     return reduced;
   }
 
@@ -394,6 +431,26 @@ class Neighbors : public Estimator {
         for (size_t j = 0; j < w; ++j) s += (x[j] / nx) * (y[j] / ny);
         return std::min(2.0, std::max(0.0, 1 - s));
       }
+      case Metric::SEuclidean:
+        for (size_t j = 0; j < w; ++j) {
+          const double d = x[j] - y[j];
+          s += (d * d / v_[j]);
+        }
+        return s;
+      case Metric::Mahalanobis: {
+        // buffer = x - y; d += (sum_j VI[i, j] buffer[j]) * buffer[i].
+        for (size_t i = 0; i < w; ++i) {
+          double t = 0;
+          for (size_t j = 0; j < w; ++j) t += vi_[i * w + j] * (x[j] - y[j]);
+          s += t * (x[i] - y[i]);
+        }
+        return s;
+      }
+      case Metric::Haversine: {
+        const double s0 = std::sin(0.5 * (x[0] - y[0]));
+        const double s1 = std::sin(0.5 * (x[1] - y[1]));
+        return (s0 * s0 + std::cos(x[0]) * std::cos(y[0]) * s1 * s1);
+      }
     }
     return s;
   }
@@ -405,6 +462,7 @@ class Neighbors : public Estimator {
   }
 
   std::vector<double> points_, norms_, sizes_;
+  std::vector<double> v_, vi_;  // seuclidean's variances, mahalanobis's inverse covariance
   Metric metric_ = Metric::Euclidean;
   double p_ = 2;
   double reducedRadius_ = 0;

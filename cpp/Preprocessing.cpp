@@ -420,13 +420,16 @@ const std::vector<std::string>& unaryNames() {
   static const std::vector<std::string> names = {"exp",  "expm1", "exp2",    "log",   "log1p",    "log2", "log10",
                                                  "sqrt", "cbrt",  "square",  "abs",   "negative", "sign", "floor",
                                                  "ceil", "trunc", "rint",    "sinh",  "cosh",     "tanh", "sin",
-                                                 "cos",  "tan",   "arcsinh", "arctan"};
+                                                 "cos",  "tan",   "arcsinh", "arctan",
+                                                 // 0.22
+                                                 "arcsin", "arccos", "arccosh", "arctanh", "reciprocal", "positive",
+                                                 "fabs", "deg2rad", "rad2deg", "expit", "logit"};
   return names;
 }
 
 bool exactUnary(const std::string& f) {
   return f.empty() || f == "square" || f == "abs" || f == "negative" || f == "sign" || f == "floor" || f == "ceil" ||
-         f == "trunc" || f == "rint" || f == "sqrt";
+         f == "trunc" || f == "rint" || f == "sqrt" || f == "reciprocal" || f == "positive" || f == "fabs";
 }
 
 double applyUnary(const std::string& f, double x) {
@@ -455,6 +458,16 @@ double applyUnary(const std::string& f, double x) {
   if (f == "cos") return std::cos(x);
   if (f == "tan") return std::tan(x);
   if (f == "arcsinh") return std::asinh(x);
+  if (f == "arcsin") return std::asin(x);
+  if (f == "arccos") return std::acos(x);
+  if (f == "arccosh") return std::acosh(x);
+  if (f == "arctanh") return std::atanh(x);
+  if (f == "reciprocal") return 1.0 / x;
+  if (f == "positive" || f == "fabs") return f == "fabs" ? std::fabs(x) : x;
+  if (f == "deg2rad") return x * (M_PI / 180.0);  // numpy's npy_deg2rad
+  if (f == "rad2deg") return x * (180.0 / M_PI);
+  if (f == "expit") return expit(x);
+  if (f == "logit") return logit(x);
   return std::atan(x);  // arctan
 }
 

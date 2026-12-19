@@ -266,6 +266,18 @@ def add_fixtures(add):
     add("target_identity", TransformedTargetRegressor(Ridge()), diabetes())
     add("target_strings", TransformedTargetRegressor(make_pipeline(churn_columns(), Ridge()), transformer=RobustScaler()),
         churn_regression(), extra=unseen)
+    # 0.22: several target columns, each scaled with its own values, or a
+    # function on each.
+    add("target_two_standard_scaler", TransformedTargetRegressor(make_pipeline(StandardScaler(), Ridge()),
+                                                                 transformer=StandardScaler()), two_targets())
+    add("target_two_robust_forest",
+        TransformedTargetRegressor(RandomForestRegressor(n_estimators=8, max_depth=4, random_state=0),
+                                   transformer=RobustScaler()), two_targets())
+    add("target_two_minmax_chain", TransformedTargetRegressor(
+        RegressorChain(LinearRegression()), transformer=MinMaxScaler()), two_targets())
+    X2, Y2 = two_targets()
+    add("target_two_log", TransformedTargetRegressor(LinearRegression(), func=np.log, inverse_func=np.exp),
+        (X2, np.abs(Y2) + 1))
 
     # Multi-output regression: one value per target.
     add("multi_output_ridge", make_pipeline(StandardScaler(), Ridge()), two_targets())

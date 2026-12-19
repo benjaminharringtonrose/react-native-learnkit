@@ -210,8 +210,9 @@ outputs are the same.
 | --- | --- |
 | `regressor` | `{"steps"}` |
 | `inverse` | Operations in order: `{"op": "add" \| "subtract" \| "multiply" \| "divide", "value"}`, or `{"op": "exp" \| "expm1" \| "exp2" \| "square" \| "sqrt" \| "log" \| "log1p"}` |
+| `targets` | Optional (0.22): the number of targets, 1 when absent. With more, the regressor predicts that many values a row, and an arithmetic operation's `value` is a number or a list of one per target |
 
-**Output:** `predict`: the regressor's prediction, then each operation. The exporter writes
+**Output:** `predict`: the regressor's prediction, then each operation, on each target. The exporter writes
 `inverse_func` (a numpy function; none is `[]`) or the target scaler's `inverse_transform` in its
 own order (`StandardScaler`: multiply by `scale_`, add `mean_`; `MinMaxScaler`: subtract `min_`,
 divide by `scale_`).

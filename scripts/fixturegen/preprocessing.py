@@ -5,6 +5,7 @@ missing values."""
 import warnings
 
 import numpy as np
+from scipy import special
 from sklearn.ensemble import (
     ExtraTreesRegressor, GradientBoostingClassifier, HistGradientBoostingClassifier, IsolationForest,
     RandomForestClassifier,
@@ -28,7 +29,7 @@ from sklearn.preprocessing import (
 from sklearn.svm import LinearSVC
 
 from .data import (
-    cancer, churn_strings, counts, diabetes, has_param, iris, repeated_values, with_empty_column, with_missing,
+    cancer, churn, churn_strings, counts, diabetes, has_param, iris, repeated_values, with_empty_column, with_missing,
     with_sentinel,
 )
 
@@ -89,6 +90,20 @@ def add_fixtures(add):
     # FunctionTransformer with numpy functions (each way, for inverse_transform).
     add("function_log1p", FunctionTransformer(np.log1p, inverse_func=np.expm1), cancer())
     add("function_sqrt_missing", FunctionTransformer(np.sqrt), with_missing())
+    # 0.22: the rest of numpy's real unary functions, and scipy's expit and
+    # logit, each on data in its domain.
+    add("function_arcsin", make_pipeline(MinMaxScaler((-1, 1)), FunctionTransformer(np.arcsin, inverse_func=np.sin),
+                                         FunctionTransformer(np.arccos)), diabetes())
+    add("function_logit_expit", make_pipeline(MinMaxScaler((0.05, 0.95)),
+                                              FunctionTransformer(special.logit, inverse_func=special.expit)), cancer())
+    add("function_arccosh_arctanh", make_pipeline(
+        make_column_transformer((make_pipeline(MinMaxScaler((1, 5)), FunctionTransformer(np.arccosh, np.cosh)),
+                                 [0, 1]),
+                                (make_pipeline(MinMaxScaler((-0.9, 0.9)), FunctionTransformer(np.arctanh, np.tanh)),
+                                 [2, 3])), StandardScaler()), iris())
+    add("function_reciprocal_degrees", make_pipeline(
+        FunctionTransformer(np.reciprocal, inverse_func=np.reciprocal), FunctionTransformer(np.degrees, np.radians),
+        FunctionTransformer(np.fabs, inverse_func=np.positive), FunctionTransformer(np.rad2deg, np.deg2rad)), iris())
     add("function_exact", make_pipeline(FunctionTransformer(np.rint), FunctionTransformer(np.square, inverse_func=np.sqrt)),
         diabetes())
     # No func, but an inverse: transform passes the values on, inverse_transform doesn't.
@@ -152,6 +167,13 @@ def add_fixtures(add):
     add("missing_indicator_columns",
         make_pipeline(make_column_transformer((SimpleImputer(), slice(0, 6)), (MissingIndicator(), slice(0, 6))),
                       LogisticRegression(max_iter=1000)), with_missing())
+    # 0.22: on string columns, NaN or a string as the missing value.
+    add("missing_indicator_strings", make_column_transformer(
+        (MissingIndicator(features="all"), ["plan", "region", "device"]),
+        (OneHotEncoder(handle_unknown="ignore"), ["plan", "region", "device"])), churn())
+    add("missing_indicator_string_sentinel", make_column_transformer(
+        (MissingIndicator(missing_values="web", features="all"), ["device"]),
+        (MissingIndicator(missing_values="apac"), ["region"])), churn())
     add("simple_imputer_drops_empty", SimpleImputer(strategy="mean", add_indicator=True), with_empty_column())
     add("simple_imputer_keeps_empty", SimpleImputer(strategy="mean", keep_empty_features=True), with_empty_column())
     add("simple_imputer_sentinel", SimpleImputer(missing_values=-1.0, strategy="median"), with_sentinel())

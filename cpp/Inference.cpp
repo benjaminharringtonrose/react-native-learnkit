@@ -147,18 +147,28 @@ RowRef forward(const Model& m, const double* x, size_t row, Scratch& sc) {
   }
 }
 
-// Whether `method` is the last transformer's apply (a model with no estimator).
-bool transformerApply(const Model& m, Method method) {
-  return method == Method::Apply && !m.estimator && !m.transformers.empty() && m.transformers.back()->applyWidth() > 0;
+// Whether `method` is the last transformer's apply or score_samples (a
+// model with no estimator).
+bool transformerMethod(const Model& m, Method method) {
+  if (m.estimator || m.transformers.empty()) return false;
+  if (method == Method::Apply) return m.transformers.back()->applyWidth() > 0;
+  return method == Method::ScoreSamples && m.transformers.back()->hasScoreSamples();
 }
 
-// The last transformer's apply on input row `x`, into `out`.
-void applyRow(const Model& m, const double* x, size_t row, Scratch& sc, double* out) {
+// The last transformer's apply or score_samples on input row `x`, into
+// `out`; with `magnitude`, also the score's tolerance scale.
+void transformerRow(const Model& m, Method method, const double* x, size_t row, Scratch& sc, double* out,
+                    double* magnitude = nullptr) {
   try {
     const RowRef z = forwardRow(m, x, sc, true);
     const Transformer& last = *m.transformers.back();
     last.check(z.dense);
-    last.apply(z.dense, out);
+    if (method == Method::Apply) {
+      last.apply(z.dense, out);
+    } else {
+      out[0] = last.scoreSample(z.dense);
+      if (magnitude) *magnitude = last.scoreSampleMagnitude(z.dense);
+    }
   } catch (const ValueError& e) {
     fail("row " + std::to_string(row) + ": " + e.what());
   }
@@ -308,7 +318,7 @@ bool tiedClasses(const Estimator& e, const double* z, size_t expected, size_t ac
 bool supports(const Model& m, Method method) {
   if (method == Method::InverseTransform) return m.inverse;
   if (method == Method::Transform && !m.estimator) return !m.transformers.empty();
-  if (transformerApply(m, method)) return true;
+  if (transformerMethod(m, method)) return true;
   if (method == Method::PredictLogProba) return m.logProba != Model::LogProba::None;
   return m.estimator && m.estimator->supports(method);
 }
@@ -322,7 +332,7 @@ size_t outputWidth(const Model& m, Method method) {
   if (!supports(m, method)) return 0;
   if (method == Method::InverseTransform) return m.numFeatures();
   if (method == Method::Transform && !m.estimator) return m.transformers.back()->outputWidth();
-  if (transformerApply(m, method)) return m.transformers.back()->applyWidth();
+  if (transformerMethod(m, method)) return method == Method::Apply ? m.transformers.back()->applyWidth() : 1;
   if (method == Method::PredictLogProba && m.logProba == Model::LogProba::LogOfProba) {
     return m.estimator->width(Method::PredictProba);
   }
@@ -365,8 +375,8 @@ void runRows(const Model& m, Method method, const double* X, size_t begin, size_
     for (size_t r = begin; r < end; ++r) inverseRow(m, X + r * nf, r, sc, out + r * width);
     return;
   }
-  if (transformerApply(m, method)) {
-    for (size_t r = begin; r < end; ++r) applyRow(m, X + r * nf, r, sc, out + r * width);
+  if (transformerMethod(m, method)) {
+    for (size_t r = begin; r < end; ++r) transformerRow(m, method, X + r * nf, r, sc, out + r * width);
     return;
   }
   for (size_t r = begin; r < end; ++r) {
@@ -867,14 +877,17 @@ SelfTestResult selfTest(const Model& m) {
       }
       continue;
     }
-    if (transformerApply(m, o.method)) {
-      // Leaf ids: equal or not.
+    if (transformerMethod(m, o.method)) {
+      // Leaf ids: equal or not; a score within the tolerance.
       for (size_t r = 0; r < s.rows; ++r) {
-        applyRow(m, &s.inputs[r * nf], r, sc, actual.data());
+        double scale = 1;
+        transformerRow(m, o.method, &s.inputs[r * nf], r, sc, actual.data(), &scale);
         const double* expected = &o.values[r * o.width];
         result.values += o.width;
         for (size_t k = 0; k < o.width; ++k) {
-          if (expected[k] != actual[k]) record(o, r, k, expected[k], actual[k]);
+          const bool same = o.method == Method::Apply ? expected[k] == actual[k]
+                                                      : closeEnough(expected[k], actual[k], scale);
+          if (!same) record(o, r, k, expected[k], actual[k]);
         }
       }
       continue;

@@ -99,11 +99,8 @@ def _iterative_imputer(step):
 def _missing_indicator(step):
     # features_: the columns it flags (those with missing values in fit, or
     # all of them with features="all").
-    if isinstance(step.missing_values, str):
-        raise ExportError(
-            "MissingIndicator on string columns isn't supported: use SimpleImputer(add_indicator=True), which flags "
-            "them too"
-        )
+    # String columns (0.22): missing_values a string, compared as the
+    # runtime's string ids are.
     features = [int(i) for i in step.features_]
     if not features:
         raise ExportError("MissingIndicator found no missing values in training, so it outputs no columns")

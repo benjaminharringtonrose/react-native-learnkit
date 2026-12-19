@@ -98,6 +98,16 @@ def churn_two_labels():
     return X, np.column_stack([np.asarray(y), often]).astype(object)
 
 
+def places():
+    """Latitude and longitude in radians (haversine's columns) around three
+    cities, the class the nearest; seeded, so the fixtures repeat."""
+    rng = np.random.default_rng(7)
+    centres = np.radians([[51.5, -0.1], [40.7, -74.0], [-33.9, 151.2]])
+    labels = rng.integers(0, 3, 240)
+    X = centres[labels] + rng.normal(scale=0.08, size=(240, 2))
+    return pd.DataFrame(X, columns=["lat", "lon"]), pd.Series(labels, name="city")
+
+
 def halves(data):
     """Fit on the even rows; `extra` adds 20 odd rows, which aren't training
     points (a neighbours model's sample rows from X are their own nearest
@@ -404,6 +414,31 @@ def dicts(n=300, seed=21):
         rows.append(row)
         y.append(int(row["age"] < 40) ^ int(row.get("plan") == "pro") ^ int(row["city"] == "rome"))
     return np.array(rows, dtype=object), np.array(y)
+
+
+def tagged_dicts(n=300, seed=24):
+    """dicts() with a "tags" key holding lists of strings (0.22): repeats,
+    an empty list, a single string (a list of one to scikit-learn), or left
+    out."""
+    rng = np.random.default_rng(seed)
+    X, y = dicts(n, seed)
+    tags = ["new", "sale", "gift", "bulk", "promo"]
+    for i, row in enumerate(X):
+        u = rng.random()
+        if u < 0.15:
+            continue
+        if u < 0.25:
+            row["tags"] = str(rng.choice(tags))
+        else:
+            row["tags"] = [str(t) for t in rng.choice(tags, int(rng.integers(0, 4)))]
+        y[i] ^= int("sale" in row["tags"])
+    return X, y
+
+
+def unseen_tags(X):
+    """Rows with unknown and repeated tags, an empty list, None and no tags."""
+    return np.array([{"city": "rome", "age": 30.0, "tags": ["unknown", "sale", "sale"]}, {"age": 50.0, "tags": []},
+                     {"city": "paris", "tags": None}, {"tags": ("gift", "promo", "gift")}, {}], dtype=object)
 
 
 def unseen_dicts(X):

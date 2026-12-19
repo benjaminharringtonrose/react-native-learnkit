@@ -31,6 +31,9 @@ class Scanner {
   // The last top-level step is a CatBoost model with loss RMSEWithUncertainty
   // (0.22): no score, as its second output is a variance.
   bool lastUncertain = false;
+  // The last top-level step has a "score_samples" object (PCA,
+  // FactorAnalysis; 0.22).
+  bool lastHasScoreSamples = false;
   Scanner(const char* data, size_t size) : start_(data), p_(data), end_(data + size) {}
 
   std::string error;
@@ -162,6 +165,7 @@ class Scanner {
           lastHasScoring = sawScoring_;
           lastHasPower = sawPower_;
           lastUncertain = sawUncertain_;
+          lastHasScoreSamples = sawScoreSamples_;
         }
         all.insert(all.end(), nested.begin(), nested.end());
       } else if (!value(depth + 1)) {
@@ -184,7 +188,8 @@ class Scanner {
     sawScoring_ = false;
     sawPower_ = false;
     sawUncertain_ = false;
-    bool std = false, scoring = false, power = false, uncertain = false;
+    sawScoreSamples_ = false;
+    bool std = false, scoring = false, power = false, uncertain = false, scoreSamples = false;
     if (!peek('}')) {
       do {
         std::string key;
@@ -210,6 +215,7 @@ class Scanner {
         if (first && key == "std" && !peek('n')) std = true;
         if (first && key == "scoring" && !peek('n')) scoring = true;
         if (first && key == "power" && !peek('n')) power = true;
+        if (first && key == "score_samples" && !peek('n')) scoreSamples = true;
         if (first && key == "loss" && peek('"')) {
           std::string loss;
           if (!string(&loss)) return false;
@@ -224,6 +230,7 @@ class Scanner {
     sawScoring_ = scoring;
     sawPower_ = power;
     sawUncertain_ = uncertain;
+    sawScoreSamples_ = scoreSamples;
     if (!typed) type->clear();
     for (auto& [key, found] : candidates) {
       if (readsNested(*type, key)) nested.insert(nested.end(), found.begin(), found.end());
@@ -298,6 +305,7 @@ class Scanner {
   bool sawScoring_ = false;
   bool sawPower_ = false;
   bool sawUncertain_ = false;
+  bool sawScoreSamples_ = false;
   bool bad(const std::string& what) {
     if (error.empty()) error = what + " at byte " + std::to_string(p_ - start_);
     return false;
@@ -392,7 +400,7 @@ ModelInfo inspectModel(const char* data, size_t size) {
   const auto* bytes = reinterpret_cast<const unsigned char*>(data);
   const size_t bom = size >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
   Scanner scan(data + bom, size - bom);
-  bool scanStd = false, scanScoring = false, scanPower = false, scanUncertain = false;
+  bool scanStd = false, scanScoring = false, scanPower = false, scanUncertain = false, scanScoreSamples = false;
   bool sawFormat = false, sawSteps = false, sawOutput = false;
   std::set<std::string> keys;  // a repeated key is skipped: the loader reads the first
   std::vector<std::string> allTypes;
@@ -441,6 +449,7 @@ ModelInfo inspectModel(const char* data, size_t size) {
         scanScoring = scan.lastHasScoring;
         scanPower = scan.lastHasPower;
         scanUncertain = scan.lastUncertain;
+        scanScoreSamples = scan.lastHasScoreSamples;
       } else if (!first) {
         ok = scan.value(1);  // the loader reads the first
       } else {
@@ -498,6 +507,11 @@ ModelInfo inspectModel(const char* data, size_t size) {
   if (!info.steps.empty() && info.task == "transform" && info.steps.back() == "RandomTreesEmbedding") {
     info.methods.push_back(methodName(Method::Apply));
   }
+  // score_samples, from a last PCA or FactorAnalysis with the field (0.22);
+  // score below.
+  const bool transformScored = !info.steps.empty() && info.task == "transform" && scanScoreSamples &&
+                               (info.steps.back() == "PCA" || info.steps.back() == "FactorAnalysis");
+  if (transformScored) info.methods.push_back(methodName(Method::ScoreSamples));
   if (!info.steps.empty() && hasDecisionPath(info.steps.back())) {
     info.methods.push_back(methodName(Method::DecisionPath));
   }
@@ -531,6 +545,7 @@ ModelInfo inspectModel(const char* data, size_t size) {
                             ? last == "KMeans" || last == "MiniBatchKMeans" || last == "BisectingKMeans" ||
                                   last == "GaussianMixture" || last == "BayesianGaussianMixture"
                         : info.task == "anomaly_detection" ? last == "EllipticEnvelope"
+                        : info.task == "transform"         ? transformScored
                                                            : info.task == "density" || info.task == "covariance";
     if (scored) info.methods.push_back(kScoreMethod);
   }

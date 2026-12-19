@@ -50,6 +50,38 @@
   still computes in float64. The neighbour models need no mark: scikit-learn
   measures their distances in float64. Still refused: `PowerTransformer`,
   `IsotonicRegression` and a neighbour regressor with float32 targets.
+- `TransformedTargetRegressor` with several targets: the regressor predicts
+  one value per target, and each inverse operation's value may be one per
+  target (a new optional `targets` field; older runtimes refuse the file).
+- `GradientBoostingClassifier` and `GradientBoostingRegressor` with an
+  estimator as `init` (not a `Pipeline`): the estimator is nested in the
+  step as `init_estimator`, with the loss's link (`init_link`), and runs on
+  float32 rows as in scikit-learn, so the file is held to float32's
+  precision. Older runtimes refuse it.
+- Gaussian processes with `Matern` of any `nu` up to 100, through the
+  runtime's own modified Bessel function (within 1e-11 of scipy's).
+- The neighbour models, `LocalOutlierFactor`, `NearestNeighbors` and
+  `KernelDensity` with the metrics `seuclidean` (`V`), `mahalanobis` (`VI`,
+  or `V` inverted by the exporter) and `haversine`.
+- `RadiusNeighborsClassifier` with an `outlier_label` that isn't one of its
+  classes: the label joins `output.classes`, and the file has no
+  `predict_proba` (scikit-learn's gives that row zeros).
+- `MissingIndicator` on string columns, with NaN or a string as
+  `missing_values`.
+- `PCA` and `FactorAnalysis` at the end of a model of transformers get
+  `score_samples` and `score` (the Gaussian log-likelihood and its mean),
+  from a new optional `score_samples` field (older runtimes ignore it).
+- `FunctionTransformer` with `np.arcsin`, `np.arccos`, `np.arccosh`,
+  `np.arctanh`, `np.reciprocal`, `np.positive`, `np.fabs`, `np.deg2rad` /
+  `np.radians`, `np.rad2deg` / `np.degrees`, and scipy's `expit` and
+  `logit`.
+- `DictVectorizer` values that are lists of strings, each string counted as
+  scikit-learn counts it. A key the sample gives lists is a `"hashed"`
+  feature, which takes a list in the app; an optional hashed feature is new,
+  so older runtimes refuse such a file.
+- Sparse coding with `transform_algorithm="lasso_cd"` stays refused, with a
+  clearer reason: scikit-learn's coordinate descent stops well short of the
+  lasso solution by rules that changed in each of 1.8, 1.9 and 1.10.
 
 ## 0.21.0
 

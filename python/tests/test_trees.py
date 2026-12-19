@@ -63,9 +63,16 @@ def test_categorical_hist_gradient_boosting():
 def test_refuses_custom_gradient_boosting_init():
     from sklearn.ensemble import GradientBoostingRegressor
 
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
     X, y = iris_frame()
-    with pytest.raises(ExportError, match="init=LinearRegression"):
-        build_document(GradientBoostingRegressor(init=LinearRegression(), n_estimators=2).fit(X, y))
+    # An estimator as init (0.22); not a Pipeline, whose transformers
+    # scikit-learn runs on float32 rows.
+    assert build_document(GradientBoostingRegressor(init=LinearRegression(), n_estimators=2).fit(X, y))
+    with pytest.raises(ExportError, match="a Pipeline as init isn't supported"):
+        build_document(GradientBoostingRegressor(init=make_pipeline(StandardScaler(), LinearRegression()),
+                                                 n_estimators=2).fit(X, y))
 
 
 def test_hist_gradient_boosting_links():
