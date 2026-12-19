@@ -22,16 +22,28 @@ def test_booster_refusals():
         build_document(xgboost.XGBClassifier(missing=0.0, **small).fit(X, y))
     with pytest.raises(ExportError, match="objective 'reg:squarederror' isn't supported"):
         build_document(xgboost.XGBClassifier(objective="reg:squarederror", **small).fit(X, y))
-    # pandas categories must reach the booster as the app's rows hold them.
-    frame = pd.DataFrame({"a": pd.Categorical(["x", "y"] * 50), "b": np.arange(100.0)})
-    from sklearn.compose import ColumnTransformer
-
-    keep = ColumnTransformer([("keep", "passthrough", ["a", "b"])], verbose_feature_names_out=False)
-    piped = make_pipeline(keep.set_output(transform="pandas"), xgboost.XGBClassifier(enable_categorical=True, **small))
-    with pytest.raises(ExportError, match="pandas categorical columns must be the first step"):
-        build_document(piped.fit(frame, np.arange(100) % 2))
     with pytest.raises(ExportError, match="LGBMRegressor with objective 'binary' isn't supported"):
         build_document(lightgbm.LGBMRegressor(objective="binary", verbose=-1, **small).fit(X, y))
+
+
+def test_booster_pandas_categories_after_other_steps(tmp_path):
+    """0.22: pandas categories that reach the booster through a pandas-output
+    ColumnTransformer: the coding step goes right before the booster, on the
+    booster's own column names."""
+    from sklearn.compose import ColumnTransformer
+
+    xgboost, lightgbm = _booster_libraries()
+    frame = pd.DataFrame({"a": pd.Categorical(["x", "y", "z"] * 40), "b": np.arange(120.0)})
+    y = ((frame["a"] == "x") ^ (frame["b"] > 60)).astype(int)
+    small = dict(n_estimators=4, max_depth=2)
+    for booster in (xgboost.XGBClassifier(enable_categorical=True, **small),
+                    lightgbm.LGBMClassifier(min_data_per_group=5, verbose=-1, **small)):
+        columns = ColumnTransformer([("num", StandardScaler(), ["b"]), ("cat", "passthrough", ["a"])])
+        piped = make_pipeline(columns.set_output(transform="pandas"), booster).fit(frame, y)
+        doc = export(piped, tmp_path / f"{type(booster).__name__}.lk.json", sample=frame[:30])
+        assert [s["type"] for s in doc["steps"]] == ["ColumnTransformer", "ColumnTransformer", type(booster).__name__]
+        assert {f["name"]: f["type"] for f in doc["input"]["features"]} == {"a": "category", "b": "number"}
+    _runtime_checks(tmp_path)
 
 
 def test_booster_pandas_categories():
