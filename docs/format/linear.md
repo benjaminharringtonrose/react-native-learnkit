@@ -144,7 +144,9 @@ increasing), `y` (`y_thresholds_`), `out_of_bounds` (`"clip"`, `"nan"` or
 `[low, high]` with `"clip"`, then interpolated linearly as scipy's
 `interp1d` does; outside `[x[0], x[-1]]`, `"nan"` gives NaN and `"raise"`
 refuses the row. With one threshold the output is `y[0]` everywhere. The
-exporter refuses a model fitted on float32 values.
+exporter refuses a model fitted on float32 values. The other linear models
+may be fitted on float32 data (0.22; `fit_dtype`, see
+[Parity](../model-format.md#parity)).
 
 ## Naive Bayes
 

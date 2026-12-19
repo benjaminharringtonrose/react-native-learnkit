@@ -35,6 +35,10 @@ def add_fixtures(add):
     add("pca_full_svd_ridge", make_pipeline(PCA(n_components=0.95, svd_solver="full"), Ridge()), diabetes())
     add("incremental_pca", IncrementalPCA(n_components=2, batch_size=50), iris())
     add("truncated_svd", TruncatedSVD(n_components=3, random_state=0), diabetes())
+    # 0.22: fitted and scored on float32 data (scikit-learn computes in float32;
+    # the sample is held to float32's precision).
+    add("pca_float32", PCA(n_components=4), diabetes(), float32=True)
+    add("truncated_svd_float32", TruncatedSVD(n_components=3, random_state=0), diabetes(), float32=True)
     add(
         "truncated_svd_in_column_transformer",
         make_pipeline(

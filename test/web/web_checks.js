@@ -89,6 +89,9 @@ async function runChecks(api, files, cold) {
     // scikit-learn's outputs are in <name>.expected.json, with -Infinity for
     // log(0) and a category feature's value as its string.
     var expectedName = name.replace(/\.lk\.json$/, '.expected.json');
+    // A step fitted on float32 data (0.22, "fit_dtype"): float32's precision,
+    // as selfTest() holds it (docs/model-format.md, "Parity").
+    var tol = /"fit_dtype":\s*"float32"/.test(files.text('fixtures/' + name)) ? 1e-5 : 1e-9;
     var expectedDoc = names.indexOf(expectedName) >= 0
       ? JSON.parse(files.text('fixtures/' + expectedName).replace(/-Infinity/g, '"-inf"'))
       : {};
@@ -105,7 +108,7 @@ async function runChecks(api, files, cold) {
             ? got === want
             : want === null
               ? Number.isNaN(got)
-              : want === got || Math.abs(want - got) <= 1e-9 * Math.max(Math.abs(want), Math.abs(got)) + 1e-9;
+              : want === got || Math.abs(want - got) <= tol * Math.max(Math.abs(want), Math.abs(got)) + tol;
           if (!ok) wrong++;
         });
       });
@@ -203,7 +206,9 @@ async function runChecks(api, files, cold) {
         row.forEach(function (e, k) {
           var want = e === '-inf' ? -Infinity : e;
           var got = logProba[r][k];
-          var close = want === got || Math.abs(want - got) <= 1e-9 * Math.max(Math.abs(want), Math.abs(got)) + 1e-9;
+          // A float32 model's log-probability: its probability's tolerance.
+          var abs = tol === 1e-9 ? 1e-9 : tol * Math.exp(Math.min(-Math.min(want, got), 700));
+          var close = want === got || Math.abs(want - got) <= tol * Math.max(Math.abs(want), Math.abs(got)) + abs;
           if (!close) bad++;
         });
       });

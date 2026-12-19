@@ -1,6 +1,7 @@
 """The step registry (`register`, `exporter_for`, `supported_steps`), the scikit-learn version, and the
 value helpers every exporter uses: NaN as null, infinities refused, float64 checks."""
 
+import functools
 import math
 import numbers
 import re
@@ -23,11 +24,41 @@ def _sklearn_before(major, minor):
 _EXPORTERS = {}
 
 
+# The fitted arrays that hold a model's parameters in its training data's
+# type: a float32 one means the model was fitted on float32 data. Not the
+# neighbours' points: scikit-learn computes their distances in float64.
+_FITTED_ARRAYS = ("coef_", "coefs_", "cluster_centers_", "subcluster_centers_", "components_", "means_")
+
+
+def fitted_on_float32(step):
+    """Whether a step (a clusterer, linear model, MLP, decomposition,
+    mixture, LDA or QDA) was fitted on float32 data (0.22): its parameters
+    are float32, and scikit-learn computes in float32."""
+    for attribute in _FITTED_ARRAYS:
+        values = getattr(step, attribute, None)
+        if values is None:
+            continue
+        arrays = values if isinstance(values, list) else [values]
+        if any(getattr(a, "dtype", None) == np.float32 for a in arrays):
+            return True
+    return False
+
+
 def register(*cls_names):
     def wrap(fn):
+        # A step fitted on float32 data says "fit_dtype": "float32": scikit-learn
+        # scores float32 rows in float32, so its sample is held to float32's
+        # precision (the runtime computes in float64 from the same values).
+        @functools.wraps(fn)
+        def exporter(step, *args, **kwargs):
+            doc = fn(step, *args, **kwargs)
+            if isinstance(doc, dict) and "type" in doc and fitted_on_float32(step):
+                doc = {**doc, "fit_dtype": "float32"}
+            return doc
+
         for name in cls_names:
-            _EXPORTERS[name] = fn
-        return fn
+            _EXPORTERS[name] = exporter
+        return exporter
 
     return wrap
 
@@ -102,14 +133,9 @@ def _column_kind(values, what):
 
 
 def _matrix(values, what, name):
-    """A float64 matrix as rows, refusing a fit computed in float32 (where
-    scikit-learn then projects in float32, which the runtime doesn't repeat)."""
+    """A matrix as rows (float32 values are exact as float64: a step fitted
+    on float32 data is marked by register)."""
     arr = values.toarray() if sp.issparse(values) else np.asarray(values)
-    if np.issubdtype(arr.dtype, np.floating) and arr.dtype != np.float64:
-        raise ExportError(
-            f"{name} was fitted on {arr.dtype} data; scikit-learn then projects in {arr.dtype}, which the runtime "
-            "doesn't repeat. Fit it on float64 data"
-        )
     return [_floats(row, what) for row in np.atleast_2d(arr)]
 
 
@@ -131,13 +157,15 @@ def _is_nan(value):
 
 
 def _float64_coef(step, coef):
-    """Refuses a linear model fitted on float32 data: its coef_ stays float32
-    and scikit-learn computes its outputs in float32, which the runtime
-    (float64) doesn't repeat."""
-    if np.issubdtype(coef.dtype, np.floating) and coef.dtype != np.float64:
-        name = type(step).__name__
-        raise ExportError(
-            f"{name} was fitted on {coef.dtype} data; scikit-learn then computes in {coef.dtype}, which the runtime "
-            "doesn't: fit it on float64 (a float32 encoder or vectorizer before it gives float32 data)"
-        )
+    """A linear model's coefficients. Fitted on float32 data (0.22) they are
+    float32, exact as float64, and register marks the step."""
     return coef
+
+
+def _refuse_float32(step, values, why):
+    """Refuses float32 values where scikit-learn's float32 arithmetic isn't
+    within float32's precision of the runtime's (`why` says what it does)."""
+    if np.issubdtype(values.dtype, np.floating) and values.dtype != np.float64:
+        name = type(step).__name__
+        raise ExportError(f"{name} was fitted on {values.dtype} data; {why}, which the runtime doesn't: fit it on "
+                          "float64")

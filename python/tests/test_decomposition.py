@@ -13,12 +13,15 @@ from learnkit_export import ExportError, build_document, export
 from support import ROOT, _runtime_checks, iris_frame
 
 
-def test_refuses_a_pca_fitted_on_float32():
+def test_marks_a_pca_fitted_on_float32():
+    # 0.22: scikit-learn projects in float32; the step says so, and the file
+    # needs a 0.22 runtime (schema 5) to hold its sample to float32's precision.
     from sklearn.decomposition import PCA
 
     X = np.random.default_rng(2).normal(size=(40, 4)).astype(np.float32)
-    with pytest.raises(ExportError, match="fitted on float32 data"):
-        build_document(PCA(n_components=2).fit(X))
+    doc = build_document(PCA(n_components=2).fit(X), sample=X[:5])
+    assert doc["steps"][0]["fit_dtype"] == "float32" and doc["schema_version"] == 5
+    assert "fit_dtype" not in build_document(PCA(n_components=2).fit(X.astype(np.float64)))["steps"][0]
 
 
 def test_kmeans_is_a_clustering_task():
@@ -31,21 +34,26 @@ def test_kmeans_is_a_clustering_task():
     assert doc["sample"]["outputs"]["predict"] == model.predict(X.iloc[:5]).tolist()
 
 
-def test_refuses_a_kmeans_fitted_on_float32():
+def test_scores_a_float32_kmeans_sample_on_float32_rows():
+    # KMeans fitted on float32 refuses float64 rows: the sample is scored as
+    # float32, as its owner calls it.
     from sklearn.cluster import KMeans
 
     X = np.random.default_rng(3).normal(size=(30, 2)).astype(np.float32)
-    with pytest.raises(ExportError, match="fitted on float32 data"):
-        build_document(KMeans(n_clusters=2, n_init=1, random_state=0).fit(X))
+    model = KMeans(n_clusters=2, n_init=1, random_state=0).fit(X)
+    # A float64 sample: written and scored as float32.
+    doc = build_document(model, sample=X[:6].astype(np.float64) + 1e-9)
+    assert doc["steps"][0]["fit_dtype"] == "float32"
+    assert [list(r.values()) for r in doc["sample"]["inputs"]] == X[:6].astype(np.float64).tolist()
+    assert doc["sample"]["outputs"]["transform"] == model.transform(X[:6]).astype(np.float64).tolist()
 
 
-def test_projections_refuse_float32_fits():
+def test_projections_fitted_on_float32():
     from sklearn.decomposition import FastICA
 
     X, _ = iris_frame()
     model = FastICA(n_components=2, random_state=0).fit(X.to_numpy(dtype=np.float32))
-    with pytest.raises(ExportError, match="FastICA was fitted on float32 data"):
-        build_document(model)
+    assert build_document(model)["steps"][0]["fit_dtype"] == "float32"
 
 
 def test_lda_lsqr_has_no_transform():

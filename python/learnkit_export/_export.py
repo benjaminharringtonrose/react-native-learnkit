@@ -401,6 +401,31 @@ def _scored_sample(X, pd):
     return X
 
 
+def _fitted_on_float32(node):
+    """Whether a written step, at any depth, was fitted on float32 data."""
+    if isinstance(node, dict):
+        if node.get("fit_dtype") == "float32" and "type" in node:
+            return True
+        return any(_fitted_on_float32(v) for v in node.values())
+    if isinstance(node, list):
+        return any(_fitted_on_float32(v) for v in node)
+    return False
+
+
+def _as_float32(X, pd):
+    """X's number columns as float32 (other inputs, such as dicts, as they are)."""
+    if pd is not None and isinstance(X, pd.DataFrame):
+        numbers = [c for c in X.columns if isinstance(X[c].dtype, np.dtype) and X[c].dtype.kind in "fiu"]
+        return X.astype({c: np.float32 for c in numbers}) if numbers else X
+    if isinstance(X, np.ndarray) or (isinstance(X, (list, tuple)) and X and isinstance(X[0], (list, tuple, np.ndarray))):
+        try:
+            arr = np.asarray(X)
+        except ValueError:
+            return X
+        return arr.astype(np.float32) if arr.dtype.kind in "fiu" else X
+    return X
+
+
 def _count_sketch_dead_columns(step):
     """A PolynomialCountSketch's output columns that are 0 for every input:
     those no sum of one hashed index per degree reaches."""
@@ -451,12 +476,15 @@ def _check_count_sketch(estimator, X, methods):
                 )
 
 
-def _sample(estimator, X, methods, feature_names, features):
+def _sample(estimator, X, methods, feature_names, features, float32=False):
     try:
         import pandas as pd
     except ImportError:  # pragma: no cover - pandas is optional
         pd = None
-    X = _float64_sample(X, pd)
+    # A step fitted on float32 data: the rows as float32, the inputs written
+    # and the ones scored (its owner scores float32 rows, and scikit-learn
+    # computes in float32; KMeans refuses float64 rows).
+    X = _as_float32(X, pd) if float32 else _float64_sample(X, pd)
     if pd is not None and isinstance(X, pd.DataFrame):
         names = _feature_names_in(estimator)
         if (
@@ -539,6 +567,8 @@ def _sample(estimator, X, methods, feature_names, features):
     inputs = [{str(k): cell(str(k), v) for k, v in row.items() if str(k) in keep} for row in rows]
     # A CatBoost model takes a whole-number category column as it is (not as floats).
     scored = X if digits else _scored_sample(X, pd)
+    if float32:
+        scored = _as_float32(scored, pd)  # whole-number columns too
     _check_count_sketch(estimator, scored, methods)
     outputs = {}
     for m in methods:
@@ -653,8 +683,11 @@ def _each_row(estimator, method, X):
 def _new_options(node):
     """Whether a step uses a 0.22 option that older runtimes would ignore
     (OPTIONS_SCHEMA_VERSION): a text analyzer other than "word",
-    strip_accents, or a CatBoost classifier's probability_threshold."""
+    strip_accents, a CatBoost classifier's probability_threshold, or a step
+    fitted on float32 data ("fit_dtype": its sample's tolerance)."""
     if isinstance(node, dict):
+        if node.get("fit_dtype") == "float32" and "type" in node:
+            return True
         if "ngram_range" in node and (node.get("analyzer") in ("char", "char_wb") or node.get("strip_accents")):
             return True
         if node.get("type") == "CatBoostClassifier" and "probability_threshold" in node:
@@ -926,7 +959,8 @@ def build_document(
     }
     if sample is not None:
         names = [f["name"] for f in doc["input"]["features"]]
-        doc["sample"] = _sample(estimator, sample, methods, names, doc["input"]["features"])
+        doc["sample"] = _sample(estimator, sample, methods, names, doc["input"]["features"],
+                                float32=_fitted_on_float32(doc["steps"]))
     if target_encoder is not None:
         decode(doc["output"], doc.get("sample"), target_encoder)
     return doc

@@ -270,9 +270,10 @@ def test_runtime_reads_packed_files(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_refuses_float32_arithmetic():
-    # A vectorizer's float32 output, and a linear model fitted on float32 data
-    # (its coef_ stays float32 and it computes in float32), don't match.
+def test_float32_arithmetic():
+    # A vectorizer's float32 output is refused; a linear model fitted on
+    # float32 data (its coef_ stays float32 and it computes in float32) is
+    # marked, and held to float32's precision.
     from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
 
     texts = ["a cat", "a dog", "the cat sat", "dogs and cats"] * 5
@@ -280,15 +281,13 @@ def test_refuses_float32_arithmetic():
     for vec in (TfidfVectorizer(dtype=np.float32), CountVectorizer(dtype=np.float32)):
         with pytest.raises(ExportError, match=r"\(dtype=float32\) is not supported: use float64"):
             build_document(vec.fit(texts))
+    # A linear model fitted on float32 data is marked (0.22).
     X, y = load_iris(return_X_y=True)
     logistic = LogisticRegression(max_iter=500).fit(X.astype(np.float32), y)
-    if logistic.coef_.dtype == np.float32:  # before 1.9.1, LogisticRegression fits in float64 anyway
-        with pytest.raises(ExportError, match="LogisticRegression was fitted on float32 data"):
-            build_document(logistic)
-    else:
-        build_document(logistic)
-    with pytest.raises(ExportError, match="Ridge was fitted on float32 data"):
-        build_document(Ridge().fit(X.astype(np.float32), y))
+    # Before 1.9.1, LogisticRegression fits in float64 anyway.
+    marked = logistic.coef_.dtype == np.float32
+    assert ("fit_dtype" in build_document(logistic)["steps"][0]) == marked
+    assert build_document(Ridge().fit(X.astype(np.float32), y))["steps"][0]["fit_dtype"] == "float32"
 
 
 def test_sample_float32_bools_and_positions(tmp_path):

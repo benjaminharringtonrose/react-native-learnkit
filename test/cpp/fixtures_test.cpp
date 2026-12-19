@@ -219,6 +219,7 @@ void checkFixture(const std::string& path, bool generated) {
   }
   check(m->hasSample && m->sample.rows > 0, name + ": has a sample");
   if (!m->hasSample) return;
+  const Float32Tolerance tolerance(m->float32);  // for the comparisons made here, outside selfTest()
   std::set<std::string> expected;
   try {
     expected = addExpectedOutputs(path, *m);

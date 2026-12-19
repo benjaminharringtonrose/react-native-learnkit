@@ -393,6 +393,32 @@ void testErrors() {
       },
       "'sample.outputs.predict[0]' is not one of 'output.classes'", "sample label not a class");
   throwsWith([&] { selfTest(*load(doc())); }, "has no parity sample", "selfTest without a sample");
+
+  // "fit_dtype" (0.22): a step fitted on float32 data holds the model's
+  // sample to float32's precision. 2 * 1 + 1 = 3; sklearn's float32 gave
+  // 3 + 2e-6, outside float64's tolerance and inside float32's.
+  const auto withDtype = [](const std::string& dtype, const std::string& expected) {
+    return doc("\"format\": \"learnkit\", \"schema_version\": 5", "[{\"name\": \"x\", \"type\": \"number\"}]",
+               "[{\"type\": \"LinearRegression\", \"coef\": [2], \"intercept\": 1, \"fit_dtype\": " + dtype + "}]",
+               "{\"task\": \"regression\", \"methods\": [\"predict\"]}",
+               ", \"sample\": {\"inputs\": [{\"x\": 1}], \"outputs\": {\"predict\": [" + expected + "]}}");
+  };
+  const auto f32 = load(withDtype("\"float32\"", "3.000002"));
+  check(f32->float32 && selfTest(*f32).passed, "fit_dtype float32: float32's tolerance");
+  const auto f64 = load(withDtype("\"float64\"", "3.000002"));
+  check(!f64->float32 && !selfTest(*f64).passed, "fit_dtype float64: float64's tolerance");
+  check(!selfTest(*load(withDtype("\"float32\"", "3.0001"))).passed, "fit_dtype float32: still a tolerance");
+  // Nested: a step inside a ColumnTransformer counts too.
+  const auto nested = load(doc(
+      "\"format\": \"learnkit\", \"schema_version\": 5", "[{\"name\": \"x\", \"type\": \"number\"}]",
+      "[{\"type\": \"ColumnTransformer\", \"transformers\": [{\"name\": \"s\", \"columns\": [0], \"steps\": "
+      "[{\"type\": \"StandardScaler\", \"mean\": [0], \"scale\": [1], \"fit_dtype\": \"float32\"}]}]}, "
+      "{\"type\": \"LinearRegression\", \"coef\": [2], \"intercept\": 1}]",
+      "{\"task\": \"regression\", \"methods\": [\"predict\"]}"));
+  check(nested->float32, "fit_dtype float32 in a nested step");
+  throwsWith([&] { load(withDtype("\"float16\"", "3")); }, "'steps[0].fit_dtype' must be \"float32\" or \"float64\"",
+             "fit_dtype float16");
+  throwsWith([&] { load(withDtype("true", "3")); }, "'steps[0].fit_dtype' must be", "fit_dtype not a string");
 }
 
 // ---------------------------------------------------------------------------

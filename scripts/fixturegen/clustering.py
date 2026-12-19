@@ -22,6 +22,11 @@ def add_fixtures(add):
     add("kmeans", KMeans(n_clusters=3, n_init=1, random_state=0), iris(), extra=on_centers(iris))
     add("kmeans_scaled", make_pipeline(StandardScaler(), KMeans(n_clusters=5, n_init=3, random_state=0)), cancer())
     add("kmeans_raw_large", KMeans(n_clusters=4, n_init=1, random_state=0), cancer())
+    # 0.22: fitted and scored on float32 data (scikit-learn computes in float32;
+    # the sample is held to float32's precision).
+    add("kmeans_float32", KMeans(n_clusters=3, n_init=1, random_state=0), iris(), float32=True)
+    add("minibatch_kmeans_float32_scaled",
+        make_pipeline(StandardScaler(), MiniBatchKMeans(n_clusters=4, n_init=3, random_state=0)), cancer(), float32=True)
     add("minibatch_kmeans", MiniBatchKMeans(n_clusters=4, n_init=3, random_state=0, batch_size=64), diabetes())
     # 0.20: the other clusterers with a predict.
     add("affinity_propagation", AffinityPropagation(random_state=0), iris())

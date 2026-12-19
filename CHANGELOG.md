@@ -41,6 +41,15 @@
   transformers, `Isomap`, `KernelPCA` and `Nystroem`. Their stored points
   are written densely, and they match within the parity tolerance, as
   when fitted on dense data.
+- Models fitted on float32 data export: k-means and the other clusterers,
+  the linear models and GLMs, the MLPs, PCA and the other decompositions,
+  the mixtures, LDA and QDA, the neighbour models. Where scikit-learn then
+  computes in float32, the step carries `"fit_dtype": "float32"` and the
+  sample (scored on the rows as float32) is held to float32's precision,
+  `1e-5`, instead of `1e-9`; such a file is `schema_version` 5. The runtime
+  still computes in float64. The neighbour models need no mark: scikit-learn
+  measures their distances in float64. Still refused: `PowerTransformer`,
+  `IsotonicRegression` and a neighbour regressor with float32 targets.
 
 ## 0.21.0
 

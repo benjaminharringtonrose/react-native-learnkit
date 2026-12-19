@@ -79,6 +79,11 @@ def add_fixtures(add):
     # Logistic regression.
     add("logistic_binary", make_pipeline(StandardScaler(), LogisticRegression()), cancer())
     add("logistic_multinomial", LogisticRegression(max_iter=1000), iris())
+    # 0.22: fitted and scored on float32 data (scikit-learn computes in float32;
+    # the sample is held to float32's precision).
+    add("logistic_float32", LogisticRegression(max_iter=1000), iris(), float32=True)
+    add("ridge_float32_scaled", make_pipeline(StandardScaler(), Ridge(alpha=2.0)), diabetes(), float32=True)
+    add("linear_regression_float32", LinearRegression(), diabetes(), float32=True)
     add("logistic_string_labels", make_pipeline(MaxAbsScaler(), LogisticRegression()), iris_named())
     add("logistic_liblinear", make_pipeline(StandardScaler(), LogisticRegression(solver="liblinear", random_state=0)), cancer())
     if has_param(LogisticRegression, "multi_class"):

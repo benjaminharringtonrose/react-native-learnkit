@@ -119,7 +119,26 @@ void runParallel(const Model& model, Method m, const double* X, size_t rows, dou
 // where scale is the estimator's magnitude() for the row (1 for transforms).
 constexpr double kRelTol = 1e-9;
 constexpr double kAbsTol = 1e-12;
+// A model with a step fitted on float32 data (0.22, a step's "fit_dtype";
+// Model::float32) is held to float32's precision instead: scikit-learn
+// scores float32 rows in float32, and the runtime computes in float64.
+constexpr double kFloat32RelTol = 1e-5;
+constexpr double kFloat32AbsTol = 1e-5;
 bool closeEnough(double expected, double actual, double scale);
+
+// While one is alive, closeEnough() on this thread uses the float32
+// tolerances if `float32` (selfTest() makes one for the model it checks; a
+// test harness comparing a model's outputs makes its own).
+class Float32Tolerance {
+ public:
+  explicit Float32Tolerance(bool float32);
+  ~Float32Tolerance();
+  Float32Tolerance(const Float32Tolerance&) = delete;
+  Float32Tolerance& operator=(const Float32Tolerance&) = delete;
+
+ private:
+  bool previous_;
+};
 
 struct SelfTestFailure {
   std::string method;  // sklearn name
