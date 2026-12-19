@@ -579,14 +579,20 @@ std::unique_ptr<Estimator> makeGradientBoostingRegressor(const StepInput& in);
 // HistGradientBoosting*: baseline + the sum of the iterations.
 std::unique_ptr<Estimator> makeHistGradientBoostingClassifier(const StepInput& in);
 std::unique_ptr<Estimator> makeHistGradientBoostingRegressor(const StepInput& in);
-// Boosters.cpp: XGBoost and LightGBM, from the library's own model.
+// Boosters.cpp: XGBoost and LightGBM, from the library's own model. XGBRanker
+// and LGBMRanker (0.22) run as their regressors (predict is the ranking
+// objective's raw score), without score: theirs is a ranking metric over
+// query groups.
 std::unique_ptr<Estimator> makeXGBClassifier(const StepInput& in);
 std::unique_ptr<Estimator> makeXGBRegressor(const StepInput& in);
 std::unique_ptr<Estimator> makeLGBMClassifier(const StepInput& in);
 std::unique_ptr<Estimator> makeLGBMRegressor(const StepInput& in);
+std::unique_ptr<Estimator> makeXGBRanker(const StepInput& in);
+std::unique_ptr<Estimator> makeLGBMRanker(const StepInput& in);
 // CatBoost.cpp
 std::unique_ptr<Estimator> makeCatBoostClassifier(const StepInput& in);
 std::unique_ptr<Estimator> makeCatBoostRegressor(const StepInput& in);
+std::unique_ptr<Estimator> makeCatBoostRanker(const StepInput& in);
 
 // A library's own model file (XGBoost's JSON or UBJSON object, LightGBM's
 // model text) as the learnkit document that runs it: one booster step,
