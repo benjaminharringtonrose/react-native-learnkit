@@ -452,6 +452,9 @@ ModelInfo inspectModel(const char* data, size_t size) {
   }
 
   if (!sawFormat && keys.count("learner")) return inspectLibraryModel(data, size);  // XGBoost's JSON
+  if (!sawFormat && keys.count("features_info") && (keys.count("oblivious_trees") || keys.count("trees"))) {
+    return inspectLibraryModel(data, size);  // CatBoost's JSON
+  }
   if (!sawFormat) {
     info.problems.push_back("not a learnkit model file (expected \"format\": \"learnkit\")");
     return info;

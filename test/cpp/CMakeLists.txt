@@ -29,6 +29,7 @@ add_executable(learnkit_test
   ${LEARNKIT_CPP}/Svm.cpp
   ${LEARNKIT_CPP}/Mlp.cpp
   ${LEARNKIT_CPP}/Boosters.cpp
+  ${LEARNKIT_CPP}/CatBoost.cpp
   ${LEARNKIT_CPP}/Inference.cpp
   ${LEARNKIT_CPP}/Inspect.cpp
   ${LEARNKIT_CPP}/Packed.cpp

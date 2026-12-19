@@ -16,7 +16,7 @@ function loadModel(source: ModelSource, options?: LoadOptions): LearnkitModel;
 
 interface LoadOptions {
   sha256?: string; // 64 hex digits
-  iterationRange?: readonly [number, number]; // XGBoost and LightGBM: rounds [begin, end)
+  iterationRange?: readonly [number, number]; // XGBoost, LightGBM and CatBoost: rounds [begin, end)
 }
 ```
 
@@ -24,7 +24,7 @@ Parses a model on the JS thread. `source` is an imported `.lk.json` object, the 
 
 With `sha256`, every loader checks the bytes first and refuses a file with any other content: `the file's SHA-256 is …, not the expected …`. It can't check an imported object, which is no longer the file's bytes, so that combination throws.
 
-With `iterationRange`, a model whose final step is XGBoost or LightGBM keeps only boosting rounds `[begin, end)`, as XGBoost's `iteration_range=(begin, end)` (LightGBM's `start_iteration=begin, num_iteration=end - begin`); every method then uses those trees. The file's parity sample, computed with all of them, is dropped. A range outside the model's rounds, or on any other model, throws.
+With `iterationRange`, a model whose final step is XGBoost, LightGBM or CatBoost keeps only boosting rounds `[begin, end)`, as XGBoost's `iteration_range=(begin, end)` (LightGBM's `start_iteration=begin, num_iteration=end - begin`; CatBoost's `ntree_start=begin, ntree_end=end`, which adds the model's bias only when `begin` is 0); every method then uses those trees. The file's parity sample, computed with all of them, is dropped. A range outside the model's rounds, or on any other model, throws.
 
 ### `loadModelAsync(source, options?)`
 
@@ -203,7 +203,7 @@ type HashedValue =                                  // a FeatureHasher's sample 
   | ReadonlyArray<readonly [string, number | string | boolean | null]>; // "pair"
 type Row = Readonly<Record<string, FeatureValue>>; // keyed by feature name
 type Rows = ReadonlyArray<Row> | Float64Array;     // NaN = missing in a Float64Array
-type ModelSource = LearnkitModelFile | string | ArrayBuffer; // a .lk.json, or an XGBoost or LightGBM model file
+type ModelSource = LearnkitModelFile | string | ArrayBuffer; // a .lk.json, or an XGBoost, LightGBM or CatBoost model file
 
 type ClassLabel = string | number;
 type Prediction = ClassLabel;

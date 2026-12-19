@@ -185,6 +185,13 @@ def input_kinds(step, after=()):
         return ["hashed"]
     if name == "DictVectorizer":
         return dict_keys(step)[1]
+    if name in ("CatBoostClassifier", "CatBoostRegressor"):
+        # A categorical feature is a string in the app: CatBoost hashes its
+        # text (a whole number as its digits).
+        categorical = set(catboost_categorical(step))
+        if not categorical:
+            return None
+        return ["category" if j in categorical else "number" for j in range(len(step.feature_names_))]
     if name in ("OneHotEncoder", "OrdinalEncoder", "TargetEncoder"):
         return [_column_kind(c, f"{name}.categories_[{j}]") for j, c in enumerate(step.categories_)]
     if name == "SimpleImputer":
@@ -3434,6 +3441,120 @@ def booster_encoder(step):
     if names is not None:
         frame.columns = [str(n) for n in names]
     return ColumnTransformer(transformers, remainder="drop").fit(frame)
+
+
+# CatBoost: the step carries the library's own JSON model, trimmed to what the
+# runtime reads (cpp/CatBoost.cpp).
+
+CATBOOST = ("CatBoostClassifier", "CatBoostRegressor")
+
+_CATBOOST_LOSSES = {
+    "CatBoostClassifier": {"Logloss", "CrossEntropy", "MultiClass", "MultiClassOneVsAll"},
+    "CatBoostRegressor": {
+        "RMSE", "MAE", "Quantile", "LogLinQuantile", "MAPE", "Lq", "Huber", "Expectile", "LogCosh", "Poisson",
+        "Tweedie", "MultiRMSE", "MultiQuantile",
+    },
+}
+_CATBOOST_FLOAT_KEYS = ("feature_index", "flat_feature_index", "borders", "has_nans", "nan_value_treatment")
+_CATBOOST_CAT_KEYS = ("feature_index", "flat_feature_index", "values")
+_CATBOOST_CTR_KEYS = (
+    "identifier", "elements", "ctr_type", "prior_numerator", "prior_denomerator", "shift", "scale",
+    "target_border_idx", "borders",
+)
+
+
+def _catboost_json(step):
+    """The model as CatBoost's own JSON (save_model(format="json"))."""
+    import json
+    import os
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "model.json")
+        step.save_model(path, format="json")
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+
+
+def _catboost_finite(value, name):
+    """`value` (CatBoost's JSON) with every number checked: the file is
+    strict JSON, which has no NaN or infinity."""
+    if isinstance(value, dict):
+        return {k: _catboost_finite(v, name) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_catboost_finite(v, name) for v in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ExportError(f"{name}: the model holds a NaN or an infinite number, which a model file can't")
+    return value
+
+
+def _catboost_tree(node):
+    """A non-symmetric tree without its leaf weights."""
+    if "split" not in node:
+        return {"value": node["value"]}
+    return {"split": node["split"], "left": _catboost_tree(node["left"]), "right": _catboost_tree(node["right"])}
+
+
+def catboost_categorical(step):
+    """The input columns a CatBoost model reads as categories."""
+    return [int(j) for j in step.get_cat_feature_indices()]
+
+
+def catboost_feature_names(step):
+    """A CatBoost model's column names, or None for one fitted on an array
+    (CatBoost then calls them "0", "1", ...)."""
+    names = [str(n) for n in (step.feature_names_ or [])]
+    if not names or names == [str(j) for j in range(len(names))]:
+        return None
+    return names
+
+
+@register(*CATBOOST)
+def _catboost(step):
+    name = type(step).__name__
+    for what, indices in (("text", step.get_text_feature_indices()), ("embedding", step.get_embedding_feature_indices())):
+        if len(indices):
+            raise ExportError(f"{name} with {what} features isn't supported")
+    raw = _catboost_json(step)
+    try:
+        loss = raw["model_info"]["params"]["loss_function"]["type"]
+    except (KeyError, TypeError):
+        raise ExportError(f"{name}: can't tell the model's loss function (its model_info has no params)") from None
+    if loss not in _CATBOOST_LOSSES[name]:
+        allowed = ", ".join(sorted(_CATBOOST_LOSSES[name]))
+        raise ExportError(f"{name} with loss_function {loss!r} isn't supported (supported: {allowed})")
+    if name == "CatBoostClassifier":
+        threshold = step.get_probability_threshold() if hasattr(step, "get_probability_threshold") else 0.5
+        if threshold != 0.5:
+            raise ExportError(
+                f"{name} with a probability threshold of {threshold!r} isn't supported: the runtime's predict is "
+                "the class with the largest probability"
+            )
+    info = raw.get("features_info", {})
+    if any(info.get(k) for k in ("text_features", "embedding_features", "estimated_features")):
+        raise ExportError(f"{name} with text or embedding features isn't supported")
+    features = {}
+    if info.get("float_features"):
+        features["float_features"] = [{k: f[k] for k in _CATBOOST_FLOAT_KEYS if k in f} for f in info["float_features"]]
+    if info.get("categorical_features"):
+        features["categorical_features"] = [
+            {k: f[k] for k in _CATBOOST_CAT_KEYS if k in f} for f in info["categorical_features"]
+        ]
+    if info.get("ctrs"):
+        features["ctrs"] = [{k: c[k] for k in _CATBOOST_CTR_KEYS if k in c} for c in info["ctrs"]]
+    model = {"features_info": features}
+    if "oblivious_trees" in raw:
+        model["oblivious_trees"] = [
+            {"splits": t.get("splits", []), "leaf_values": t["leaf_values"]} for t in raw["oblivious_trees"]
+        ]
+    else:
+        model["trees"] = [_catboost_tree(t) for t in raw.get("trees", [])]
+    if info.get("ctrs"):
+        used = {c["identifier"] for c in info["ctrs"]}
+        model["ctr_data"] = {k: v for k, v in (raw.get("ctr_data") or {}).items() if k in used}
+    scale, bias = raw.get("scale_and_bias", [1, [0]])
+    model["scale_and_bias"] = [scale, bias if isinstance(bias, list) else [bias]]
+    return {"type": name, "loss": loss, "model": _catboost_finite(model, name)}
 
 
 # --- 0.19: probabilistic models ---------------------------------------------

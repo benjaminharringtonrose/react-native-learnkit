@@ -18,7 +18,7 @@ As with forest, there's no other setup: rebuild the app (`npx react-native run-i
 
 ## Your model files stay as they are
 
-`loadModel` and the other loaders take what `save_model` writes, as forest's did: XGBoost JSON and UBJSON (`.ubj`) and LightGBM's model text, told apart by their first bytes. Every objective forest ran loads, including ranking, survival, `binary:hinge`, `multi:softmax` and multi-quantile models, and so do XGBoost files from before 3.0. See [XGBoost and LightGBM files](loading-models.md#xgboost-and-lightgbm-files).
+`loadModel` and the other loaders take what `save_model` writes, as forest's did: XGBoost JSON and UBJSON (`.ubj`) and LightGBM's model text, told apart by their first bytes. Every objective forest ran loads, including ranking, survival, `binary:hinge`, `multi:softmax` and multi-quantile models, and so do XGBoost files from before 3.0. See [XGBoost and LightGBM files](loading-models.md#xgboost-lightgbm-and-catboost-files).
 
 ```ts
 // forest

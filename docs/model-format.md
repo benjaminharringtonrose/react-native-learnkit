@@ -689,6 +689,45 @@ those categories. An unseen category is an error for XGBoost
 LightGBM (`unknown_value: null`), as LightGBM reads it. XGBoost keeps the
 categories in the model from 3.1; LightGBM in `pandas_categorical`.
 
+### CatBoost
+
+| `type` | Parameters | Output |
+| --- | --- | --- |
+| `CatBoostClassifier`, `CatBoostRegressor` | `loss`: the model's loss function (`Logloss`, `CrossEntropy`, `MultiClass`, `MultiClassOneVsAll` for a classifier; `RMSE`, `MAE`, `Quantile`, `LogLinQuantile`, `MAPE`, `Lq`, `Huber`, `Expectile`, `LogCosh`, `Poisson`, `Tweedie`, `MultiRMSE`, `MultiQuantile` for a regressor). `model`: CatBoost's own model, the object `save_model(path, format="json")` writes, of which the exporter keeps what is read: `features_info.float_features` (`feature_index`, `flat_feature_index`, `borders`, `has_nans`, `nan_value_treatment`), `features_info.categorical_features` (`feature_index`, `flat_feature_index`, and `values` when the feature is one-hot), `features_info.ctrs` (`identifier`, `elements`, `ctr_type`, `prior_numerator`, `prior_denomerator`, `shift`, `scale`, `target_border_idx`, `borders`), `oblivious_trees` (per tree `splits` and `leaf_values`) or, for `grow_policy` `Depthwise` and `Lossguide`, `trees` (nested nodes: `split`, `left`, `right`, or a leaf's `value`), `ctr_data` (per CTR identifier `hash_map`, `hash_stride`, `counter_denominator`) and `scale_and_bias` (`[scale, [a bias per output]]`) | CatBoost's arithmetic. A float feature is rounded to float32 and passes a border when `x > border`; NaN is below every border, or above every one when the feature has `has_nans` and `nan_value_treatment` `"AsTrue"` (`nan_mode="Max"`). A categorical feature is hashed (below); a one-hot split passes when the hash is its `value`. A CTR looks its key up in its table and gives `((count in class + prior_numerator) / (total + prior_denomerator) + shift) * scale` in float32, which passes a border when greater. A split names its feature and border by `split_index`, counted over the float features' borders, then the one-hot values, then the CTRs' borders. In a symmetric tree split `i` is bit `i` of the leaf's index; in the others a row goes right when the split passes. The raw score is `scale * (the leaves, added in tree order in double) + bias`, per output. `predict` is the raw score, its `exp` for `Poisson` and `Tweedie`, and for a classifier the class with the largest raw score (class 1 when a binary model's is above 0). `predict_proba`: `1 / (1 + exp(-raw))` for `Logloss`, `CrossEntropy` and each class of `MultiClassOneVsAll` (not normalised, as CatBoost), the softmax for `MultiClass`. `decision_function`: the raw scores (`prediction_type="RawFormulaVal"`). `apply` (symmetric trees only): each tree's leaf index, `calc_leaf_indexes` |
+
+A categorical feature's value is text. Its hash is the low 32 bits of
+CityHash64 (version 1.0, as in CatBoost's sources) of the text's UTF-8
+bytes; a whole number is hashed as its decimal digits, as CatBoost hashes an
+integer category. When the CatBoost model is the whole pipeline its
+categorical columns are `"category"` features (with no `categories` list):
+the app passes strings, and a category that was a whole number in training
+is passed as its digits (`"3"`). A string the model never saw matches no
+one-hot value and no CTR key, which is what CatBoost does with it. `null`
+there is an error, since CatBoost refuses a missing category. Behind other
+steps a categorical column holds numbers, which must be whole.
+
+A CTR's key combines its `elements` into one 64-bit hash, starting from 0:
+`h = M * (h + M * v)` with `M = 0x4906ba494954cb65`, for each categorical
+feature's hash (as a signed 32-bit number), then 1 or 0 for each float test
+(`x > border`), then for each one-hot test (hash equals `value`). A key
+missing from the table counts 0 of 0; for a `Counter` CTR, 0 of its
+`counter_denominator`. `ctr_type` is `Borders`, `Buckets`,
+`BinarizedTargetMeanValue` or `Counter`. GPU training's
+`FloatTargetMeanValue` and `FeatureFreq` are read as CatBoost's evaluator
+reads them (as `BinarizedTargetMeanValue` and `Counter`); CatBoost can't fit
+them on a CPU, so no parity fixture covers them.
+
+Raw scores match CatBoost bit for bit, and so do the outputs computed from
+them on the builds tested (macOS arm64). CatBoost's x86 builds use a
+vectorised `exp` for probabilities, so those are held to the parity
+tolerance, not to the bit. `scale` is `|bias| + |scale| * sum |leaf|` over
+the leaves a row reaches. The exporter refuses text and embedding features,
+other loss functions (ranking, `RMSEWithUncertainty`, the survival losses),
+and a classifier whose probability threshold isn't 0.5. `score` is accuracy
+for a classifier and scikit-learn's R² for a regressor; with several
+targets that is the mean of each target's R², where CatBoost's own `score`
+pools the targets.
+
 ### Naive Bayes
 
 `predict` picks the class with the largest joint log likelihood (`jll`), the

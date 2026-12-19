@@ -5,7 +5,7 @@
 Run fitted scikit-learn models and pipelines inside React Native apps, on
 the device, with the same outputs as Python. Every scikit-learn estimator
 that can work on new data is supported: 196 of the 209 in scikit-learn 1.10,
-plus XGBoost and LightGBM.
+plus XGBoost, LightGBM and CatBoost.
 
 - **React Native first.** A pure C++ TurboModule over JSI, for the New
   Architecture. Autolinks on iOS and Android; works in Expo development
@@ -44,7 +44,7 @@ default). With Expo, use a development build, not Expo Go.
 | Family | Models |
 |---|---|
 | Linear | every `sklearn.linear_model` estimator (the `*CV` variants, GLMs, robust and Bayesian regressors, SGD), single and multi-target |
-| Trees and ensembles | decision trees, random and extra forests, gradient and histogram gradient boosting, AdaBoost, bagging, voting, stacking, isolation forest; XGBoost and LightGBM model files, categorical and multi-output |
+| Trees and ensembles | decision trees, random and extra forests, gradient and histogram gradient boosting, AdaBoost, bagging, voting, stacking, isolation forest; XGBoost, LightGBM and CatBoost models and model files, categorical and multi-output |
 | Kernel and neighbour models | SVMs (`SVC`, `NuSVC`, `SVR`, one-class), k-nearest and radius neighbours, `NearestNeighbors`, local outlier factor, kernel ridge, label propagation |
 | Probabilistic | naive Bayes (all five), Gaussian processes (with `return_std` and `return_cov`), Gaussian mixtures, discriminant analysis, kernel density, covariance and elliptic envelope |
 | Neural networks | `MLPClassifier`, `MLPRegressor` |

@@ -35,7 +35,7 @@ const { model, error, loading } = useModelFromFile(fileUri);
 
 `useModel` reloads when `source` changes, so pass a stable value: an imported file or a memoized string, not an object built during render. `useModelFromFile` reloads when the path changes, and loads nothing for `null`, for example while a download is still running.
 
-## XGBoost and LightGBM files
+## XGBoost, LightGBM and CatBoost files
 
 The same functions load a model in its library's own format, as `save_model` writes it, without exporting it first:
 
@@ -44,6 +44,7 @@ The same functions load a model in its library's own format, as `save_model` wri
 | XGBoost | `booster.save_model("model.json")` | the imported object, the text, or a file |
 | XGBoost | `booster.save_model("model.ubj")` (UBJSON) | an `ArrayBuffer` or a file |
 | LightGBM | `booster.save_model("model.txt")` | the text, an `ArrayBuffer` or a file |
+| CatBoost | `model.save_model("model.json", format="json")` | the imported object, the text, or a file |
 
 The format is told from the first bytes. The model loads as the scikit-learn wrapper would run it:
 
@@ -51,8 +52,9 @@ The format is told from the first bytes. The model loads as the scikit-learn wra
 - `decisionFunction` gives the raw scores (XGBoost's `output_margin=True`, LightGBM's `raw_score=True`) and `apply` the leaf each tree reaches (XGBoost's `apply`, LightGBM's `pred_leaf=True`), for classifiers and regressors.
 - Features are named as the library names them: the names it was trained with, otherwise XGBoost's `f0`, `f1`, … or LightGBM's `Column_0`, `Column_1`, …. A `Float64Array` row takes them in order.
 - The objectives and settings supported are the ones in [Supported models](supported-models.md). A categorical split reads the category's integer code.
+- A CatBoost file loads by its loss function: `Logloss`, `CrossEntropy`, `MultiClass` and `MultiClassOneVsAll` as classifiers with the class names the file records, the regression losses as regressors (`Poisson` and `Tweedie` predict `exp` of the raw score, as `CatBoostRegressor` does). Features are named by the file's `feature_id`, otherwise `0`, `1`, …; a categorical feature takes a string (a whole-number category as its digits). CatBoost's binary `.cbm` isn't read: save as JSON, or export.
 - The file has no parity sample, so `selfTest()` throws and the hooks skip it. Export with learnkit-export to get one, or to run the model behind scikit-learn preprocessing.
-- To use only some boosting rounds, load with `{ iterationRange: [begin, end] }` (XGBoost's `iteration_range`); this works for exported models too.
+- To use only some boosting rounds, load with `{ iterationRange: [begin, end] }` (XGBoost's `iteration_range`, CatBoost's `ntree_start` and `ntree_end`); this works for exported models too.
 - Every model in react-native-forest's test suite loads and matches the library: forest's 51 models (every objective forest ran, legacy XGBoost JSON with boolean fields included), plus a `survival:aft` model, are in `test/library`, and the C++ tests check each one.
 
 ```ts

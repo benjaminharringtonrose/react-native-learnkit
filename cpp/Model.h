@@ -206,7 +206,7 @@ std::string readModelFile(const std::string& pathOrUri, std::string* resolvedPat
 std::shared_ptr<Model> loadModelFile(const std::string& pathOrUri, const std::string& expectedSha256 = "");
 
 // Keeps only boosting rounds [begin, end) of a model whose final step is
-// XGBoost or LightGBM (the iterationRange load option), right after loading
+// XGBoost, LightGBM or CatBoost (the iterationRange load option), right after loading
 // and before the model is shared. The parity sample, computed with every
 // round, is dropped. Throws for any other model or a range outside its rounds.
 void keepIterations(Model& m, double begin, double end);

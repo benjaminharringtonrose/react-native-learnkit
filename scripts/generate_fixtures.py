@@ -18,6 +18,7 @@ supported sklearn version and runs the C++ tests on them
 import argparse
 import json
 import inspect
+import re
 import sys
 import warnings
 from pathlib import Path
@@ -191,7 +192,7 @@ from sklearn.preprocessing import (
 )
 from sklearn.multiclass import OutputCodeClassifier, OneVsOneClassifier, OneVsRestClassifier
 from sklearn.experimental import enable_halving_search_cv  # noqa: F401
-from sklearn.metrics import f1_score, make_scorer
+from sklearn.metrics import f1_score, make_scorer, r2_score
 from sklearn.model_selection import GridSearchCV, HalvingRandomSearchCV, RandomizedSearchCV
 from sklearn.semi_supervised import LabelPropagation, LabelSpreading, SelfTrainingClassifier
 from sklearn.tree import ExtraTreeClassifier, ExtraTreeRegressor
@@ -205,9 +206,10 @@ from sklearn.svm import SVC, SVR, LinearSVC, LinearSVR, NuSVC, NuSVR, OneClassSV
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from learnkit_export import export, to_binary
-from learnkit_export._export import STAGED_METHODS, _clean_gpc, _final_and_input, _gpc_factor_needs_cleaning, _scored_sample, kneighbors_output, radius_neighbors_output, staged_output
+from learnkit_export._export import STAGED_METHODS, _catboost_categories, _clean_gpc, _final_and_input, _gpc_factor_needs_cleaning, _scored_sample, kneighbors_output, radius_neighbors_output, staged_output
 
-# XGBoost and LightGBM are optional: without them their fixtures are left out.
+# XGBoost, LightGBM and CatBoost are optional: without them their fixtures are
+# left out.
 # On macOS XGBoost needs an OpenMP runtime: `brew install libomp`, or point
 # DYLD_LIBRARY_PATH at the one scikit-learn's wheel ships (sklearn/.dylibs).
 try:
@@ -218,6 +220,10 @@ try:
     import lightgbm
 except Exception:  # ImportError, or OSError without OpenMP
     lightgbm = None
+try:
+    import catboost
+except Exception:
+    catboost = None
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE_ROWS = 40
@@ -478,6 +484,56 @@ def unseen(X):
     rows = X.iloc[:6].copy()
     rows["plan"] = ["platinum", None, "free", "trial", "pro", None]
     rows["region"] = ["eu", "antarctica", "moon", "us", None, "apac"]
+    return rows
+
+
+def catboost_churn(data=None):
+    """churn() as CatBoost takes it: no missing category (CatBoost refuses
+    one), and without the id column."""
+    X, y = data or churn()
+    X = X.drop(columns=["user_id"])
+    return X.assign(plan=X["plan"].fillna("none")), y
+
+
+def catboost_unseen(X):
+    """Rows with categories the model never saw: strings of every length
+    CatBoost's hash treats differently, and a whole number."""
+    rows = X.iloc[:8].copy()
+    rows["plan"] = ["platinum", "", "free", "trial", "pro", "a plan name of 17 to 32 bytes",
+                    "a plan name between thirty-three and sixty-four bytes long", "team"]
+    rows["region"] = ["eu", "antarctica", "moon", "us", "ünïcödé", "apac", "eu",
+                      "a region whose name goes well past sixty-four bytes, so that the long path of the hash runs"]
+    rows["tier"] = [1, 2, 99, 5, -4, 3, 1, 2]
+    return rows
+
+
+def shop_sales(n=500, seed=3):
+    """Sales whose size depends on pairs of categories and on a category
+    with a number, so that CatBoost combines features."""
+    rng = np.random.default_rng(seed)
+    shop = rng.integers(0, 7, n)
+    item = rng.integers(0, 6, n)
+    day = rng.choice(["mon", "sat", "sun"], n).astype(object)
+    price = rng.gamma(2.0, 10.0, n).round(2)
+    stock = rng.normal(0, 1, n).round(3)
+    pair = rng.normal(0, 1, (7, 6))[shop, item]
+    y = pair + np.where(day == "sat", 1, -1) * np.sign(stock) + (price > 20) * (item == 2) * 2 + rng.normal(0, 0.2, n)
+    X = pd.DataFrame({
+        "shop": np.array([f"shop {i}" for i in range(7)], dtype=object)[shop],
+        "item": np.array([f"item {i}" for i in range(6)], dtype=object)[item],
+        "day": day,
+        "price": price,
+        "stock": stock,
+    })
+    return X, pd.Series(y)
+
+
+def shop_unseen(X):
+    """Rows with a shop, an item or a day the model never saw."""
+    rows = X.iloc[:6].copy()
+    rows["shop"] = ["shop 0", "shop 99", "shop 3", "pop-up", "shop 5", "shop 6"]
+    rows["item"] = ["item 1", "item 2", "item 77", "item 4", "item 5", "gift card"]
+    rows["day"] = ["mon", "sat", "sun", "sat", "fri", "mon"]
     return rows
 
 
@@ -2235,6 +2291,69 @@ def fixtures():
         add("lgbm_linear_tree", lightgbm.LGBMRegressor(linear_tree=True, **lgb), diabetes(), extra=with_nan,
             native="txt")
         add("lgbm_linear_tree_missing", lightgbm.LGBMClassifier(linear_tree=True, **lgb), with_missing())
+    # CatBoost, from the library's own JSON model: float features (NaN by
+    # nan_mode), non-symmetric trees, each loss's outputs; categorical
+    # features as one-hot tests and as CTRs of every type the CPU trains,
+    # with unseen categories; behind other steps.
+    if catboost is not None:
+        cb = dict(iterations=40, depth=4, random_seed=0, verbose=0, thread_count=1, allow_writing_files=False)
+        cats = ["plan", "region", "device", "tier"]
+        churned = catboost_churn((churn()[0], (churn()[1] == "churn").astype(int)))
+        add("catboost_regressor", catboost.CatBoostRegressor(**cb), diabetes(), extra=with_nan, native="json")
+        add("catboost_regressor_missing", catboost.CatBoostRegressor(**cb), diabetes_missing())
+        add("catboost_regressor_nan_max", catboost.CatBoostRegressor(nan_mode="Max", **cb), diabetes_missing())
+        add("catboost_regressor_depthwise", catboost.CatBoostRegressor(grow_policy="Depthwise", **cb),
+            diabetes_missing())
+        add("catboost_regressor_lossguide", catboost.CatBoostRegressor(grow_policy="Lossguide", num_leaves=12, **cb),
+            diabetes(), extra=with_nan)
+        add("catboost_regressor_poisson", catboost.CatBoostRegressor(loss_function="Poisson", **cb), diabetes())
+        add("catboost_regressor_quantile", catboost.CatBoostRegressor(loss_function="Quantile:alpha=0.8", **cb),
+            diabetes())
+        add("catboost_two_targets", catboost.CatBoostRegressor(loss_function="MultiRMSE", **cb), two_targets(),
+            extra=with_nan)
+        add("catboost_classifier_binary", catboost.CatBoostClassifier(**cb), cancer_named(), extra=with_nan,
+            native="json")
+        add("catboost_classifier_missing", catboost.CatBoostClassifier(**cb), with_missing())
+        add("catboost_classifier_multiclass", catboost.CatBoostClassifier(**cb), iris_named(), native="json")
+        add("catboost_classifier_one_vs_all", catboost.CatBoostClassifier(loss_function="MultiClassOneVsAll", **cb),
+            iris())
+        add("catboost_classifier_lossguide", catboost.CatBoostClassifier(grow_policy="Lossguide", **cb), iris())
+        add("catboost_categories", catboost.CatBoostClassifier(cat_features=cats, **cb), churned,
+            extra=catboost_unseen, native="json")
+        add("catboost_categories_one_hot", catboost.CatBoostClassifier(cat_features=cats, one_hot_max_size=8, **cb),
+            churned, extra=catboost_unseen)
+        add("catboost_categories_regressor", catboost.CatBoostRegressor(cat_features=cats, **cb),
+            catboost_churn(churn_regression()), extra=catboost_unseen)
+        add("catboost_categories_multiclass", catboost.CatBoostClassifier(cat_features=cats, **cb),
+            catboost_churn(churn_three()), extra=catboost_unseen)
+        add("catboost_categories_depthwise",
+            catboost.CatBoostClassifier(cat_features=cats, grow_policy="Depthwise", **cb), churned,
+            extra=catboost_unseen)
+        add("catboost_ctr_buckets",
+            catboost.CatBoostRegressor(cat_features=cats, simple_ctr=["Buckets:TargetBorderCount=3"],
+                                       combinations_ctr=["Buckets:TargetBorderCount=3"], **cb),
+            catboost_churn(churn_regression()), extra=catboost_unseen)
+        add("catboost_ctr_borders",
+            catboost.CatBoostRegressor(cat_features=cats, simple_ctr=["Borders:TargetBorderCount=3"],
+                                       combinations_ctr=["Borders:TargetBorderCount=3"], **cb),
+            catboost_churn(churn_regression()), extra=catboost_unseen)
+        add("catboost_ctr_mean",
+            catboost.CatBoostClassifier(cat_features=cats, simple_ctr=["BinarizedTargetMeanValue"],
+                                        combinations_ctr=["BinarizedTargetMeanValue"], **cb),
+            churned, extra=catboost_unseen)
+        add("catboost_ctr_counter",
+            catboost.CatBoostClassifier(cat_features=cats, simple_ctr=["Counter"], combinations_ctr=["Counter"],
+                                        **cb),
+            churned, extra=catboost_unseen)
+        # Feature combinations: CTRs keyed by several categories, by tests on
+        # float features, and by one-hot values.
+        deep = {**cb, "depth": 6, "cat_features": ["shop", "item", "day"], "max_ctr_complexity": 4}
+        add("catboost_ctr_combinations", catboost.CatBoostRegressor(**deep), shop_sales(), extra=shop_unseen)
+        add("catboost_ctr_combinations_one_hot", catboost.CatBoostRegressor(one_hot_max_size=6, **deep),
+            shop_sales(), extra=shop_unseen)
+        add("catboost_ctr_combinations_classifier", catboost.CatBoostClassifier(one_hot_max_size=3, **deep),
+            (shop_sales()[0], (shop_sales()[1] > 0).astype(int)), extra=shop_unseen)
+        add("catboost_scaled", make_pipeline(StandardScaler(), catboost.CatBoostRegressor(**cb)), diabetes())
 
     # Packed arrays (export(..., packed=True), schema_version 2): the same
     # answers from base64 lists. Trees (i32 node indices, f64 thresholds),
@@ -2445,6 +2564,8 @@ def score_targets(model, rows, doc):
     if task not in ("classification", "regression", "anomaly_detection"):
         return None
     pred = np.asarray(model.predict(rows))
+    if doc["steps"][-1]["type"] == "CatBoostClassifier":
+        pred = pred.reshape(-1)  # CatBoost gives several classes' labels as a column
     if task == "anomaly_detection":
         return np.where(np.arange(len(pred)) % 3 == 0, -pred, pred)
     if task == "classification":
@@ -2498,12 +2619,16 @@ def score_output(model, rows, doc):
     takes sample_weight, {"weights", "weighted"}."""
     if not scored(doc) or not hasattr(model, "score"):
         return None
-    rows = _scored_sample(rows, pd)  # as the sample's outputs: whole numbers as float64
+    if not _catboost_categories(model):  # CatBoost takes a whole-number category as it is
+        rows = _scored_sample(rows, pd)  # as the sample's outputs: whole numbers as float64
     if _gpc_factor_needs_cleaning(model):
         model = _clean_gpc(model)  # as the exporter scores it (and the runtime computes)
     y = score_targets(model, rows, doc)
+    # A CatBoost regressor with several targets: CatBoost's own score pools
+    # them; the runtime gives scikit-learn's R^2, each target's, averaged.
+    pooled = doc["steps"][-1]["type"] == "CatBoostRegressor" and doc["output"].get("targets", 1) > 1
     try:
-        value = float(model.score(rows, y))
+        value = float(r2_score(y, model.predict(rows)) if pooled else model.score(rows, y))
     except (ValueError, TypeError) as e:  # what scikit-learn itself refuses
         print(f"  score skipped ({doc['steps'][-1]['type']}): {e}")
         return None
@@ -2533,6 +2658,7 @@ BINARY = (
     "hist_gradient_boosting_categorical",
     "xgb_classifier_multiclass",
     "lgbm_classifier_multiclass",
+    "catboost_categories",
     "mlp_classifier_relu",
     "svc_rbf_probability",
     "tfidf_logistic",
@@ -2576,11 +2702,21 @@ def generate(out_dir):
                 raise SystemExit(f"{name}: nothing was packed")
             if native:
                 path = str(out_dir / f"{name}.model.{native}")
-                booster = final.booster_ if hasattr(final, "booster_") else final.get_booster()
-                booster.save_model(path)
+                if type(final).__name__.startswith("CatBoost"):
+                    final.save_model(path, format="json")
+                    # CatBoost stamps each file with a new id and the time:
+                    # blanked, so that the file is the same from run to run.
+                    text = Path(path).read_text()
+                    for key in ("model_guid", "train_finish_time"):
+                        text, found = re.subn(rf'("{key}":\s*")[^"]*"', r'\1"', text)
+                        assert found == 1, f"{name}: CatBoost's JSON has {found} {key} fields"
+                    Path(path).write_text(text)
+                else:
+                    booster = final.booster_ if hasattr(final, "booster_") else final.get_booster()
+                    booster.save_model(path)
             names.append(name)
     # XGBoost's and LightGBM's fixtures are skipped where they aren't installed.
-    missing = {n for n in set(BINARY) - set(names) if not n.startswith(("xgb_", "lgbm_"))}
+    missing = {n for n in set(BINARY) - set(names) if not n.startswith(("xgb_", "lgbm_", "catboost_"))}
     if missing:
         raise SystemExit(f"BINARY names fixtures that don't exist: {sorted(missing)}")
     return names
