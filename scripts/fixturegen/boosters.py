@@ -47,7 +47,8 @@ def add_fixtures(add):
             xgboost.XGBRegressor(objective="reg:quantileerror", quantile_alpha=[0.1, 0.5, 0.9], **xgb), diabetes(),
             extra=with_nan)
         add("xgb_regressor_cox", xgboost.XGBRegressor(objective="survival:cox", **xgb), survival(), extra=with_nan)
-        linear = dict(booster="gblinear", n_estimators=40, random_state=0)
+        # One thread: the default shotgun updater is parallel, so not repeatable with more.
+        linear = dict(booster="gblinear", n_estimators=40, random_state=0, n_jobs=1)
         add("xgb_gblinear", xgboost.XGBRegressor(**linear), diabetes(), extra=with_nan, native="json")
         add("xgb_gblinear_coord_descent",
             xgboost.XGBRegressor(updater="coord_descent", feature_selector="greedy", top_k=4, **linear), diabetes())
