@@ -55,7 +55,7 @@ The standalone driver mutates the test models in ways aimed at the format: edge-
 
 ## Fixtures
 
-`scripts/generate_fixtures.py` fits small models that cover each step's parameters and edge cases, and exports each with a sample. The C++ tests check every fixture three ways:
+`scripts/generate_fixtures.py` fits small models that cover each step's parameters and edge cases, and exports each with a sample. The cases are in `scripts/fixturegen/`, a module per family. The C++ tests check every fixture three ways:
 
 - `selfTest()` passes;
 - every method gives the same bits for the whole sample as for each row alone;
@@ -99,6 +99,6 @@ A new scikit-learn class touches both sides of the format:
 1. **The exporter:** an export function in its family's module under `python/learnkit_export/_steps/` (named after the C++ file, such as `trees.py`), registered with `@register`.
 2. **The runtime:** a factory in `cpp/` registered in `stepKinds()` in `cpp/Model.cpp`. A test checks that the two registries agree.
 3. **The spec:** its parameters and formula in [Model file format](model-format.md#steps), and a row in [Supported models](supported-models.md).
-4. **Fixtures:** cases in `scripts/generate_fixtures.py` covering its parameters, then regenerate.
+4. **Fixtures:** cases in its family's module under `scripts/fixturegen/` covering its parameters, then regenerate.
 
 Repeat the scikit-learn arithmetic in the same order, and add `#pragma clang fp contract(off)` to a new step file. A new `.cpp` file goes into `cpp/sources.cmake`, which every CMake build includes; configuring fails on a file it doesn't list.

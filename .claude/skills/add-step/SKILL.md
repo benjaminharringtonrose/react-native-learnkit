@@ -118,9 +118,15 @@ def _new_step(step):
 
 Check: `npm run test:cpp` builds and passes (no fixtures for it yet).
 
-## 3. Fixtures (`scripts/generate_fixtures.py`)
+## 3. Fixtures (`scripts/fixturegen/`)
 
-Add cases in `fixtures()` with `add(name, model, data, extra)`:
+Add cases in the family's module (`scripts/fixturegen/trees.py`, ...: the
+same names as the exporter's), inside its `add_fixtures(add)`, with
+`add(name, model, data, extra)`. The datasets and row helpers are in
+`fixturegen/data.py`; a helper two families share goes there too, not
+inside one `add_fixtures` (a local helper shadowing a `data.py` one is how
+the LightGBM pandas fixtures got the wrong sample rows before the split).
+A new family module is called from `fixturegen/__init__.py`.
 
 - the defaults on a real dataset (`diabetes()`, `cancer()`, `iris()`, or
   `churn()` for string categories);

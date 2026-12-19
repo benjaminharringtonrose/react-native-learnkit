@@ -1,0 +1,80 @@
+"""CatBoost, from its own JSON model."""
+
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+try:
+    import catboost
+except Exception:
+    catboost = None
+
+from .data import (
+    cancer_named, catboost_churn, catboost_unseen, churn, churn_regression, churn_three, diabetes,
+    diabetes_missing, iris, iris_named, shop_sales, shop_unseen, two_targets, with_missing, with_nan,
+)
+
+
+def add_fixtures(add):
+    """CatBoost, from its own JSON model."""
+    # CatBoost, from the library's own JSON model: float features (NaN by
+    # nan_mode), non-symmetric trees, each loss's outputs; categorical
+    # features as one-hot tests and as CTRs of every type the CPU trains,
+    # with unseen categories; behind other steps.
+    if catboost is not None:
+        cb = dict(iterations=40, depth=4, random_seed=0, verbose=0, thread_count=1, allow_writing_files=False)
+        cats = ["plan", "region", "device", "tier"]
+        churned = catboost_churn((churn()[0], (churn()[1] == "churn").astype(int)))
+        add("catboost_regressor", catboost.CatBoostRegressor(**cb), diabetes(), extra=with_nan, native="json")
+        add("catboost_regressor_missing", catboost.CatBoostRegressor(**cb), diabetes_missing())
+        add("catboost_regressor_nan_max", catboost.CatBoostRegressor(nan_mode="Max", **cb), diabetes_missing())
+        add("catboost_regressor_depthwise", catboost.CatBoostRegressor(grow_policy="Depthwise", **cb),
+            diabetes_missing())
+        add("catboost_regressor_lossguide", catboost.CatBoostRegressor(grow_policy="Lossguide", num_leaves=12, **cb),
+            diabetes(), extra=with_nan)
+        add("catboost_regressor_poisson", catboost.CatBoostRegressor(loss_function="Poisson", **cb), diabetes())
+        add("catboost_regressor_quantile", catboost.CatBoostRegressor(loss_function="Quantile:alpha=0.8", **cb),
+            diabetes())
+        add("catboost_two_targets", catboost.CatBoostRegressor(loss_function="MultiRMSE", **cb), two_targets(),
+            extra=with_nan)
+        add("catboost_classifier_binary", catboost.CatBoostClassifier(**cb), cancer_named(), extra=with_nan,
+            native="json")
+        add("catboost_classifier_missing", catboost.CatBoostClassifier(**cb), with_missing())
+        add("catboost_classifier_multiclass", catboost.CatBoostClassifier(**cb), iris_named(), native="json")
+        add("catboost_classifier_one_vs_all", catboost.CatBoostClassifier(loss_function="MultiClassOneVsAll", **cb),
+            iris())
+        add("catboost_classifier_lossguide", catboost.CatBoostClassifier(grow_policy="Lossguide", **cb), iris())
+        add("catboost_categories", catboost.CatBoostClassifier(cat_features=cats, **cb), churned,
+            extra=catboost_unseen, native="json")
+        add("catboost_categories_one_hot", catboost.CatBoostClassifier(cat_features=cats, one_hot_max_size=8, **cb),
+            churned, extra=catboost_unseen)
+        add("catboost_categories_regressor", catboost.CatBoostRegressor(cat_features=cats, **cb),
+            catboost_churn(churn_regression()), extra=catboost_unseen)
+        add("catboost_categories_multiclass", catboost.CatBoostClassifier(cat_features=cats, **cb),
+            catboost_churn(churn_three()), extra=catboost_unseen)
+        add("catboost_categories_depthwise",
+            catboost.CatBoostClassifier(cat_features=cats, grow_policy="Depthwise", **cb), churned,
+            extra=catboost_unseen)
+        add("catboost_ctr_buckets",
+            catboost.CatBoostRegressor(cat_features=cats, simple_ctr=["Buckets:TargetBorderCount=3"],
+                                       combinations_ctr=["Buckets:TargetBorderCount=3"], **cb),
+            catboost_churn(churn_regression()), extra=catboost_unseen)
+        add("catboost_ctr_borders",
+            catboost.CatBoostRegressor(cat_features=cats, simple_ctr=["Borders:TargetBorderCount=3"],
+                                       combinations_ctr=["Borders:TargetBorderCount=3"], **cb),
+            catboost_churn(churn_regression()), extra=catboost_unseen)
+        add("catboost_ctr_mean",
+            catboost.CatBoostClassifier(cat_features=cats, simple_ctr=["BinarizedTargetMeanValue"],
+                                        combinations_ctr=["BinarizedTargetMeanValue"], **cb),
+            churned, extra=catboost_unseen)
+        add("catboost_ctr_counter",
+            catboost.CatBoostClassifier(cat_features=cats, simple_ctr=["Counter"], combinations_ctr=["Counter"],
+                                        **cb),
+            churned, extra=catboost_unseen)
+        # Feature combinations: CTRs keyed by several categories, by tests on
+        # float features, and by one-hot values.
+        deep = {**cb, "depth": 6, "cat_features": ["shop", "item", "day"], "max_ctr_complexity": 4}
+        add("catboost_ctr_combinations", catboost.CatBoostRegressor(**deep), shop_sales(), extra=shop_unseen)
+        add("catboost_ctr_combinations_one_hot", catboost.CatBoostRegressor(one_hot_max_size=6, **deep),
+            shop_sales(), extra=shop_unseen)
+        add("catboost_ctr_combinations_classifier", catboost.CatBoostClassifier(one_hot_max_size=3, **deep),
+            (shop_sales()[0], (shop_sales()[1] > 0).astype(int)), extra=shop_unseen)
+        add("catboost_scaled", make_pipeline(StandardScaler(), catboost.CatBoostRegressor(**cb)), diabetes())

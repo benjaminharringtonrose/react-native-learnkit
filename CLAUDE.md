@@ -66,7 +66,7 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `test/format/` | Hand-written format test files (not generated) |
 | `test/library/` | react-native-forest's test models, saved by XGBoost and LightGBM themselves, with the libraries' outputs (`*.expected.json`); `scripts/generate_library_fixtures.py` writes them, and `learnkit_test` checks every one (`--library DIR` alone) |
 | `test/compat/` | Files written by every released learnkit-export (`<version>/*.lk.json`, with samples), from `scripts/generate_compat_files.py` (each version in a `uv` environment; `.venv/bin/python`); `learnkit_test`'s fourth argument checks each as a fixture, so no runtime change breaks a file apps ship. Committed once per release, never regenerated; a Python test wants a folder for every released version |
-| `test/fixtures/` | Parity fixtures from `scripts/generate_fixtures.py` (sklearn 1.10); never hand-edit, regenerate. `<name>.expected.json` holds scikit-learn's outputs for the methods the runtime adds beyond a file's (`predict_log_proba`, `inverse_transform`, `decision_path`, `kneighbors`, `radius_neighbors`, the `staged_*` methods, `predict_std`, `predict_cov` (row i: its covariance with each row); `deriveMethods()` in `cpp/Model.cpp`): a file can't list them, since older runtimes refuse unknown methods. `inverse_transform`'s is of the sample's `transform` output, a category as its string. `learnkit_test` adds them to the sample; the JSI and web checks read them too |
+| `test/fixtures/` | Parity fixtures from `scripts/generate_fixtures.py` (sklearn 1.10; the cases are in `scripts/fixturegen/`, a module per family with `add_fixtures(add)`, the datasets in `data.py`, fitting and writing in `writer.py`); never hand-edit, regenerate. `<name>.expected.json` holds scikit-learn's outputs for the methods the runtime adds beyond a file's (`predict_log_proba`, `inverse_transform`, `decision_path`, `kneighbors`, `radius_neighbors`, the `staged_*` methods, `predict_std`, `predict_cov` (row i: its covariance with each row); `deriveMethods()` in `cpp/Model.cpp`): a file can't list them, since older runtimes refuse unknown methods. `inverse_transform`'s is of the sample's `transform` output, a category as its string. `learnkit_test` adds them to the sample; the JSI and web checks read them too |
 | `docs/` | The documentation site's pages (front matter `title`, `group`), including `model-format.md` (the file spec) and `supported-models.md`; `docs/site/` holds its CSS and JS. `npm run docs:build` (`scripts/build-docs.mjs`) builds `build/docs/index.html` and fails on broken links; `.github/workflows/docs.yml` publishes it to GitHub Pages from `main` |
 
 ## Commands
@@ -100,7 +100,7 @@ cmake -S test/fuzz -B build/fuzz && cmake --build build/fuzz -j && ASAN_OPTIONS=
   sources, sync for small work and `*Async` for anything heavy.
 - **Parity is the product.** Outputs must match scikit-learn within the rule in
   `docs/model-format.md` ("Parity"); transforms bit-identical. Every supported
-  step gets parity fixtures in `scripts/generate_fixtures.py`. Steps work one
+  step gets parity fixtures in `scripts/fixturegen/` (its family's module). Steps work one
   row at a time so every path (batch, single row, async) gives the same bits.
 - **Repeat sklearn's arithmetic.** Same operations in the same order
   (`x -= mean; x /= scale`), no fused multiply-add: `-ffp-contract=off` in the
