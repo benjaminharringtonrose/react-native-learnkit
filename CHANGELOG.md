@@ -1,6 +1,45 @@
 # Changelog
 
-## Unreleased
+## 0.22.0
+
+Every option: the settings of the models 0.21 ran that it refused now run too, and
+no refusal is left that a later release would lift. Each refusal now gives a reason
+(`ExportError.reason`), and none is `not_yet` (#123 to #139).
+
+Files written for 0.21 load in 0.22.0. The schema version is now 5, but only a file that
+uses one of 0.22's new options is written as version 5 (character n-grams, `strip_accents`,
+`fit_dtype`, boolean labels, and the new optional fields named below); older runtimes
+refuse those, as they would compute something else. Every other file keeps its version and
+still loads in older runtimes. learnkit-export 0.22.0 exports everything below; its
+`ExportError` now needs `reason=` when constructed.
+
+### Exporting and API
+
+- Every `ExportError` (and `UnsupportedStepError`) has a `reason`, one of
+  `learnkit_export.errors.REASONS`: `python_code`, `random`, `training_only`,
+  `not_recorded`, `unmatchable`, `limit`, `invalid` or `not_yet`, so a program
+  can tell a refusal that will stay from one a later release lifts. The
+  supported-models page lists what the exporter refuses for good and, from a
+  list a test keeps in step with the exporter, what isn't supported yet.
+  `ExportError` now needs `reason=` when constructed. By the end of 0.22 no
+  refusal is `not_yet` (the reason stays, so code checking for it keeps
+  working), and a test keeps it that way.
+- Booleans. A classifier fitted on boolean labels exports: `classes` is
+  `[false, true]` and `predict` gives `true` and `false` (`ClassLabel` now
+  includes `boolean`). Such a file is `schema_version` 5, because older
+  runtimes would read the labels as 0 and 1. Rows may hold `true` and `false`
+  in number features, read as 1 and 0 as numpy reads them, so a boolean
+  column, and an encoder fitted on one (its categories are written as 0 and
+  1), takes either (`FeatureValue` now includes `boolean`).
+- A classifier fitted on one class exports as the `DummyClassifier` it amounts
+  to: `predict` gives the class, and `predict_proba` is 1 where scikit-learn's
+  is one column of 1. `OneVsRestClassifier` and `OutputCodeClassifier` members
+  whose column was constant in training export too, as a `DummyClassifier`
+  with a new optional `decision` field (`schema_version` 5).
+- `predict_log_proba` is derived only where the file lists `predict_proba`, as
+  `inspectModel` already assumed.
+
+### Text
 
 - Text vectorizers (`CountVectorizer`, `TfidfVectorizer`, `HashingVectorizer`) with
   `analyzer="char"` or `"char_wb"`: character n-grams, after lowercasing and with runs of
@@ -20,6 +59,20 @@
   possessive repeats are refused by name, on both sides (two capturing groups, which
   scikit-learn refuses, as `invalid`). Older runtimes refuse these patterns by name, so the
   file keeps its `schema_version`.
+- Text and dictionary vectorizers with `dtype=np.float32`
+  (`CountVectorizer`, `TfidfVectorizer`, `HashingVectorizer`,
+  `FeatureHasher`, `DictVectorizer`), and `TfidfTransformer` fitted on
+  float32 counts: the outputs are rounded to float32 where scikit-learn
+  stores them (TF-IDF's norms sum in double and square in float32, as
+  scikit-learn does), with `"fit_dtype": "float32"`. `float16` is refused as
+  `unmatchable`.
+- `DictVectorizer` values that are lists of strings, each string counted as
+  scikit-learn counts it. A key the sample gives lists is a `"hashed"`
+  feature, which takes a list in the app; an optional hashed feature is new,
+  so older runtimes refuse such a file.
+
+### XGBoost, LightGBM and CatBoost
+
 - Rankers: `XGBRanker`, `LGBMRanker` and `CatBoostRanker` (every ranking objective and loss
   their libraries fit). `predict` is the raw score, one per row; the file's task is
   `regression`, without `score`, which for a ranker is a ranking metric over query groups.
@@ -29,17 +82,29 @@
   (their `predict_proba` as the wrapper gives it, behind a new optional `probabilities` field
   for the last two), and `XGBRegressor` with several quantiles (`reg:quantileerror`) and
   `survival:cox`. XGBoost's own `gblinear` files load too.
+- XGBoost's `missing`: a model fitted with `missing=-999.0` or `0.0` treats
+  that value in a row as missing, compared in float32 as XGBoost does (a new
+  optional `missing` field, `schema_version` 5). An infinite `missing` is
+  refused (`limit`): the file holds no infinities.
 - CatBoost: a classifier's probability threshold (`set_probability_threshold`, a
   new optional `probability_threshold` field; such a file is `schema_version` 5,
   as an older runtime would predict at 0.5), also from CatBoost's own JSON, and
   `CatBoostRegressor` with `RMSEWithUncertainty` (`predict` gives the mean and
   the variance; no `score`). Text and embedding features stay refused: CatBoost
   saves those models only in its binary format, and the message now says so.
+- More CatBoost losses: `Focal`, `MultiLogloss` and `MultiCrossEntropy`
+  (multilabel: a probability per label, `predict` 1 where the raw score is
+  positive), and the regressors' `Cox`, `SurvivalAft`, `RMSPE` and
+  `MultiRMSEWithMissingValues`. A custom objective is refused as
+  `python_code`.
 - XGBoost and LightGBM models fitted on pandas categorical columns may come
   after other steps, such as a `ColumnTransformer` with pandas output that
   scales the numbers and passes the category columns through: the step that
   codes the categories goes right before the booster. The files use no new
   fields, so runtimes from 0.20 on run them too.
+
+### Fitted on other data
+
 - Models fitted on a sparse matrix export, such as an SVM or k-neighbours
   model after a `TfidfVectorizer`: the kernel SVMs, the k-neighbours and
   radius models, `LocalOutlierFactor`, `NearestNeighbors`, the neighbour
@@ -55,52 +120,25 @@
   still computes in float64. The neighbour models need no mark: scikit-learn
   measures their distances in float64. Still refused: `PowerTransformer`,
   `IsotonicRegression` and a neighbour regressor with float32 targets.
+
+### More models and options
+
 - `TransformedTargetRegressor` with several targets: the regressor predicts
   one value per target, and each inverse operation's value may be one per
   target (a new optional `targets` field; older runtimes refuse the file).
+- `TransformedTargetRegressor` with any transformer that has an
+  `inverse_transform` the runtime runs (`PowerTransformer`,
+  `QuantileTransformer`, `PCA`, a `Pipeline` of them, ...): a new optional
+  `transformer` field holds its steps, run backwards on the predictions
+  (`schema_version` 5).
 - `GradientBoostingClassifier` and `GradientBoostingRegressor` with an
   estimator or a `Pipeline` as `init`: the estimator is nested in the
   step as `init_estimator`, with the loss's link (`init_link`), and runs on
   float32 rows as in scikit-learn, so the file is held to float32's
   precision. Older runtimes refuse it.
-- Gaussian processes with `Matern` of any `nu` up to 100, through the
-  runtime's own modified Bessel function (within 1e-11 of scipy's).
-- The neighbour models, `LocalOutlierFactor`, `NearestNeighbors` and
-  `KernelDensity` with the metrics `seuclidean` (`V`), `mahalanobis` (`VI`,
-  or `V` inverted by the exporter) and `haversine`.
-- `RadiusNeighborsClassifier` with an `outlier_label` that isn't one of its
-  classes: the label joins `output.classes`, and the file has no
-  `predict_proba` (scikit-learn's gives that row zeros).
-- `MissingIndicator` on string columns, with NaN or a string as
-  `missing_values`.
-- `PCA` and `FactorAnalysis` at the end of a model of transformers get
-  `score_samples` and `score` (the Gaussian log-likelihood and its mean),
-  from a new optional `score_samples` field (older runtimes ignore it).
-- `FunctionTransformer` with `np.arcsin`, `np.arccos`, `np.arccosh`,
-  `np.arctanh`, `np.reciprocal`, `np.positive`, `np.fabs`, `np.deg2rad` /
-  `np.radians`, `np.rad2deg` / `np.degrees`, and scipy's `expit` and
-  `logit`.
-- `DictVectorizer` values that are lists of strings, each string counted as
-  scikit-learn counts it. A key the sample gives lists is a `"hashed"`
-  feature, which takes a list in the app; an optional hashed feature is new,
-  so older runtimes refuse such a file.
-- Sparse coding with `transform_algorithm="lasso_cd"` stays refused, with a
-  clearer reason: scikit-learn's coordinate descent stops well short of the
-  lasso solution by rules that changed in each of 1.8, 1.9 and 1.10.
-- Booleans. A classifier fitted on boolean labels exports: `classes` is
-  `[false, true]` and `predict` gives `true` and `false` (`ClassLabel` now
-  includes `boolean`). Such a file is `schema_version` 5, because older
-  runtimes would read the labels as 0 and 1. Rows may hold `true` and `false`
-  in number features, read as 1 and 0 as numpy reads them, so a boolean
-  column, and an encoder fitted on one (its categories are written as 0 and
-  1), takes either (`FeatureValue` now includes `boolean`).
-- A classifier fitted on one class exports as the `DummyClassifier` it amounts
-  to: `predict` gives the class, and `predict_proba` is 1 where scikit-learn's
-  is one column of 1. `OneVsRestClassifier` and `OutputCodeClassifier` members
-  whose column was constant in training export too, as a `DummyClassifier`
-  with a new optional `decision` field (`schema_version` 5).
-- `predict_log_proba` is derived only where the file lists `predict_proba`, as
-  `inspectModel` already assumed.
+- `CalibratedClassifierCV(method="temperature")` with a fold that lacked a
+  class is refused as `invalid`, not `not_yet`: scikit-learn's own
+  `predict_proba` then has fewer columns than classes.
 - More models with several outputs: the k-neighbours and radius regressors
   fitted on several targets (a copy per target), `DummyClassifier` fitted on
   several columns or on a sparse `y` (a copy per output), and
@@ -132,39 +170,34 @@
   `outlier_zeros` and, for a stacking member read through `predict`,
   `outlier_value`; `schema_version` 5). Hard voting on one is refused as
   `invalid`, since scikit-learn can't decode its label either.
-- Every `ExportError` (and `UnsupportedStepError`) has a `reason`, one of
-  `learnkit_export.errors.REASONS`: `python_code`, `random`, `training_only`,
-  `not_recorded`, `unmatchable`, `limit`, `invalid` or `not_yet`, so a program
-  can tell a refusal that will stay from one a later release lifts. The
-  supported-models page lists what the exporter refuses for good and, from a
-  list a test keeps in step with the exporter, what isn't supported yet.
-  `ExportError` now needs `reason=` when constructed. By the end of 0.22 no
-  refusal is `not_yet` (the reason stays, so code checking for it keeps
-  working), and a test keeps it that way.
-- XGBoost's `missing`: a model fitted with `missing=-999.0` or `0.0` treats
-  that value in a row as missing, compared in float32 as XGBoost does (a new
-  optional `missing` field, `schema_version` 5). An infinite `missing` is
-  refused (`limit`): the file holds no infinities.
-- Text and dictionary vectorizers with `dtype=np.float32`
-  (`CountVectorizer`, `TfidfVectorizer`, `HashingVectorizer`,
-  `FeatureHasher`, `DictVectorizer`), and `TfidfTransformer` fitted on
-  float32 counts: the outputs are rounded to float32 where scikit-learn
-  stores them (TF-IDF's norms sum in double and square in float32, as
-  scikit-learn does), with `"fit_dtype": "float32"`. `float16` is refused as
-  `unmatchable`.
-- `TransformedTargetRegressor` with any transformer that has an
-  `inverse_transform` the runtime runs (`PowerTransformer`,
-  `QuantileTransformer`, `PCA`, a `Pipeline` of them, ...): a new optional
-  `transformer` field holds its steps, run backwards on the predictions
-  (`schema_version` 5).
-- `CalibratedClassifierCV(method="temperature")` with a fold that lacked a
-  class is refused as `invalid`, not `not_yet`: scikit-learn's own
-  `predict_proba` then has fewer columns than classes.
-- More CatBoost losses: `Focal`, `MultiLogloss` and `MultiCrossEntropy`
-  (multilabel: a probability per label, `predict` 1 where the raw score is
-  positive), and the regressors' `Cox`, `SurvivalAft`, `RMSPE` and
-  `MultiRMSEWithMissingValues`. A custom objective is refused as
-  `python_code`.
+- `RadiusNeighborsClassifier` with an `outlier_label` that isn't one of its
+  classes: the label joins `output.classes`, and the file has no
+  `predict_proba` (scikit-learn's gives that row zeros).
+- Gaussian processes with `Matern` of any `nu` up to 100, through the
+  runtime's own modified Bessel function (within 1e-11 of scipy's).
+- The neighbour models, `LocalOutlierFactor`, `NearestNeighbors` and
+  `KernelDensity` with the metrics `seuclidean` (`V`), `mahalanobis` (`VI`,
+  or `V` inverted by the exporter) and `haversine`.
+- `MissingIndicator` on string columns, with NaN or a string as
+  `missing_values`.
+- `PCA` and `FactorAnalysis` at the end of a model of transformers get
+  `score_samples` and `score` (the Gaussian log-likelihood and its mean),
+  from a new optional `score_samples` field (older runtimes ignore it).
+- `FunctionTransformer` with `np.arcsin`, `np.arccos`, `np.arccosh`,
+  `np.arctanh`, `np.reciprocal`, `np.positive`, `np.fabs`, `np.deg2rad` /
+  `np.radians`, `np.rad2deg` / `np.degrees`, and scipy's `expit` and
+  `logit`.
+- Sparse coding with `transform_algorithm="lasso_cd"` stays refused, with a
+  clearer reason: scikit-learn's coordinate descent stops well short of the
+  lasso solution by rules that changed in each of 1.8, 1.9 and 1.10.
+
+### Docs and tooling
+
+- The file format's step reference is a page per family (`docs/format/`), each step with
+  a heading and its fields (#122).
+- Docs site: the search box fits on phones and keeps its colours when focused (#129).
+- CI runs the sanitizers and the fuzzers side by side (#130); the C++ and exporter tests
+  are a file per area (#119, #120); compatibility files from learnkit-export 0.21.0 (#121).
 
 ## 0.21.0
 
