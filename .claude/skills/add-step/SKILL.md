@@ -109,8 +109,8 @@ def _new_step(step):
   needed features a row may leave out, `optionalFeatures`), that's a file
   format and native API change: the "format has two sides" and "Native API
   changes touch seven places" rules in CLAUDE.md apply, web included.
-- A new `.cpp` file goes into `cpp/CMakeLists.txt`, `test/cpp/CMakeLists.txt`,
-  `test/jsi/CMakeLists.txt` and `test/fuzz/CMakeLists.txt`. Keep it C++17.
+- A new `.cpp` file goes into `cpp/sources.cmake` (`LEARNKIT_CORE_SOURCES`),
+  which all four CMake builds include. Keep it C++17.
 
 Check: `npm run test:cpp` builds and passes (no fixtures for it yet).
 

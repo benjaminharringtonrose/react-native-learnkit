@@ -16,33 +16,8 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 set(LEARNKIT_CPP ${CMAKE_CURRENT_SOURCE_DIR}/../../cpp)
-set(LEARNKIT_CORE
-  ${LEARNKIT_CPP}/JsonValue.cpp
-  ${LEARNKIT_CPP}/Model.cpp
-  ${LEARNKIT_CPP}/Clustering.cpp
-  ${LEARNKIT_CPP}/Decomposition.cpp
-  ${LEARNKIT_CPP}/Projections.cpp
-  ${LEARNKIT_CPP}/Solvers.cpp
-  ${LEARNKIT_CPP}/Probabilistic.cpp
-  ${LEARNKIT_CPP}/GaussianProcess.cpp
-  ${LEARNKIT_CPP}/Preprocessing.cpp
-  ${LEARNKIT_CPP}/Steps.cpp
-  ${LEARNKIT_CPP}/Trees.cpp
-  ${LEARNKIT_CPP}/Encoders.cpp
-  ${LEARNKIT_CPP}/Ensembles.cpp
-  ${LEARNKIT_CPP}/NaiveBayes.cpp
-  ${LEARNKIT_CPP}/Imputers.cpp
-  ${LEARNKIT_CPP}/Neighbors.cpp
-  ${LEARNKIT_CPP}/Svm.cpp
-  ${LEARNKIT_CPP}/Mlp.cpp
-  ${LEARNKIT_CPP}/Boosters.cpp
-  ${LEARNKIT_CPP}/CatBoost.cpp
-  ${LEARNKIT_CPP}/Inference.cpp
-  ${LEARNKIT_CPP}/Inspect.cpp
-  ${LEARNKIT_CPP}/Packed.cpp
-  ${LEARNKIT_CPP}/Sha256.cpp
-  ${LEARNKIT_CPP}/Text.cpp
-  ${LEARNKIT_CPP}/Vectorizers.cpp)
+include(${LEARNKIT_CPP}/sources.cmake)
+set(LEARNKIT_CORE ${LEARNKIT_CORE_SOURCES})
 find_package(Threads REQUIRED)
 
 option(LEARNKIT_LIBFUZZER "Build the libFuzzer target (needs a clang with libFuzzer)" OFF)

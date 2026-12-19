@@ -53,6 +53,7 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `cpp/LearnkitJsi.*` | JSI bindings: `installLearnkit()`, `ModelHostObject`, async calls started on a fixed `JobQueue` (never a thread per call) and computed on the shared `WorkerPool`; `wrapModel()` tells the engine a model's size |
 | `cpp/NativeLearnkitModule.*` | TurboModule shim: `install()` → `installLearnkit(rt, CallInvoker dispatcher)` |
 | `ios/LearnkitModuleProvider.*` | iOS module provider (wired by `codegenConfig.ios.modulesProvider`) |
+| `cpp/sources.cmake` | The C++ sources, listed once (the core, and the two JSI files); `cpp/CMakeLists.txt` (Android), `test/cpp`, `test/jsi` and `test/fuzz` include it, and configuring fails on a `cpp/*.cpp` it doesn't list. The podspec, `Package.swift` and the WebAssembly build take the directory |
 | `react-native.config.js` | Android autolinking of `cpp/CMakeLists.txt` as a pure C++ module |
 | `python/learnkit_export/` | Exporter: `build_document`/`export`, step registry in `_steps.py`, constants in `_format.py`, target decoders (`target_encoder=`: `LabelEncoder`, `LabelBinarizer`, `MultiLabelBinarizer`) in `_targets.py` |
 | `example/` | React Native 0.89 app (SPM on iOS); `scripts/train_models.py` writes its models; `learnkitexample://parity` (Android) or launch argument `-LearnkitParity YES` (iOS) runs `selfTest()` on every fixture |
@@ -122,10 +123,6 @@ cmake -S test/fuzz -B build/fuzz && cmake --build build/fuzz -j && ASAN_OPTIONS=
   Only `LearnkitJsi.cpp` and `NativeLearnkitModule.cpp` may use C++20. The
   core also builds as WebAssembly (`scripts/build-wasm.sh` takes every
   `cpp/*.cpp` but those two): no threads or files on that path.
-- **New `.cpp` files** must be added to `cpp/CMakeLists.txt` (Android),
-  `test/cpp/CMakeLists.txt`, `test/jsi/CMakeLists.txt` and
-  `test/fuzz/CMakeLists.txt`. The podspec and
-  `Package.swift` pick them up by directory.
 - **Example apps use the library from the repository** (`../src` through
   Metro, `../cpp` and `../ios` through autolinking). Their Metro configs block
   the root's `node_modules` so there is one React Native. Edits to `../cpp`
