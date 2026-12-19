@@ -1,6 +1,7 @@
 """Nearest neighbours, NearestCentroid and LocalOutlierFactor."""
 
 from sklearn.ensemble import VotingClassifier
+from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.neighbors import (
     NearestCentroid, KNeighborsClassifier, KNeighborsRegressor, LocalOutlierFactor, NearestNeighbors,
@@ -10,7 +11,10 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.multiclass import OneVsRestClassifier
 
-from .data import cancer, cancer_named, diabetes, grid_classes, halves, iris, stack
+from .data import (
+    cancer, cancer_named, diabetes, grid_classes, halves, held_out, iris, messages, sparse_classes, sparse_counts, stack,
+    unseen_text,
+)
 
 
 def add_fixtures(add):
@@ -79,6 +83,20 @@ def add_fixtures(add):
     neighbours("nearest_neighbors_manhattan", NearestNeighbors(n_neighbors=6, metric="manhattan", radius=0.5), iris())
     neighbours("nearest_neighbors_minkowski_p3", NearestNeighbors(n_neighbors=5, p=3, radius=0.08), diabetes())
     neighbours("nearest_neighbors_chebyshev", NearestNeighbors(n_neighbors=7, metric="chebyshev"), iris())
+
+    # 0.22: fitted on a sparse matrix (brute force; scikit-learn's sparse
+    # distances), the points written densely, and a text pipeline's.
+    def sparse_held(name, model, data):
+        train, extra = held_out(data)
+        add(name, model, train, extra=extra, sparse=True)
+
+    sparse_held("knn_sparse_classifier", KNeighborsClassifier(weights="distance"), sparse_classes())
+    sparse_held("knn_sparse_regressor_manhattan", KNeighborsRegressor(n_neighbors=4, metric="manhattan"), sparse_counts())
+    sparse_held("radius_sparse_regressor", RadiusNeighborsRegressor(radius=0.6), sparse_counts())
+    sparse_held("local_outlier_factor_sparse", LocalOutlierFactor(n_neighbors=10, novelty=True), sparse_counts())
+    sparse_held("nearest_neighbors_sparse", NearestNeighbors(n_neighbors=4, radius=0.6), sparse_counts())
+    add("knn_tfidf_cosine", make_pipeline(TfidfVectorizer(), KNeighborsClassifier(n_neighbors=5, metric="cosine")),
+        messages(), extra=unseen_text)
 
     # Packed arrays (with formats.py's): the stored points as base64.
     neighbours("packed_knn_classifier", make_pipeline(StandardScaler(), KNeighborsClassifier(weights="distance")),

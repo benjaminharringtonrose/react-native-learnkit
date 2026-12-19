@@ -23,7 +23,7 @@ from sklearn.neighbors import (
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-from .data import cancer, diabetes, iris, messages, nudged, sparse_counts, two_targets, unseen_text
+from .data import cancer, diabetes, held_out, iris, messages, nudged, sparse_counts, two_targets, unseen_text
 
 
 def add_fixtures(add):
@@ -120,6 +120,13 @@ def add_fixtures(add):
     add("radius_transformer", RadiusNeighborsTransformer(radius=0.8), iris(), extra=nudged)
     add("radius_transformer_connectivity", make_pipeline(StandardScaler(), RadiusNeighborsTransformer(
         radius=1.0, mode="connectivity")), iris(), extra=nudged)
+    # 0.22: fitted on a sparse matrix, the points written densely.
+    train, extra = held_out(sparse_counts())
+    add("knn_transformer_sparse", KNeighborsTransformer(n_neighbors=4), train, extra=extra, sparse=True)
+    add("isomap_sparse", Isomap(n_components=2, n_neighbors=8), train, extra=extra, sparse=True)
+    add("kernel_pca_sparse_rbf", KernelPCA(n_components=3, kernel="rbf", gamma=0.5), sparse_counts(), sparse=True)
+    add("nystroem_sparse_poly_ridge", make_pipeline(Nystroem(kernel="poly", degree=2, n_components=20, random_state=0),
+                                                    Ridge()), sparse_counts(), sparse=True)
     add("isomap", Isomap(n_components=2), iris(), extra=nudged)
     add("isomap_radius", Isomap(n_neighbors=None, radius=1.2, n_components=2), iris(), extra=nudged)
     add("isomap_logistic", make_pipeline(StandardScaler(), Isomap(n_components=3, n_neighbors=10),

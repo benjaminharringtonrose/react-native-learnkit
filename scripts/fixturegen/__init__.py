@@ -17,13 +17,15 @@ def fixtures():
 
     # native: also save the fitted booster in its library's own format
     # ("json" or "ubj" for XGBoost, "txt" for LightGBM) as <name>.model.<ext>.
-    def add(name, model, data, extra=None, packed=False, native=None, target=None, fit=None, after=None):
+    def add(name, model, data, extra=None, packed=False, native=None, target=None, fit=None, after=None,
+            sparse=False):
         # target: an encoder for y (LabelEncoder, LabelBinarizer,
         # MultiLabelBinarizer); the model is fitted on what it writes, and the
         # file names the original labels. fit: more arguments for fit, such
         # as a ranker's query groups. after: called with the fitted model
-        # (CatBoost's set_probability_threshold).
-        out.append((name, model, data, extra, packed, native, target, fit or {}, after))
+        # (CatBoost's set_probability_threshold). sparse: fitted on the data
+        # as a CSR matrix; the sample rows stay dense, as the app sends them.
+        out.append((name, model, data, extra, packed, native, target, fit or {}, after, sparse))
 
     preprocessing.add_fixtures(add)
     encoders.add_fixtures(add)

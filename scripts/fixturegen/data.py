@@ -107,6 +107,19 @@ def halves(data):
     return (X.iloc[::2], y.iloc[::2]), lambda _: held.iloc[np.linspace(0, len(held) - 1, 20).astype(int)]
 
 
+def held_out(data, rows=30):
+    """For plain arrays, as halves(): fit on the even rows and score only
+    odd ones, which aren't training points."""
+    X, y = data
+    held = X[1::2][np.linspace(0, len(X[1::2]) - 1, rows).astype(int)]
+
+    def extra(_):
+        return held
+
+    extra.replaces_sample = True
+    return (X[::2], y[::2]), extra
+
+
 def grid_classes():
     """Small whole-number features: many points at equal distances, so
     neighbours tie at the k-th place."""
@@ -175,6 +188,12 @@ def sparse_counts():
     rng = np.random.default_rng(6)
     X = rng.random((200, 6)) * (rng.random((200, 6)) > 0.5)
     return X, X @ [1, 2, 3, 4, 5, 6] + rng.random(200)
+
+
+def sparse_classes():
+    """sparse_counts() in three classes, by the target's thirds."""
+    X, y = sparse_counts()
+    return X, np.digitize(y, np.quantile(y, [1 / 3, 2 / 3]))
 
 
 def diabetes_missing():

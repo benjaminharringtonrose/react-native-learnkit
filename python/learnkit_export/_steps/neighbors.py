@@ -52,16 +52,16 @@ def _neighbors_base(step):
         raise ExportError(f"{name}(p={p!r}) is not supported: Minkowski distances need p >= 1")
     if params:
         raise ExportError(f"{name}(metric_params={step.metric_params!r}) is not supported (no weighted metrics)")
-    if sp.issparse(step._fit_X):
-        raise ExportError(f"{name} fitted on a sparse matrix is not supported: fit it on a dense array")
-    if np.asarray(step._fit_X).dtype != np.float64:
+    # Fitted on a sparse matrix (0.22): the points written densely.
+    points = step._fit_X.toarray() if sp.issparse(step._fit_X) else np.asarray(step._fit_X)
+    if points.dtype != np.float64:
         raise ExportError(
-            f"{name} fitted on {np.asarray(step._fit_X).dtype} data is not supported: fit it on float64 "
+            f"{name} fitted on {points.dtype} data is not supported: fit it on float64 "
             "(sklearn computes its distances in that type)"
         )
     doc = {
         "type": name,
-        "points": [_floats(r, f"{name} training points") for r in step._fit_X],
+        "points": [_floats(r, f"{name} training points") for r in points],
         "metric": metric,
     }
     if name not in ("LocalOutlierFactor", "NearestNeighbors"):
@@ -73,7 +73,7 @@ def _neighbors_base(step):
     elif name == "LocalOutlierFactor":
         doc["n_neighbors"] = int(step.n_neighbors_)  # n_neighbors, at most n_samples - 1
     else:
-        n = len(step._fit_X)
+        n = step._fit_X.shape[0]
         if step.n_neighbors > n:
             raise ExportError(f"{name}(n_neighbors={step.n_neighbors}) asks for more neighbours than its {n} points")
         doc["n_neighbors"] = int(step.n_neighbors)
@@ -87,7 +87,7 @@ def _neighbors_transformer(step):
     doc = _neighbors_base(step)
     doc["mode"] = step.mode
     if type(step).__name__ == "KNeighborsTransformer" and step.mode == "distance":
-        n = len(step._fit_X)
+        n = step._fit_X.shape[0]
         if step.n_neighbors + 1 > n:
             raise ExportError(
                 f"KNeighborsTransformer(n_neighbors={step.n_neighbors}, mode='distance') asks for "

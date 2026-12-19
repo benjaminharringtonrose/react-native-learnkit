@@ -18,6 +18,13 @@ As scikit-learn's bundled libsvm predicts. Every step has
 libsvm's square-and-multiply), `exp(-gamma * sum (x - sv)^2)` (`rbf`) or
 `tanh(gamma * x . sv + coef0)` (`sigmoid`).
 
+From 0.22 a model fitted on a sparse matrix (an SVM after a text
+vectorizer, say) is written the same way, its support vectors in full, and
+matches within the parity tolerance as a dense one does. (scikit-learn
+then predicts through libsvm's sparse build.) Each support vector is as
+wide as the input, so with a large vocabulary a binary or packed file keeps
+the size down.
+
 ### `SVR`, `NuSVR`
 
 | Field | Meaning |

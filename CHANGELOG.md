@@ -35,6 +35,12 @@
   scales the numbers and passes the category columns through: the step that
   codes the categories goes right before the booster. The files use no new
   fields, so runtimes from 0.20 on run them too.
+- Models fitted on a sparse matrix export, such as an SVM or k-neighbours
+  model after a `TfidfVectorizer`: the kernel SVMs, the k-neighbours and
+  radius models, `LocalOutlierFactor`, `NearestNeighbors`, the neighbour
+  transformers, `Isomap`, `KernelPCA` and `Nystroem`. Their stored points
+  are written densely, and they match within the parity tolerance, as
+  when fitted on dense data.
 
 ## 0.21.0
 

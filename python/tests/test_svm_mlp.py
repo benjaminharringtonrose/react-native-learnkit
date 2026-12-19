@@ -43,8 +43,9 @@ def test_svm_refusals():
         build_document(SVC(kernel="precomputed").fit(X @ X.T, y))
     with pytest.raises(ExportError, match="kernel="):
         build_document(SVR(kernel=lambda a, b: a @ b.T).fit(X, y))
-    with pytest.raises(ExportError, match="sparse"):
-        build_document(SVR().fit(sp.csr_matrix(X), y))
+    # 0.22: fitted on a sparse matrix, it exports with its support vectors in full.
+    dense, sparse = build_document(SVR().fit(X, y)), build_document(SVR().fit(sp.csr_matrix(X), y))
+    assert sparse["steps"][0]["support_vectors"] == dense["steps"][0]["support_vectors"]
 
 
 def test_runtime_runs_svms(tmp_path):
