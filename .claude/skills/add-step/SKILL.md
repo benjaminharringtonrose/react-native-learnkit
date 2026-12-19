@@ -168,7 +168,8 @@ tolerances are part of the format's promise (`docs/model-format.md`,
   `test_refuses_unsupported_steps_by_name` uses `PCA` as its example of an
   unsupported step: when adding PCA, switch it to a class that's still
   unsupported.
-- Add C++ error tests in `test/cpp/learnkit_test.cpp` (`throwsWith(...)`)
+- Add C++ error tests in the area's file under `test/cpp/` (`steps_test.cpp`,
+  `trees_test.cpp`, ...; `throwsWith(...)`, helpers in `TestSupport.h`)
   for each field the constructor checks: wrong length, out-of-range index,
   missing field. Messages name the field.
 - Fuzz the new step: build `test/fuzz` and run the standalone mutator over

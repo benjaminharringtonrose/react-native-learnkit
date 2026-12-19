@@ -9,7 +9,20 @@ endif()
 
 set(LEARNKIT_CPP ${CMAKE_CURRENT_SOURCE_DIR}/../../cpp)
 include(${LEARNKIT_CPP}/sources.cmake)
-add_executable(learnkit_test learnkit_test.cpp ${LEARNKIT_CORE_SOURCES})
+# The tests: main() in learnkit_test.cpp, a file per area; TestSupport.h holds what they share.
+add_executable(learnkit_test
+  learnkit_test.cpp
+  boosters_test.cpp
+  ensembles_test.cpp
+  fixtures_test.cpp
+  format_test.cpp
+  neighbors_test.cpp
+  projections_test.cpp
+  steps_test.cpp
+  svm_mlp_test.cpp
+  text_test.cpp
+  trees_test.cpp
+  ${LEARNKIT_CORE_SOURCES})
 target_include_directories(learnkit_test PRIVATE ${LEARNKIT_CPP})
 # runParallel() starts threads.
 find_package(Threads REQUIRED)
