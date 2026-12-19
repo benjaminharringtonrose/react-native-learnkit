@@ -73,7 +73,7 @@ def test_pls_with_several_targets_predicts_each():
     assert doc["output"]["targets"] == 2 and doc["output"]["methods"] == ["predict"]
 
 
-def test_kernel_steps_refuse_what_the_runtime_cant_compute():
+def test_kernel_steps_refuse_what_the_runtime_cant_compute_and_read_kernel_params():
     from sklearn.cluster import FeatureAgglomeration
     from sklearn.decomposition import KernelPCA
     from sklearn.kernel_approximation import Nystroem
@@ -82,8 +82,10 @@ def test_kernel_steps_refuse_what_the_runtime_cant_compute():
     with pytest.raises(ExportError, match="KernelPCA\\(kernel='precomputed'\\) is not supported"):
         K = X.to_numpy() @ X.to_numpy().T
         build_document(KernelPCA(n_components=2, kernel="precomputed").fit(K))
-    with pytest.raises(ExportError, match="kernel_params"):
-        build_document(Nystroem(kernel="poly", kernel_params={"degree": 2}, n_components=5, random_state=0).fit(X))
+    # kernel_params (0.22): read, with gamma, degree and coef0 over them.
+    doc = build_document(Nystroem(kernel="poly", kernel_params={"degree": 2, "coef0": 3}, coef0=0.5, n_components=5,
+                                  random_state=0).fit(X))
+    assert doc["steps"][0]["degree"] == 2 and doc["steps"][0]["coef0"] == 0.5
     with pytest.raises(ExportError, match="pooling_func='var'"):
         build_document(FeatureAgglomeration(n_clusters=2, pooling_func=np.var).fit(X))
 
@@ -132,18 +134,27 @@ def test_gaussian_processes_refuse_what_the_runtime_cannot_repeat():
     from sklearn.gaussian_process.kernels import Matern, PairwiseKernel
 
     X, y = iris_frame()
+    # one_vs_one (0.22): a OneVsOneClassifier of the binary models, predict only.
     one_vs_one = GaussianProcessClassifier(multi_class="one_vs_one", random_state=0).fit(X, y)
-    with pytest.raises(ExportError, match="one_vs_one has no predict_proba"):
-        build_document(one_vs_one)
+    doc = build_document(one_vs_one)
+    assert doc["steps"][-1]["type"] == "OneVsOneClassifier" and len(doc["steps"][-1]["estimators"]) == 3
+    assert doc["output"]["methods"] == ["predict"]
     # Any nu from 0.22 (the Bessel function), up to 100.
     assert build_document(GaussianProcessRegressor(Matern(nu=0.7), optimizer=None).fit(X, y))
     bessel = GaussianProcessRegressor(Matern(nu=0.7), optimizer=None).fit(X, y)
     bessel.kernel_ = Matern(nu=101.0)  # scikit-learn's own fit overflows past about 100
     with pytest.raises(ExportError, match=r"Matern\(nu=101.0\) is not supported"):
         build_document(bessel)
-    pairwise = GaussianProcessRegressor(PairwiseKernel(metric="laplacian"), optimizer=None).fit(X, y)
-    with pytest.raises(ExportError, match="kernel PairwiseKernel is not supported"):
-        build_document(pairwise)
+    # PairwiseKernel (0.22), with poly's degree and coef0 from its kwargs.
+    pairwise = GaussianProcessRegressor(PairwiseKernel(
+        metric="polynomial", gamma=0.5, pairwise_kernels_kwargs={"degree": 2}), optimizer=None).fit(X, y)
+    assert build_document(pairwise)["steps"][-1]["kernel"] == {
+        "kind": "pairwise", "metric": "poly", "gamma": 0.5, "degree": 2.0, "coef0": 1.0}
+    callable_metric = GaussianProcessRegressor(PairwiseKernel(metric=lambda a, b, gamma=None: float(a @ b)), optimizer=None)
+    callable_metric.fit(X, y)
+    with pytest.raises(ExportError, match="Python function") as e:
+        build_document(callable_metric)
+    assert e.value.reason == "python_code"
 
 
 def test_covariance_documents():

@@ -15,32 +15,18 @@ PACKAGE = pathlib.Path(__file__).resolve().parents[1] / "learnkit_export"
 # refusal has a lasting reason.
 XGB_MISSING = "XGBoost with a `missing` value other than NaN"
 CATBOOST_LOSSES = "CatBoost losses beyond those listed above"
-KERNELS = (
-    "`kernel_params` (`Nystroem`, `KernelRidge`), kernels outside the list for Gaussian processes, and "
-    '`GaussianProcessClassifier(multi_class="one_vs_one")`'
-)
 TARGET_TRANSFORMERS = "`TransformedTargetRegressor` with a transformer other than the scalers"
 CALIBRATION_FOLDS = '`CalibratedClassifierCV(method="temperature")` with a fold that lacked a class'
 DTYPES = "A float dtype other than float64 for the vectorizers, `DictVectorizer` and `FeatureHasher`"
-METRICS = "Other neighbour and `KernelDensity` metrics, `metric_params` beyond `V`/`VI`, and Minkowski `p` below 1"
 TOKEN_PATTERNS = "Token patterns outside the runtime's subset of `re` (groups, anchors, lookarounds)"
 PIPELINE_INIT = "A `Pipeline` as gradient boosting's `init`"
 
 NOT_YET = {
     ("boosters.py", 'f"{name} with missing={missing!r}'): XGB_MISSING,
     ("catboost.py", 'f"{name} with loss_function {loss!r}'): CATBOOST_LOSSES,
-    ("decomposition.py", '"Nystroem(kernel_params=...)'): KERNELS,
     ("ensembles.py", 'f"TransformedTargetRegressor: a {name} on the target'): TARGET_TRANSFORMERS,
     ("ensembles.py", '"CalibratedClassifierCV: a fold was fitted without every class'): CALIBRATION_FOLDS,
-    ("gaussian_process.py", 'f"{name}: kernel {type(kernel).__name__} is not supported'): KERNELS,
-    ("gaussian_process.py", 'f"{name}(multi_class={step.multi_class!r})'): KERNELS,
     ("inputs.py", 'f"DictVectorizer(dtype={np.dtype(step.dtype).name})'): DTYPES,
-    ("neighbors.py", 'f"{name}(metric={step.metric!r}) is not supported'): METRICS,
-    ("neighbors.py", 'f"{name}(p={p!r})'): METRICS,
-    ("neighbors.py", 'f"{name}(metric_params={step.metric_params!r})'): METRICS,
-    ("probabilistic.py", 'f"{name}(kernel_params={step.kernel_params!r})'): KERNELS,
-    ("probabilistic.py", 'f"{name}(metric={metric!r}) is not supported'): METRICS,
-    ("probabilistic.py", 'f"{name}(metric_params={step.metric_params!r})'): METRICS,
     ("text.py", 'f"{name}(token_pattern={step.token_pattern!r})'): TOKEN_PATTERNS,
     ("text.py", 'f"{type(step).__name__}(dtype={dtype.name})'): DTYPES,
     ("text.py", 'f"HashingVectorizer(dtype='): DTYPES,

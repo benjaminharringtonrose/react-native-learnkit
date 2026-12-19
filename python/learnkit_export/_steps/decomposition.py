@@ -173,7 +173,7 @@ def _bernoulli_rbm(step):
     return {"type": "BernoulliRBM", **doc, "activation": "logistic"}
 
 
-KERNELS = ("linear", "poly", "rbf", "sigmoid", "cosine", "laplacian")
+KERNELS = ("linear", "poly", "rbf", "sigmoid", "cosine", "laplacian", "chi2", "additive_chi2")
 
 
 def _kernel(name, kernel, gamma, degree, coef0, points):
@@ -337,14 +337,22 @@ def _latent_dirichlet_allocation(step):
 def _nystroem(step):
     # transform: kernel(X, components_) @ normalization_.T, with
     # pairwise_kernels' defaults for the parameters left as None.
-    if step.kernel_params:
-        raise ExportError(
-            "Nystroem(kernel_params=...) is not supported; pass gamma, degree and coef0",
-            reason="not_yet",
-        )
-    gamma = 1.0 / step.n_features_in_ if step.gamma is None else step.gamma
-    degree = 3 if step.degree is None else step.degree
-    coef0 = 1 if step.coef0 is None else step.coef0
+    # kernel_params (0.22): the kernel's parameters, which gamma, degree and
+    # coef0 override when set (Nystroem._get_kernel_params).
+    params = dict(step.kernel_params or {})
+    if isinstance(step.kernel, str):
+        for key in ("gamma", "degree", "coef0"):
+            if getattr(step, key) is not None:
+                params[key] = getattr(step, key)
+    unknown = sorted(set(params) - {"gamma", "degree", "coef0"})
+    if unknown:
+        raise ExportError(f"Nystroem(kernel_params=...): the {step.kernel!r} kernel takes no {unknown}",
+                          reason="invalid")
+    gamma = params.get("gamma")
+    if gamma is None:
+        gamma = 1.0 if step.kernel == "chi2" else 1.0 / step.n_features_in_  # chi2_kernel's default is 1
+    degree = 3 if params.get("degree") is None else params["degree"]
+    coef0 = 1 if params.get("coef0") is None else params["coef0"]
     return {
         "type": "Nystroem",
         **_kernel("Nystroem", step.kernel, gamma, degree, coef0, step.components_),

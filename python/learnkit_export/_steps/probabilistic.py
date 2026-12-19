@@ -87,8 +87,8 @@ def _kernel_ridge(step):
     dual = np.asarray(step.dual_coef_)
     if dual.ndim == 1:
         dual = dual[:, np.newaxis]
-    if step.kernel_params:
-        raise ExportError(f"{name}(kernel_params={step.kernel_params!r}) is not supported", reason="not_yet")
+    # kernel_params: scikit-learn passes them only to a callable kernel
+    # (Python code, refused by _kernel); a named one ignores them.
     return {
         "type": name,
         **_kernel(name, kernel, gamma, step.degree, step.coef0, points),
@@ -98,8 +98,11 @@ def _kernel_ridge(step):
 
 _DENSITY_METRICS = {"euclidean": "euclidean", "l2": "euclidean", "manhattan": "manhattan",
                     "cityblock": "manhattan", "l1": "manhattan", "chebyshev": "chebyshev",
-                    "infinity": "chebyshev", "minkowski": "minkowski",
-                    "seuclidean": "seuclidean", "mahalanobis": "mahalanobis", "haversine": "haversine"}
+                    "infinity": "chebyshev", "minkowski": "minkowski", "p": "minkowski",
+                    "seuclidean": "seuclidean", "mahalanobis": "mahalanobis", "haversine": "haversine",
+                    # 0.22: the ball tree's others.
+                    **{m: m for m in ("braycurtis", "canberra", "hamming", "jaccard", "dice", "rogerstanimoto",
+                                      "russellrao", "sokalmichener", "sokalsneath")}}
 
 
 @register("KernelDensity")
@@ -114,26 +117,35 @@ def _kernel_density(step):
         )
     params = dict(step.metric_params or {})
     metric = step.metric
-    if callable(metric) or metric not in _DENSITY_METRICS:
-        raise ExportError(
-            f"{name}(metric={metric!r}) is not supported: use 'euclidean', 'manhattan', 'chebyshev', 'minkowski', "
-            "'seuclidean', 'mahalanobis' or 'haversine'", reason="not_yet"
-        )
+    if not isinstance(metric, str) or metric not in _DENSITY_METRICS:
+        raise ExportError(f"{name}(metric={metric!r}) is not a metric scikit-learn's trees take", reason="invalid")
     metric = _DENSITY_METRICS[metric]
-    extra = _metric_params(name, metric, params, step.n_features_in_)
+    width = step.n_features_in_
+    extra = _metric_params(name, metric, params, width)
     p = params.pop("p", 2)
+    w = params.pop("w", None) if metric == "minkowski" else None
     if params:
-        raise ExportError(f"{name}(metric_params={step.metric_params!r}) is not supported", reason="not_yet")
+        raise ExportError(
+            f"{name}(metric_params={step.metric_params!r}): metric {metric!r} takes no {sorted(params)}",
+            reason="invalid",
+        )
     doc = {"type": name, "kernel": step.kernel, "bandwidth": _float(step.bandwidth_, f"{name}.bandwidth_")}
     if metric == "minkowski":
-        if p == 1:
+        if w is None and p == 1:
             metric = "manhattan"
-        elif p == 2:
+        elif w is None and p == 2:
             metric = "euclidean"
-        elif math.isinf(p):
+        elif w is None and math.isinf(p):
             metric = "chebyshev"
         else:
+            # p below 1 and weights "w" from 0.22.
             doc["p"] = _float(p, f"{name} p")
+            if w is not None:
+                w = np.asarray(w, dtype=np.float64).ravel()
+                if len(w) != width or np.any(w < 0):
+                    raise ExportError(f"{name}: Minkowski's w must hold {width} weights of at least 0",
+                                      reason="invalid")
+                doc["w"] = _floats(w, f"{name} w")
     tree = step.tree_
     weights = tree.sample_weight
     doc.update({

@@ -14,7 +14,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.multiclass import OneVsRestClassifier
 
 from .data import (
-    cancer, cancer_named, diabetes, grid_classes, halves, held_out, iris, messages, places, sparse_classes,
+    binary_features, cancer, cancer_named, diabetes, precomputed, with_missing, grid_classes, halves, held_out, iris, messages, places, sparse_classes,
     sparse_counts, stack, two_labels, two_targets, unseen_text,
 )
 
@@ -58,6 +58,49 @@ def add_fixtures(add):
         metric_params={"VI": np.linalg.inv(np.cov(Xd.T))}), diabetes())
     neighbours("local_outlier_factor_seuclidean", LocalOutlierFactor(
         n_neighbors=12, metric="seuclidean", metric_params={"V": Xd.var(axis=0)}, novelty=True), diabetes())
+    # 0.22: the other metrics scikit-learn's searches take. Bray-Curtis,
+    # Canberra and the boolean metrics through its ball tree (DistanceMetric),
+    # squared Euclidean, nan_euclidean, correlation and yule by brute force.
+    neighbours("knn_classifier_braycurtis", KNeighborsClassifier(n_neighbors=5, metric="braycurtis"), iris())
+    neighbours("knn_regressor_canberra", make_pipeline(StandardScaler(), KNeighborsRegressor(
+        n_neighbors=6, metric="canberra", weights="distance")), diabetes())
+    neighbours("knn_regressor_sqeuclidean", make_pipeline(StandardScaler(), KNeighborsRegressor(
+        n_neighbors=7, metric="sqeuclidean", weights="distance")), diabetes())
+    neighbours("knn_classifier_correlation", KNeighborsClassifier(n_neighbors=6, metric="correlation"), cancer())
+    neighbours("knn_classifier_nan_euclidean", KNeighborsClassifier(
+        n_neighbors=5, metric="nan_euclidean", weights="distance"), with_missing())
+    neighbours("nearest_neighbors_nan_euclidean", NearestNeighbors(
+        n_neighbors=4, radius=900.0, metric="nan_euclidean"), with_missing())
+    for metric in ("hamming", "jaccard", "dice", "rogerstanimoto", "russellrao", "sokalmichener", "sokalsneath",
+                   "yule"):
+        neighbours(f"knn_classifier_{metric}", KNeighborsClassifier(n_neighbors=7, metric=metric), binary_features())
+    neighbours("radius_classifier_jaccard", RadiusNeighborsClassifier(
+        radius=0.57, metric="jaccard", outlier_label="most_frequent"), binary_features())
+    # Minkowski with weights, and with p below 1 (brute force).
+    neighbours("knn_regressor_weighted_minkowski", make_pipeline(StandardScaler(), KNeighborsRegressor(
+        n_neighbors=5, metric_params={"w": np.linspace(0.5, 2, 10)}, p=3)), diabetes())
+    neighbours("knn_classifier_weighted_manhattan", KNeighborsClassifier(
+        n_neighbors=5, p=1, metric_params={"w": np.array([1.0, 0.5, 2.0, 2.0])}), iris())
+    neighbours("knn_regressor_p_half", make_pipeline(StandardScaler(), KNeighborsRegressor(n_neighbors=6, p=0.5)),
+               diabetes())
+    neighbours("local_outlier_factor_canberra", LocalOutlierFactor(
+        n_neighbors=10, metric="canberra", novelty=True), diabetes())
+    # A DistanceMetric as the metric.
+    from sklearn.metrics import DistanceMetric
+
+    neighbours("knn_classifier_distance_metric", KNeighborsClassifier(
+        n_neighbors=5, metric=DistanceMetric.get_metric("minkowski", p=3, w=np.array([1.0, 2.0, 1.0, 0.5]))),
+        iris())
+    # Precomputed distances: a row is its distances to the training rows.
+    data, extra = precomputed(iris())
+    add("knn_classifier_precomputed", KNeighborsClassifier(n_neighbors=5, metric="precomputed"), data, extra=extra)
+    data, extra = precomputed(diabetes())
+    add("radius_regressor_precomputed", RadiusNeighborsRegressor(radius=0.12, metric="precomputed",
+                                                                 weights="distance"), data, extra=extra)
+    add("nearest_neighbors_precomputed", NearestNeighbors(n_neighbors=3, radius=0.1, metric="precomputed"), data,
+        extra=extra)
+    add("local_outlier_factor_precomputed", LocalOutlierFactor(n_neighbors=8, metric="precomputed", novelty=True),
+        data, extra=extra)
     # Ensembles pass their members' unsettled rows on.
     neighbours("voting_knn",
                VotingClassifier([("knn", KNeighborsClassifier()), ("lr", LogisticRegression(max_iter=1000))],

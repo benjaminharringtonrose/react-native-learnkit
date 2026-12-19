@@ -67,8 +67,8 @@ regressor with float32 targets, or a vectorizer or encoder writing float32.
 | `GaussianMixture`, `BayesianGaussianMixture` (task `clustering`; every `covariance_type` and `weight_concentration_prior_type`; from v0.19) | `predict` (the component), `predict_proba`, `score_samples` |
 | `EllipticEnvelope` (from v0.19) | `predict`, `score_samples`, `decision_function`, `mahalanobis` |
 | `EmpiricalCovariance`, `ShrunkCovariance`, `LedoitWolf`, `OAS`, `MinCovDet`, `GraphicalLasso`, `GraphicalLassoCV` (task `covariance`; from v0.19) | `mahalanobis` |
-| `GaussianProcessRegressor` (kernels `RBF`, `Matern` with `nu` 0.5, 1.5, 2.5 or inf, and from v0.22 any `nu` up to 100, `RationalQuadratic`, `ExpSineSquared`, `DotProduct`, `ConstantKernel`, `WhiteKernel`, and their sums, products and powers; several targets; from v0.19) | `predict`, `predict(rows, { returnStd: true })`, `predict(rows, { returnCov: true })` |
-| `KernelDensity` (task `density`; every kernel; metrics `euclidean`, `manhattan`, `chebyshev`, `minkowski`, and from v0.22 `seuclidean`, `mahalanobis`, `haversine`; `sample_weight`; `rtol` and `atol` 0, the defaults; from v0.19) | `score_samples` |
+| `GaussianProcessRegressor` (kernels `RBF`, `Matern` with `nu` 0.5, 1.5, 2.5 or inf, and from v0.22 any `nu` up to 100, `RationalQuadratic`, `ExpSineSquared`, `DotProduct`, `ConstantKernel`, `WhiteKernel`, and from v0.22 `PairwiseKernel`, and their sums, products and powers; several targets; from v0.19) | `predict`, `predict(rows, { returnStd: true })`, `predict(rows, { returnCov: true })` |
+| `KernelDensity` (task `density`; every kernel; metrics `euclidean`, `manhattan`, `chebyshev`, `minkowski`, and from v0.22 every other metric its trees take, weighted Minkowski and `p` below 1; `sample_weight`; `rtol` and `atol` 0, the defaults; from v0.19) | `score_samples` |
 | `VotingClassifier` (soft and hard, with weights) | `predict`, `predict_proba` (soft), `transform` |
 | `VotingRegressor` | `predict`, `transform` |
 | `StackingClassifier` (any `stack_method`, `passthrough`) | `predict`, `predict_proba`, `decision_function` (as the final estimator has them), `transform` |
@@ -111,7 +111,7 @@ regressor with float32 targets, or a vectorizer or encoder writing float32.
 | `LGBMClassifier`, `LGBMRegressor` (`gbdt`, `dart`, `goss`, `rf`; `binary`, `multiclass`, `multiclassova`; the regression objectives, `poisson`, `gamma`, `tweedie`, `cross_entropy`, `cross_entropy_lambda`, `reg_sqrt`; numeric categorical features and pandas categorical columns; linear trees (`linear_tree=True`); `zero_as_missing`, `use_missing`) | `predict`, `predict_proba`, `decision_function` (the raw scores, `raw_score=True`), `apply` (each tree's leaf, `pred_leaf=True`) |
 | `XGBRanker` (`rank:ndcg`, `rank:pairwise`, `rank:map`), `LGBMRanker` (`lambdarank`, `rank_xendcg`), `CatBoostRanker` (`YetiRank`, `YetiRankPairwise`, `PairLogit`, `PairLogitPairwise`, `QueryRMSE`, `QuerySoftMax`, `LambdaMart`, `StochasticRank`); the options of their regressors; from v0.22 | `predict` (the raw score, a number per row), `decision_function` (the same), `apply`; no `score` (theirs is a ranking metric over query groups) |
 | `CatBoostClassifier`, `CatBoostRegressor` (symmetric, `Depthwise` and `Lossguide` trees; `Logloss`, `CrossEntropy`, `MultiClass`, `MultiClassOneVsAll`; `RMSE`, `MAE`, `Quantile`, `LogLinQuantile`, `MAPE`, `Lq`, `Huber`, `Expectile`, `LogCosh`, `Poisson`, `Tweedie`, `MultiRMSE`, `MultiQuantile`, and from v0.22 `RMSEWithUncertainty` (the mean and the variance); from v0.22 a probability threshold (`set_probability_threshold`); categorical features as strings, one-hot and with CTRs, feature combinations included; NaN as the missing value, `nan_mode` `Min` and `Max`; not text or embedding features, which CatBoost saves only in its binary format; from v0.21) | `predict`, `predict_proba`, `predict_log_proba`, `decision_function` (the raw scores, `prediction_type="RawFormulaVal"`), `apply` (each tree's leaf, `calc_leaf_indexes`; symmetric trees only) |
-| `KNeighborsClassifier`, `KNeighborsRegressor`, `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` (one output, and from v0.22 several for the classifiers and the regressors; `weights` `"uniform"` or `"distance"`; `metric` `euclidean`, `manhattan`, `chebyshev`, `minkowski` with any `p >= 1`, or `cosine`, and from v0.22 `seuclidean`, `mahalanobis`, `haversine`; a `RadiusNeighborsClassifier`'s `outlier_label` outside its classes from v0.22, on its own, with several outputs or inside an ensemble; fitted on dense data or from v0.22 a sparse matrix) | `predict`, `predict_proba` (classifiers), `kneighbors` (the `KNeighbors*` models), `radius_neighbors` (the `RadiusNeighbors*` models) |
+| `KNeighborsClassifier`, `KNeighborsRegressor`, `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` (one output, and from v0.22 several for the classifiers and the regressors; `weights` `"uniform"` or `"distance"`; `metric` `euclidean`, `manhattan`, `chebyshev`, `minkowski` with any `p >= 1`, or `cosine`, and from v0.22 every other metric scikit-learn's searches take (`seuclidean`, `mahalanobis`, `haversine`, `sqeuclidean`, `nan_euclidean` with missing values, `correlation`, `braycurtis`, `canberra`, `hamming`, the boolean metrics, `precomputed`), weighted Minkowski, `p` below 1, and a `DistanceMetric` object; a `RadiusNeighborsClassifier`'s `outlier_label` outside its classes from v0.22, on its own, with several outputs or inside an ensemble; fitted on dense data or from v0.22 a sparse matrix) | `predict`, `predict_proba` (classifiers), `kneighbors` (the `KNeighbors*` models), `radius_neighbors` (the `RadiusNeighbors*` models) |
 | `NearestNeighbors` (task `neighbors`; the same metrics; fitted on dense data or from v0.22 a sparse matrix) | `kneighbors`, `radius_neighbors` |
 | `Binarizer`, `Normalizer` (`"l1"`, `"l2"`, `"max"`) | `transform` |
 | `KBinsDiscretizer` (every strategy; `"ordinal"`, `"onehot"`, `"onehot-dense"`; `dtype` float64 or float32) | `transform`, `inverse_transform` |
@@ -124,13 +124,13 @@ regressor with float32 targets, or a vectorizer or encoder writing float32.
 | `FastICA` (whitened or not), `GaussianRandomProjection`, `SparseRandomProjection` (from v0.17) | `transform`, `inverse_transform` |
 | `FactorAnalysis` (any `rotation`), `NeighborhoodComponentsAnalysis`, `PLSSVD` (from v0.17) | `transform`; `score_samples` and `score` (a `FactorAnalysis` ending the model, from v0.22) |
 | `QuadraticDiscriminantAnalysis` (`priors`, `reg_param`; from v0.19) | `predict`, `predict_proba`, `predict_log_proba`, `decision_function` |
-| `GaussianProcessClassifier` (the kernels `GaussianProcessRegressor` takes; two classes, or `multi_class="one_vs_rest"`; not `one_vs_one`, which has no `predict_proba`; from v0.19) | `predict`, `predict_proba` |
-| `KernelRidge` (kernels `linear`, `poly`, `rbf`, `sigmoid`, `cosine`, `laplacian`; one target or several; from v0.19) | `predict` |
+| `GaussianProcessClassifier` (the kernels `GaussianProcessRegressor` takes; two classes, or `multi_class="one_vs_rest"`, or from v0.22 `"one_vs_one"`, which has `predict` only, as in scikit-learn; from v0.19) | `predict`, `predict_proba` |
+| `KernelRidge` (kernels `linear`, `poly`, `rbf`, `sigmoid`, `cosine`, `laplacian`, and from v0.22 `chi2`, `additive_chi2`; one target or several; from v0.19) | `predict` |
 | `LabelPropagation`, `LabelSpreading` (kernels `rbf` and `knn`; from v0.19) | `predict`, `predict_proba` |
 | `LinearDiscriminantAnalysis` (every `solver` and `shrinkage`; from v0.17) | `predict`, `predict_proba`, `predict_log_proba`, `decision_function`, `transform` (not with `"lsqr"`); before the final step, `transform` |
 | `PLSRegression`, `PLSCanonical`, `CCA` (one target or several; from v0.17) | `predict`, `transform` (one target) |
 | `KernelPCA` (kernels `linear`, `poly`, `rbf`, `sigmoid`, `cosine`; from v0.17) | `transform`, `inverse_transform` (with `fit_inverse_transform=True`) |
-| `Nystroem` (kernels `linear`, `poly`, `rbf`, `sigmoid`, `cosine`, `laplacian`), `RBFSampler`, `SkewedChi2Sampler`, `AdditiveChi2Sampler`, `PolynomialCountSketch`, `BernoulliRBM` (from v0.17) | `transform` |
+| `Nystroem` (kernels `linear`, `poly`, `rbf`, `sigmoid`, `cosine`, `laplacian`, and from v0.22 `chi2`, `additive_chi2` and `kernel_params`), `RBFSampler`, `SkewedChi2Sampler`, `AdditiveChi2Sampler`, `PolynomialCountSketch`, `BernoulliRBM` (from v0.17) | `transform` |
 | `FeatureAgglomeration` (`pooling_func` `np.mean`, `np.max`, `np.min` or `np.median`; from v0.17) | `transform`, `inverse_transform` |
 | `SparsePCA`, `MiniBatchSparsePCA` (from v0.18) | `transform`, `inverse_transform` |
 | `NMF` (solvers `cd`, with `shuffle` when `random_state` is an integer, and `mu`, every `beta_loss`), `MiniBatchNMF` (from v0.18; scored one row at a time) | `transform`, `inverse_transform` |
@@ -197,12 +197,10 @@ model can't be reproduced from a file at all, and stay refused:
 These the runtime could run, and will:
 
 - `CalibratedClassifierCV(method="temperature")` with a fold that lacked a class
-- `kernel_params` (`Nystroem`, `KernelRidge`), kernels outside the list for Gaussian processes, and `GaussianProcessClassifier(multi_class="one_vs_one")`
 - `TransformedTargetRegressor` with a transformer other than the scalers
 - A `Pipeline` as gradient boosting's `init`
 - A float dtype other than float64 for the vectorizers, `DictVectorizer` and `FeatureHasher`
 - CatBoost losses beyond those listed above
-- Other neighbour and `KernelDensity` metrics, `metric_params` beyond `V`/`VI`, and Minkowski `p` below 1
 - Token patterns outside the runtime's subset of `re` (groups, anchors, lookarounds)
 - XGBoost with a `missing` value other than NaN
 

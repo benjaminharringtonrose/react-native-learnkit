@@ -133,7 +133,9 @@ distance. `EllipticEnvelope` has it too.
 - `kernel` (`"gaussian"`, `"tophat"`, `"epanechnikov"`, `"exponential"`, `"linear"`, `"cosine"`)
 - `bandwidth` (`bandwidth_`)
 - `metric` (`"euclidean"`, `"manhattan"`, `"chebyshev"`, `"minkowski"` with `p`, and from 0.22
-  `"seuclidean"`, `"mahalanobis"` and `"haversine"` with their fields, as for the
+  `"seuclidean"`, `"mahalanobis"` and `"haversine"` with their fields, Minkowski's `w` and `p` below
+  1, and the ball tree's other metrics: `"braycurtis"`, `"canberra"`, `"hamming"`, `"jaccard"`,
+  `"dice"`, `"rogerstanimoto"`, `"russellrao"`, `"sokalmichener"`, `"sokalsneath"`, as for the
   [neighbour models](neighbors.md#nearest-neighbours))
 - `tree` (optional, from 0.19: `"kd_tree"` or `"ball_tree"`, the tree scikit-learn summed with)
 - `points` (the tree's data, at most 2^20 rows)
@@ -183,6 +185,7 @@ nest:
 | `constant` | `constant_value` | the constant |
 | `white` | `noise_level` | `noise_level` for a row with itself (a call's own rows, `k(X)`'s diagonal), else 0 |
 | `dot_product` | `sigma_0` | `x . y + sigma_0^2` |
+| `pairwise` (0.22, `PairwiseKernel`) | `metric` (`"linear"`, `"poly"`, `"rbf"`, `"laplacian"`, `"sigmoid"`, `"cosine"`, `"chi2"`, `"additive_chi2"`), `gamma`, `degree` and `coef0` (from `pairwise_kernels_kwargs`, 3 and 1 by default) | the [kernel map's](decomposition.md#kernel-maps-and-approximations) value for that kernel; `rbf` of a row with itself 1 |
 | `rbf` | `length_scale` (1 value, or one per column) | `exp(-0.5 d^2)`, `d` the distance between `x / l` and `y / l` |
 | `matern` | `length_scale` (as `rbf`), `nu` (above 0 and at most 100, or `null` for infinity; from 0.22 any such `nu`, before 0.5, 1.5 and 2.5 only) | 0.5: `exp(-d)`; 1.5: `(1 + sqrt(3) d) exp(-sqrt(3) d)`; 2.5: `(1 + sqrt(5) d + 5 d^2 / 3) exp(-sqrt(5) d)`; infinity: `exp(-d^2 / 2)`; any other: `t = sqrt(2 nu) d` (`DBL_EPSILON` where `d` is 0), `2^(1 - nu) / gamma(nu)`, times `t^nu`, times `K_nu(t)`, the modified Bessel function of the second kind (the runtime's own, within 1e-11 of scipy's `kv`), as scikit-learn multiplies them; a row with itself 1 |
 | `rational_quadratic` | `length_scale` (1 value), `alpha` | `(1 + |x - y|^2 / (2 alpha l^2)) ^ -alpha` |
@@ -204,8 +207,11 @@ nest:
 
 ### `GaussianProcessClassifier` (Laplace)
 
-- `estimators`: one binary model for two classes, or one per class (`multi_class="one_vs_rest"`; the
-  exporter refuses `one_vs_one`, which has no `predict_proba`), each with `kernel`, `points`
+- `estimators`: one binary model for two classes, or one per class (`multi_class="one_vs_rest"`),
+  each with `kernel`, `points`. `multi_class="one_vs_one"` (0.22) is written as a
+  [`OneVsOneClassifier`](ensembles.md) of the binary models, one per pair of classes, its
+  `response` `"predict_proba"`; the file offers `predict` only, as scikit-learn has no
+  `predict_proba` for it
 - `f_weights` (`y_train_ - pi_`), `W_sr` (`W_sr_`), `L` (`L_`'s lower triangle)
 
 **Output:** Per binary model: `f = K @ f_weights`, `v = L^-1 (W_sr * K)`, `var = k(x, x) - |v|^2`,

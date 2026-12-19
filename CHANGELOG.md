@@ -102,6 +102,24 @@
   `BaggingRegressor` fitted on several targets (a new optional `targets`
   field, `schema_version` 5). A multiclass-multioutput `MLPClassifier`, which
   scikit-learn can't fit, is now refused as `invalid`.
+- Every metric scikit-learn's neighbour searches take: `sqeuclidean`,
+  `nan_euclidean` (missing values in the rows and the points), `correlation`,
+  `braycurtis`, `canberra`, `hamming`, the boolean metrics (`jaccard`,
+  `dice`, `rogerstanimoto`, `russellrao`, `sokalmichener`, `sokalsneath`,
+  `yule`), `precomputed` (a row is its distances to the training points),
+  Minkowski with weights (`metric_params={"w": ...}`, a new optional `w`
+  field, `schema_version` 5) or `p` below 1, and a `DistanceMetric` object.
+  For the k-neighbours and radius models, `LocalOutlierFactor`,
+  `NearestNeighbors`, the neighbour transformers and Isomap; `KernelDensity`
+  takes the ones its trees do. The formulas are shared (`cpp/Metrics.h`).
+- Kernels: `chi2` and `additive_chi2` for `Nystroem` and `KernelRidge`,
+  `Nystroem`'s `kernel_params` (a named kernel in `KernelRidge` ignores them,
+  as in scikit-learn), `PairwiseKernel` in the Gaussian processes, and
+  `GaussianProcessClassifier(multi_class="one_vs_one")`, written as a
+  `OneVsOneClassifier` of its binary models (`predict` only, as in
+  scikit-learn). A `CompoundKernel` (which no Gaussian process can be fitted
+  on) is refused as `invalid`, and a kernel class of your own as
+  `python_code`.
 - A `RadiusNeighborsClassifier` whose `outlier_label` isn't one of its classes
   now also exports with several outputs (each output's classes end with its
   label) and inside the ensembles that read its `predict_proba`, which is a

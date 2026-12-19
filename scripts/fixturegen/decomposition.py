@@ -23,7 +23,7 @@ from sklearn.neighbors import (
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-from .data import cancer, diabetes, held_out, iris, messages, nudged, sparse_counts, two_targets, unseen_text
+from .data import as_arrays, cancer, diabetes, held_out, iris, messages, nudged, sparse_counts, two_targets, unseen_text
 
 
 def add_fixtures(add):
@@ -96,6 +96,15 @@ def add_fixtures(add):
     add("kernel_pca_logistic", make_pipeline(StandardScaler(), KernelPCA(n_components=5, kernel="rbf"),
                                              LogisticRegression(max_iter=1000)), cancer())
     add("nystroem", Nystroem(n_components=30, random_state=0), iris())
+    # 0.22: kernel_params (gamma, degree and coef0 override them), and the
+    # chi2 kernels (non-negative data; chi2's gamma defaults to 1).
+    add("nystroem_kernel_params", Nystroem(kernel_params={"gamma": 0.3}, n_components=30, random_state=0), iris())
+    add("nystroem_poly_kernel_params", make_pipeline(StandardScaler(), Nystroem(
+        kernel="poly", kernel_params={"degree": 2, "coef0": 5.0}, coef0=0.5, n_components=25, random_state=0)),
+        diabetes())
+    add("nystroem_chi2", Nystroem(kernel="chi2", n_components=30, random_state=0), as_arrays(iris()))
+    add("nystroem_additive_chi2", Nystroem(kernel="additive_chi2", n_components=20, random_state=0),
+        as_arrays(iris()))
     add("nystroem_poly_ridge", make_pipeline(StandardScaler(), Nystroem(kernel="poly", degree=2, n_components=25,
                                                                         random_state=0), Ridge()), diabetes())
     add("nystroem_laplacian_logistic",

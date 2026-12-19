@@ -380,7 +380,8 @@ class Lda : public Estimator {
 // linear maps.
 // ---------------------------------------------------------------------------
 
-enum class KernelKind { Linear, Poly, Rbf, Sigmoid, Cosine, Laplacian };
+// Chi2 and AdditiveChi2 from 0.22 (Nystroem and KernelRidge take them).
+enum class KernelKind { Linear, Poly, Rbf, Sigmoid, Cosine, Laplacian, Chi2, AdditiveChi2 };
 
 // The most points a kernel step stores.
 constexpr size_t kMaxPoints = size_t(1) << 20;
@@ -412,13 +413,25 @@ class Kernel : public PairwiseKernel {
       kind_ = KernelKind::Cosine;
     } else if (kind == "laplacian") {
       kind_ = KernelKind::Laplacian;
+    } else if (kind == "chi2") {
+      kind_ = KernelKind::Chi2;
+    } else if (kind == "additive_chi2") {
+      kind_ = KernelKind::AdditiveChi2;
     } else {
-      fail("'" + path + "kernel' must be linear, poly, rbf, sigmoid, cosine or laplacian (got '" + kind + "')");
+      fail("'" + path + "kernel' must be linear, poly, rbf, sigmoid, cosine, laplacian, chi2 or additive_chi2 (got '" +
+           kind + "')");
     }
     gamma_ = finite(json, "gamma", path);
     coef0_ = finite(json, "coef0", path);
     degree_ = finite(json, "degree", path);
     points_ = readRows(member(json, "points", path), path + "points", width, kMaxPoints);
+    if (chi2()) {
+      for (const auto& p : points_) {
+        for (double v : p) {
+          if (!(v >= 0)) fail("'" + path + "points' must hold numbers of at least 0 for the " + kind + " kernel");
+        }
+      }
+    }
     for (auto& p : points_) {
       if (kind_ == KernelKind::Rbf) {
         double sq = 0;
@@ -443,11 +456,28 @@ class Kernel : public PairwiseKernel {
     if (kind_ == KernelKind::Rbf) {
       for (size_t j = 0; j < width_; ++j) xx += x[j] * x[j];
     }
+    if (chi2()) {
+      for (size_t j = 0; j < width_; ++j) {
+        if (x[j] < 0) {
+          throw ValueError("column " + std::to_string(j + 1) +
+                           " is negative, and the chi2 kernels take values of at least 0 (as in scikit-learn)");
+        }
+      }
+    }
     for (size_t i = 0; i < points_.size(); ++i) {
       const std::vector<double>& p = points_[i];
       double dot = 0, size = 0;
       if (kind_ == KernelKind::Laplacian) {
         for (size_t j = 0; j < width_; ++j) dot += std::fabs(x[j] - p[j]);
+        size = dot;
+      } else if (chi2()) {
+        // _chi2_kernel_fast: the sum of (x - y)^2 / (x + y) where x + y
+        // isn't 0 (its terms are all at least 0).
+        for (size_t j = 0; j < width_; ++j) {
+          const double d = x[j] - p[j];
+          const double s = x[j] + p[j];
+          if (s != 0) dot += d * d / s;
+        }
         size = dot;
       } else {
         for (size_t j = 0; j < width_; ++j) {
@@ -496,6 +526,18 @@ class Kernel : public PairwiseKernel {
           e = k + k * gamma_ * size;
           break;
         }
+        case KernelKind::AdditiveChi2:
+          k = -dot;
+          e = size;
+          break;
+        case KernelKind::Chi2: {
+          // additive_chi2_kernel, times gamma, exp.
+          double d = -dot;
+          d *= gamma_;
+          k = std::exp(d);
+          e = k + k * gamma_ * size;
+          break;
+        }
       }
       K[i] = k;
       if (E) E[i] = e;
@@ -503,6 +545,8 @@ class Kernel : public PairwiseKernel {
   }
 
  private:
+  bool chi2() const { return kind_ == KernelKind::Chi2 || kind_ == KernelKind::AdditiveChi2; }
+
   static double finite(const Value& json, const char* key, const std::string& path) {
     const double v = number(json, key, path);
     if (!std::isfinite(v)) fail("'" + path + key + "' must be a finite number");

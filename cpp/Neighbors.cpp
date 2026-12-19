@@ -27,6 +27,7 @@
 
 #include "Inference.h"
 #include "JsonValue.h"
+#include "Metrics.h"
 #include "Model.h"
 #include "Params.h"
 #include "Steps.h"
@@ -43,7 +44,26 @@ using namespace params;
 
 // SEuclidean, Mahalanobis and Haversine (0.22) as scikit-learn's
 // DistanceMetric computes them (its ball tree and brute force).
-enum class Metric { Euclidean, Manhattan, Chebyshev, Minkowski, Cosine, SEuclidean, Mahalanobis, Haversine };
+// From 0.22 also: Bray-Curtis, Canberra, Hamming and the boolean metrics
+// (Ratio, Metrics.h), squared Euclidean, nan_euclidean and correlation
+// (scikit-learn's brute force: the first two through BLAS, correlation
+// through scipy), Minkowski with weights or p below 1, and precomputed
+// distances (the row is its distance to each stored point).
+enum class Metric {
+  Euclidean,
+  Manhattan,
+  Chebyshev,
+  Minkowski,
+  Cosine,
+  SEuclidean,
+  Mahalanobis,
+  Haversine,
+  SqEuclidean,
+  NanEuclidean,
+  Correlation,
+  Ratio,
+  Precomputed,
+};
 
 // The stored points may be very many; one row's distances to them are kept
 // per thread rather than allocated on every call.
@@ -61,25 +81,53 @@ class Neighbors : public Estimator {
  public:
   Neighbors(const StepInput& in, bool radius, bool weighted = true) : Estimator(in), radius_(radius) {
     const size_t w = in.width();
-    const Value& points = member(in.json, "points", in.path);
-    if (!points.isArray() || points.size() == 0) fail("'" + in.path + "points' must be a non-empty array of rows");
-    n_ = points.size();
-    points_ = matrix(in.json, "points", in.path, n_, w);
-    for (double v : points_) {
-      if (!std::isfinite(v)) fail("'" + in.path + "points' must hold finite numbers");
+    const std::string& metric = string(in.json, "metric", in.path);
+    if (metric == "precomputed") {
+      // No points: a row holds its distance to each training point.
+      metric_ = Metric::Precomputed;
+      if (w == 0) fail(in.label + " with precomputed distances needs a column per training point");
+      n_ = w;
+    } else {
+      const Value& points = member(in.json, "points", in.path);
+      if (!points.isArray() || points.size() == 0) fail("'" + in.path + "points' must be a non-empty array of rows");
+      n_ = points.size();
+      points_ = matrix(in.json, "points", in.path, n_, w);
+      for (double v : points_) {
+        // nan_euclidean's points may have missing values (null).
+        if (!std::isfinite(v) && !(metric == "nan_euclidean" && std::isnan(v))) {
+          fail("'" + in.path + "points' must hold finite numbers");
+        }
+      }
     }
 
-    const std::string& metric = string(in.json, "metric", in.path);
-    if (metric == "euclidean") {
+    if (metric_ == Metric::Precomputed) {
+    } else if (metric == "euclidean") {
       metric_ = Metric::Euclidean;
     } else if (metric == "manhattan") {
       metric_ = Metric::Manhattan;
     } else if (metric == "chebyshev") {
       metric_ = Metric::Chebyshev;
     } else if (metric == "minkowski") {
+      // p below 1 from 0.22 (scikit-learn's brute force takes it), and
+      // optional "w", a weight per column.
       metric_ = Metric::Minkowski;
       p_ = number(in.json, "p", in.path);
-      if (!(p_ >= 1 && std::isfinite(p_))) fail("'" + in.path + "p' must be a finite number of at least 1");
+      if (!(p_ > 0 && std::isfinite(p_))) fail("'" + in.path + "p' must be a finite number above 0");
+      if (const Value* wv = in.json.find("w"); wv && !wv->isNull()) {
+        w_ = columns(in.json, "w", in.path, w);
+        for (double v : w_) {
+          if (!(v >= 0) || !std::isfinite(v)) fail("'" + in.path + "w' must hold finite numbers of at least 0");
+        }
+      }
+    } else if (metric == "sqeuclidean") {
+      metric_ = Metric::SqEuclidean;
+    } else if (metric == "nan_euclidean") {
+      metric_ = Metric::NanEuclidean;
+    } else if (metric == "correlation") {
+      metric_ = Metric::Correlation;
+    } else if (metrics::ratioOf(metric) != metrics::Ratio::None) {
+      metric_ = Metric::Ratio;
+      ratio_ = metrics::ratioOf(metric);
     } else if (metric == "cosine") {
       metric_ = Metric::Cosine;
     } else if (metric == "seuclidean") {
@@ -103,7 +151,9 @@ class Neighbors : public Estimator {
                        std::to_string(w));
     } else {
       fail("'" + in.path + "metric' must be 'euclidean', 'manhattan', 'chebyshev', 'minkowski', 'cosine', " +
-           "'seuclidean', 'mahalanobis' or 'haversine' (got '" + metric + "')");
+           "'seuclidean', 'mahalanobis', 'haversine', 'sqeuclidean', 'nan_euclidean', 'correlation', " +
+           "'braycurtis', 'canberra', 'hamming', 'jaccard', 'dice', 'rogerstanimoto', 'russellrao', " +
+           "'sokalmichener', 'sokalsneath', 'yule' or 'precomputed' (got '" + metric + "')");
     }
 
     if (weighted) {
@@ -127,14 +177,25 @@ class Neighbors : public Estimator {
           wholeNumber(number(in.json, "n_neighbors", in.path), in.path + "n_neighbors", 1, static_cast<int64_t>(n_)));
     }
 
-    // Per point: its norm (cosine) and the size of its terms, for tolerances.
+    // Per point: its norm (cosine; correlation: its centred norm, and its
+    // mean) and the size of its terms, for tolerances.
     norms_.resize(n_);
-    sizes_.resize(n_);
-    for (size_t i = 0; i < n_; ++i) {
-      norms_[i] = euclideanNorm(&points_[i * w]);
-      sizes_[i] = size(&points_[i * w]);
+    sizes_.resize(n_, 1.0);
+    if (metric_ == Metric::Correlation) means_.resize(n_);
+    for (size_t i = 0; metric_ != Metric::Precomputed && i < n_; ++i) {
+      const double* y = &points_[i * w];
+      if (metric_ == Metric::Correlation) {
+        means_[i] = meanOf(y);
+        norms_[i] = centredNorm(y, means_[i]);
+      } else {
+        norms_[i] = euclideanNorm(y);
+      }
+      sizes_[i] = size(y);
     }
   }
+
+  // nan_euclidean skips missing values, as scikit-learn does with it.
+  bool acceptsMissing() const override { return metric_ == Metric::NanEuclidean; }
 
   bool supports(Method m) const final {
     return (m == Method::KNeighbors && !radius_) || (m == Method::RadiusNeighbors && hasQueryRadius_) || ownSupports(m);
@@ -228,15 +289,28 @@ class Neighbors : public Estimator {
       }
       hits.resize(k_);
     }
-    if (distanceWeights_ && (metric_ == Metric::Euclidean || metric_ == Metric::Cosine)) {
+    // A neighbour with no distance (nan_euclidean, correlation): NaN in
+    // scikit-learn, whose order and weight this runtime can't repeat.
+    for (const Hit& h : hits) {
+      if (h.reduced == kNoDistance && !radius_) return true;
+    }
+    if (distanceWeights_ && (blasSquared() || cosineLike())) {
       for (const Hit& h : hits) {
         if (radius_ && h.reduced > reducedRadius_) continue;
-        const double floor = metric_ == Metric::Euclidean ? 1e-5 * (xs + sizes_[h.index]) : 1e-5;
+        const double floor = blasSquared() ? 1e-5 * (xs + sizes_[h.index]) : 1e-5;
         if (h.reduced < floor) return true;
       }
     }
     return false;
   }
+
+  // Squared distances scikit-learn takes through BLAS (|x|^2 - 2 x.y +
+  // |y|^2), off by a few DBL_EPSILON times the size of their terms.
+  bool blasSquared() const {
+    return metric_ == Metric::Euclidean || metric_ == Metric::SqEuclidean || metric_ == Metric::NanEuclidean;
+  }
+  // Distances of 1 - a normalised dot product: off by DBL_EPSILON per column.
+  bool cosineLike() const { return metric_ == Metric::Cosine || metric_ == Metric::Correlation; }
 
  protected:
   // The radius radius_neighbors uses (the model's own, or NearestNeighbors').
@@ -261,8 +335,11 @@ class Neighbors : public Estimator {
   bool sameDistance(double a, double b, double xs, double ys) const {
     if (closeEnough(a, b, 1)) return true;
     constexpr double eps = std::numeric_limits<double>::epsilon();
-    if (metric_ == Metric::Euclidean) return std::fabs(a * a - b * b) <= 16 * eps * (xs + ys);
-    if (metric_ == Metric::Cosine) return std::fabs(a - b) <= 16 * eps * static_cast<double>(inputWidth());
+    if (metric_ == Metric::Euclidean || metric_ == Metric::NanEuclidean) {
+      return std::fabs(a * a - b * b) <= 16 * eps * (xs + ys);
+    }
+    if (metric_ == Metric::SqEuclidean) return std::fabs(a - b) <= 16 * eps * (xs + ys);
+    if (cosineLike()) return std::fabs(a - b) <= 16 * eps * static_cast<double>(inputWidth());
     return false;
   }
 
@@ -348,15 +425,28 @@ class Neighbors : public Estimator {
     return std::sqrt(s);
   }
 
+  // A row's mean (numpy's), and its norm about it: correlation's.
+  double meanOf(const double* y) const { return numpySum(y, inputWidth()) / static_cast<double>(inputWidth()); }
+  double centredNorm(const double* y, double mean) const {
+    double s = 0;
+    for (size_t j = 0; j < inputWidth(); ++j) s += (y[j] - mean) * (y[j] - mean);
+    return std::sqrt(s);
+  }
+
   // The size of a row's terms in the reduced distance, for tolerances.
   double size(const double* y) const {
     const size_t w = inputWidth();
+    if (metric_ == Metric::Precomputed || metric_ == Metric::Ratio || metric_ == Metric::Correlation) return 1;
     double s = 0;
     for (size_t j = 0; j < w; ++j) {
       const double a = std::fabs(y[j]);
       switch (metric_) {
         case Metric::Euclidean:
+        case Metric::SqEuclidean:
           s += a * a;
+          break;
+        case Metric::NanEuclidean:
+          if (!std::isnan(a)) s += a * a;
           break;
         case Metric::Manhattan:
           s += a;
@@ -365,10 +455,13 @@ class Neighbors : public Estimator {
           s = std::max(s, a);
           break;
         case Metric::Minkowski:
-          s += std::pow(a, p_);
+          s += w_.empty() ? std::pow(a, p_) : w_[j] * std::pow(a, p_);
           break;
         case Metric::Cosine:
         case Metric::Haversine:
+        case Metric::Correlation:
+        case Metric::Ratio:
+        case Metric::Precomputed:
           s = 1;
           break;
         case Metric::SEuclidean:
@@ -382,10 +475,15 @@ class Neighbors : public Estimator {
     return s;
   }
 
+  // The reduced distance: squared (Euclidean, nan_euclidean, seuclidean,
+  // mahalanobis), to the power p (Minkowski), haversine's, or the distance.
+  bool squared() const {
+    return metric_ == Metric::Euclidean || metric_ == Metric::SEuclidean || metric_ == Metric::Mahalanobis ||
+           metric_ == Metric::NanEuclidean;
+  }
+
   double toReduced(double d) const {
-    if (metric_ == Metric::Euclidean || metric_ == Metric::SEuclidean || metric_ == Metric::Mahalanobis) {
-      return d * d;
-    }
+    if (squared()) return d * d;
     if (metric_ == Metric::Minkowski) return std::pow(d, p_);
     if (metric_ == Metric::Haversine) {
       const double t = std::sin(0.5 * d);
@@ -395,9 +493,7 @@ class Neighbors : public Estimator {
   }
 
   double distanceOf(double reduced) const {
-    if (metric_ == Metric::Euclidean || metric_ == Metric::SEuclidean || metric_ == Metric::Mahalanobis) {
-      return std::sqrt(reduced);
-    }
+    if (squared()) return std::sqrt(reduced);
     if (metric_ == Metric::Minkowski) return std::pow(reduced, 1.0 / p_);
     if (metric_ == Metric::Haversine) return 2 * std::asin(std::sqrt(reduced));
     return reduced;
@@ -405,6 +501,13 @@ class Neighbors : public Estimator {
 
   double reducedDistance(const double* x, double xNorm, size_t i) const {
     const size_t w = inputWidth();
+    if (metric_ == Metric::Precomputed) {
+      if (x[i] < 0) {
+        throw ValueError("'" + inputNames()[i] + "' is negative, and " + label() +
+                         " reads precomputed distances (as in scikit-learn)");
+      }
+      return x[i];
+    }
     const double* y = &points_[i * w];
     double s = 0;
     switch (metric_) {
@@ -421,8 +524,40 @@ class Neighbors : public Estimator {
         for (size_t j = 0; j < w; ++j) s = std::max(s, std::fabs(x[j] - y[j]));
         return s;
       case Metric::Minkowski:
-        for (size_t j = 0; j < w; ++j) s += std::pow(std::fabs(x[j] - y[j]), p_);
+        return metrics::minkowskiReduced(x, y, w, p_, w_.empty() ? nullptr : w_.data());
+      case Metric::SqEuclidean:
+        for (size_t j = 0; j < w; ++j) {
+          const double d = x[j] - y[j];
+          s += d * d;
+        }
         return s;
+      case Metric::NanEuclidean: {
+        // Over the columns both have, scaled to every column: s / count * n
+        // (nan_euclidean_distances). With none in common scikit-learn's
+        // distance is NaN; it sorts last here (infinity), and unsettled()
+        // leaves such a row out.
+        double count = 0;
+        for (size_t j = 0; j < w; ++j) {
+          if (std::isnan(x[j]) || std::isnan(y[j])) continue;
+          const double d = x[j] - y[j];
+          s += d * d;
+          count += 1;
+        }
+        return count == 0 ? kNoDistance : s / count * static_cast<double>(w);
+      }
+      case Metric::Correlation: {
+        // 1 - (x - mean x) . (y - mean y) / (|x - mean x| |y - mean y|),
+        // clipped to [0, 2], as scipy's; a constant row has none (NaN).
+        const double mx = meanOf(x);
+        const double nx = centredNorm(x, mx);
+        if (nx == 0 || norms_[i] == 0) return kNoDistance;
+        for (size_t j = 0; j < w; ++j) s += (x[j] - mx) * (y[j] - means_[i]);
+        return std::min(2.0, std::max(0.0, 1 - s / (nx * norms_[i])));
+      }
+      case Metric::Ratio:
+        return metrics::ratioDistance(ratio_, x, y, w);
+      case Metric::Precomputed:
+        break;  // above
       case Metric::Cosine: {
         // 1 - (x / |x|) . (y / |y|), clipped to [0, 2]; a zero vector stays
         // zero (sklearn's normalize), so its distance to anything is 1.
@@ -463,7 +598,12 @@ class Neighbors : public Estimator {
 
   std::vector<double> points_, norms_, sizes_;
   std::vector<double> v_, vi_;  // seuclidean's variances, mahalanobis's inverse covariance
+  std::vector<double> w_;       // Minkowski's weights (empty: none)
+  std::vector<double> means_;   // correlation: each point's mean
+  metrics::Ratio ratio_ = metrics::Ratio::None;
   Metric metric_ = Metric::Euclidean;
+  // nan_euclidean with no column in common, correlation with a constant row.
+  static constexpr double kNoDistance = std::numeric_limits<double>::infinity();
   double p_ = 2;
   double reducedRadius_ = 0;
 };
@@ -684,8 +824,11 @@ class LocalOutlierFactor : public Neighbors {
       const double d = distanceOf(hits[i].reduced);
       reach[i] = std::max(d, kDistance_[j]);
       if (spread && d >= kDistance_[j] && d > 0) {
-        if (metric_ == Metric::Euclidean) *spread = std::max(*spread, (xs + sizes_[j]) / (d * d));
-        if (metric_ == Metric::Cosine) *spread = std::max(*spread, 1 / d);
+        if (metric_ == Metric::Euclidean || metric_ == Metric::NanEuclidean) {
+          *spread = std::max(*spread, (xs + sizes_[j]) / (d * d));
+        }
+        if (metric_ == Metric::SqEuclidean) *spread = std::max(*spread, (xs + sizes_[j]) / d);
+        if (cosineLike()) *spread = std::max(*spread, 1 / d);
       }
     }
     const double k = static_cast<double>(hits.size());
@@ -914,8 +1057,8 @@ class GraphNeighbors : public Neighbors, public NeighbourSearch {
   bool unsettled(const double* x) const override { return Neighbors::unsettled(x); }
 
   double distanceScale(const double* x) const override {
-    if (metric_ == Metric::Euclidean) return 4 * std::sqrt(size(x) + maxSize_) + 1;
-    if (metric_ == Metric::Cosine) return static_cast<double>(inputWidth()) + 1;
+    if (metric_ == Metric::Euclidean || metric_ == Metric::NanEuclidean) return 4 * std::sqrt(size(x) + maxSize_) + 1;
+    if (cosineLike()) return static_cast<double>(inputWidth()) + 1;
     return size(x) + maxSize_ + 1;
   }
 
