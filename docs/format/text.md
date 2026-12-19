@@ -16,10 +16,11 @@ are under [Steps](../model-format.md#steps).
 | Field | Meaning |
 | --- | --- |
 | `vocabulary` | The terms, in output column order: `vocabulary_` by index |
+| `analyzer` | Optional (0.22, `schema_version` 5): `"word"` (when absent), `"char"` or `"char_wb"` |
 | `lowercase` | — |
-| `token_pattern` | `"(?u)\\b\\w\\w+\\b"`, the default, or `"(?u)\\b\\w+\\b"`, with or without `(?u)` |
+| `token_pattern` | `"(?u)\\b\\w\\w+\\b"`, the default, or `"(?u)\\b\\w+\\b"`, with or without `(?u)`; words only |
 | `ngram_range` | `[min_n, max_n]`, 1 to 32 |
-| `stop_words` | The list `get_stop_words()` gives, or `null` |
+| `stop_words` | The list `get_stop_words()` gives, or `null`; words only (absent or `null` for characters) |
 | `binary` | — |
 | `unicode_version` | [Text](../model-format.md#text) |
 
@@ -27,6 +28,13 @@ are under [Steps](../model-format.md#steps).
 (one, for `\\w+`), and the stop words are dropped. The terms are then the words (for `min_n` = 1)
 and every run of 2 to `max_n` words joined by a space, as `_word_ngrams` makes them. Each term in
 the vocabulary adds 1 to its column; `binary` sets every count above 0 to 1. Counts are exact.
+
+With `"char"` or `"char_wb"` the text is lowercased (if `lowercase`), then each run of two or more
+whitespace characters (`\s`, by the file's `unicode_version`) becomes one space; a lone tab or
+newline stays. `"char"`: the terms are every run of `n` code points for each `n` from `min_n` to
+`max_n`, shortest first, as `_char_ngrams` makes them. `"char_wb"`: per word (`str.split()`),
+padded with a space on each side, its runs of `n` code points for each `n` in turn; a padded word
+shorter than `n` gives itself once and ends that word's terms (`_char_wb_ngrams`).
 
 ### `TfidfVectorizer`
 
@@ -75,7 +83,7 @@ string or `null` (NaN), or a row of the wrong shape for `input_type`, is a `Valu
 it is. Exact without `sublinear_tf` and with `"l1"` or `null`.
 
 
-The exporter refuses what the runtime can't repeat: `analyzer` other than
-`"word"`, a custom `preprocessor` or `tokenizer`, `strip_accents`, and other
+The exporter refuses what the runtime can't repeat: a custom `analyzer`,
+`preprocessor` or `tokenizer`, `strip_accents`, and other
 token patterns. `max_df`, `min_df` and `max_features` only shape the
 vocabulary at fit time, so they need nothing at run time.

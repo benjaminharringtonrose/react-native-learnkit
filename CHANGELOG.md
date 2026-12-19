@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Text vectorizers (`CountVectorizer`, `TfidfVectorizer`, `HashingVectorizer`) with
+  `analyzer="char"` or `"char_wb"`: character n-grams, after lowercasing and with runs of
+  whitespace collapsed as scikit-learn does, by the Unicode version of the exporting Python.
+  Such a file is `schema_version` 5, which older runtimes refuse (they would split it into
+  words); every other file keeps its version.
+
 ## 0.21.0
 
 CatBoost models run on the phone (#110), tree models and calls are 2 to 4

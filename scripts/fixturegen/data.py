@@ -442,6 +442,15 @@ def messages_frame():
     return frame, y
 
 
+def spaced_text(X):
+    """unseen_text(), and texts whose whitespace the character analyzers
+    collapse (a run of two or more becomes one space; a lone tab or newline
+    stays): leading, trailing, mixed and only whitespace."""
+    rows = list(unseen_text(np.array([""], dtype=object))) + [
+        "  refund   my\t\torder  ", "where\nis\u3000\u3000it", "\t", "a", "ab cd", "x\u2028\u2028y z"]
+    return np.array(rows, dtype=object)
+
+
 def unseen_text(X):
     """Texts the vectorizer never saw: empty, only unknown words, other
     cases and scripts."""

@@ -169,6 +169,71 @@ std::u32string lower(std::u32string_view s, int u) {
   return out;
 }
 
+bool isSpace(char32_t c, int u) {
+  return inRanges(unicode::kSpace, c, u);
+}
+
+namespace {
+
+// re.compile(r"\s\s+").sub(" ", s).
+std::u32string collapseSpaces(std::u32string_view s, int u) {
+  std::u32string out;
+  out.reserve(s.size());
+  size_t i = 0;
+  while (i < s.size()) {
+    if (!isSpace(s[i], u)) {
+      out.push_back(s[i++]);
+      continue;
+    }
+    size_t j = i;
+    while (j < s.size() && isSpace(s[j], u)) ++j;
+    out.push_back(j - i >= 2 ? U' ' : s[i]);
+    i = j;
+  }
+  return out;
+}
+
+}  // namespace
+
+std::vector<std::u32string> charNgrams(std::u32string_view s, size_t minN, size_t maxN, int u) {
+  const std::u32string t = collapseSpaces(s, u);
+  std::vector<std::u32string> out;
+  size_t n = minN;
+  if (n == 1) {
+    for (char32_t c : t) out.emplace_back(1, c);
+    n = 2;
+  }
+  for (; n <= maxN && n <= t.size(); ++n) {
+    for (size_t i = 0; i + n <= t.size(); ++i) out.emplace_back(t.substr(i, n));
+  }
+  return out;
+}
+
+std::vector<std::u32string> charWbNgrams(std::u32string_view s, size_t minN, size_t maxN, int u) {
+  const std::u32string t = collapseSpaces(s, u);
+  std::vector<std::u32string> out;
+  size_t i = 0;
+  while (i < t.size()) {
+    if (isSpace(t[i], u)) {
+      ++i;
+      continue;
+    }
+    const size_t start = i;
+    while (i < t.size() && !isSpace(t[i], u)) ++i;
+    const std::u32string w = U" " + t.substr(start, i - start) + U" ";
+    for (size_t n = minN; n <= maxN; ++n) {
+      size_t offset = 0;
+      out.emplace_back(w.substr(offset, n));
+      while (offset + n < w.size()) {
+        ++offset;
+        out.emplace_back(w.substr(offset, n));
+      }
+      if (offset == 0) break;  // a short word (shorter than n) counts once
+    }
+  }
+  return out;
+}
+
 std::vector<std::u32string> words(std::u32string_view s, size_t minLength, int u) {
   std::vector<std::u32string> out;
   size_t i = 0;

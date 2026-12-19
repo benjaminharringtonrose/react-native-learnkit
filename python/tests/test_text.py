@@ -50,7 +50,9 @@ def test_text_pipeline_is_written_with_its_unicode_version():
 @pytest.mark.parametrize(
     "params, message",
     [
-        ({"analyzer": "char"}, r"analyzer='char'\) is not supported"),
+        ({"analyzer": lambda t: t.split()}, r"analyzer=\.\.\.\) is Python code"),
+        ({"analyzer": "char", "preprocessor": str.lower}, r"preprocessor=\.\.\.\) is Python code"),
+        ({"analyzer": "char_wb", "ngram_range": (1, 40)}, r"n-grams of 1 to 32 characters"),
         ({"tokenizer": str.split, "token_pattern": None}, r"tokenizer=\.\.\.\) is Python code"),
         ({"preprocessor": str.lower}, r"preprocessor=\.\.\.\) is Python code"),
         ({"strip_accents": "unicode"}, r"strip_accents='unicode'\) is not supported"),
@@ -65,6 +67,30 @@ def test_refuses_what_the_runtime_cannot_repeat(params, message):
         pipe = make_pipeline(CountVectorizer(**params), LogisticRegression()).fit(TEXTS, INTENTS)
     with pytest.raises(ExportError, match=message):
         build_document(pipe)
+
+
+@pytest.mark.parametrize("analyzer", ["char", "char_wb"])
+def test_character_analyzers_are_written_as_schema_5(tmp_path, analyzer):
+    """0.22: character n-grams. The file is schema_version 5 (an older
+    runtime would read it as words), with no token pattern or stop words
+    (scikit-learn ignores both), and the runtime reproduces the sample."""
+    from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # stop_words and token_pattern are unused with characters
+        pipe = make_pipeline(
+            TfidfVectorizer(analyzer=analyzer, ngram_range=(2, 4), stop_words=["my"], token_pattern=r"\w+"),
+            LogisticRegression(),
+        ).fit(TEXTS, INTENTS)
+    doc = build_document(pipe, sample=TEXTS + ["  two   spaces\tand tab ", ""])
+    step = doc["steps"][0]
+    assert doc["schema_version"] == 5
+    assert step["analyzer"] == analyzer and step["ngram_range"] == [2, 4]
+    assert "token_pattern" not in step and "stop_words" not in step
+    assert build_document(make_pipeline(CountVectorizer(), LogisticRegression()).fit(TEXTS, INTENTS))[
+        "schema_version"] == 1
+    export(pipe, tmp_path / f"{analyzer}.lk.json", sample=TEXTS + ["  two   spaces\tand tab ", ""])
+    _runtime_checks(tmp_path)
 
 
 def test_refuses_a_python_with_an_unknown_unicode_version(monkeypatch):

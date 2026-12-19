@@ -3,6 +3,10 @@ vectorizers depend on, as each Python that can run them applies them.
 
 - Word characters: what `\\w` matches in Python's `re` (the default
   token_pattern is `(?u)\\b\\w\\w+\\b`).
+- Whitespace: what `\\s` matches in Python's `re`, which is also what
+  `str.isspace()` and `str.split()` take (the probe checks they agree): the
+  character analyzers collapse runs of it (`\\s\\s+`) and `char_wb` splits
+  words at it.
 - Lowercasing: `str.lower()` of each code point, and the two sets its
   Greek final sigma rule reads (CPython's handle_capital_sigma): a capital
   sigma lowercases to final `ς` when the nearest character before it that
@@ -33,16 +37,20 @@ PYTHONS = ["3.10", "3.11", "3.12", "3.13", "3.14"]
 PROBE = r'''
 import json, re, sys, unicodedata
 W = re.compile(r"\w")
+S = re.compile(r"\s")
 def cased(c):
     return (c + "Σ").lower()[-1] == "ς"
 def ignorable(c):
     return not cased(c) and ("A" + c + "Σ").lower()[-1] == "ς"
-out = {"unicode": unicodedata.unidata_version, "word": [], "cased": [], "ignorable": [], "lower": {}}
+out = {"unicode": unicodedata.unidata_version, "word": [], "space": [], "cased": [], "ignorable": [], "lower": {}}
 for cp in range(sys.maxunicode + 1):
     if 0xD800 <= cp <= 0xDFFF:
         continue
     c = chr(cp)
     if W.match(c): out["word"].append(cp)
+    if bool(S.match(c)) != c.isspace() or c.isspace() != (len(("a" + c + "b").split()) == 2):
+        raise SystemExit(f"U+{cp:04X}: re's \\s, str.isspace() and str.split() disagree")
+    if S.match(c): out["space"].append(cp)
     if cased(c): out["cased"].append(cp)
     elif ignorable(c): out["ignorable"].append(cp)
     low = c.lower()
@@ -103,6 +111,7 @@ def main():
         raise SystemExit(f"two Pythons share a Unicode version: {versions}")
 
     word = ranges(spans([set(f["word"]) for f in found], "word"))
+    space = ranges(spans([set(f["space"]) for f in found], "space"))
     cased = ranges(spans([set(f["cased"]) for f in found], "cased"))
     ignorable = ranges(spans([set(f["ignorable"]) for f in found], "case-ignorable"))
 
@@ -136,6 +145,8 @@ def main():
     print()
     print("// What \\w matches in Python's re.")
     emit_ranges("kWord", word, len(versions))
+    print("// What \\s matches in Python's re (also str.isspace() and str.split()).")
+    emit_ranges("kSpace", space, len(versions))
     print("// Case-ignorable (skipped by the final sigma rule).")
     emit_ranges("kCaseIgnorable", ignorable, len(versions))
     print("// Cased and not case-ignorable.")

@@ -143,8 +143,8 @@ void testErrors() {
   throwsWith([] { load("[1, 2]"); }, "JSON object", "not an object");
   throwsWith([] { load(doc("\"format\": \"onnx\", \"schema_version\": 1")); }, "not a learnkit model file",
              "wrong format");
-  throwsWith([] { load(doc("\"format\": \"learnkit\", \"schema_version\": 5")); }, "upgrade react-native-learnkit",
-             "newer schema");
+  throwsWith([] { load(doc("\"format\": \"learnkit\", \"schema_version\": " + std::to_string(kSchemaVersion + 1))); },
+             "upgrade react-native-learnkit", "newer schema");
   throwsWith([] { load(doc("\"format\": \"learnkit\", \"schema_version\": 1.5")); }, "positive integer",
              "fractional schema");
   throwsWith([] { load(doc("\"format\": \"learnkit\", \"schema_version\": 4294967295")); },

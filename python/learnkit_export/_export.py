@@ -20,6 +20,7 @@ from ._format import (
     METHODS,
     MULTI_OUTPUT_SCHEMA_VERSION,
     WEIGHTS_SCHEMA_VERSION,
+    OPTIONS_SCHEMA_VERSION,
     PACKED_SCHEMA_VERSION,
     PLAIN_SCHEMA_VERSION,
     SKLEARN_TESTED,
@@ -652,6 +653,18 @@ def _each_row(estimator, method, X):
     return np.concatenate(rows) if rows else None
 
 
+def _new_options(node):
+    """Whether a step uses a 0.22 option that older runtimes would ignore
+    (OPTIONS_SCHEMA_VERSION): a text analyzer other than "word"."""
+    if isinstance(node, dict):
+        if node.get("analyzer") in ("char", "char_wb") and "ngram_range" in node:
+            return True
+        return any(_new_options(v) for v in node.values())
+    if isinstance(node, list):
+        return any(_new_options(v) for v in node)
+    return False
+
+
 def _weighted_columns(node):
     """Whether a ColumnTransformer anywhere in the steps weights a branch."""
     if isinstance(node, dict):
@@ -884,7 +897,9 @@ def build_document(
 
     doc = {
         "format": FORMAT,
-        "schema_version": WEIGHTS_SCHEMA_VERSION
+        "schema_version": OPTIONS_SCHEMA_VERSION
+        if _new_options(exported)
+        else WEIGHTS_SCHEMA_VERSION
         if _weighted_columns(exported)
         else MULTI_OUTPUT_SCHEMA_VERSION
         if multi_output

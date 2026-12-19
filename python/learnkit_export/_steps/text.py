@@ -33,16 +33,25 @@ def _unicode_version():
     return version
 
 
+# The analyzers the runtime repeats. "char" and "char_wb" from 0.22: a file
+# with one is written as schema_version 5, which older runtimes refuse
+# (they would read it as "word").
+ANALYZERS = ("word", "char", "char_wb")
+
+
 def _word_analyzer(step):
     """The analyzer settings of a text vectorizer, refusing what the runtime
     can't repeat."""
     name = type(step).__name__
-    if callable(step.analyzer) or step.analyzer != "word":
-        raise ExportError(
-            f"{name}(analyzer={step.analyzer!r}) is not supported: the runtime splits text into words "
-            "(analyzer='word'), not characters or a custom function"
-        )
-    for param in ("preprocessor", "tokenizer"):
+    if callable(step.analyzer):
+        raise ExportError(f"{name}(analyzer=...) is Python code, which the runtime can't run: use 'word', 'char' or "
+                          "'char_wb'")
+    if step.analyzer not in ANALYZERS:
+        raise ExportError(f"{name}(analyzer={step.analyzer!r}) is not supported: use 'word', 'char' or 'char_wb'")
+    # scikit-learn's character analyzers use neither the tokenizer, the token
+    # pattern nor the stop words.
+    words = step.analyzer == "word"
+    for param in ("preprocessor", "tokenizer") if words else ("preprocessor",):
         if getattr(step, param) is not None:
             raise ExportError(
                 f"{name}({param}=...) is Python code, which the runtime can't run: use the default {param}"
@@ -51,14 +60,22 @@ def _word_analyzer(step):
         raise ExportError(f"{name}(strip_accents={step.strip_accents!r}) is not supported yet")
     if step.input != "content":
         raise ExportError(f"{name}(input={step.input!r}) is not supported: the app passes the text itself")
-    if step.token_pattern not in TOKEN_PATTERNS:
+    if words and step.token_pattern not in TOKEN_PATTERNS:
         raise ExportError(
             f"{name}(token_pattern={step.token_pattern!r}) is not supported: the runtime splits text only with "
             r"the default r'(?u)\b\w\w+\b' or r'(?u)\b\w+\b'"
         )
     lo, hi = step.ngram_range
     if not 1 <= lo <= hi <= 32:
-        raise ExportError(f"{name}(ngram_range={step.ngram_range!r}): the runtime takes n-grams of 1 to 32 words")
+        unit = "words" if words else "characters"
+        raise ExportError(f"{name}(ngram_range={step.ngram_range!r}): the runtime takes n-grams of 1 to 32 {unit}")
+    if not words:
+        return {
+            "analyzer": step.analyzer,
+            "lowercase": bool(step.lowercase),
+            "ngram_range": [int(lo), int(hi)],
+            "unicode_version": _unicode_version(),
+        }
     stop = step.get_stop_words()
     return {
         "lowercase": bool(step.lowercase),
