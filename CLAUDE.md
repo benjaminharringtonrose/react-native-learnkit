@@ -68,7 +68,7 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `test/library/` | react-native-forest's test models, saved by XGBoost and LightGBM themselves, with the libraries' outputs (`*.expected.json`); `scripts/generate_library_fixtures.py` writes them, and `learnkit_test` checks every one (`--library DIR` alone) |
 | `test/compat/` | Files written by every released learnkit-export (`<version>/*.lk.json`, with samples), from `scripts/generate_compat_files.py` (each version in a `uv` environment; `.venv/bin/python`); `learnkit_test`'s fourth argument checks each as a fixture, so no runtime change breaks a file apps ship. Committed once per release, never regenerated; a Python test wants a folder for every released version |
 | `test/fixtures/` | Parity fixtures from `scripts/generate_fixtures.py` (sklearn 1.10; the cases are in `scripts/fixturegen/`, a module per family with `add_fixtures(add)`, the datasets in `data.py`, fitting and writing in `writer.py`); never hand-edit, regenerate. `<name>.expected.json` holds scikit-learn's outputs for the methods the runtime adds beyond a file's (`predict_log_proba`, `inverse_transform`, `decision_path`, `kneighbors`, `radius_neighbors`, the `staged_*` methods, `predict_std`, `predict_cov` (row i: its covariance with each row); `deriveMethods()` in `cpp/Model.cpp`): a file can't list them, since older runtimes refuse unknown methods. `inverse_transform`'s is of the sample's `transform` output, a category as its string. `learnkit_test` adds them to the sample; the JSI and web checks read them too |
-| `docs/` | The documentation site's pages (front matter `title`, `group`), including `model-format.md` (the file spec) and `supported-models.md`; `docs/site/` holds its CSS and JS. `npm run docs:build` (`scripts/build-docs.mjs`) builds `build/docs/index.html` and fails on broken links; `.github/workflows/docs.yml` publishes it to GitHub Pages from `main` |
+| `docs/` | The documentation site's pages (front matter `title`, `group`), including `model-format.md` (the file spec: layout, header fields, the rules every step follows, Parity), `format/*.md` (each step's fields and arithmetic, a page per family: a heading, a fields table or list, then the formula) and `supported-models.md`; the builder routes `format/trees.md` as `#format-trees` and resolves relative links; `docs/site/` holds its CSS and JS. `npm run docs:build` (`scripts/build-docs.mjs`) builds `build/docs/index.html` and fails on broken links; `.github/workflows/docs.yml` publishes it to GitHub Pages from `main` |
 
 ## Commands
 
@@ -118,7 +118,7 @@ cmake -S test/fuzz -B build/fuzz && cmake --build build/fuzz -j && ASAN_OPTIONS=
   `SCHEMA_VERSION` (`_format.py`); a test checks they agree.
 - **A new step kind is registered twice:** `stepKinds()` in `cpp/Model.cpp`
   and in the exporter's family module under `_steps/` (a test checks they match). Document its
-  parameters in `docs/model-format.md`, list it in `docs/supported-models.md`,
+  parameters in its family's page under `docs/format/`, list it in `docs/supported-models.md`,
   and add fixtures.
 - **Keep the core C++17.** `test/cpp` builds `JsonValue`/`Model` as C++17.
   Only `LearnkitJsi.cpp` and `NativeLearnkitModule.cpp` may use C++20. The
