@@ -76,13 +76,13 @@ shorter than `n` gives itself once and ends that word's terms (`_char_wb_ngrams`
 
 ### `TfidfVectorizer`
 
-- `CountVectorizer`'s parameters, then `TfidfTransformer`'s
+- `CountVectorizer`'s fields, then `TfidfTransformer`'s fields
 
 **Transform:** The counts, then `TfidfTransformer`.
 
 ### `HashingVectorizer`
 
-- `CountVectorizer`'s parameters but `vocabulary`
+- `CountVectorizer`'s fields but `vocabulary`
 - plus `n_features` (1 to 2²⁰), `alternate_sign`, `binary`
 - `norm` (`"l1"`, `"l2"` or `null`)
 

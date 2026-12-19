@@ -62,6 +62,8 @@ an unknown value otherwise, as in sklearn.
 
 ## ColumnTransformer
 
+### `ColumnTransformer`
+
 `transformers` lists, in output order, the transformers that output
 columns: `{ "name", "columns", "steps" }`, the input columns it selects (by
 index) and the transformers it runs on them in order (`[]` for
@@ -73,10 +75,14 @@ A transformer may carry a `weight` (its `transformer_weights` entry;
 `schema_version` 4): its output columns are each multiplied by it, as
 scikit-learn's `res * weight`.
 
-`FeatureUnion` is written the same way, as `{ "name", "steps" }` (and an
+### `FeatureUnion`
+
+Written the same way: `transformers`, each `{ "name", "steps" }` (and an
 optional `weight`, which needs no new version: an older runtime refuses the
 step) with no `columns`: every transformer reads every input column.
 `"drop"` transformers are left out, and `"passthrough"` is `[]`.
+
+### Sparse rows, wide outputs and dropped columns
 
 A vectorizer's output is mostly zeros. The runtime keeps it as the
 nonzero values and their columns, as scikit-learn's sparse rows do, through

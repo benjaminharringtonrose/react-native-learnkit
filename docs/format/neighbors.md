@@ -60,6 +60,7 @@ The distances, as scikit-learn's `DistanceMetric`: `"seuclidean"` `sqrt(sum((x -
 | `points` | — |
 | `targets` | Each point's target. Several targets (0.22): a `MultiOutputRegressor` of one copy per target, each with its own column |
 | `metric` | — |
+| `V`, `VI`, `w` | The metric's fields, as in `KNeighborsClassifier`'s fields |
 | `p` | — |
 | `weights` | — |
 | `n_neighbors` | — |
@@ -77,6 +78,7 @@ the platform).
 | --- | --- |
 | `points` | — |
 | `metric` | — |
+| `V`, `VI`, `w` | The metric's fields, as in `KNeighborsClassifier`'s fields |
 | `p` | — |
 | `n_neighbors` | — |
 | `radius` | A number of at least 0 |
@@ -89,6 +91,7 @@ the platform).
 | --- | --- |
 | `points` | — |
 | `metric` | — |
+| `V`, `VI`, `w` | The metric's fields, as in `KNeighborsClassifier`'s fields |
 | `p` | — |
 | `n_neighbors` | `n_neighbors_` |
 | `k_distance` | Each point's distance to its `n_neighbors`-th neighbour, `_distances_fit_X_[:, -1]` |
@@ -170,7 +173,9 @@ of `radius` (which scikit-learn's distances may put on either side).
 
 ## Nearest centroid
 
-`NearestCentroid` (0.14): `metric` (`"euclidean"` or `"manhattan"`),
+### `NearestCentroid` (0.14)
+
+Its fields: `metric` (`"euclidean"` or `"manhattan"`),
 `centroids` (one row per class), `std` (`within_class_std_dev_`, one per
 column), `class_prior` (one per class), `uniform` (whether the priors are
 all `1 / n_classes`, as `np.isclose` decides it in scikit-learn's

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- The file format's spec, reviewed for 1.0: the header's rules that only the loader knew
+  (a reader ignores unknown fields, the bounds on `output.targets`, what a sample may
+  hold), what every step shares, and the rule for how the format may grow
+  ("Compatibility"). Every step kind has a section naming each of its fields, which a test
+  now checks against the parity fixtures. The supported-models page describes the current
+  release, without per-option version notes (the changelog has them).
+
 ## 0.22.0
 
 Every option: the settings of the models 0.21 ran that it refused now run too, and

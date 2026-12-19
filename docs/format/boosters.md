@@ -82,7 +82,7 @@ LightGBM numbers leaves (`pred_leaf=True`).
 
 ### `XGBRanker`, `LGBMRanker`
 
-- the fields of `XGBRegressor` and `LGBMRegressor`, with a ranking objective: `rank:ndcg`,
+- `XGBRegressor`'s fields (`XGBRanker`) or `LGBMRegressor`'s fields (`LGBMRanker`), with a ranking objective: `rank:ndcg`,
   `rank:pairwise` or `rank:map` for XGBoost, `lambdarank` or `rank_xendcg` for LightGBM
 
 **Output:** as the regressor's, from 0.22: no transform follows the trees, so `predict` and
@@ -176,7 +176,7 @@ the softmax for `MultiClass`. `decision_function`: the raw scores
 
 ### `CatBoostRanker`
 
-- the fields of `CatBoostRegressor`, with a ranking `loss`: `YetiRank`, `YetiRankPairwise`,
+- `CatBoostRegressor`'s fields, with a ranking `loss`: `YetiRank`, `YetiRankPairwise`,
   `PairLogit`, `PairLogitPairwise`, `QueryRMSE`, `QuerySoftMax`, `LambdaMart` or `StochasticRank`
 
 **Output:** from 0.22, the raw score for every loss: `predict` and `decision_function` are both

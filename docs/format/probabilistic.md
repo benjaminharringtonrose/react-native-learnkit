@@ -133,7 +133,7 @@ distance. `EllipticEnvelope` has it too.
 - `kernel` (`"gaussian"`, `"tophat"`, `"epanechnikov"`, `"exponential"`, `"linear"`, `"cosine"`)
 - `bandwidth` (`bandwidth_`)
 - `metric` (`"euclidean"`, `"manhattan"`, `"chebyshev"`, `"minkowski"` with `p`, and from 0.22
-  `"seuclidean"`, `"mahalanobis"` and `"haversine"` with their fields, Minkowski's `w` and `p` below
+  `"seuclidean"` (`V`), `"mahalanobis"` (`VI`) and `"haversine"`, Minkowski's `w` and `p` below
   1, and the ball tree's other metrics: `"braycurtis"`, `"canberra"`, `"hamming"`, `"jaccard"`,
   `"dice"`, `"rogerstanimoto"`, `"russellrao"`, `"sokalmichener"`, `"sokalsneath"`, as for the
   [neighbour models](neighbors.md#nearest-neighbours))
@@ -160,7 +160,7 @@ Without `tree` the nearer of the two roots is taken.
 
 | Field | Meaning |
 | --- | --- |
-| `kernel` | `"rbf"`: the [kernel fields](decomposition.md#kernel-maps-and-approximations), `points` `X_`; `"knn"`: the [neighbour fields](neighbors.md#nearest-neighbours) of its `NearestNeighbors`, `points`, `metric`, `n_neighbors` |
+| `kernel` | `"rbf"`: the [kernel fields](decomposition.md#kernel-maps-and-approximations) (`gamma`, `degree`, `coef0`), `points` `X_`; `"knn"`: the [neighbour fields](neighbors.md#nearest-neighbours) of its `NearestNeighbors`, `points`, `metric`, `n_neighbors` |
 | `label_distributions` | `label_distributions_`: a row per point, a value per class |
 
 **Output:** `predict_proba`: `"rbf"` sums `K[i] * label_distributions[i]`, `"knn"` the
