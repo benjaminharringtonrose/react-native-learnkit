@@ -195,6 +195,8 @@ def scored(doc):
     if task == "classification":
         return last.get("scoring") is None
     if task == "regression":
+        if last["type"] in ("XGBRanker", "LGBMRanker", "CatBoostRanker"):
+            return False  # their score is a ranking metric over query groups
         return last["type"] not in GLMS or last.get("power") is not None
     if task == "clustering":
         return last["type"] in SCORED_CLUSTERERS
@@ -330,13 +332,13 @@ def generate(out_dir):
         # Convergence warnings from the small max_iter defaults, and the
         # imputer's warning about the empty column, are expected here.
         warnings.simplefilter("ignore")
-        for name, model, (X, y), extra, packed, native, target in fixtures():
+        for name, model, (X, y), extra, packed, native, target, fit in fixtures():
             final = model.steps[-1][1] if hasattr(model, "steps") else model
             if isinstance(target, list):  # an encoder (or None) per output
                 y = np.column_stack([y[:, k] if t is None else t.fit_transform(y[:, k]) for k, t in enumerate(target)])
             elif target is not None:
                 y = target.fit_transform(y)
-            model.fit(X, None if isinstance(final, (IsolationForest, LocalOutlierFactor, OneClassSVM)) else y)
+            model.fit(X, None if isinstance(final, (IsolationForest, LocalOutlierFactor, OneClassSVM)) else y, **fit)
             rows = sample_rows(model, X, extra(X) if extra else None,
                                spread=not getattr(extra, "replaces_sample", False))
             doc = export(model, out_dir / f"{name}.lk.json", sample=rows, packed=packed, target_encoder=target)

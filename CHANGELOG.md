@@ -15,6 +15,10 @@
   as `re.findall` does, by the Unicode version of the exporting Python (`\d` has a table of
   its own now). Groups, anchors and lazy repeats are refused by name, on both sides. Older
   runtimes refuse these patterns by name, so the file keeps its `schema_version`.
+- Rankers: `XGBRanker`, `LGBMRanker` and `CatBoostRanker` (every ranking objective and loss
+  their libraries fit). `predict` is the raw score, one per row; the file's task is
+  `regression`, without `score`, which for a ranker is a ranking metric over query groups.
+  CatBoost's own JSON with a ranking loss loads as a `CatBoostRanker`.
 
 ## 0.21.0
 

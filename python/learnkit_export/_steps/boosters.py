@@ -24,6 +24,8 @@ _XGB_OBJECTIVES = {
         "reg:gamma",
         "reg:tweedie",
     },
+    # 0.22: predict is the ranking objective's raw score.
+    "XGBRanker": {"rank:ndcg", "rank:pairwise", "rank:map"},
 }
 _XGB_TREE_FIELDS = (
     "left_children",
@@ -60,12 +62,13 @@ def _xgb_model(model, name):
     return doc
 
 
-@register("XGBClassifier", "XGBRegressor", "XGBRFClassifier", "XGBRFRegressor")
+@register("XGBClassifier", "XGBRegressor", "XGBRFClassifier", "XGBRFRegressor", "XGBRanker")
 def _xgboost(step):
     import json
 
     name = type(step).__name__
-    kind = "XGBClassifier" if name in ("XGBClassifier", "XGBRFClassifier") else "XGBRegressor"
+    kind = {"XGBClassifier": "XGBClassifier", "XGBRFClassifier": "XGBClassifier", "XGBRanker": "XGBRanker"}.get(
+        name, "XGBRegressor")
     missing = getattr(step, "missing", np.nan)
     if missing is not None and not (isinstance(missing, float) and math.isnan(missing)):
         raise ExportError(f"{name} with missing={missing!r} isn't supported: only NaN marks a missing value")
@@ -120,6 +123,8 @@ _LGBM_OBJECTIVES = {
         "cross_entropy",
         "cross_entropy_lambda",
     },
+    # 0.22: predict is the ranking objective's raw score.
+    "LGBMRanker": {"lambdarank", "rank_xendcg"},
 }
 _LGBM_HEADER_KEYS = ("num_class", "num_tree_per_iteration", "max_feature_idx", "objective")
 _LGBM_TREE_KEYS = (
@@ -166,7 +171,7 @@ def _lgbm_text(text):
     return "\n".join(out) + "\n"
 
 
-@register("LGBMClassifier", "LGBMRegressor")
+@register("LGBMClassifier", "LGBMRegressor", "LGBMRanker")
 def _lightgbm(step):
     name = type(step).__name__
     booster = step.booster_

@@ -1,5 +1,5 @@
-// XGBoost and LightGBM: XGBClassifier, XGBRegressor, LGBMClassifier and
-// LGBMRegressor, from the library's own model. An XGBoost step carries the
+// XGBoost and LightGBM: XGBClassifier, XGBRegressor, LGBMClassifier,
+// LGBMRegressor and (0.22) the rankers, from the library's own model. An XGBoost step carries the
 // booster's JSON (Booster.save_raw("json"), trimmed by the exporter to the
 // fields read here); a LightGBM step carries the model text
 // (Booster.model_to_string()). Both are lowered into one node array.
@@ -914,7 +914,9 @@ double leafValue(const Ensemble& m, const Node& n, const double* x, size_t g = 0
 
 class Booster : public Estimator {
  public:
-  Booster(const StepInput& in, bool xgboost, size_t numClasses) : Estimator(in), numClasses_(numClasses) {
+  ScoreKind scoreKind() const override { return ranker_ ? ScoreKind::None : ScoreKind::Default; }
+  Booster(const StepInput& in, bool xgboost, size_t numClasses, bool ranker = false)
+      : Estimator(in), numClasses_(numClasses), ranker_(ranker) {
     const Value& booster = params::member(in.json, "booster", in.path);
     const std::string path = in.path + "booster";
     if (xgboost) {
@@ -1233,6 +1235,7 @@ class Booster : public Estimator {
 
   static constexpr size_t kMaxStack = 64;
   size_t numClasses_;  // 0 for a regressor and a multilabel classifier
+  bool ranker_;        // XGBRanker, LGBMRanker: no score
   size_t labels_ = 0;  // a multilabel classifier's labels
   Ensemble m_;
   bool together_ = false;  // numericOnly(m_)
@@ -1454,6 +1457,14 @@ std::unique_ptr<Estimator> makeLGBMClassifier(const StepInput& in) {
 
 std::unique_ptr<Estimator> makeLGBMRegressor(const StepInput& in) {
   return std::make_unique<Booster>(in, false, 0);
+}
+
+std::unique_ptr<Estimator> makeXGBRanker(const StepInput& in) {
+  return std::make_unique<Booster>(in, true, 0, true);
+}
+
+std::unique_ptr<Estimator> makeLGBMRanker(const StepInput& in) {
+  return std::make_unique<Booster>(in, false, 0, true);
 }
 
 }  // namespace learnkit

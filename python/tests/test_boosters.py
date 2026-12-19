@@ -9,9 +9,9 @@ from sklearn.datasets import load_breast_cancer, load_iris
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from learnkit_export import ExportError, UnsupportedStepError, build_document, export
+from learnkit_export import ExportError, build_document, export
 
-from support import ROOT, _booster_libraries, _catboost
+from support import ROOT, _booster_libraries, _catboost, _runtime_checks
 
 
 def test_booster_refusals():
@@ -129,8 +129,31 @@ def test_catboost_refusals():
     texts = catboost.CatBoostClassifier(text_features=["note"], cat_features=["shop"], **small).fit(words, y)
     with pytest.raises(ExportError, match="CatBoostClassifier with text features isn't supported"):
         build_document(texts)
-    with pytest.raises(UnsupportedStepError, match="CatBoostRanker"):
-        build_document(catboost.CatBoostRanker(**small).fit(X[["price"]], y, group_id=np.arange(len(y)) // 10))
+
+
+def test_rankers_predict_their_raw_scores(tmp_path):
+    """0.22: XGBRanker, LGBMRanker and CatBoostRanker. predict is the raw
+    score, so the file is a regression whose methods have no score (a
+    ranker's is a ranking metric over query groups); the runtime reproduces
+    the sample, and the step keeps the ranker's name."""
+    xgboost, lightgbm = _booster_libraries()
+    catboost = _catboost()
+    X, y = load_breast_cancer(return_X_y=True)
+    grade = (y * 2 + (X[:, 0] > 14)).astype(int)
+    query = np.arange(len(y)) // 15
+    rankers = {
+        "XGBRanker": xgboost.XGBRanker(n_estimators=5, max_depth=3).fit(X, grade, qid=query),
+        "LGBMRanker": lightgbm.LGBMRanker(n_estimators=5, verbose=-1).fit(X, grade, group=np.bincount(query)),
+        "CatBoostRanker": catboost.CatBoostRanker(iterations=5, depth=3, verbose=0, allow_writing_files=False).fit(
+            X, grade, group_id=query),
+    }
+    for name, ranker in rankers.items():
+        doc = export(ranker, tmp_path / f"{name}.lk.json", sample=X[:30])
+        assert doc["steps"][-1]["type"] == name
+        assert doc["output"] == {"task": "regression", "methods": ["predict", "decision_function", "apply"]}
+        np.testing.assert_array_equal(np.asarray(doc["sample"]["outputs"]["predict"]).ravel(),
+                                      np.asarray(ranker.predict(X[:30]), dtype=np.float64).ravel())
+    _runtime_checks(tmp_path)
 
 
 def test_catboost_categories_are_strings(tmp_path):

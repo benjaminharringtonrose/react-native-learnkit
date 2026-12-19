@@ -202,6 +202,10 @@ const std::vector<StepKind>& stepKinds() {
       {"LGBMRegressor", Role::Regressor, nullptr, makeLGBMRegressor},
       {"CatBoostClassifier", Role::Classifier, nullptr, makeCatBoostClassifier},
       {"CatBoostRegressor", Role::Regressor, nullptr, makeCatBoostRegressor},
+      // Rankers (0.22): predict is one score per row, as a regressor's.
+      {"XGBRanker", Role::Regressor, nullptr, makeXGBRanker},
+      {"LGBMRanker", Role::Regressor, nullptr, makeLGBMRanker},
+      {"CatBoostRanker", Role::Regressor, nullptr, makeCatBoostRanker},
       {"IsolationForest", Role::AnomalyDetector, nullptr, makeIsolationForest},
       {"RandomTreesEmbedding", Role::Transformer, makeRandomTreesEmbedding, nullptr},
       {"KMeans", Role::Clusterer, nullptr, makeKMeans},

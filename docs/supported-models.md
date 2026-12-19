@@ -102,6 +102,7 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `CategoricalNB` (category codes from 0; after an `OrdinalEncoder` for strings) | `predict`, `predict_proba`, `predict_log_proba`, `predict_joint_log_proba` |
 | `XGBClassifier`, `XGBRegressor`, `XGBRFClassifier`, `XGBRFRegressor` (`gbtree` and `dart`; objectives `binary:logistic` and `multi:softprob` for classifiers, `reg:squarederror`, `reg:squaredlogerror`, `reg:pseudohubererror`, `reg:absoluteerror`, `reg:logistic`, `count:poisson`, `reg:gamma`, `reg:tweedie` for regressors; several targets, with a tree per target or multi-output trees; multilabel classifiers; pandas categorical columns (`enable_categorical`); NaN as the missing value) | `predict`, `predict_proba`, `decision_function` (the raw scores, `output_margin=True`), `apply` (each tree's leaf, as `apply`) |
 | `LGBMClassifier`, `LGBMRegressor` (`gbdt`, `dart`, `goss`, `rf`; `binary`, `multiclass`, `multiclassova`; the regression objectives, `poisson`, `gamma`, `tweedie`, `cross_entropy`, `cross_entropy_lambda`, `reg_sqrt`; numeric categorical features and pandas categorical columns; linear trees (`linear_tree=True`); `zero_as_missing`, `use_missing`) | `predict`, `predict_proba`, `decision_function` (the raw scores, `raw_score=True`), `apply` (each tree's leaf, `pred_leaf=True`) |
+| `XGBRanker` (`rank:ndcg`, `rank:pairwise`, `rank:map`), `LGBMRanker` (`lambdarank`, `rank_xendcg`), `CatBoostRanker` (`YetiRank`, `YetiRankPairwise`, `PairLogit`, `PairLogitPairwise`, `QueryRMSE`, `QuerySoftMax`, `LambdaMart`, `StochasticRank`); the options of their regressors; from v0.22 | `predict` (the raw score, a number per row), `decision_function` (the same), `apply`; no `score` (theirs is a ranking metric over query groups) |
 | `CatBoostClassifier`, `CatBoostRegressor` (symmetric, `Depthwise` and `Lossguide` trees; `Logloss`, `CrossEntropy`, `MultiClass`, `MultiClassOneVsAll`; `RMSE`, `MAE`, `Quantile`, `LogLinQuantile`, `MAPE`, `Lq`, `Huber`, `Expectile`, `LogCosh`, `Poisson`, `Tweedie`, `MultiRMSE`, `MultiQuantile`; categorical features as strings, one-hot and with CTRs, feature combinations included; NaN as the missing value, `nan_mode` `Min` and `Max`; from v0.21) | `predict`, `predict_proba`, `predict_log_proba`, `decision_function` (the raw scores, `prediction_type="RawFormulaVal"`), `apply` (each tree's leaf, `calc_leaf_indexes`; symmetric trees only) |
 | `KNeighborsClassifier`, `KNeighborsRegressor`, `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` (single output; `weights` `"uniform"` or `"distance"`; `metric` `euclidean`, `manhattan`, `chebyshev`, `minkowski` with any `p >= 1`, or `cosine`; fitted on dense float64 data) | `predict`, `predict_proba` (classifiers), `kneighbors` (the `KNeighbors*` models), `radius_neighbors` (the `RadiusNeighbors*` models) |
 | `NearestNeighbors` (task `neighbors`; the same metrics; fitted on dense float64 data) | `kneighbors`, `radius_neighbors` |
@@ -140,8 +141,8 @@ The XGBoost, LightGBM and CatBoost fixtures come from XGBoost 3.4, LightGBM
 A CatBoost model's categorical features are strings in the app (a category
 that was a whole number in training is its digits, `"3"`), hashed as
 CatBoost hashes them; one the model never saw is scored as CatBoost scores
-an unseen category. Text and embedding features, ranking and uncertainty
-losses, and `apply` on non-symmetric trees aren't supported.
+an unseen category. Text and embedding features, uncertainty losses, and
+`apply` on non-symmetric trees aren't supported.
 
 In the app, each method is a camel-cased call with an `*Async` form:
 `predict`, `predictProba`, `decisionFunction`, `transform`, `scoreSamples`
@@ -176,7 +177,7 @@ To use fewer boosting rounds than `predict` does, load with the
 
 The libraries' own model files ([Loading models](loading-models.md#xgboost-lightgbm-and-catboost-files))
 also take ranking objectives (`rank:pairwise`, `rank:ndcg`, `rank:map`,
-`lambdarank`, `rank_xendcg`), `survival:cox`, `survival:aft`, `binary:logitraw`,
+`lambdarank`, `rank_xendcg`; CatBoost's ranking losses load as a `CatBoostRanker`), `survival:cox`, `survival:aft`, `binary:logitraw`,
 `binary:hinge`, `multi:softmax` and several targets (`reg:quantileerror`
 with several quantiles): every objective react-native-forest ran.
 

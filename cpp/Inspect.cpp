@@ -509,8 +509,10 @@ ModelInfo inspectModel(const char* data, size_t size) {
   if (!info.steps.empty()) {
     const std::string& last = info.steps.back();
     const bool glm = last == "PoissonRegressor" || last == "GammaRegressor" || last == "TweedieRegressor";
+    // A ranker's score is the library's ranking metric over query groups, which a file can't hold.
+    const bool ranker = last == "XGBRanker" || last == "LGBMRanker" || last == "CatBoostRanker";
     const bool scored = info.task == "classification" ? !scanScoring
-                        : info.task == "regression"   ? !glm || scanPower
+                        : info.task == "regression"   ? !ranker && (!glm || scanPower)
                         : info.task == "clustering"
                             ? last == "KMeans" || last == "MiniBatchKMeans" || last == "BisectingKMeans" ||
                                   last == "GaussianMixture" || last == "BayesianGaussianMixture"
