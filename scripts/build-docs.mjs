@@ -5,7 +5,7 @@
 //
 //   node scripts/build-docs.mjs [outDir]
 import { copyFileSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Marked } from 'marked';
 import hljs from 'highlight.js/lib/core';
@@ -40,7 +40,8 @@ const favicon =
       '<path d="M16 7 L8 15 M16 7 L24 15 M8 15 V19 M24 15 V19 M8 19 L16 25 M24 19 L16 25" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
   );
 
-// Sidebar order. Each id is a docs/<id>.md file and the page's hash route.
+// Sidebar order. Each id is a docs/<id>.md file; its hash route is the id with
+// "/" as "-" (docs/format/trees.md is #format-trees).
 const ORDER = [
   'introduction',
   'installation',
@@ -61,7 +62,19 @@ const ORDER = [
   'troubleshooting',
   'how-it-works',
   'contributing',
+  'format/preprocessing',
+  'format/decomposition',
+  'format/encoders',
+  'format/text',
+  'format/linear',
+  'format/trees',
+  'format/svm-mlp',
+  'format/boosters',
+  'format/neighbors',
+  'format/ensembles',
+  'format/probabilistic',
 ];
+const route = (file) => file.replace(/\//g, '-');
 
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -94,9 +107,10 @@ function parseFrontMatter(src, file) {
   return { meta, body: src.slice(m[0].length) };
 }
 
-const pages = ORDER.map((id) => {
-  const file = `docs/${id}.md`;
-  const { meta, body } = parseFrontMatter(readFileSync(join(docsDir, `${id}.md`), 'utf8'), file);
+const pages = ORDER.map((path) => {
+  const id = route(path);
+  const file = `docs/${path}.md`;
+  const { meta, body } = parseFrontMatter(readFileSync(join(docsDir, `${path}.md`), 'utf8'), file);
   if (!meta.title || !meta.group) throw new Error(`${file}: front matter needs title and group`);
 
   const headings = []; // { depth, text, id }
@@ -124,10 +138,14 @@ const pages = ORDER.map((id) => {
       link({ href, title, tokens }) {
         const inner = this.parser.parseInline(tokens);
         const t = title ? ` title="${esc(title)}"` : '';
-        // A link to another page (`predicting.md#one-row`) becomes its hash
-        // route (`#predicting--one-row`), so the files also read on GitHub.
-        const md = /^([a-z0-9-]+)\.md(?:#(.+))?$/.exec(href);
-        if (md) href = md[2] ? `#${md[1]}--${md[2]}` : `#${md[1]}`;
+        // A link to another page (`predicting.md#one-row`, `../model-format.md#steps`
+        // from docs/format/) becomes its hash route (`#predicting--one-row`), so
+        // the files also read on GitHub.
+        const md = /^([a-z0-9./-]+)\.md(?:#(.+))?$/.exec(href);
+        if (md) {
+          const to = route(posix.normalize(posix.join(posix.dirname(path), md[1])));
+          href = md[2] ? `#${to}--${md[2]}` : `#${to}`;
+        }
         else if (href.startsWith('#')) href = `#${id}--${href.slice(1)}`;
         if (href.startsWith('#')) return `<a href="${esc(href)}"${t}>${inner}</a>`;
         return `<a href="${esc(href)}"${t} target="_blank" rel="noopener">${inner}</a>`;

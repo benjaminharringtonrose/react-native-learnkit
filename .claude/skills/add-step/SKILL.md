@@ -188,8 +188,10 @@ tolerances are part of the format's promise (`docs/model-format.md`,
 
 ## 5. Docs
 
-- `docs/model-format.md`, "Steps": a row with the fields and the formula,
-  in the same style as the neighbours.
+- Its family's page under `docs/format/` (`trees.md`, `encoders.md`, ...):
+  a `###` heading with the `type`, a `| Field | Meaning |` table (a bullet
+  per field where the fields nest), then `**Transform:**` or `**Output:**`
+  with the formula, as the steps beside it do.
 - `docs/supported-models.md`: a row (component, methods), or extend an
   existing row.
 - `CHANGELOG.md` under "Unreleased".
