@@ -18,35 +18,10 @@ if(NOT HERMES_SRC OR NOT HERMES_BUILD)
 endif()
 
 set(LEARNKIT_CPP ${CMAKE_CURRENT_SOURCE_DIR}/../../cpp)
-add_executable(jsi_host
-  jsi_host.cpp
-  ${LEARNKIT_CPP}/JsonValue.cpp
-  ${LEARNKIT_CPP}/Model.cpp
-  ${LEARNKIT_CPP}/Clustering.cpp
-  ${LEARNKIT_CPP}/Decomposition.cpp
-  ${LEARNKIT_CPP}/Projections.cpp
-  ${LEARNKIT_CPP}/Solvers.cpp
-  ${LEARNKIT_CPP}/Probabilistic.cpp
-  ${LEARNKIT_CPP}/GaussianProcess.cpp
-  ${LEARNKIT_CPP}/Preprocessing.cpp
-  ${LEARNKIT_CPP}/Steps.cpp
-  ${LEARNKIT_CPP}/Trees.cpp
-  ${LEARNKIT_CPP}/Encoders.cpp
-  ${LEARNKIT_CPP}/Ensembles.cpp
-  ${LEARNKIT_CPP}/NaiveBayes.cpp
-  ${LEARNKIT_CPP}/Imputers.cpp
-  ${LEARNKIT_CPP}/Neighbors.cpp
-  ${LEARNKIT_CPP}/Svm.cpp
-  ${LEARNKIT_CPP}/Mlp.cpp
-  ${LEARNKIT_CPP}/Boosters.cpp
-  ${LEARNKIT_CPP}/CatBoost.cpp
-  ${LEARNKIT_CPP}/Inference.cpp
-  ${LEARNKIT_CPP}/Inspect.cpp
-  ${LEARNKIT_CPP}/Packed.cpp
-  ${LEARNKIT_CPP}/Sha256.cpp
-  ${LEARNKIT_CPP}/Text.cpp
-  ${LEARNKIT_CPP}/Vectorizers.cpp
-  ${LEARNKIT_CPP}/LearnkitJsi.cpp)
+include(${LEARNKIT_CPP}/sources.cmake)
+# NativeLearnkitModule.cpp needs React Native's TurboModule headers; the host
+# installs the bindings itself.
+add_executable(jsi_host jsi_host.cpp ${LEARNKIT_CORE_SOURCES} ${LEARNKIT_CPP}/LearnkitJsi.cpp)
 target_include_directories(jsi_host PRIVATE
   ${LEARNKIT_CPP}
   ${HERMES_SRC}/API

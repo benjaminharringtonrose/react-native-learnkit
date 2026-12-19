@@ -101,4 +101,4 @@ A new scikit-learn class touches both sides of the format:
 3. **The spec:** its parameters and formula in [Model file format](model-format.md#steps), and a row in [Supported models](supported-models.md).
 4. **Fixtures:** cases in `scripts/generate_fixtures.py` covering its parameters, then regenerate.
 
-Repeat the scikit-learn arithmetic in the same order, and add `#pragma clang fp contract(off)` to a new step file. A new `.cpp` file goes into `cpp/CMakeLists.txt`, `test/cpp/CMakeLists.txt`, `test/jsi/CMakeLists.txt` and `test/fuzz/CMakeLists.txt`.
+Repeat the scikit-learn arithmetic in the same order, and add `#pragma clang fp contract(off)` to a new step file. A new `.cpp` file goes into `cpp/sources.cmake`, which every CMake build includes; configuring fails on a file it doesn't list.
