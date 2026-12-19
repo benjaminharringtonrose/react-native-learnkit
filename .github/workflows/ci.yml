@@ -20,16 +20,31 @@ jobs:
       - run: npm run build
       - name: C++ tests (release)
         run: npm run test:cpp
-      - name: C++ tests (ASan + UBSan)
+
+  # Each sanitizer in its own job, its tests in four processes side by side
+  # (learnkit_test --shard): the runner has four cores, and one process took
+  # 8 to 9 minutes.
+  sanitizers:
+    name: C++ tests (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ASan + UBSan
+            dir: asan
+            flag: LEARNKIT_SANITIZE
+          - name: TSan
+            dir: tsan
+            flag: LEARNKIT_TSAN
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
         run: |
-          cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON
-          cmake --build build/asan -j
-          ./build/asan/learnkit_test test/format test/fixtures test/library test/compat
-      - name: C++ tests (TSan)
-        run: |
-          cmake -S test/cpp -B build/tsan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_TSAN=ON
-          cmake --build build/tsan -j
-          ./build/tsan/learnkit_test test/format test/fixtures test/library test/compat
+          cmake -S test/cpp -B build/${{ matrix.dir }} -DCMAKE_BUILD_TYPE=Debug -D${{ matrix.flag }}=ON
+          cmake --build build/${{ matrix.dir }} -j
+      - name: Test (four shards)
+        run: scripts/test-cpp-sharded.sh build/${{ matrix.dir }} 4
 
   web:
     name: Web (WebAssembly in Node and headless Chrome)
@@ -67,25 +82,53 @@ jobs:
       ASAN_OPTIONS: max_allocation_size_mb=64:allocator_may_return_null=0
     steps:
       - uses: actions/checkout@v4
-      - name: Mutations of the test models (fixed seed, then a new one)
+      - name: Build
         run: |
           cmake -S test/fuzz -B build/fuzz
           cmake --build build/fuzz -j
-          ./build/fuzz/learnkit_fuzz_standalone --mutate 100000 --seed 1 test/format/*.lk.json test/fixtures/*.lk.json test/fixtures/*.lkb test/fixtures/*.model.* test/library/*.json test/library/*.ubj test/library/*.txt test/compat/*/*.lk.json
-          ./build/fuzz/learnkit_fuzz_standalone --mutate 100000 test/format/*.lk.json test/fixtures/*.lk.json test/fixtures/*.lkb test/fixtures/*.model.* test/library/*.json test/library/*.ubj test/library/*.txt test/compat/*/*.lk.json
-      - name: libFuzzer, coverage-guided (3 minutes)
+      # Four processes side by side, 50,000 inputs each: two fixed seeds and
+      # two new ones. Each keeps its failing input in its own file.
+      - name: Mutations of the test models
         run: |
-          cmake -S test/fuzz -B build/libfuzzer -DLEARNKIT_LIBFUZZER=ON -DCMAKE_CXX_COMPILER=clang++
-          cmake --build build/libfuzzer -j
-          mkdir -p corpus && cp test/format/*.lk.json test/fixtures/*.lk.json test/fixtures/*.lkb test/fixtures/*.model.* test/library/*.json test/library/*.ubj test/library/*.txt corpus/
-          ./build/libfuzzer/learnkit_fuzz -max_total_time=180 -rss_limit_mb=2048 -malloc_limit_mb=64 -timeout=10 corpus/
+          corpus=(test/format/*.lk.json test/fixtures/*.lk.json test/fixtures/*.lkb test/fixtures/*.model.* test/library/*.json test/library/*.ubj test/library/*.txt test/compat/*/*.lk.json)
+          seeds=("--seed 1" "--seed 2" "" "")
+          pids=()
+          for i in 0 1 2 3; do
+            ./build/fuzz/learnkit_fuzz_standalone --mutate 50000 ${seeds[$i]} --crash fuzz-crash-$i.lk.json "${corpus[@]}" > fuzz-$i.log 2>&1 &
+            pids+=($!)
+          done
+          status=0
+          for i in 0 1 2 3; do wait "${pids[$i]}" || status=1; echo "--- process $i"; cat fuzz-$i.log; done
+          exit $status
       - name: Keep the input that failed
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: fuzz-crash
+          path: fuzz-crash-*.lk.json
+          if-no-files-found: ignore
+
+  libfuzzer:
+    name: Fuzz the model loader (libFuzzer)
+    runs-on: ubuntu-latest
+    env:
+      ASAN_OPTIONS: max_allocation_size_mb=64:allocator_may_return_null=0
+    steps:
+      - uses: actions/checkout@v4
+      # -fork=4: four fuzzing processes for the same three minutes. Fork mode
+      # skips out-of-memory inputs and timeouts unless told not to.
+      - name: libFuzzer, coverage-guided (3 minutes)
+        run: |
+          cmake -S test/fuzz -B build/libfuzzer -DLEARNKIT_LIBFUZZER=ON -DCMAKE_CXX_COMPILER=clang++
+          cmake --build build/libfuzzer -j
+          mkdir -p corpus && cp test/format/*.lk.json test/fixtures/*.lk.json test/fixtures/*.lkb test/fixtures/*.model.* test/library/*.json test/library/*.ubj test/library/*.txt corpus/
+          ./build/libfuzzer/learnkit_fuzz -fork=4 -ignore_crashes=0 -ignore_ooms=0 -ignore_timeouts=0 -max_total_time=180 -rss_limit_mb=2048 -malloc_limit_mb=64 -timeout=10 corpus/
+      - name: Keep the input that failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: libfuzzer-crash
           path: |
-            fuzz-crash.lk.json
             crash-*
             timeout-*
             oom-*

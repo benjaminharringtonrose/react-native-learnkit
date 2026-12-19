@@ -2,13 +2,14 @@
 // ships without it):
 //
 //   learnkit_fuzz_standalone <file>...                      replay each file
-//   learnkit_fuzz_standalone --mutate N [--seed S] <file>...
+//   learnkit_fuzz_standalone --mutate N [--seed S] [--crash FILE] <file>...
 //
 // --mutate runs N inputs, each a random corpus file with one to three
 // mutations aimed at a JSON model file: a number replaced by an edge value
 // (huge, negative, fractional, null), an array emptied, shortened or repeated, a string
 // swapped for another from the same file, or a byte changed. It prints the
-// seed, and on a crash the input is in fuzz-crash.lk.json.
+// seed, and on a crash the input is in fuzz-crash.lk.json (or --crash's
+// file, so that processes running side by side keep their own).
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -175,18 +176,21 @@ int main(int argc, char** argv) {
   long iterations = 0;
   uint64_t seed = std::random_device{}();
   std::vector<std::string> corpus;
+  std::string crashFile = "fuzz-crash.lk.json";
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg == "--mutate" && i + 1 < argc) {
       iterations = std::atol(argv[++i]);
     } else if (arg == "--seed" && i + 1 < argc) {
       seed = std::strtoull(argv[++i], nullptr, 10);
+    } else if (arg == "--crash" && i + 1 < argc) {
+      crashFile = argv[++i];
     } else {
       corpus.push_back(readFile(arg));
     }
   }
   if (corpus.empty()) {
-    std::fprintf(stderr, "usage: learnkit_fuzz_standalone [--mutate N [--seed S]] <file>...\n");
+    std::fprintf(stderr, "usage: learnkit_fuzz_standalone [--mutate N [--seed S] [--crash FILE]] <file>...\n");
     return 2;
   }
   if (iterations == 0) {
@@ -202,10 +206,10 @@ int main(int argc, char** argv) {
     const int count = 1 + static_cast<int>(rng() % 3);
     for (int k = 0; k < count; ++k) input = mutate(std::move(input), rng);
     // Written first so that a crash leaves the input behind.
-    std::ofstream("fuzz-crash.lk.json", std::ios::binary) << input;
+    std::ofstream(crashFile, std::ios::binary) << input;
     LLVMFuzzerTestOneInput(reinterpret_cast<const uint8_t*>(input.data()), input.size());
   }
-  std::remove("fuzz-crash.lk.json");
+  std::remove(crashFile.c_str());
   std::printf("%ld inputs, no crashes\n", iterations);
   return 0;
 }

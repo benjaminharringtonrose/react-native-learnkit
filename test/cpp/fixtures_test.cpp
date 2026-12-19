@@ -470,9 +470,10 @@ void checkBinaryFixture(const std::string& fixture, const std::string& binary) {
 }  // namespace
 
 void testFixtures(const std::string& dir, bool generated) {
-  const auto files = fixtureFiles(dir);
+  const auto all = fixtureFiles(dir);
+  check(!all.empty(), "fixtures found in " + dir);
+  const auto files = inShard(all);
   std::printf("fixtures (%zu in %s)\n", files.size(), dir.c_str());
-  check(!files.empty(), "fixtures found in " + dir);
   for (const auto& f : files) checkFixture(f, generated);
   size_t natives = 0;
   for (const auto& f : files) {
@@ -550,8 +551,9 @@ void testLibrary(const std::string& dir, bool otherPlatform) {
   }
   closedir(d);
   std::sort(cases.begin(), cases.end());
-  std::printf("library models (%zu in %s)\n", cases.size(), dir.c_str());
   check(!cases.empty(), "library models found in " + dir);
+  cases = inShard(cases);
+  std::printf("library models (%zu in %s)\n", cases.size(), dir.c_str());
   const auto matrix = [](const Value& rows, size_t* width) {
     std::vector<double> out;
     *width = rows.size() ? rows.at(0).size() : 0;
@@ -640,7 +642,7 @@ void testCompat(const std::string& dir) {
   check(versions.size() >= 11, "files from every released exporter, 0.1.0 onwards");
   for (const auto& version : versions) {
     const std::string sub = dir + "/" + version;
-    for (const auto& f : fixtureFiles(sub)) {
+    for (const auto& f : inShard(fixtureFiles(sub))) {
       const auto m = load(readFile(f));
       check(m->exporterVersion == version, f + ": written by learnkit-export " + version);
     }

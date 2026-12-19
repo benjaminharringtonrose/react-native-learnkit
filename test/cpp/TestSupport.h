@@ -37,6 +37,19 @@ using namespace learnkit;
 
 inline int failures = 0;
 
+// `--shard I/N`: this process checks every Nth file from the I-th (fixtures,
+// library models, compat files), and only shard 0 runs the other tests. CI
+// runs the shards side by side.
+inline size_t shardIndex = 0;
+inline size_t shardCount = 1;
+
+template <typename T>
+std::vector<T> inShard(const std::vector<T>& all) {
+  std::vector<T> mine;
+  for (size_t i = shardIndex; i < all.size(); i += shardCount) mine.push_back(all[i]);
+  return mine;
+}
+
 inline int checks = 0;
 
 inline void check(bool cond, const std::string& msg) {
