@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace learnkit {
@@ -37,6 +38,49 @@ std::u32string lower(std::u32string_view s, int unicode);
 // scikit-learn's default token_pattern) or `\b\w+\b` (minLength 1): the
 // maximal runs of word characters at least that long.
 std::vector<std::u32string> words(std::u32string_view s, size_t minLength, int unicode);
+
+// A token_pattern outside the two above (0.22): a small subset of Python's
+// re, matched as `re.findall` does, by the Unicode version passed to
+// `findall`. The subset, enough for the patterns vectorizers are given:
+//   - an optional "(?u)" first (Python 3's default for str patterns);
+//   - alternatives separated by `|`, tried in order at each position;
+//   - in each, a sequence of `\b` and atoms, each atom optionally followed
+//     by a greedy `*`, `+`, `?`, `{m}`, `{m,}`, `{,n}` or `{m,n}` (n <= 1000);
+//   - an atom: a literal character, `.` (anything but a newline), `\w \W
+//     \d \D \s \S`, an escaped punctuation character, `\t \n \r \f \v`, or
+//     a set `[...]` / `[^...]` of those (but `.`) and ranges `a-z`.
+// Refused: groups, anchors, lazy or possessive quantifiers, other escapes
+// and flags, and any alternative that can match the empty string (re's
+// rules for empty matches don't arise then). Each match is found by
+// backtracking in re's order, with the states that failed remembered, so the
+// time stays polynomial in the text's length whatever the pattern.
+class TokenPattern {
+ public:
+  // Throws std::runtime_error saying what the runtime doesn't run.
+  explicit TokenPattern(std::string_view pattern);
+  std::vector<std::u32string> findall(std::u32string_view s, int unicode) const;
+
+  // Limits, so a pattern from a file stays small.
+  static constexpr size_t kMaxLength = 512;  // code points
+  static constexpr size_t kMaxItems = 32;    // `\b`s and atoms, over all alternatives
+  static constexpr size_t kMaxCount = 1000;  // a counted repeat's bounds
+
+  struct Item {
+    bool boundary = false;  // `\b`; otherwise a set of characters
+    bool any = false;       // `.`
+    bool negate = false;
+    unsigned categories = 0;  // \w \W \d \D \s \S, a bit each (Text.cpp)
+    std::vector<std::pair<char32_t, char32_t>> ranges;
+    size_t min = 1, max = 1;
+  };
+
+ private:
+  std::vector<Item> items_;
+  std::vector<std::pair<size_t, size_t>> alternatives_;  // [begin, end) in items_
+};
+
+// What Python's re matches with \d.
+bool isDigit(char32_t c, int unicode);
 
 // What Python's re matches with \s; also str.isspace() and what str.split()
 // splits at.

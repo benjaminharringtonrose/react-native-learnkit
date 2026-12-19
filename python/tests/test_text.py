@@ -56,7 +56,8 @@ def test_text_pipeline_is_written_with_its_unicode_version():
         ({"tokenizer": str.split, "token_pattern": None}, r"tokenizer=\.\.\.\) is Python code"),
         ({"preprocessor": str.lower}, r"preprocessor=\.\.\.\) is Python code"),
         ({"strip_accents": lambda t: t}, r"strip_accents=\.\.\.\) is Python code"),
-        ({"token_pattern": r"\w+"}, r"token_pattern='\\\\w\+'\) is not supported"),
+        ({"token_pattern": r"(\w+)"}, r"token_pattern='\(\\\\w\+\)'\) is not supported: groups"),
+        ({"token_pattern": r"\w*"}, r"is not supported: an alternative can match an empty string"),
     ],
 )
 def test_refuses_what_the_runtime_cannot_repeat(params, message):
@@ -106,6 +107,32 @@ def test_strip_accents_is_written_as_schema_5(tmp_path, mode):
     plain = build_document(make_pipeline(CountVectorizer(), LogisticRegression()).fit(TEXTS, INTENTS))
     assert "strip_accents" not in plain["steps"][0]
     export(pipe, tmp_path / f"{mode}.lk.json", sample=texts + ["cafe\u0301 remboursé"])
+    _runtime_checks(tmp_path)
+
+
+def test_token_patterns_match_the_runtime():
+    """The exporter takes the token patterns the runtime's TokenPattern runs
+    and refuses the others: both read test/text/cases.json's lists."""
+    import json
+
+    from learnkit_export._steps.text import token_pattern_problem
+
+    cases = json.loads((ROOT / "test" / "text" / "cases.json").read_text())
+    assert len(cases["patterns"]) > 100 and len(cases["refused"]) > 20
+    assert [p for p in cases["patterns"] if token_pattern_problem(p)] == []
+    assert [p for p in cases["refused"] if not token_pattern_problem(p)] == []
+
+
+def test_other_token_patterns_keep_the_schema(tmp_path):
+    """A token pattern an older runtime doesn't know is refused by it by
+    name, so it needs no new schema_version; the runtime reproduces the
+    sample."""
+    from sklearn.feature_extraction.text import CountVectorizer
+
+    pipe = make_pipeline(CountVectorizer(token_pattern=r"[#@]?\w+|[!?]"), LogisticRegression()).fit(TEXTS, INTENTS)
+    doc = build_document(pipe, sample=TEXTS + ["#refund now!!", "where?"])
+    assert doc["schema_version"] == 1 and doc["steps"][0]["token_pattern"] == r"[#@]?\w+|[!?]"
+    export(pipe, tmp_path / "pattern.lk.json", sample=TEXTS + ["#refund now!!", "where?"])
     _runtime_checks(tmp_path)
 
 

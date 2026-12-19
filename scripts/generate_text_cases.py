@@ -6,7 +6,10 @@ n-grams of the lowered text (scikit-learn's `_char_ngrams` with n from 1 to 3
 and `_char_wb_ngrams` with n from 2 to 4, copied here: the Pythons uv runs
 have no scikit-learn, and the parity fixtures check them against it); and
 `strip_accents_unicode` and `strip_accents_ascii` of the lowered text (also
-copied).
+copied). For the first cases, also `re.findall` of each of PATTERNS (common
+token patterns, and random ones from the subset `TokenPattern` in
+cpp/Text.h runs) on the text as it is; and REFUSED, patterns the runtime and
+the exporter refuse.
 
 Hand-picked strings cover the known traps; random ones draw from many
 scripts and from every plane. Each case holds the newest Python's answers,
@@ -74,14 +77,17 @@ def strip_accents_ascii(s):  # scikit-learn's
     nkfd_form = unicodedata.normalize("NFKD", s)
     return nkfd_form.encode("ASCII", "ignore").decode("ASCII")
 
-texts = json.load(sys.stdin)
+job = json.load(sys.stdin)
+texts, patterns, with_tokens = job["texts"], [re.compile(p) for p in job["patterns"]], job["with_tokens"]
 out = []
-for t in texts:
+for i, t in enumerate(texts):
     low = t.lower()
     out.append({"lower": low, "words2": re.findall(r"(?u)\b\w\w+\b", low),
                 "words1": re.findall(r"(?u)\b\w+\b", low),
                 "char13": char_ngrams(low, (1, 3)), "charwb24": char_wb_ngrams(low, (2, 4)),
                 "unicode": strip_accents_unicode(low), "ascii": strip_accents_ascii(low)})
+    if i < with_tokens:
+        out[-1]["tokens"] = [p.findall(t) for p in patterns]
 json.dump({"unicode": unicodedata.unidata_version, "answers": out}, sys.stdout)
 '''
 
@@ -110,6 +116,71 @@ CRAFTED = [
 ]
 
 
+# Token patterns people give vectorizers, then random ones (random_patterns).
+COMMON_PATTERNS = [
+    r"\S+", r"[^\s]+", r"\w+", r"(?u)\b\w\w\w+\b", r"\b\w{3,}\b", r"\w{2,}", r"[a-zA-Z]+", r"[a-zA-Z]{2,}",
+    r"(?u)\b[^\d\W]+\b", r"\b[^\d\W]{2,}\b", r"[A-Za-z0-9]+", r"\d+", r"[#@]?\w+", r"\w+|[^\w\s]",
+    r"(?u)\b\w\w+\b|[!?.]", r"[\w']+", r"\w+'?\w*", r"[a-zà-ÿ]+", r"\b\w\b", r".", r"\s+", r"[^a-z ]+",
+    r"\w+[-_]\w+|\w+", "[\U0001F300-\U0001F64F]", r"\d{1,3}", r"\b\d{2,4}\b", r"Σ+|σ+",
+]
+
+# Patterns outside the subset: both sides refuse them by name.
+REFUSED = [
+    r"(\w+)", r"(?:\w+)", r"(?i)\w+", r"^\w+", r"\w+$", r"\w+?", r"\w*", r"\b", r"a|", r"", r"\w{,}", r"a{2",
+    r"\w{3,2}", r"[]a]", r"[a--]", r"[z-a]", r"[\w-z]", r"[a", r"\x41", r"\1", r"\B\w+", r"\b+", r"]", r"\w{1001}",
+    r"[[a]]", r"[,--z]", r"\Z", r"\p{L}", r"a**",
+]
+
+
+def random_patterns(rng, n):
+    """Patterns from the subset's grammar, each alternative taking a character at least."""
+    literals = ["a", "b", "e", "Σ", "σ", "é", "1", " ", "-", "'", "_", "\\.", "\\-", "\\'", "\\t", "\\n", "😀"]
+    classes = ["\\w", "\\W", "\\d", "\\D", "\\s", "\\S"]
+
+    def atom():
+        r = rng.random()
+        if r < 0.3:
+            return rng.choice(literals)
+        if r < 0.55:
+            return rng.choice(classes)
+        if r < 0.6:
+            return "."
+        parts = []
+        for _ in range(rng.randint(1, 3)):
+            k = rng.random()
+            if k < 0.35:
+                parts.append(rng.choice(classes))
+            elif k < 0.7:
+                lo = rng.choice("adkA0α")
+                parts.append(lo + "-" + chr(ord(lo) + rng.randint(0, 12)))
+            else:
+                parts.append(rng.choice(["x", "é", "_", "\\-", "\\]", "'", "Σ"]))
+        return "[" + ("^" if rng.random() < 0.3 else "") + "".join(parts) + "]"
+
+    def quantifier():
+        return rng.choice(["", "", "", "+", "+", "*", "?", "{2}", "{1,3}", "{2,}", "{,2}", "{0,1}"])
+
+    out = []
+    while len(out) < n:
+        alternatives = []
+        for _ in range(rng.choice([1, 1, 1, 2, 3])):
+            items, least = [], 0
+            if rng.random() < 0.3:
+                items.append("\\b")
+            for _ in range(rng.randint(1, 3)):
+                q = quantifier()
+                items.append(atom() + q)
+                least += 0 if q in ("*", "?", "{,2}", "{0,1}") else 1
+            if rng.random() < 0.3:
+                items.append("\\b")
+            if least == 0:
+                break
+            alternatives.append("".join(items))
+        else:
+            out.append(("(?u)" if rng.random() < 0.2 else "") + "|".join(alternatives))
+    return out
+
+
 def pool():
     blocks = [
         (0x20, 0x7E), (0xA0, 0x24F), (0x300, 0x36F), (0x370, 0x3FF), (0x400, 0x52F), (0x530, 0x58F),
@@ -134,16 +205,18 @@ def random_strings(rng, n):
     return out
 
 
-def answers(version, texts):
-    run = subprocess.run(["uv", "run", "-q", "--python", version, "--no-project", "python", "-c", ANSWER],
-                         input=json.dumps(texts), check=True, capture_output=True, text=True)
+def answers(version, job):
+    run = subprocess.run(["uv", "run", "-q", "--python", version, "--no-project", "python", "-W", "error", "-c",
+                          ANSWER], input=json.dumps(job), check=True, capture_output=True, text=True)
     return json.loads(run.stdout)
 
 
 def main():
     rng = random.Random(20261217)
     texts = CRAFTED + random_strings(rng, 3000)
-    found = [answers(v, texts) for v in PYTHONS]
+    patterns = COMMON_PATTERNS + random_patterns(random.Random(20261219), 120)
+    job = {"texts": texts, "patterns": patterns, "with_tokens": len(CRAFTED) + 400}
+    found = [answers(v, job) for v in PYTHONS]
     newest = found[-1]
     cases = []
     differ = 0
@@ -159,7 +232,7 @@ def main():
             case["older"] = older
             differ += 1
         cases.append(case)
-    doc = {"unicode": [f["unicode"] for f in found], "cases": cases}
+    doc = {"unicode": [f["unicode"] for f in found], "patterns": patterns, "refused": REFUSED, "cases": cases}
     OUT.write_text(json.dumps(doc, ensure_ascii=True, separators=(",", ":")) + "\n")
     print(f"wrote {len(cases)} cases to {OUT}; {differ} differ in an older Unicode version")
 

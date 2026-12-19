@@ -16,9 +16,163 @@ VECTORIZERS = ("CountVectorizer", "TfidfVectorizer", "HashingVectorizer")
 # The most columns the runtime gives a HashingVectorizer: sklearn's default.
 MAX_HASH_FEATURES = 2**20
 
-# The token patterns the runtime splits text with: scikit-learn's default and
-# its one-letter variant. In Python 3 a str pattern is Unicode with or without (?u).
-TOKEN_PATTERNS = (r"(?u)\b\w\w+\b", r"\b\w\w+\b", r"(?u)\b\w+\b", r"\b\w+\b")
+# Limits on a token pattern, as TokenPattern in cpp/Text.h has them.
+_PATTERN_MAX_LENGTH = 512
+_PATTERN_MAX_ITEMS = 32
+_PATTERN_MAX_COUNT = 1000
+
+
+def token_pattern_problem(pattern):
+    """Why the runtime can't run a token pattern, or None when it can.
+
+    The runtime runs a subset of re (TokenPattern in cpp/Text.h, which
+    documents it): an optional leading (?u); alternatives; \\b; literal
+    characters, `.`, \\w \\W \\d \\D \\s \\S, escaped punctuation, \\t \\n \\r
+    \\f \\v and sets of them with ranges, each with a greedy repeat. This is
+    the same reading, rule for rule (test/text/cases.json lists patterns both
+    must take and refuse)."""
+    if len(pattern) > _PATTERN_MAX_LENGTH:
+        return f"it is longer than {_PATTERN_MAX_LENGTH} characters"
+    p, i = pattern, 4 if pattern.startswith("(?u)") else 0
+    items, least = 0, 0
+    quantifiers = "*+?{"
+
+    def escape(i, in_set):
+        """(index after it, is a literal) for the escape whose backslash is before i."""
+        if i >= len(p):
+            raise _Refused("it ends with a backslash")
+        e = p[i]
+        if e in "wWdDsS":
+            return i + 1, False
+        if e in "tnrfv" or e == " " or (" " < e < "\x7f" and not e.isalnum()):
+            return i + 1, True
+        raise _Refused(f"the escape \\{e}{' in a set' if in_set else ''} isn't supported")
+
+    def charset(i):
+        if i < len(p) and p[i] == "^":
+            i += 1
+        if i < len(p) and p[i] == "]":
+            raise _Refused("a set can't start with ]; escape it")
+        first = True
+        while True:
+            if i >= len(p):
+                raise _Refused("a set has no closing ]")
+            c = p[i]
+            i += 1
+            if c == "]":
+                return i
+            if c == "[":
+                raise _Refused("a [ inside a set must be escaped")
+            if c in "-&~|" and i < len(p) and p[i] == c:
+                raise _Refused(f"a set can't hold {c}{c}")
+            if c == "-" and not first and not (i < len(p) and p[i] == "]"):
+                raise _Refused("a - inside a set must be first, last or a range")
+            first = False
+            low = c
+            if c == "\\":
+                if i < len(p) and p[i] == "b":
+                    raise _Refused("\\b in a set isn't supported")
+                low = p[i] if i < len(p) else ""
+                i, literal = escape(i, True)
+                if not literal:
+                    if i + 1 < len(p) and p[i] == "-" and p[i + 1] != "]":
+                        raise _Refused("a range can't start at a class")
+                    continue
+                low = {"t": "\t", "n": "\n", "r": "\r", "f": "\f", "v": "\v"}.get(low, low)
+            if i + 1 < len(p) and p[i] == "-" and p[i + 1] != "]":
+                high = p[i + 1]
+                i += 2
+                if high == "[":
+                    raise _Refused("a [ inside a set must be escaped")
+                if high == "-":  # a future Python may read it as set difference
+                    raise _Refused("a set can't hold --")
+                if high == "\\":
+                    if i < len(p) and p[i] == "b":
+                        raise _Refused("\\b in a set isn't supported")
+                    high = p[i] if i < len(p) else ""
+                    i, literal = escape(i, True)
+                    if not literal:
+                        raise _Refused("a range can't end at a class")
+                    high = {"t": "\t", "n": "\n", "r": "\r", "f": "\f", "v": "\v"}.get(high, high)
+                if high < low:
+                    raise _Refused(f"the range {low}-{high} is backwards")
+                if i + 1 < len(p) and p[i] == "-" and p[i + 1] != "]":
+                    raise _Refused("a - after a range must be escaped")
+
+    def number(i):
+        start = i
+        while i < len(p) and "0" <= p[i] <= "9":
+            i += 1
+            if i - start > 4 or int(p[start:i]) > _PATTERN_MAX_COUNT:
+                raise _Refused(f"a repeat count is over {_PATTERN_MAX_COUNT}")
+        return i, (int(p[start:i]) if i > start else None)
+
+    def quantifier(i):
+        """(index after it, the repeat's least count)."""
+        if i >= len(p) or p[i] not in quantifiers:
+            return i, 1
+        q = p[i]
+        if q == "{":
+            i, low = number(i + 1)
+            high = low
+            if i < len(p) and p[i] == ",":
+                i, high = number(i + 1)
+                if low is None and high is None:
+                    raise _Refused("a repeat needs a bound: {m,}, {,n} or {m,n}")
+            elif low is None:
+                raise _Refused("a { must be escaped unless it starts a repeat")
+            if i >= len(p) or p[i] != "}":
+                raise _Refused("a { must be escaped unless it starts a repeat")
+            least = low or 0
+            if high is not None and high < least:
+                raise _Refused("a repeat's bounds are backwards")
+        else:
+            least = 1 if q == "+" else 0
+        i += 1
+        if i < len(p) and p[i] in quantifiers:
+            raise _Refused("lazy, possessive or repeated repeats aren't supported")
+        return i, least
+
+    try:
+        while i < len(p):
+            c = p[i]
+            i += 1
+            if c == "|":
+                if least == 0:
+                    raise _Refused("an alternative can match an empty string")
+                least = 0
+                continue
+            if c == "\\" and i < len(p) and p[i] == "b":
+                i += 1
+                if i < len(p) and p[i] in quantifiers:
+                    raise _Refused("\\b can't be repeated")
+            else:
+                if c == "[":
+                    i = charset(i)
+                elif c == "\\":
+                    i, _ = escape(i, False)
+                elif c == "(":
+                    raise _Refused("groups and inline flags aren't supported (only a leading (?u))")
+                elif c in "^$":
+                    raise _Refused("anchors (^, $) aren't supported")
+                elif c in quantifiers:
+                    raise _Refused(f"a repeat ({c}) must follow something to repeat")
+                elif c in ")}]":
+                    raise _Refused(f"a lone {c} must be escaped")
+                i, n = quantifier(i)
+                least += n
+            items += 1
+            if items > _PATTERN_MAX_ITEMS:
+                raise _Refused(f"it has more than {_PATTERN_MAX_ITEMS} parts")
+        if least == 0:
+            raise _Refused("an alternative can match an empty string")
+    except _Refused as e:
+        return str(e)
+    return None
+
+
+class _Refused(Exception):
+    pass
 
 
 def _unicode_version():
@@ -66,10 +220,12 @@ def _word_analyzer(step):
     accents = {"strip_accents": step.strip_accents} if step.strip_accents else {}
     if step.input != "content":
         raise ExportError(f"{name}(input={step.input!r}) is not supported: the app passes the text itself")
-    if words and step.token_pattern not in TOKEN_PATTERNS:
+    problem = token_pattern_problem(step.token_pattern) if words else None
+    if problem:
         raise ExportError(
-            f"{name}(token_pattern={step.token_pattern!r}) is not supported: the runtime splits text only with "
-            r"the default r'(?u)\b\w\w+\b' or r'(?u)\b\w+\b'"
+            f"{name}(token_pattern={step.token_pattern!r}) is not supported: {problem}. The runtime runs a subset "
+            "of re: \\b, literals, ., \\w \\d \\s and their negations, sets [...] and greedy repeats, in "
+            "alternatives"
         )
     lo, hi = step.ngram_range
     if not 1 <= lo <= hi <= 32:

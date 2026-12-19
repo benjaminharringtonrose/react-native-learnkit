@@ -83,8 +83,11 @@ Unicode rules of the Python you export with. Python 3.10 to 3.14 work;
 export with the Python you trained with, since the rules changed between
 them for some rare characters. Settings the runtime can't repeat are refused
 by name: a custom `analyzer`, `tokenizer`, `preprocessor` or `strip_accents`
-(Python code), and token patterns other than the default
-`r"(?u)\b\w\w+\b"` and `r"(?u)\b\w+\b"`.
+(Python code), and token patterns outside the subset of `re` the runtime
+runs: `\b`, literal characters, `.`, `\w`, `\d`, `\s` and their negations,
+sets like `[a-z#@]`, greedy repeats and `|` (so `r"\S+"`,
+`r"\b[^\d\W]{2,}\b"` and `r"\w+|[^\w\s]"` work; groups and anchors don't).
+See [Token patterns](format/text.md#token-patterns).
 
 `TfidfVectorizer`, and `TfidfTransformer` after a `CountVectorizer`, export
 the same way, with their fitted `idf_`. Vocabulary size costs file size

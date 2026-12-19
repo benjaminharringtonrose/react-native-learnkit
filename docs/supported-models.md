@@ -87,7 +87,7 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `OneHotEncoder`, `OrdinalEncoder` (string and number categories; `drop`, infrequent categories, every `handle_unknown`) | `transform`, `inverse_transform` (without infrequent categories) |
 | `ColumnTransformer` (`remainder` `"drop"`, `"passthrough"` or a transformer; `transformer_weights`) | all |
 | `FeatureUnion` (`"drop"`, `"passthrough"`, `transformer_weights`) | all |
-| `CountVectorizer` (`analyzer="word"` with the default token pattern or `r"(?u)\b\w+\b"`; from v0.22 `"char"` and `"char_wb"`, and `strip_accents` `"unicode"` or `"ascii"`; `lowercase`, `ngram_range`, `stop_words`, `binary`; alone, first in a `Pipeline`, or on one text column of a `ColumnTransformer`) | `transform` |
+| `CountVectorizer` (`analyzer="word"` with the default token pattern or `r"(?u)\b\w+\b"`; from v0.22 any token pattern in a subset of `re` (`\b`, sets, greedy repeats, `|`), `"char"` and `"char_wb"`, and `strip_accents` `"unicode"` or `"ascii"`; `lowercase`, `ngram_range`, `stop_words`, `binary`; alone, first in a `Pipeline`, or on one text column of a `ColumnTransformer`) | `transform` |
 | `TfidfVectorizer` (`CountVectorizer`'s settings, plus `norm="l1"`, `"l2"` or `None`, `use_idf`, `smooth_idf`, `sublinear_tf`) | `transform` |
 | `TfidfTransformer` (`norm`, `use_idf`, `smooth_idf`, `sublinear_tf`; after a `CountVectorizer` or on numeric columns) | `transform` |
 | `DictVectorizer` (rows as dicts, keys a row may leave out; string and number values; float64) | `transform` |

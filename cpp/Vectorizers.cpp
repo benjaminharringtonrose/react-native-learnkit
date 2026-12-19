@@ -4,7 +4,7 @@
 // back with textOf() and repeats sklearn's analyzer (_VectorizerMixin.
 // build_analyzer). The preprocessor: lowercase (str.lower()), then
 // strip_accents (0.22). analyzer="word": the words of the
-// token pattern (re.findall), stop words dropped, then n-grams joined by a
+// token pattern (re.findall; from 0.22 any in TokenPattern's subset), stop words dropped, then n-grams joined by a
 // space. "char" and "char_wb" (0.22): n-grams of the preprocessed text's
 // code points (text::charNgrams, text::charWbNgrams). Each term in the vocabulary is
 // counted. Counts are whole numbers, so the output is exact.
@@ -15,6 +15,8 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -36,14 +38,14 @@ namespace {
 
 using namespace params;
 
-// The token patterns the runtime splits text with, and the shortest word
-// each keeps. In Python 3, `\w` in a str pattern is Unicode with or without
-// (?u).
-size_t minWordLength(const std::string& pattern, const std::string& path) {
+// The shortest word kept by scikit-learn's default token pattern (2) or by
+// `\b\w+\b` (1), which text::words() splits by quickly; 0 for any other,
+// which goes through text::TokenPattern (0.22). In Python 3, `\w` in a str
+// pattern is Unicode with or without (?u).
+size_t minWordLength(const std::string& pattern) {
   if (pattern == "(?u)\\b\\w\\w+\\b" || pattern == "\\b\\w\\w+\\b") return 2;
   if (pattern == "(?u)\\b\\w+\\b" || pattern == "\\b\\w+\\b") return 1;
-  fail("'" + path + "token_pattern' is '" + pattern +
-       "'; this runtime splits text only with scikit-learn's default r\"(?u)\\b\\w\\w+\\b\" or r\"(?u)\\b\\w+\\b\"");
+  return 0;
 }
 
 // The longest n-gram a file may ask for. sklearn has no limit, but every
@@ -98,7 +100,17 @@ class Analyzer {
         fail("'" + in.path + "strip_accents' must be null, \"unicode\" or \"ascii\"");
       }
     }
-    if (kind_ == Kind::Word) minWord_ = minWordLength(string(in.json, "token_pattern", in.path), in.path);
+    if (kind_ == Kind::Word) {
+      const std::string pattern = string(in.json, "token_pattern", in.path);
+      minWord_ = minWordLength(pattern);
+      if (minWord_ == 0) {
+        try {
+          pattern_ = std::make_shared<const text::TokenPattern>(pattern);
+        } catch (const std::runtime_error& e) {
+          fail("'" + in.path + "token_pattern' is '" + pattern + "', which this runtime can't run: " + e.what());
+        }
+      }
+    }
 
     const std::vector<int64_t> range = integers(in.json, "ngram_range", in.path, 2, 1, kMaxNgram);
     if (range[0] > range[1]) fail("'" + in.path + "ngram_range' must be [min_n, max_n] with min_n <= max_n");
@@ -139,7 +151,7 @@ class Analyzer {
     }
 
     std::vector<std::string> tokens;
-    for (const auto& w : text::words(chars, minWord_, unicode_)) {
+    for (const auto& w : pattern_ ? pattern_->findall(chars, unicode_) : text::words(chars, minWord_, unicode_)) {
       std::string token = text::encodeUtf8(w);
       if (!stopWords_.empty() && stopWords_.count(token)) continue;
       tokens.push_back(std::move(token));
@@ -168,6 +180,7 @@ class Analyzer {
   text::Accents accents_ = text::Accents::Keep;
   bool lowercase_ = true;
   size_t minWord_ = 2;
+  std::shared_ptr<const text::TokenPattern> pattern_;  // when minWord_ is 0
   size_t minN_ = 1;
   size_t maxN_ = 1;
   std::unordered_set<std::string> stopWords_;
