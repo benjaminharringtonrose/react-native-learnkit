@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+Faster, with the same outputs bit for bit (measured on the iOS simulator, the
+Android emulator and Chrome; see `benchmark/README.md`).
+
+- Tree models are 2.5 to 4.5 times faster per row: random forests, extra
+  trees, gradient boosting, histogram gradient boosting, isolation forests,
+  LightGBM (about 3 times) and XGBoost. Trees with numeric splits are walked
+  16 at a time with no branch on the value, so their memory reads overlap.
+  10,000 rows through the churn pipeline: 53 ms to 16 ms sync, 16 ms to 5 ms
+  async.
+- A call costs about half what it did: 1.6 µs to 0.8 µs for one row object
+  through a small model, 1.2 µs to 0.5 µs for a `Float64Array` row. The
+  bindings look up a typed array's property names and the `Float64Array`
+  constructor once per method, not on every call, and read a
+  `Float64Array` input once; `LearnkitModel` keeps each native method it
+  has used and no longer asks the native model whether it is disposed
+  before every call.
+- Small models and preprocessing chains are 1.3 to 1.8 times faster per row
+  in a batch: the check every value passes (finite, in float32's range) is
+  inline.
+- Ensembles of small members (AdaBoost, voting, calibration) are 2 to 3
+  times faster: a nested pipeline's row buffers are on the stack.
+- Packed (base64) files load faster: the 50 MB neighbours model in 54 ms
+  from 62 ms on the simulator, and 99 ms from 230 ms in Chrome.
+- The benchmark app measures what it never had: one model from each family
+  added since v0.8, what a call costs, JSON against packed JSON against
+  binary files, and swapping a model in while the old one answers. A web
+  benchmark (`benchmark/web/run.mjs`) runs the same measures in Chrome.
+- The benchmark app runs ONNX Runtime on iOS as well as Android: it takes
+  the `onnxruntime-c` framework from Microsoft's NuGet package, since the
+  CocoaPod's own host fails its TLS check, and patches
+  onnxruntime-react-native's iOS module for the New Architecture.
+
 ## 0.20.0
 
 Every model: every scikit-learn estimator that can work on new data now

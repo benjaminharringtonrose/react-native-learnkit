@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -40,6 +41,29 @@ double interpolate(const std::vector<double>& x, const std::vector<double>& y, d
   return ((v - xlo) / (xhi - xlo)) * y[i] + ((xhi - v) / (xhi - xlo)) * y[i - 1];
 }
 
+// The two rows a nested pipeline writes between its steps, zeroed: on the
+// stack when they are small. An ensemble runs one per member per row, and
+// allocating them was most of a small member's time.
+struct Rows {
+  static constexpr size_t kInline = 64;
+  double inlined[2 * kInline];
+  std::vector<double> heap;
+  double* a;
+  double* b;
+  explicit Rows(size_t width) {
+    if (width <= kInline) {
+      std::memset(inlined, 0, 2 * width * sizeof(double));
+      a = inlined;
+    } else {
+      heap.resize(2 * width);
+      a = heap.data();
+    }
+    b = a + width;
+  }
+  Rows(const Rows&) = delete;
+  Rows& operator=(const Rows&) = delete;
+};
+
 class PipelineEstimator : public Estimator {
  public:
   PipelineEstimator(const StepInput& in, std::vector<std::unique_ptr<Transformer>> transformers,
@@ -60,32 +84,32 @@ class PipelineEstimator : public Estimator {
   size_t width(Method m) const override { return estimator_->width(m); }
 
   void compute(Method m, const double* x, double* out) const override {
-    std::vector<double> a(width_), b(width_);
-    estimator_->compute(m, forward(x, a, b, true), out);
+    Rows rows(width_);
+    estimator_->compute(m, forward(x, rows, true), out);
   }
   double magnitude(const double* x) const override {
-    std::vector<double> a(width_), b(width_);
-    return estimator_->magnitude(forward(x, a, b, false));
+    Rows rows(width_);
+    return estimator_->magnitude(forward(x, rows, false));
   }
   double transformMagnitude(const double* x) const override {
-    std::vector<double> a(width_), b(width_);
-    return estimator_->transformMagnitude(forward(x, a, b, false));
+    Rows rows(width_);
+    return estimator_->transformMagnitude(forward(x, rows, false));
   }
   bool predictScores(const double* x, std::vector<double>& out) const override {
-    std::vector<double> a(width_), b(width_);
-    return estimator_->predictScores(forward(x, a, b, false), out);
+    Rows rows(width_);
+    return estimator_->predictScores(forward(x, rows, false), out);
   }
   std::vector<std::string> transformNames() const override { return estimator_->transformNames(); }
   bool unsettled(const double* x) const override {
-    std::vector<double> a(width_), b(width_);
-    return estimator_->unsettled(forward(x, a, b, false));
+    Rows rows(width_);
+    return estimator_->unsettled(forward(x, rows, false));
   }
 
  private:
   // The row the estimator sees, as Inference.cpp's forwardRow() makes it.
-  const double* forward(const double* x, std::vector<double>& a, std::vector<double>& b, bool check) const {
+  const double* forward(const double* x, Rows& rows, bool check) const {
     const double* cur = x;
-    auto next = [&] { return cur == a.data() ? b.data() : a.data(); };
+    auto next = [&] { return cur == rows.a ? rows.b : rows.a; };
     for (const auto& t : transformers_) {
       if (check) t->check(cur);
       double* out = next();

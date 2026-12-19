@@ -6,7 +6,7 @@ description: Run react-native-learnkit's benchmark app (benchmark/) as a release
 # Benchmarks on physical phones
 
 `benchmark/` is an Expo app that runs once on launch: the churn pipeline
-through learnkit and (Android only) ONNX Runtime, JS-thread stalls during
+through learnkit and ONNX Runtime, JS-thread stalls during
 async calls, and loading a 9.9 MB forest in five ways. Its README holds the
 published results.
 
@@ -65,12 +65,14 @@ done
 
 ## iPhone
 
-ONNX Runtime isn't installed on iOS: its CocoaPod downloads from a host
-with a bad TLS certificate. `plugins/withOnnxAndroid.js`, the iOS
-autolinking exclusion in `package.json` and a lazy import keep it out; its
-measures show as "skipped". If the app shows a white screen, a module
-failed at import: check that `onnxruntime-react-native` is still imported
-only as a type in `src/bench.ts`.
+ONNX Runtime is linked on iOS through two workarounds: `plugins/withOnnx.js`
+takes the `onnxruntime-c` pod from Microsoft's NuGet package (the pod's own
+host has a bad TLS certificate; the first `pod install` downloads 125 MB),
+and `scripts/patch-onnxruntime.js` (npm's postinstall) patches the
+package's iOS module for the New Architecture. If its measures show as
+"skipped", the native module is missing: run `node scripts/patch-onnxruntime.js`
+and `expo prebuild --platform ios` again. `src/bench.ts` requires the
+package lazily, so a build without it still runs the learnkit measures.
 
 **Two different device ids.** `expo run:ios --device` wants the hardware
 UDID; `devicectl` wants the CoreDevice id.

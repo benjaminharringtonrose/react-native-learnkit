@@ -22,17 +22,8 @@
     "android": "expo run:android --variant release",
     "prebuild": "expo prebuild --clean",
     "typecheck": "tsc --noEmit",
-    "models": "python scripts/build_models.py",
+    "models": "python scripts/build_models.py && python scripts/build_family_models.py",
     "postinstall": "node scripts/patch-onnxruntime.js"
   },
-  "private": true,
-  "expo": {
-    "autolinking": {
-      "ios": {
-        "exclude": [
-          "onnxruntime-react-native"
-        ]
-      }
-    }
-  }
+  "private": true
 }

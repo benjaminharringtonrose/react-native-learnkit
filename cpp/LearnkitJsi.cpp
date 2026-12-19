@@ -7,6 +7,7 @@
 #include <deque>
 #include <exception>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -74,6 +75,32 @@ jsi::Array stringArray(jsi::Runtime& rt, const std::vector<std::string>& items) 
 bool isInstanceOf(jsi::Runtime& rt, const jsi::Object& obj, const char* ctor) {
   jsi::Value c = rt.global().getProperty(rt, ctor);
   return c.isObject() && c.asObject(rt).isFunction(rt) && obj.instanceOf(rt, c.asObject(rt).asFunction(rt));
+}
+
+// What a sync call looks up in its runtime every time: the names of a typed
+// array's properties and the Float64Array constructor. Finding each by its
+// text (a string made, hashed and looked up) was most of a small model's
+// call. A method's function keeps one, filled on its first call, so it
+// belongs to that function's runtime and is freed with the function: the
+// model itself still holds nothing of any runtime.
+struct CallCache {
+  std::optional<jsi::PropNameID> length, byteOffset, buffer;
+  std::optional<jsi::Function> float64Array;
+  // The model's feature names, for reading row objects: made on the first
+  // call that passes rows (a host object's model never changes).
+  std::vector<jsi::PropNameID> features;
+
+  void fill(jsi::Runtime& rt) {
+    if (float64Array) return;
+    length.emplace(jsi::PropNameID::forAscii(rt, "length"));
+    byteOffset.emplace(jsi::PropNameID::forAscii(rt, "byteOffset"));
+    buffer.emplace(jsi::PropNameID::forAscii(rt, "buffer"));
+    float64Array.emplace(rt.global().getPropertyAsFunction(rt, "Float64Array"));
+  }
+};
+
+bool isFloat64Array(jsi::Runtime& rt, const jsi::Object& obj, const CallCache* cache) {
+  return cache ? obj.instanceOf(rt, *cache->float64Array) : isInstanceOf(rt, obj, "Float64Array");
 }
 
 // Rows to run: either read in place from a Float64Array (`data` points into
@@ -175,10 +202,12 @@ struct Float64View {
   size_t length = 0;
 };
 
-Float64View float64View(jsi::Runtime& rt, const jsi::Object& obj, const char* what) {
-  const double length = obj.getProperty(rt, "length").asNumber();
-  const double offset = obj.getProperty(rt, "byteOffset").asNumber();
-  jsi::ArrayBuffer buffer = obj.getProperty(rt, "buffer").asObject(rt).getArrayBuffer(rt);
+Float64View float64View(jsi::Runtime& rt, const jsi::Object& obj, const char* what, const CallCache* cache = nullptr) {
+  const double length = (cache ? obj.getProperty(rt, *cache->length) : obj.getProperty(rt, "length")).asNumber();
+  const double offset =
+      (cache ? obj.getProperty(rt, *cache->byteOffset) : obj.getProperty(rt, "byteOffset")).asNumber();
+  jsi::ArrayBuffer buffer =
+      (cache ? obj.getProperty(rt, *cache->buffer) : obj.getProperty(rt, "buffer")).asObject(rt).getArrayBuffer(rt);
   const size_t size = buffer.size(rt);
   // Written so that NaN fails each test.
   const bool wholeNumbers = length >= 0 && offset >= 0 && std::floor(length) == length && std::floor(offset) == offset;
@@ -196,14 +225,15 @@ Float64View float64View(jsi::Runtime& rt, const jsi::Object& obj, const char* wh
 // Float64Array of rows * numFeatures values in feature order (NaN = missing).
 // inverse_transform's is a Float64Array of rows * transform's columns.
 // A Float64Array is read in place unless `copy` is set.
-Input readInput(jsi::Runtime& rt, const Model& m, Method method, const jsi::Value& v, bool copy) {
+Input readInput(jsi::Runtime& rt, const Model& m, Method method, const jsi::Value& v, bool copy,
+                const CallCache* cache = nullptr) {
   const bool inverse = method == Method::InverseTransform;
   const size_t nf = inputWidth(m, method);
   Input in;
   in.strings = std::make_shared<RowStrings>(m.strings);
   if (v.isObject()) {
     jsi::Object obj = v.asObject(rt);
-    if (inverse && !isInstanceOf(rt, obj, "Float64Array")) {
+    if (inverse && !isFloat64Array(rt, obj, cache)) {
       throwJs(rt, "inverse_transform takes a Float64Array of rows * " + std::to_string(nf) +
                       " values (transform's output columns)");
     }
@@ -211,9 +241,14 @@ Input readInput(jsi::Runtime& rt, const Model& m, Method method, const jsi::Valu
       jsi::Array arr = obj.asArray(rt);
       in.rows = arr.size(rt);
       in.owned.resize(in.rows * nf);
-      std::vector<jsi::PropNameID> names;
-      names.reserve(nf);
-      for (const auto& f : m.features) names.push_back(jsi::PropNameID::forUtf8(rt, f.name));
+      std::vector<jsi::PropNameID> made;
+      // The cache is only read through a const pointer elsewhere; its names
+      // are filled here, on the runtime's own thread.
+      std::vector<jsi::PropNameID>& names = cache ? const_cast<CallCache*>(cache)->features : made;
+      if (names.empty()) {
+        names.reserve(nf);
+        for (const auto& f : m.features) names.push_back(jsi::PropNameID::forUtf8(rt, f.name));
+      }
       for (size_t r = 0; r < in.rows; ++r) {
         jsi::Value row = arr.getValueAtIndex(rt, r);
         if (!row.isObject() || row.asObject(rt).isArray(rt)) {
@@ -224,7 +259,7 @@ Input readInput(jsi::Runtime& rt, const Model& m, Method method, const jsi::Valu
       in.data = in.owned.data();
       return in;
     }
-    if (isInstanceOf(rt, obj, "Float64Array")) {
+    if (isFloat64Array(rt, obj, cache)) {
       if (!inverse && m.hasCategories()) {
         for (const auto& f : m.features) {
           if (f.type != FeatureType::Number) {
@@ -234,7 +269,7 @@ Input readInput(jsi::Runtime& rt, const Model& m, Method method, const jsi::Valu
           }
         }
       }
-      const Float64View view = float64View(rt, obj, "Float64Array");
+      const Float64View view = float64View(rt, obj, "Float64Array", cache);
       const size_t length = view.length;
       if (length % nf != 0) {
         throwJs(rt, "Float64Array length " + std::to_string(length) + " is not a multiple of the model's " +
@@ -264,12 +299,14 @@ Input readInput(jsi::Runtime& rt, const Model& m, Method method, const jsi::Valu
   throwJs(rt, "input must be an array of row objects or a Float64Array");
 }
 
-jsi::Object makeFloat64Array(jsi::Runtime& rt, size_t n, double*& data) {
-  jsi::Function ctor = rt.global().getPropertyAsFunction(rt, "Float64Array");
-  jsi::Object arr = ctor.callAsConstructor(rt, static_cast<double>(n)).asObject(rt);
+jsi::Object makeFloat64Array(jsi::Runtime& rt, size_t n, double*& data, const CallCache* cache = nullptr) {
+  jsi::Object arr = (cache ? cache->float64Array->callAsConstructor(rt, static_cast<double>(n))
+                           : rt.global().getPropertyAsFunction(rt, "Float64Array").callAsConstructor(rt, static_cast<double>(n)))
+                        .asObject(rt);
   data = nullptr;
   if (n > 0) {
-    jsi::ArrayBuffer buf = arr.getProperty(rt, "buffer").asObject(rt).getArrayBuffer(rt);
+    jsi::ArrayBuffer buf =
+        (cache ? arr.getProperty(rt, *cache->buffer) : arr.getProperty(rt, "buffer")).asObject(rt).getArrayBuffer(rt);
     data = reinterpret_cast<double*>(buf.data(rt));
   }
   return arr;
@@ -566,9 +603,12 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
     for (const MethodBinding& b : kMethods) {
       const Method method = b.method;
       if (name == b.name) {
-        return fn(rt, b.name, 1, [self, method](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t n) {
-          return self->runSync(rt, method, args, n);
-        });
+        auto cache = std::make_shared<CallCache>();
+        return fn(rt, b.name, 1,
+                  [self, method, cache](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t n) {
+                    cache->fill(rt);
+                    return self->runSync(rt, method, args, n, *cache);
+                  });
       }
       if (name == b.asyncName && dispatcher_ && !home) return notInWorklet(rt, b.asyncName, b.name);
       if (name == b.asyncName && dispatcher_) {
@@ -815,11 +855,11 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
 
   // Runs on the JS thread. The output array is created before the input is
   // resolved, so a Float64Array input can be read in place.
-  jsi::Value runSync(jsi::Runtime& rt, Method method, const jsi::Value* args, size_t count) {
+  jsi::Value runSync(jsi::Runtime& rt, Method method, const jsi::Value* args, size_t count, const CallCache& cache) {
     std::shared_ptr<Model> m = requireModel(rt);
     checkMethod(rt, *m, method);
     if (count < 1) throwJs(rt, std::string(methodName(method)) + " requires an input");
-    Input in = readInput(rt, *m, method, args[0], false);
+    Input in = readInput(rt, *m, method, args[0], false, &cache);
     if (isPacked(method)) {
       // Rows of their own lengths, or pairs of rows, one after another
       // (runPacked()).
@@ -830,13 +870,17 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
         throwJs(rt, e.what());
       }
       double* p = nullptr;
-      jsi::Object arr = makeFloat64Array(rt, packed.size(), p);
+      jsi::Object arr = makeFloat64Array(rt, packed.size(), p, &cache);
       if (!packed.empty()) std::memcpy(p, packed.data(), packed.size() * sizeof(double));
       return arr;
     }
     double* out = nullptr;
-    jsi::Object result = makeFloat64Array(rt, in.rows * outputWidth(*m, method), out);
-    if (in.data != in.owned.data()) in = readInput(rt, *m, method, args[0], false);  // the allocation may move buffers
+    jsi::Object result = makeFloat64Array(rt, in.rows * outputWidth(*m, method), out, &cache);
+    if (in.data != in.owned.data() && in.rows > 0) {
+      // Read in place from a Float64Array, whose buffer the allocation may
+      // have moved: its values are found again (it was checked above).
+      in.data = float64View(rt, args[0].asObject(rt), "Float64Array", &cache).data;
+    }
     try {
       if (in.rows > 0) run(*m, method, in.data, in.rows, out, in.strings.get());
     } catch (const std::exception& e) {

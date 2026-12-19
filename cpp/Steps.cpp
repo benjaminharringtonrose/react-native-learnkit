@@ -981,24 +981,27 @@ const std::string* textOf(const StringTable& known, double id) {
   return &known.text(id);
 }
 
-namespace {
-// The smallest magnitude that rounds to infinity as a float32 (FLT_MAX plus
-// half an ulp; the tie rounds to even, which is infinity).
-constexpr double kFloat32Overflow = 0x1.ffffffp127;
-}  // namespace
-
-double toFloat32(double v) {
-  if (std::isnan(v)) return v;
-  if (std::fabs(v) >= kFloat32Overflow) return v > 0 ? INFINITY : -INFINITY;
-  return static_cast<double>(static_cast<float>(v));
-}
-
+// Every value of every row passes through these, so the usual case (a
+// finite value) is tested here, with the step's virtual float32Input() asked
+// once; checkValue() is only called for a value that may be refused.
 void StepBase::check(const double* x) const {
-  for (size_t j = 0; j < names_.size(); ++j) checkValue(j, x[j]);
+  const bool float32 = float32Input();
+  const size_t n = names_.size();
+  for (size_t j = 0; j < n; ++j) {
+    const double v = x[j];
+    if (std::isfinite(v) && !(float32 && std::fabs(v) >= kFloat32Overflow)) continue;
+    checkValue(j, v);
+  }
 }
 
 void StepBase::checkSparse(const SparseRow& x) const {
-  for (size_t k = 0; k < x.index.size(); ++k) checkValue(x.index[k], x.value[k]);
+  const bool float32 = float32Input();
+  const size_t n = x.index.size();
+  for (size_t k = 0; k < n; ++k) {
+    const double v = x.value[k];
+    if (std::isfinite(v) && !(float32 && std::fabs(v) >= kFloat32Overflow)) continue;
+    checkValue(x.index[k], v);
+  }
 }
 
 void StepBase::checkValue(size_t j, double v) const {

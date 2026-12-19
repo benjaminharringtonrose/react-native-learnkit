@@ -111,6 +111,24 @@ function settle<T>(promise: Promise<T>, first: number): Promise<{ value?: T; err
   );
 }
 
+/** The native methods that take rows and give their output. */
+type NativeMethod =
+  | 'predict'
+  | 'predictProba'
+  | 'predictLogProba'
+  | 'predictJointLogProba'
+  | 'decisionFunction'
+  | 'transform'
+  | 'decisionPath'
+  | 'kneighbors'
+  | 'radiusNeighbors'
+  | 'stagedPredict'
+  | 'stagedPredictProba'
+  | 'stagedDecisionFunction'
+  | 'scoreSamples'
+  | 'mahalanobis'
+  | 'apply';
+
 export class LearnkitModel {
   private readonly native: NativeLearnkitModel;
   private cachedClasses: ClassLabel[] | undefined;
@@ -300,8 +318,9 @@ export class LearnkitModel {
   predict<P = Prediction>(input: Rows, options?: PredictOptions): P[] | PredictionWithStd<P> | PredictionWithCov<P, unknown>;
   predict<P = Prediction>(input: Rows, options?: PredictOptions): P[] | PredictionWithStd<P> | PredictionWithCov<P, unknown> {
     checkPredictOptions(options);
+    const mean = this.labels(this.call('predict', input)) as unknown as P[];
+    if (!options) return mean;
     const native = this.live();
-    const mean = this.labels(native.predict(input)) as unknown as P[];
     if (options?.returnStd) return { mean, std: labelsOf(native.predictStd(input), [], this.targetCount) as unknown as P[] };
     if (options?.returnCov) return { mean, cov: covarianceOf(native.predictCov(input), mean.length, this.targetCount) };
     return mean;
@@ -358,7 +377,7 @@ export class LearnkitModel {
   predictProba(matrix: Float64Array): Float64Array;
   predictProba(input: Rows): number[][] | Float64Array;
   predictProba(input: Rows): number[][] | Float64Array {
-    return this.shape(input, this.live().predictProba(input), false) as number[][] | Float64Array;
+    return this.shape(input, this.call('predictProba', input), false) as number[][] | Float64Array;
   }
 
   /** `predictProba` for one row: one probability per class. */
@@ -389,7 +408,7 @@ export class LearnkitModel {
   predictLogProba(matrix: Float64Array): Float64Array;
   predictLogProba(input: Rows): number[][] | Float64Array;
   predictLogProba(input: Rows): number[][] | Float64Array {
-    return this.shape(input, this.live().predictLogProba(input), false) as number[][] | Float64Array;
+    return this.shape(input, this.call('predictLogProba', input), false) as number[][] | Float64Array;
   }
 
   /** `predictLogProba` for one row: one log probability per class. */
@@ -420,7 +439,7 @@ export class LearnkitModel {
   predictJointLogProba(matrix: Float64Array): Float64Array;
   predictJointLogProba(input: Rows): number[][] | Float64Array;
   predictJointLogProba(input: Rows): number[][] | Float64Array {
-    return this.shape(input, this.live().predictJointLogProba(input), false) as number[][] | Float64Array;
+    return this.shape(input, this.call('predictJointLogProba', input), false) as number[][] | Float64Array;
   }
 
   /** `predictJointLogProba` for one row: one joint log likelihood per class. */
@@ -449,7 +468,7 @@ export class LearnkitModel {
   decisionFunction(matrix: Float64Array): Float64Array;
   decisionFunction(input: Rows): DecisionValues | Float64Array;
   decisionFunction(input: Rows): DecisionValues | Float64Array {
-    return this.shape(input, this.live().decisionFunction(input), true);
+    return this.shape(input, this.call('decisionFunction', input), true);
   }
 
   /** `decisionFunction` off the JS thread; see "Async calls" above. */
@@ -474,7 +493,7 @@ export class LearnkitModel {
   transform(matrix: Float64Array): Float64Array;
   transform(input: Rows): TransformValue[][] | Float64Array;
   transform(input: Rows): TransformValue[][] | Float64Array {
-    return this.transformed(input, this.live().transform(input));
+    return this.transformed(input, this.call('transform', input));
   }
 
   /** `transform` for one row. */
@@ -501,7 +520,7 @@ export class LearnkitModel {
    * `Float64Array` input also gives arrays.
    */
   decisionPath(input: Rows): number[][][] {
-    return pathsOf(this.live().decisionPath(input), this.rowCount(input));
+    return pathsOf(this.call('decisionPath', input), this.rowCount(input));
   }
 
   /** `decisionPath` for one row: one array of node ids per tree. */
@@ -524,7 +543,7 @@ export class LearnkitModel {
    * model was fitted on. Points at the same distance come in index order.
    */
   kneighbors(input: Rows): KNeighbors {
-    return neighborsOf(this.live().kneighbors(input), this.rowCount(input));
+    return neighborsOf(this.call('kneighbors', input), this.rowCount(input));
   }
 
   /** `kneighbors` for one row. */
@@ -553,7 +572,7 @@ export class LearnkitModel {
    * sort_results=True)` gives them. A row's lists may be empty.
    */
   radiusNeighbors(input: Rows): RadiusNeighbors {
-    return radiusNeighborsOf(this.live().radiusNeighbors(input));
+    return radiusNeighborsOf(this.call('radiusNeighbors', input));
   }
 
   /** `radiusNeighbors` for one row. */
@@ -581,7 +600,7 @@ export class LearnkitModel {
    * the last is `predict`'s. Always arrays, a `Float64Array` input too.
    */
   stagedPredict<P = Prediction>(input: Rows): P[][] {
-    return this.staged(input, this.live().stagedPredict(input), 'predict') as P[][];
+    return this.staged(input, this.call('stagedPredict', input), 'predict') as P[][];
   }
 
   /** `stagedPredict` for one row: an answer per stage. */
@@ -601,7 +620,7 @@ export class LearnkitModel {
    * per row, `predictProba`'s probabilities after each stage.
    */
   stagedPredictProba(input: Rows): number[][][] {
-    return this.staged(input, this.live().stagedPredictProba(input), 'proba') as number[][][];
+    return this.staged(input, this.call('stagedPredictProba', input), 'proba') as number[][][];
   }
 
   /** `stagedPredictProba` for one row: the probabilities per stage. */
@@ -623,7 +642,7 @@ export class LearnkitModel {
    * otherwise.
    */
   stagedDecisionFunction(input: Rows): DecisionValues[] {
-    return this.staged(input, this.live().stagedDecisionFunction(input), 'decision') as DecisionValues[];
+    return this.staged(input, this.call('stagedDecisionFunction', input), 'decision') as DecisionValues[];
   }
 
   /** `stagedDecisionFunction` for one row: the scores per stage. */
@@ -689,7 +708,7 @@ export class LearnkitModel {
   scoreSamples(matrix: Float64Array): Float64Array;
   scoreSamples(input: Rows): number[] | Float64Array;
   scoreSamples(input: Rows): number[] | Float64Array {
-    const out = this.live().scoreSamples(input);
+    const out = this.call('scoreSamples', input);
     return input instanceof Float64Array ? out : toArray(out);
   }
 
@@ -715,7 +734,7 @@ export class LearnkitModel {
   mahalanobis(matrix: Float64Array): Float64Array;
   mahalanobis(input: Rows): number[] | Float64Array;
   mahalanobis(input: Rows): number[] | Float64Array {
-    const out = this.live().mahalanobis(input);
+    const out = this.call('mahalanobis', input);
     return input instanceof Float64Array ? out : toArray(out);
   }
 
@@ -776,7 +795,7 @@ export class LearnkitModel {
   apply(matrix: Float64Array): Float64Array;
   apply(input: Rows): number[][] | Float64Array;
   apply(input: Rows): number[][] | Float64Array {
-    return this.shape(input, this.live().apply(input), false) as number[][] | Float64Array;
+    return this.shape(input, this.call('apply', input), false) as number[][] | Float64Array;
   }
 
   /** `apply` off the JS thread; see "Async calls" above. */
@@ -895,6 +914,20 @@ export class LearnkitModel {
     return this.native;
   }
 
+  // The native methods a call has used, each read once: reading one from the
+  // native model makes a new function every time, and live() asks it whether
+  // it is disposed, which is a call of its own. Together they were about a
+  // third of a small model's call.
+  private readonly methods_: { [K in NativeMethod]?: NativeLearnkitModel[K] } = {};
+
+  // Runs a native method on `input`. A model disposed through this object
+  // throws here; one disposed natively throws the same error from the call.
+  private call<K extends NativeMethod>(name: K, input: Rows): ReturnType<NativeLearnkitModel[K]> {
+    if (this.disposed) throw new Error('[react-native-learnkit] model has been disposed');
+    const method = (this.methods_[name] ??= this.native[name]) as (this: NativeLearnkitModel, input: Rows) => unknown;
+    return method.call(this.native, input) as ReturnType<NativeLearnkitModel[K]>;
+  }
+
   // Rows of transform output; columns of category strings come back as
   // strings (null where missing).
   private transformed(input: Rows, out: Float64Array | NativeTransformOutput): TransformValue[][] | Float64Array {
@@ -913,8 +946,12 @@ export class LearnkitModel {
     return this.cachedStringColumns;
   }
 
+  private featureCount = 0;
+
   private rowCount(input: Rows): number {
-    return input instanceof Float64Array ? input.length / this.native.numFeatures : input.length;
+    if (!(input instanceof Float64Array)) return input.length;
+    if (this.featureCount === 0) this.featureCount = this.native.numFeatures;
+    return input.length / this.featureCount;
   }
 
   // A classifier's native predict gives class indices.
