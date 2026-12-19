@@ -22,12 +22,13 @@ def _svm_base(step):
     kernel = step.kernel
     if callable(kernel) or kernel not in ("linear", "poly", "rbf", "sigmoid"):
         raise ExportError(
-            f"{name}(kernel={kernel!r}) is not supported: use 'linear', 'poly', 'rbf' or 'sigmoid'"
+            f"{name}(kernel={kernel!r}) is not supported: use 'linear', 'poly', 'rbf' or 'sigmoid'",
+            reason="python_code",
         )
     # Fitted on a sparse matrix (0.22): the support vectors written densely.
     sv = _dense(step.support_vectors_)
     if len(sv) == 0:
-        raise ExportError(f"{name} has no support vectors")
+        raise ExportError(f"{name} has no support vectors", reason="invalid")
     return {
         "type": name,
         "support_vectors": [_floats(r, f"{name}.support_vectors_") for r in sv],

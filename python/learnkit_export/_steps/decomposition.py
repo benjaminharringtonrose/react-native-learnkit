@@ -180,7 +180,7 @@ def _kernel(name, kernel, gamma, degree, coef0, points):
     if not isinstance(kernel, str) or kernel not in KERNELS:
         raise ExportError(
             f"{name}(kernel={kernel!r}) is not supported; use one of {', '.join(KERNELS)} (callable and precomputed "
-            "kernels can't be written to a file)"
+            "kernels can't be written to a file)", reason="python_code"
         )
     # Fitted on sparse data (0.22): _matrix writes the points densely.
     return {
@@ -266,7 +266,7 @@ def _nmf(step):
             if not isinstance(step.random_state, numbers.Integral):
                 raise ExportError(
                     "NMF(solver='cd', shuffle=True) needs an integer random_state: its transform takes the "
-                    "components in an order drawn from it"
+                    "components in an order drawn from it", reason="random"
                 )
             rng = np.random.RandomState(step.random_state)
             k = len(step.components_)
@@ -287,7 +287,7 @@ def _sparse_coder(step):
             f"{name}(transform_algorithm='lasso_cd') is not supported: its coordinate descent stops on a duality "
             "gap, often well short of the lasso solution, by screening and stopping rules that changed in each of "
             "scikit-learn 1.8, 1.9 and 1.10, so its codes depend on the version and can't be matched. Use "
-            "'lasso_lars', which finds the lasso solution exactly"
+            "'lasso_lars', which finds the lasso solution exactly", reason="unmatchable"
         )
     alpha = step.transform_alpha
     if alpha is None and hasattr(step, "alpha"):
@@ -305,7 +305,10 @@ def _sparse_coder(step):
             n = min(max(n_features / 10, 1), k)
         n = int(n)
         if not 1 <= n <= k:
-            raise ExportError(f"{name}(transform_n_nonzero_coefs={n}) must be from 1 to its {k} atoms")
+            raise ExportError(
+                f"{name}(transform_n_nonzero_coefs={n}) must be from 1 to its {k} atoms",
+                reason="invalid",
+            )
         doc["n_nonzero_coefs"] = n
     else:
         doc["alpha"] = _float(1.0 if alpha is None else alpha, f"{name}.transform_alpha")
@@ -335,7 +338,10 @@ def _nystroem(step):
     # transform: kernel(X, components_) @ normalization_.T, with
     # pairwise_kernels' defaults for the parameters left as None.
     if step.kernel_params:
-        raise ExportError("Nystroem(kernel_params=...) is not supported; pass gamma, degree and coef0")
+        raise ExportError(
+            "Nystroem(kernel_params=...) is not supported; pass gamma, degree and coef0",
+            reason="not_yet",
+        )
     gamma = 1.0 / step.n_features_in_ if step.gamma is None else step.gamma
     degree = 3 if step.degree is None else step.degree
     coef0 = 1 if step.coef0 is None else step.coef0
@@ -371,7 +377,10 @@ def _additive_chi2_sampler(step):
     if interval is None:
         defaults = {1: 0.8, 2: 0.5, 3: 0.4}
         if step.sample_steps not in defaults:
-            raise ExportError("AdditiveChi2Sampler needs sample_interval when sample_steps isn't 1, 2 or 3")
+            raise ExportError(
+                "AdditiveChi2Sampler needs sample_interval when sample_steps isn't 1, 2 or 3",
+                reason="invalid",
+            )
         interval = defaults[step.sample_steps]
     return {"type": "AdditiveChi2Sampler", "sample_steps": int(step.sample_steps),
             "sample_interval": _float(interval, "AdditiveChi2Sampler sample_interval")}

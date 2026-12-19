@@ -27,19 +27,22 @@ def dict_keys(step):
     separator can't be told apart and is refused where it shows."""
     sep = step.separator
     if not isinstance(sep, str) or not sep:
-        raise ExportError("DictVectorizer.separator must be a non-empty string")
+        raise ExportError("DictVectorizer.separator must be a non-empty string", reason="invalid")
     if np.dtype(step.dtype) != np.float64:
         raise ExportError(
             f"DictVectorizer(dtype={np.dtype(step.dtype).name}) is not supported: the runtime writes float64 (use the "
-            "default dtype)"
+            "default dtype)", reason="not_yet"
         )
     by_column = sorted(step.vocabulary_.items(), key=lambda kv: kv[1])
     if [c for _, c in by_column] != list(range(len(by_column))):
-        raise ExportError("DictVectorizer.vocabulary_ doesn't number its columns 0 to n - 1")
+        raise ExportError("DictVectorizer.vocabulary_ doesn't number its columns 0 to n - 1", reason="invalid")
     keys, kinds, categories, columns, index = [], [], [], [], {}
     for name, _ in by_column:
         if not isinstance(name, str):
-            raise ExportError(f"DictVectorizer key {name!r} is not a string; the runtime's rows are keyed by strings")
+            raise ExportError(
+                f"DictVectorizer key {name!r} is not a string; the runtime's rows are keyed by strings",
+                reason="limit",
+            )
         key, value = (name.split(sep, 1) + [None])[:2] if sep in name else (name, None)
         kind = "number" if value is None else "category"
         if key not in index:
@@ -51,7 +54,7 @@ def dict_keys(step):
         if kinds[k] != kind:
             raise ExportError(
                 f"DictVectorizer key {key!r} held numbers and strings in fitting; the runtime takes one type per key "
-                f"(or the key holds the separator {sep!r})"
+                f"(or the key holds the separator {sep!r})", reason="limit"
             )
         if value is not None:
             categories[k].append(value)
@@ -122,7 +125,7 @@ def input_kinds(step, after=()):
                 if inner != ["text"]:
                     raise ExportError(
                         f"FeatureUnion: {branch!r} doesn't read text, but other transformers do; the runtime "
-                        "takes one type per column"
+                        "takes one type per column", reason="limit"
                     )
             return ["text"]
         read = [None] * step.n_features_in_
@@ -136,7 +139,7 @@ def input_kinds(step, after=()):
                 if read[c] is not None and read[c][0] != kind:
                     raise ExportError(
                         f"FeatureUnion: column {c} is read as {read[c][0]} by {read[c][1]!r} and as {kind} by "
-                        f"{branch!r}; the runtime takes one type per column"
+                        f"{branch!r}; the runtime takes one type per column", reason="limit"
                     )
                 read[c] = (kind, branch)
         return [r[0] if r else "number" for r in read]
@@ -166,7 +169,7 @@ def input_kinds(step, after=()):
                     column = step.feature_names_in_[c] if hasattr(step, "feature_names_in_") else f"x{c}"
                     raise ExportError(
                         f"ColumnTransformer: column {str(column)!r} is read as {read[c][0]} by {read[c][1]!r} and "
-                        f"as {kind} by {branch!r}; the runtime takes one type per column"
+                        f"as {kind} by {branch!r}; the runtime takes one type per column", reason="limit"
                     )
                 read[c] = (kind, branch)
         # build_document leaves the unused columns out.

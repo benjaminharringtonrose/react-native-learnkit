@@ -82,10 +82,10 @@ def _floats(values, what):
         values = values.toarray()
     arr = np.asarray(values)
     if arr.dtype == object or not np.issubdtype(arr.dtype, np.number):
-        raise ExportError(f"{what} must be numeric (got dtype {arr.dtype})")
+        raise ExportError(f"{what} must be numeric (got dtype {arr.dtype})", reason="invalid")
     arr = arr.astype(np.float64)
     if np.isinf(arr).any():
-        raise ExportError(f"{what} has infinite values, which a model file can't hold")
+        raise ExportError(f"{what} has infinite values, which a model file can't hold", reason="limit")
     return [None if math.isnan(v) else v for v in arr.reshape(-1).tolist()]
 
 
@@ -96,13 +96,13 @@ def _optional_floats(values, what):
 def _float(value, what):
     if isinstance(value, np.ndarray):
         if value.size != 1:
-            raise ExportError(f"{what} must be a single number")
+            raise ExportError(f"{what} must be a single number", reason="invalid")
         value = value.reshape(-1)[0]
     if isinstance(value, (bool, np.bool_)) or not isinstance(value, (numbers.Real, np.number)):
-        raise ExportError(f"{what} must be a number (got {value!r})")
+        raise ExportError(f"{what} must be a number (got {value!r})", reason="invalid")
     value = float(value)
     if math.isinf(value):
-        raise ExportError(f"{what} is infinite, which a model file can't hold")
+        raise ExportError(f"{what} is infinite, which a model file can't hold", reason="limit")
     return None if math.isnan(value) else value
 
 
@@ -114,10 +114,10 @@ def _category_value(value, what):
     if isinstance(value, (str, np.str_)):
         return str(value)
     if isinstance(value, (bool, np.bool_)):
-        raise ExportError(f"{what} is a boolean ({value!r}); encode booleans as strings or 0/1")
+        raise ExportError(f"{what} is a boolean ({value!r}); encode booleans as strings or 0/1", reason="not_yet")
     if isinstance(value, (numbers.Real, np.number)):
         return _float(value, what)
-    raise ExportError(f"{what} must be a string or a number (got {type(value).__name__})")
+    raise ExportError(f"{what} must be a string or a number (got {type(value).__name__})", reason="invalid")
 
 
 def _column_kind(values, what):
@@ -128,7 +128,7 @@ def _column_kind(values, what):
         if v is not None:
             kinds.add("category" if isinstance(v, str) else "number")
     if len(kinds) > 1:
-        raise ExportError(f"{what} mixes strings and numbers; use one type per column")
+        raise ExportError(f"{what} mixes strings and numbers; use one type per column", reason="invalid")
     return kinds.pop() if kinds else "number"
 
 
@@ -168,4 +168,4 @@ def _refuse_float32(step, values, why):
     if np.issubdtype(values.dtype, np.floating) and values.dtype != np.float64:
         name = type(step).__name__
         raise ExportError(f"{name} was fitted on {values.dtype} data; {why}, which the runtime doesn't: fit it on "
-                          "float64")
+                          "float64", reason="unmatchable")

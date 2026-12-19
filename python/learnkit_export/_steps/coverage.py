@@ -12,10 +12,11 @@ _NO_NEW_ROWS = (
     "it has no predict or transform for new rows: it labels or embeds only the data it was fitted on "
     "(its training labels can go in metadata)"
 )
-# Estimators that can't run on new data, or aren't models of rows.
+# Estimators that can't run on new data, or aren't models of rows: (an
+# ExportError reason, why).
 WONT_SUPPORT = {
     **{
-        name: _NO_NEW_ROWS
+        name: ("training_only", _NO_NEW_ROWS)
         for name in (
             "AgglomerativeClustering",
             "ClassicalMDS",
@@ -30,8 +31,9 @@ WONT_SUPPORT = {
             "TSNE",
         )
     },
-    "KernelCenterer": "it centres a precomputed kernel, which needs the training data's kernel matrix",
-    "PatchExtractor": "it works on images, not rows",
+    "KernelCenterer": (
+        "training_only",
+        "it centres a precomputed kernel, which needs the training data's kernel matrix",
+    ),
+    "PatchExtractor": ("invalid", "it works on images, not rows"),
 }
-# Planned for after 0.20.
-LATER = {}

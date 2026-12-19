@@ -53,7 +53,10 @@ def _catboost_finite(value, name):
     if isinstance(value, list):
         return [_catboost_finite(v, name) for v in value]
     if isinstance(value, float) and not math.isfinite(value):
-        raise ExportError(f"{name}: the model holds a NaN or an infinite number, which a model file can't")
+        raise ExportError(
+            f"{name}: the model holds a NaN or an infinite number, which a model file can't",
+            reason="limit",
+        )
     return value
 
 
@@ -86,16 +89,22 @@ def _catboost(step):
             # CatBoost saves these models only in its binary .cbm format, not JSON.
             raise ExportError(
                 f"{name} with {what} features isn't supported (CatBoost saves such a model only in its binary "
-                "format, not the JSON the exporter reads)"
+                "format, not the JSON the exporter reads)", reason="not_recorded"
             )
     raw = _catboost_json(step)
     try:
         loss = raw["model_info"]["params"]["loss_function"]["type"]
     except (KeyError, TypeError):
-        raise ExportError(f"{name}: can't tell the model's loss function (its model_info has no params)") from None
+        raise ExportError(
+            f"{name}: can't tell the model's loss function (its model_info has no params)",
+            reason="not_recorded",
+        ) from None
     if loss not in _CATBOOST_LOSSES[name]:
         allowed = ", ".join(sorted(_CATBOOST_LOSSES[name]))
-        raise ExportError(f"{name} with loss_function {loss!r} isn't supported (supported: {allowed})")
+        raise ExportError(
+            f"{name} with loss_function {loss!r} isn't supported (supported: {allowed})",
+            reason="not_yet",
+        )
     options = {}
     if name == "CatBoostClassifier":
         # 0.22: set_probability_threshold (predict compares the raw score with
@@ -105,7 +114,7 @@ def _catboost(step):
             options["probability_threshold"] = float(threshold)
     info = raw.get("features_info", {})
     if any(info.get(k) for k in ("text_features", "embedding_features", "estimated_features")):
-        raise ExportError(f"{name} with text or embedding features isn't supported")
+        raise ExportError(f"{name} with text or embedding features isn't supported", reason="not_recorded")
     features = {}
     if info.get("float_features"):
         features["float_features"] = [{k: f[k] for k in _CATBOOST_FLOAT_KEYS if k in f} for f in info["float_features"]]

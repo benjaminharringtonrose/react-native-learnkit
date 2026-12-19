@@ -16,17 +16,26 @@ def _missing_values(missing, owner):
         return missing
     if isinstance(missing, (numbers.Real, np.number)) and not isinstance(missing, (bool, np.bool_)):
         return _float(missing, f"{owner}.missing_values")
-    raise ExportError(f"{owner} missing_values={missing!r} isn't supported: use NaN, a number or a string")
+    raise ExportError(
+        f"{owner} missing_values={missing!r} isn't supported: use NaN, a number or a string",
+        reason="invalid",
+    )
 
 
 @register("KNNImputer")
 def _knn_imputer(step):
     if step.metric != "nan_euclidean":
-        raise ExportError("KNNImputer with a custom metric is Python code the runtime can't run: use 'nan_euclidean'")
+        raise ExportError(
+            "KNNImputer with a custom metric is Python code the runtime can't run: use 'nan_euclidean'",
+            reason="python_code",
+        )
     if step.weights not in ("uniform", "distance"):
-        raise ExportError("KNNImputer with a weights function is Python code the runtime can't run")
+        raise ExportError(
+            "KNNImputer with a weights function is Python code the runtime can't run",
+            reason="python_code",
+        )
     if isinstance(step.missing_values, str):
-        raise ExportError("KNNImputer on string columns isn't supported")
+        raise ExportError("KNNImputer on string columns isn't supported", reason="invalid")
     fit = np.array(step._fit_X, dtype=np.float64)
     mask = np.asarray(step._mask_fit_X)
     fit[mask] = np.nan  # written as null
@@ -52,9 +61,12 @@ def _knn_imputer(step):
 @register("IterativeImputer")
 def _iterative_imputer(step):
     if step.sample_posterior:
-        raise ExportError("IterativeImputer(sample_posterior=True) draws at random, which no file can repeat")
+        raise ExportError(
+            "IterativeImputer(sample_posterior=True) draws at random, which no file can repeat",
+            reason="random",
+        )
     if isinstance(step.missing_values, str):
-        raise ExportError("IterativeImputer on string columns isn't supported")
+        raise ExportError("IterativeImputer on string columns isn't supported", reason="invalid")
     empty = np.asarray(step._is_empty_feature)
     keep = bool(step.keep_empty_features)
     work = int(empty.size if keep else (~empty).sum())
@@ -64,7 +76,7 @@ def _iterative_imputer(step):
     if width != work:
         raise ExportError(
             f"IterativeImputer(initial_strategy={step.initial_strategy!r}) keeps {width} columns in its initial "
-            f"imputation but {work} after it: scikit-learn can't run it either"
+            f"imputation but {work} after it: scikit-learn can't run it either", reason="invalid"
         )
 
     def bounds(values, what):
@@ -103,7 +115,10 @@ def _missing_indicator(step):
     # runtime's string ids are.
     features = [int(i) for i in step.features_]
     if not features:
-        raise ExportError("MissingIndicator found no missing values in training, so it outputs no columns")
+        raise ExportError(
+            "MissingIndicator found no missing values in training, so it outputs no columns",
+            reason="invalid",
+        )
     return {
         "type": "MissingIndicator",
         "missing_values": _missing_values(step.missing_values, "MissingIndicator"),

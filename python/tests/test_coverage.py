@@ -33,7 +33,6 @@ def _accounted():
         "handled by the exporter": set(_steps.STRUCTURAL),
         "a target encoder": set(_steps.TARGET_ENCODERS),
         "won't be supported": set(_steps.WONT_SUPPORT),
-        "planned for later": set(_steps.LATER),
     }
 
 
@@ -42,7 +41,7 @@ def test_every_estimator_is_accounted_for():
     unknown = sorted(_estimators() - known)
     assert not unknown, (
         f"scikit-learn {sklearn.__version__} has estimators learnkit-export doesn't account for: "
-        f"{', '.join(unknown)}. Support each (register a step), or add it to WONT_SUPPORT or LATER in "
+        f"{', '.join(unknown)}. Support each (register a step), or add it to WONT_SUPPORT in "
         "_steps/coverage.py with its reason, and to docs/supported-models.md"
     )
 
@@ -61,7 +60,7 @@ def test_the_lists_name_real_estimators():
     if tuple(int(p) for p in re.findall(r"\d+", sklearn.__version__)[:2]) < (1, 8):
         pytest.skip("older scikit-learn lacks some of the listed estimators")
     names = _estimators()
-    for group in ("handled by the exporter", "a target encoder", "won't be supported", "planned for later"):
+    for group in ("handled by the exporter", "a target encoder", "won't be supported"):
         stale = sorted(_accounted()[group] - names)
         assert not stale, f"{group}: {', '.join(stale)} isn't a scikit-learn estimator"
 
@@ -79,18 +78,18 @@ def _docs_table(heading):
     return rows
 
 
-@pytest.mark.parametrize("heading,listed", [("Won't be supported", "WONT_SUPPORT"), ("Planned for", "LATER")])
-def test_docs_give_each_reason(heading, listed):
-    reasons = getattr(_steps, listed)
-    if not reasons:
-        text = DOCS.read_text()
-        assert heading not in text[text.index("## Every scikit-learn estimator") :], f"{listed} is empty"
-        return
+def test_docs_give_each_reason():
+    from learnkit_export.errors import REASONS
+
     documented = {}
-    for names, reason in _docs_table(heading):
+    for names, reason in _docs_table("Won't be supported"):
         for name in names:
             documented[name] = reason
-    assert documented == reasons, f"docs/supported-models.md's table under '{heading}' must match {listed}"
+    assert documented == {name: why for name, (_, why) in _steps.WONT_SUPPORT.items()}, (
+        "docs/supported-models.md's table under 'Won't be supported' must match WONT_SUPPORT"
+    )
+    for name, (reason, _) in _steps.WONT_SUPPORT.items():
+        assert reason in REASONS and reason != "not_yet", f"{name}: WONT_SUPPORT's reason must be a lasting one"
 
 
 def test_docs_list_the_rest():

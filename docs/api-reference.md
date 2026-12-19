@@ -260,7 +260,8 @@ interface SelfTestFailure {
 | `build_document(estimator, *, sample=None, metadata=None, text_feature="text", packed=False, target_encoder=None, hashed_feature="features")` | the document as a dict |
 | `file_sha256(path)` | a written file's SHA-256, for `loadModelFromFile(path, { sha256 })` |
 | `supported_steps()` | the scikit-learn classes the exporter can write |
-| `ExportError` | the model can't be exported; a `ValueError` |
+| `ExportError` | the model can't be exported; a `ValueError`, with `reason` (0.22): why, one of `REASONS`'s keys ([What it refuses](exporting-models.md#what-it-refuses)) |
+| `REASONS` | (in `learnkit_export.errors`) each reason and what it means |
 | `UnsupportedStepError` | a step has no exporter; has `index` and `step_type` |
 | `SCHEMA_VERSION`, `FORMAT`, `__version__` | |
 

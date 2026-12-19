@@ -14,12 +14,12 @@ def _feature_agglomeration(step):
     if pooling is None:
         raise ExportError(
             f"FeatureAgglomeration(pooling_func={getattr(step.pooling_func, '__name__', step.pooling_func)!r}) is "
-            "not supported; use np.mean, np.max, np.min or np.median"
+            "not supported; use np.mean, np.max, np.min or np.median", reason="python_code"
         )
     labels = np.asarray(step.labels_)
     unique, inverse = np.unique(labels, return_inverse=True)
     if not np.array_equal(unique, np.arange(len(unique))):
-        raise ExportError("FeatureAgglomeration.labels_ must number the clusters 0 to n - 1")
+        raise ExportError("FeatureAgglomeration.labels_ must number the clusters 0 to n - 1", reason="invalid")
     return {"type": "FeatureAgglomeration", "labels": inverse.astype(int).tolist(), "pooling": pooling}
 
 
@@ -55,10 +55,16 @@ def _nearest_centre(step):
 
     name = type(step).__name__
     if getattr(step, "affinity", None) == "precomputed":
-        raise ExportError("AffinityPropagation(affinity='precomputed') has no centres to predict with")
+        raise ExportError(
+            "AffinityPropagation(affinity='precomputed') has no centres to predict with",
+            reason="not_recorded",
+        )
     centers = np.asarray(step.cluster_centers_)
     if centers.shape[0] == 0:
-        raise ExportError(f"{name} didn't converge, so it has no centres (its predict gives -1 for every row)")
+        raise ExportError(
+            f"{name} didn't converge, so it has no centres (its predict gives -1 for every row)",
+            reason="invalid",
+        )
     return {
         "type": name,
         "centers": _float64_centers(name, centers, "cluster_centers_"),
@@ -72,7 +78,10 @@ def _birch(step):
     # distance to each subcluster (euclidean_distances).
     labels = np.asarray(step.subcluster_labels_)
     if labels.min() < 0:
-        raise ExportError("Birch's global clusterer left subclusters unlabelled (-1); the runtime needs a cluster each")
+        raise ExportError(
+            "Birch's global clusterer left subclusters unlabelled (-1); the runtime needs a cluster each",
+            reason="invalid",
+        )
     doc = {
         "type": "Birch",
         "centers": _float64_centers("Birch", step.subcluster_centers_, "subcluster_centers_"),

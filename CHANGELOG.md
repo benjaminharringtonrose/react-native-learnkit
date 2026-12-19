@@ -82,6 +82,13 @@
 - Sparse coding with `transform_algorithm="lasso_cd"` stays refused, with a
   clearer reason: scikit-learn's coordinate descent stops well short of the
   lasso solution by rules that changed in each of 1.8, 1.9 and 1.10.
+- Every `ExportError` (and `UnsupportedStepError`) has a `reason`, one of
+  `learnkit_export.errors.REASONS`: `python_code`, `random`, `training_only`,
+  `not_recorded`, `unmatchable`, `limit`, `invalid` or `not_yet`, so a program
+  can tell a refusal that will stay from one a later release lifts. The
+  supported-models page lists what the exporter refuses for good and, from a
+  list a test keeps in step with the exporter, what isn't supported yet.
+  `ExportError` now needs `reason=` when constructed.
 
 ## 0.21.0
 

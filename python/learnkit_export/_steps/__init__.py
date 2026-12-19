@@ -38,7 +38,7 @@ from . import (  # noqa: F401  (each module registers its steps)
 from ._base import exporter_for, register, sklearn_version, supported_steps
 from .boosters import booster_categories, booster_encoder
 from .catboost import CATBOOST, catboost_categorical, catboost_feature_names
-from .coverage import LATER, STRUCTURAL, TARGET_ENCODERS, WONT_SUPPORT
+from .coverage import STRUCTURAL, TARGET_ENCODERS, WONT_SUPPORT
 from .ensembles import _unfrozen, ensemble_members
 from .inputs import dict_keys, input_categories, input_kinds
 from .pipelines import flatten, is_identity, unwrapped, with_final_estimator

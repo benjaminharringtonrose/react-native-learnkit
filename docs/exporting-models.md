@@ -116,6 +116,20 @@ The exporter would rather fail in Python than produce a file the app can't repro
   - a parameter is infinite, which strict JSON can't hold;
   - the sample doesn't have the model's columns, or has a string in a column the model reads as a number.
 
+From 0.22 every `ExportError` (and `UnsupportedStepError`) has a `reason`, which says what kind
+of refusal it is:
+
+| `reason` | Meaning |
+| --- | --- |
+| `python_code` | It is Python code: a custom function, kernel, metric, analyzer or class (another library's estimator), which a file can't hold. Use a built-in option, or do that work in the app |
+| `random` | It draws random numbers when it predicts (`DummyClassifier(strategy="stratified")`, `IterativeImputer(sample_posterior=True)`), which no file can repeat |
+| `training_only` | It has no prediction for new rows (`DBSCAN`, `LocalOutlierFactor(novelty=False)`) |
+| `not_recorded` | The fitted object doesn't keep what the runtime needs (a search with `refit=False`, a CatBoost model with text features, which CatBoost saves only in its binary format) |
+| `unmatchable` | scikit-learn's own result depends on things the runtime can't repeat: the batch a row came in, BLAS rounding left in outputs, or a solver whose stopping rules change with each version (`transform_algorithm="lasso_cd"`) |
+| `limit` | The file format or the runtime's bounds can't hold it: an infinite parameter, a column read as two types, more than 2^20 hashed features |
+| `invalid` | The model, sample or arguments are wrong, or scikit-learn itself can't run them |
+| `not_yet` | The runtime could run it but doesn't yet; the [list](supported-models.md#not-supported-yet) shrinks with each release |
+
 `FunctionTransformer` with a function is never supported: it is arbitrary Python. Do that work in the app before calling the model, or rewrite it with supported steps.
 
 ## Versions
