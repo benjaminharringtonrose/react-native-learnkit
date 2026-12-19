@@ -358,9 +358,33 @@ void testErrors() {
              "lists 'apply'", "method from a later milestone");
   throwsWith(
       [&] {
-        load(doc(kHeader, x, lr, "{\"task\": \"classification\", \"classes\": [\"a\"], \"methods\": [\"predict\"]}"));
+        load(doc(kHeader, x, lr, "{\"task\": \"classification\", \"classes\": [], \"methods\": [\"predict\"]}"));
       },
-      "at least two classes", "one class");
+      "must list the classifier's classes", "no classes");
+  {
+    // A classifier fitted on one class (0.22), written as a DummyClassifier.
+    const auto one = load(doc(kHeader, x, "[{\"type\": \"DummyClassifier\", \"proba\": [1], \"predict\": 0}]",
+                              "{\"task\": \"classification\", \"classes\": [\"a\"], \"methods\": [\"predict\", "
+                              "\"predict_proba\"]}"));
+    check(one->classes.size() == 1 && runRows(*one, Method::Predict, {3.0}) == std::vector<double>{0},
+          "one class predicts it");
+    check(runRows(*one, Method::PredictProba, {3.0}) == std::vector<double>{1}, "one class: predict_proba is 1");
+  }
+  {
+    // Boolean class labels (0.22): schema_version 5, never mixed with others.
+    const std::string dummy = "[{\"type\": \"DummyClassifier\", \"proba\": [0.25, 0.75], \"predict\": 1}]";
+    const auto flags = [&](const std::string& header, const std::string& classes) {
+      return load(doc(header, x, dummy,
+                      "{\"task\": \"classification\", \"classes\": " + classes + ", \"methods\": [\"predict\"]}"));
+    };
+    const std::string v5 = "\"format\": \"learnkit\", \"schema_version\": 5";
+    const auto booleans = flags(v5, "[false, true]");
+    check(booleans->classes[1].isBool && !booleans->classes[1].isNumber && booleans->classes[1].number == 1,
+          "boolean labels");
+    throwsWith([&] { flags(kHeader, "[false, true]"); }, "is a boolean, which needs schema_version 5",
+               "boolean labels before schema 5");
+    throwsWith([&] { flags(v5, "[false, 1]"); }, "mixes booleans with other labels", "booleans mixed with numbers");
+  }
   throwsWith(
       [&] { load(doc(kHeader, x, lr, "{\"task\": \"regression\", \"classes\": [1, 2], \"methods\": [\"predict\"]}")); },
       "only allowed when output.task is classification", "classes on a regressor");

@@ -210,7 +210,7 @@ def _nearest_centroid(step):
 
 def _plain_label(value):
     if isinstance(value, (bool, np.bool_)):
-        raise ExportError(f"outlier_label {value!r}: boolean labels aren't supported", reason="not_yet")
+        return bool(value)
     if isinstance(value, (np.integer, int)):
         return int(value)
     if isinstance(value, (np.floating, float)):

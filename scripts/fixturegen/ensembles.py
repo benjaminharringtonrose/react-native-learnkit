@@ -35,7 +35,8 @@ from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from .data import (
     cancer, cancer_named, churn, churn_columns, churn_regression, churn_three, churn_two_labels, diabetes,
-    grid_classes, iris, iris_named, multilabel, partly_labelled, tagged, two_labels, two_targets, unseen,
+    grid_classes, iris, iris_named, multilabel, multilabel_constant, partly_labelled, tagged, two_labels, two_targets,
+    unseen,
     with_nan,
 )
 
@@ -334,6 +335,10 @@ def add_fixtures(add):
         multilabel())
     add("ovr_multilabel_svc", OneVsRestClassifier(LinearSVC()), multilabel())
     add("ovr_multilabel_nb", OneVsRestClassifier(GaussianNB()), multilabel())
+    # A label constant in training (0.22): its member is a _ConstantPredictor.
+    add("ovr_multilabel_constant", OneVsRestClassifier(make_pipeline(StandardScaler(), LogisticRegression())),
+        multilabel_constant())
+    add("ovr_multilabel_constant_nb", OneVsRestClassifier(GaussianNB()), multilabel_constant())
     add("ridge_multilabel", make_pipeline(StandardScaler(), RidgeClassifier()), multilabel())
     add("ridge_cv_multilabel_two", RidgeClassifierCV(), multilabel(labels=2))
     add("mlp_multilabel", make_pipeline(StandardScaler(), MLPClassifier(hidden_layer_sizes=(12,), max_iter=400,
@@ -342,6 +347,9 @@ def add_fixtures(add):
     add("output_code_logistic", OutputCodeClassifier(LogisticRegression(max_iter=1000), code_size=2, random_state=3),
         iris())
     add("output_code_proba", OutputCodeClassifier(GaussianNB(), code_size=3, random_state=1), grid_classes())
+    # Code-book column 3 is 1 for every class (0.22): a _ConstantPredictor.
+    add("output_code_constant", OutputCodeClassifier(LogisticRegression(max_iter=1000), code_size=1.5, random_state=0),
+        iris())
     add("output_code_strings",
         make_pipeline(churn_columns(), OutputCodeClassifier(LinearSVC(), code_size=4, random_state=9)), churn_three(),
         extra=unseen)

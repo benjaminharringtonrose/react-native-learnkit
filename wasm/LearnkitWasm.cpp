@@ -104,7 +104,10 @@ std::string strings(const std::vector<std::string>& items) {
   return out + "]";
 }
 
-std::string label(const Label& c) { return c.isNumber ? number(c.number) : quote(c.text); }
+std::string label(const Label& c) {
+  if (c.isBool) return c.number != 0 ? "true" : "false";
+  return c.isNumber ? number(c.number) : quote(c.text);
+}
 
 Model* model(int handle) {
   auto it = g_models.find(handle);

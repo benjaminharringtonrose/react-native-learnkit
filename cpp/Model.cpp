@@ -575,7 +575,11 @@ void deriveMethods(Model& m) {
   }
   if (!m.estimator || m.steps.empty()) return;
   const Model::LogProba kind = logProbaFor(m.steps.back().type);
-  if (kind != Model::LogProba::None && m.estimator->supports(Method::PredictProba) &&
+  // Only where the file offers predict_proba (as inspectModel reads it): a
+  // classifier fitted on one class is a DummyClassifier offering only predict
+  // when scikit-learn's predict_proba isn't one column of 1 (0.22).
+  const bool proba = std::find(m.methods.begin(), m.methods.end(), "predict_proba") != m.methods.end();
+  if (kind != Model::LogProba::None && proba && m.estimator->supports(Method::PredictProba) &&
       (kind != Model::LogProba::Own || m.estimator->supports(Method::PredictLogProba))) {
     m.logProba = kind;
     m.methods.push_back(methodName(Method::PredictLogProba));
@@ -605,12 +609,22 @@ void deriveMethods(Model& m) {
   if (score != ScoreKind::None) m.methods.push_back(kScoreMethod);
 }
 
-// A list of class labels, each a string or a number.
-std::vector<Label> readLabels(const Value& list, const std::string& path) {
+// A list of class labels, each a string, a number or (schema_version 5) a
+// boolean. A list mixes booleans with nothing else, as numpy's classes_ can't.
+std::vector<Label> readLabels(const Value& list, const std::string& path, int schemaVersion) {
   std::vector<Label> labels;
+  size_t booleans = 0;
   for (size_t i = 0; i < list.size(); ++i) {
     Label label;
-    if (list.type() == Value::Type::NumberArray || list.at(i).isNumber()) {
+    if (list.type() != Value::Type::NumberArray && list.at(i).type() == Value::Type::Bool) {
+      if (schemaVersion < kOptionsSchemaVersion) {
+        fail("'" + path + "[" + std::to_string(i) + "]' is a boolean, which needs schema_version " +
+             std::to_string(kOptionsSchemaVersion) + " (the file has " + std::to_string(schemaVersion) + ")");
+      }
+      label.isBool = true;
+      label.number = list.at(i).number();
+      ++booleans;
+    } else if (list.type() == Value::Type::NumberArray || list.at(i).isNumber()) {
       label.isNumber = true;
       label.number = list.numberAt(i);
     } else if (list.at(i).isString()) {
@@ -620,6 +634,7 @@ std::vector<Label> readLabels(const Value& list, const std::string& path) {
     }
     labels.push_back(std::move(label));
   }
+  if (booleans != 0 && booleans != labels.size()) fail("'" + path + "' mixes booleans with other labels");
   return labels;
 }
 
@@ -630,7 +645,7 @@ void readOutput(const Value& root, Model& m) {
   const Value* classes = output.find("classes");
   if (m.task == Task::Classification) {
     if (!classes || !classes->isArray() || classes->size() == 0) {
-      fail("'output.classes' must list at least two classes for a classifier");
+      fail("'output.classes' must list the classifier's classes");
     }
     // A list per output: a classifier with several outputs (schema 3), or
     // one fitted on a single target column.
@@ -644,12 +659,13 @@ void readOutput(const Value& root, Model& m) {
         if (!classes->at(k).isArray() || classes->at(k).size() == 0) {
           fail("'" + path + "' must list the output's classes");
         }
-        m.outputClasses.push_back(readLabels(classes->at(k), path));
+        m.outputClasses.push_back(readLabels(classes->at(k), path, m.schemaVersion));
       }
       m.targets = m.outputClasses.size();
     } else {
-      if (classes->size() < 2) fail("'output.classes' must list at least two classes for a classifier");
-      m.classes = readLabels(*classes, "output.classes");
+      // One class (0.22): a classifier fitted on one, written as the
+      // DummyClassifier it amounts to.
+      m.classes = readLabels(*classes, "output.classes", m.schemaVersion);
     }
   } else if (classes) {
     fail("'output.classes' is only allowed when output.task is classification");
@@ -672,7 +688,7 @@ void readOutput(const Value& root, Model& m) {
     if (!names->isArray() || names->size() != m.targets) {
       fail("'output.names' must name each of the " + std::to_string(m.targets) + " outputs");
     }
-    m.outputNames = readLabels(*names, "output.names");
+    m.outputNames = readLabels(*names, "output.names", m.schemaVersion);
   }
   const Value& methods = requireArray(output, "methods", "output.");
   if (methods.size() == 0) fail("'output.methods' must not be empty");
@@ -687,6 +703,7 @@ void readOutput(const Value& root, Model& m) {
 }
 
 bool sameLabel(const Label& a, const Value& v) {
+  if (a.isBool) return v.type() == Value::Type::Bool && v.number() == a.number;
   if (a.isNumber) return v.type() == Value::Type::Number && v.number() == a.number;
   return v.isString() && v.string() == a.text;
 }

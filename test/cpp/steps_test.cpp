@@ -1296,7 +1296,9 @@ void testV014Steps() {
   throwsWith([&] { pipeline(1, bag(", \"features\": [0], \"classes\": [1, 0]"), cls); },
              "'steps[0].estimators[0].classes' must be increasing", "bagging classes order");
   {
-    auto m = pipeline(1, bag(", \"features\": [0], \"classes\": [0, 1]"), cls);
+    const std::string proba =
+        "{\"task\": \"classification\", \"classes\": [0, 1], \"methods\": [\"predict\", \"predict_proba\"]}";
+    auto m = pipeline(1, bag(", \"features\": [0], \"classes\": [0, 1]"), proba);
     check(runRows(*m, Method::Predict, {2}) == std::vector<double>{1} && supports(*m, Method::PredictLogProba),
           "BaggingClassifier: a member's vote, and predict_log_proba from the members");
   }

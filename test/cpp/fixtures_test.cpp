@@ -88,9 +88,11 @@ std::set<std::string> addExpectedOutputs(const std::string& path, Model& m) {
           double index = -1;
           for (size_t c = 0; c < m.classes.size() && index < 0; ++c) {
             const Label& l = m.classes[c];
+            // A boolean label is a JSON boolean, which the DOM reads as 0 or 1.
             const bool match =
-                l.isNumber ? (cell ? cell->isNumber() && cell->number() == l.number : row.numberAt(k) == l.number)
-                           : cell && cell->isString() && cell->string() == l.text;
+                l.isBool     ? cell && cell->type() == Value::Type::Bool && cell->number() == l.number
+                : l.isNumber ? (cell ? cell->isNumber() && cell->number() == l.number : row.numberAt(k) == l.number)
+                             : cell && cell->isString() && cell->string() == l.text;
             if (match) index = static_cast<double>(c);
           }
           if (index < 0) throw std::runtime_error(expectedPath + ": " + name + " label not in classes");
@@ -127,12 +129,15 @@ bool checkScore(const std::string& path, const Model& m, const std::string& name
   std::vector<double> y;
   const Value* ys = entry->find("y");
   if (ys && !ys->isNull()) {
-    // A label (a number or a string) as its class index, -1 when unknown.
+    // A label (a number, a string, or a boolean read as 0 or 1) as its class
+    // index, -1 when unknown.
     const auto indexOf = [&](bool isNumber, double number, const std::string* text, size_t output) {
       const std::vector<Label>& classes = m.outputClasses.empty() ? m.classes : m.outputClasses[output];
       for (size_t c = 0; c < classes.size(); ++c) {
         const Label& l = classes[c];
-        if (l.isNumber ? isNumber && number == l.number : text && *text == l.text) return static_cast<double>(c);
+        if (l.isNumber || l.isBool ? isNumber && number == l.number : text && *text == l.text) {
+          return static_cast<double>(c);
+        }
       }
       return -1.0;
     };

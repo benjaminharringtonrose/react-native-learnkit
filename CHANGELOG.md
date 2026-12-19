@@ -82,6 +82,20 @@
 - Sparse coding with `transform_algorithm="lasso_cd"` stays refused, with a
   clearer reason: scikit-learn's coordinate descent stops well short of the
   lasso solution by rules that changed in each of 1.8, 1.9 and 1.10.
+- Booleans. A classifier fitted on boolean labels exports: `classes` is
+  `[false, true]` and `predict` gives `true` and `false` (`ClassLabel` now
+  includes `boolean`). Such a file is `schema_version` 5, because older
+  runtimes would read the labels as 0 and 1. Rows may hold `true` and `false`
+  in number features, read as 1 and 0 as numpy reads them, so a boolean
+  column, and an encoder fitted on one (its categories are written as 0 and
+  1), takes either (`FeatureValue` now includes `boolean`).
+- A classifier fitted on one class exports as the `DummyClassifier` it amounts
+  to: `predict` gives the class, and `predict_proba` is 1 where scikit-learn's
+  is one column of 1. `OneVsRestClassifier` and `OutputCodeClassifier` members
+  whose column was constant in training export too, as a `DummyClassifier`
+  with a new optional `decision` field (`schema_version` 5).
+- `predict_log_proba` is derived only where the file lists `predict_proba`, as
+  `inspectModel` already assumed.
 - Every `ExportError` (and `UnsupportedStepError`) has a `reason`, one of
   `learnkit_export.errors.REASONS`: `python_code`, `random`, `training_only`,
   `not_recorded`, `unmatchable`, `limit`, `invalid` or `not_yet`, so a program

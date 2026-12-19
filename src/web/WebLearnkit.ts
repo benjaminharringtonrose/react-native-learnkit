@@ -232,6 +232,8 @@ function readInput(info: Info, input: unknown, method: MethodName): Input {
           // missing
         } else if (number && typeof v === 'number') {
           cell = v;
+        } else if (number && typeof v === 'boolean') {
+          cell = v ? 1 : 0; // as numpy reads a boolean (0.22)
         } else if (type === 'hashed' && (typeof v === 'object' || typeof v === 'function')) {
           cell = intern(hashedJson(v, 0, r, name));
         } else if (!number && type !== 'hashed' && typeof v === 'string') {

@@ -149,6 +149,9 @@ def expected_outputs(model, rows, doc):
     no_extra = final_type == "MultiOutputClassifier" or (
         final_type == "ClassifierChain" and "predict_proba" not in doc["output"]["methods"]
     )
+    # predict_log_proba only beside predict_proba (a classifier fitted on one
+    # class may offer predict alone).
+    no_extra = no_extra or "predict_proba" not in doc["output"]["methods"]
     for method in EXTRA_METHODS:
         if hasattr(model, method) and not no_extra:
             if any(step["type"] in ROW_BY_ROW for step in doc["steps"]):
@@ -263,6 +266,8 @@ def _app_labels(model, rows, doc, y):
     fitted = getattr(_final_and_input(model, rows)[0], "classes_", None) if classes else None
 
     def label(v, k):
+        if isinstance(v, (bool, np.bool_)):
+            return bool(v)  # a boolean label (0.22), as the app passes it
         known = classes[k] if nested else classes
         if known is None or _cell(v) in known or fitted is None:
             return _cell(v)

@@ -7,6 +7,8 @@ import pytest
 import sklearn
 from sklearn.datasets import load_iris
 from sklearn.linear_model import LinearRegression, Ridge, SGDClassifier
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 from sklearn.svm import LinearSVC
 
 from learnkit_export import ExportError, build_document, export
@@ -37,8 +39,7 @@ def test_classifier_proba_kinds(model, proba):
 def test_binary_classifier_has_one_coef_row():
     X, y = iris_frame()
     model = LinearSVC().fit(X, y == 2)
-    with pytest.raises(ExportError, match="boolean labels"):
-        build_document(model)
+    assert build_document(model)["output"]["classes"] == [False, True]  # 0.22
     model = LinearSVC().fit(X, (y == 2).astype(int))
     step = build_document(model)["steps"][0]
     assert len(step["coef"]) == 1 and len(step["intercept"]) == 1
@@ -134,14 +135,28 @@ def test_ridge_classifier_multilabel():
     assert doc["sample"]["outputs"]["predict"] == model.predict(X.iloc[:4]).tolist()
 
 
-def test_refuses_a_classifier_fitted_on_one_class():
-    from sklearn.dummy import DummyClassifier
+def test_a_classifier_fitted_on_one_class_is_a_constant():
+    # 0.22: written as the DummyClassifier it amounts to; predict_proba only
+    # where scikit-learn's is one column of 1.
+    from sklearn.ensemble import HistGradientBoostingClassifier
     from sklearn.tree import DecisionTreeClassifier
 
     X, y = load_iris(return_X_y=True)
-    for model in (DummyClassifier(), DecisionTreeClassifier()):
-        with pytest.raises(ExportError, match=r"was fitted on one class \(0\)"):
-            build_document(model.fit(X, np.zeros(len(X), dtype=int)))
+    one = np.zeros(len(X), dtype=int)
+    doc = build_document(make_pipeline(StandardScaler(), DecisionTreeClassifier()).fit(X, one))
+    assert doc["steps"][-1] == {"type": "DummyClassifier", "proba": [1.0], "predict": 0}
+    assert doc["output"]["classes"] == [0] and doc["output"]["methods"] == ["predict", "predict_proba"]
+    doc = build_document(HistGradientBoostingClassifier(max_iter=3).fit(X, one))
+    assert doc["output"]["methods"] == ["predict"]
+
+
+def test_boolean_labels():
+    from sklearn.linear_model import LogisticRegression
+
+    X, y = load_iris(return_X_y=True)
+    doc = build_document(LogisticRegression(max_iter=500).fit(X, y == 2), sample=X[:3])
+    assert doc["schema_version"] == 5 and doc["output"]["classes"] == [False, True]
+    assert doc["sample"]["outputs"]["predict"] == [False, False, False]
 
 
 def test_isotonic_regression_refuses_float32():

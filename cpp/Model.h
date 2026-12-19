@@ -37,7 +37,8 @@ constexpr int kWeightsSchemaVersion = 4;
 // The first schema_version whose steps may use 0.22's options through a field
 // older runtimes would ignore: a text vectorizer's "analyzer" other than "word",
 // or its "strip_accents"; a CatBoost classifier's "probability_threshold"; a
-// step's "fit_dtype" (fitted on float32 data: the sample's tolerance).
+// step's "fit_dtype" (fitted on float32 data: the sample's tolerance); boolean
+// class labels, which older runtimes would read as 0 and 1.
 constexpr int kOptionsSchemaVersion = 5;
 
 // The most columns one row of a method's output may have (2^16).
@@ -79,9 +80,11 @@ inline double absentValue(const Feature& f) {
 
 enum class Task { Classification, Regression, AnomalyDetection, Transform, Clustering, Neighbors, Density, Covariance };
 
-// A class label as sklearn stores it in classes_: a string or a number.
+// A class label as sklearn stores it in classes_: a string, a number, or
+// (0.22, schema_version 5) a boolean, held as 0 or 1 in `number`.
 struct Label {
   bool isNumber = false;
+  bool isBool = false;
   double number = 0;
   std::string text;
 };

@@ -196,7 +196,7 @@ const label = workletPredict(model.worklet, [row])[0];
 ## Types
 
 ```ts
-type FeatureValue = number | string | null | HashedValue; // null = missing
+type FeatureValue = number | string | boolean | null | HashedValue; // null = missing; a boolean is 1 or 0 (0.22)
 type HashedValue =                                  // a FeatureHasher's sample (from 0.20)
   | Readonly<Record<string, number | string | boolean | null>> // input_type "dict"
   | ReadonlyArray<string>                                       // "string"
@@ -205,7 +205,7 @@ type Row = Readonly<Record<string, FeatureValue>>; // keyed by feature name
 type Rows = ReadonlyArray<Row> | Float64Array;     // NaN = missing in a Float64Array
 type ModelSource = LearnkitModelFile | string | ArrayBuffer; // a .lk.json, or an XGBoost, LightGBM or CatBoost model file
 
-type ClassLabel = string | number;
+type ClassLabel = string | number | boolean; // boolean: a model fitted on boolean labels (0.22)
 type Prediction = ClassLabel;
 type DecisionValues = number[] | number[][];
 type TransformValue = number | string | null;

@@ -17,8 +17,8 @@ export type Task =
  */
 export type FeatureType = 'number' | 'category' | 'text' | 'hashed';
 
-/** A class label as scikit-learn stores it in `classes_`. */
-export type ClassLabel = string | number;
+/** A class label as scikit-learn stores it in `classes_` (booleans from 0.22). */
+export type ClassLabel = string | number | boolean;
 
 /**
  * scikit-learn method names a model offers. A model file declares all but
@@ -135,12 +135,12 @@ export type HashedValue =
   | ReadonlyArray<readonly [string, number | string | boolean | null]>;
 
 /**
- * One input value: a number for a `'number'` feature, a string for a
- * `'category'` or `'text'` feature, a {@link HashedValue} for a `'hashed'`
- * feature, or `null` for a missing value (which text and hashed features
- * don't take).
+ * One input value: a number for a `'number'` feature (or `true` and `false`,
+ * read as 1 and 0 as numpy reads them), a string for a `'category'` or
+ * `'text'` feature, a {@link HashedValue} for a `'hashed'` feature, or `null`
+ * for a missing value (which text and hashed features don't take).
  */
-export type FeatureValue = number | string | null | HashedValue;
+export type FeatureValue = number | string | boolean | null | HashedValue;
 
 /**
  * One input row: every feature, by the names in `model.featureNames`. A row

@@ -203,9 +203,7 @@ These the runtime could run, and will:
 - A `Pipeline` as gradient boosting's `init`
 - A `RadiusNeighborsClassifier` `outlier_label` outside the classes inside an ensemble or with several outputs
 - A float dtype other than float64 for the vectorizers, `DictVectorizer` and `FeatureHasher`
-- Boolean class labels and boolean feature values (encode them as 0/1 or strings)
 - CatBoost losses beyond those listed above
-- Classifiers fitted on one class, and one-vs-rest or output-code members that were constant in training
 - Other neighbour and `KernelDensity` metrics, `metric_params` beyond `V`/`VI`, and Minkowski `p` below 1
 - Several targets for trees, neighbour regressors, `DummyClassifier` and `BaggingRegressor`; a multilabel `MLPClassifier`
 - Token patterns outside the runtime's subset of `re` (groups, anchors, lookarounds)
