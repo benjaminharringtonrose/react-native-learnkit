@@ -593,6 +593,22 @@ class Neighbors : public Estimator {
   void allDistances(const double* x, std::vector<Hit>& hits) const {
     const double xNorm = metric_ == Metric::Cosine ? euclideanNorm(x) : 0;
     hits.resize(n_);
+    if (metric_ == Metric::Euclidean) {
+      // The default metric, in a loop of its own: reducedDistance() serves
+      // every metric and is too large to inline here, which cost 7% a row.
+      // The same sums in the same order, so the same bits.
+      const size_t w = inputWidth();
+      const double* y = points_.data();
+      for (size_t i = 0; i < n_; ++i, y += w) {
+        double s = 0;
+        for (size_t j = 0; j < w; ++j) {
+          const double d = x[j] - y[j];
+          s += d * d;
+        }
+        hits[i] = {s, i};
+      }
+      return;
+    }
     for (size_t i = 0; i < n_; ++i) hits[i] = {reducedDistance(x, xNorm, i), i};
   }
 

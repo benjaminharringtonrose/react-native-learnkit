@@ -13,14 +13,14 @@ Release builds of the [benchmark app](example-apps.md#benchmark), for the exampl
 
 | Work | Pixel 7 | iPhone 17 |
 |---|---|---|
-| One row, `predictProbaOne` | 5.1 µs | 1.7 µs |
-| 10,000 rows, `predictProba` (sync) | 54 ms | 17 ms |
-| 10,000 rows, `predictProbaAsync` | 26 ms, mostly off the JS thread | 6.6 ms |
-| 100,000 rows, `predictProbaAsync` | about 210 ms | about 95 ms |
-| Load a 1 MB model (imported) | 33 ms | 32 ms |
-| Load a 9.9 MB model from a file | 87–195 ms (Android picks the cores) | 30 ms |
-| Load the same model as a binary `.lkb` file | 42 ms | 6.8 ms |
-| Load a 50 MB nearest-neighbours model from a file (packed) | 235 ms | 38 ms |
+| One row, `predictProbaOne` | 5.8 µs | 1.7 µs |
+| 10,000 rows, `predictProba` (sync) | 53 ms | 15 ms |
+| 10,000 rows, `predictProbaAsync` | 30 ms, mostly off the JS thread | 6.9 ms |
+| 100,000 rows, `predictProbaAsync` | about 200 ms | about 95 ms |
+| Load a 1 MB model (imported) | 37 ms | 31 ms |
+| Load a 9.9 MB model from a file | 90–205 ms (Android picks the cores) | 30 ms |
+| Load the same model as a binary `.lkb` file | 42 ms | 7.3 ms |
+| Load a 50 MB nearest-neighbours model from a file (packed) | 267 ms | 42 ms |
 
 A rule of thumb: sync for one row or a few hundred, async for thousands of rows and for models over a few hundred KB. To score on another thread synchronously, as a gesture callback or a camera frame processor needs, see [Worklets](worklets.md).
 
