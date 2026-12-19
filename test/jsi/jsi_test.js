@@ -275,6 +275,25 @@ function matrixOf(rows, names) {
         'an XGBoost JSON model from a file');
   throws(function () { xgbFile.selfTest(); }, /has no parity sample/, 'a library model has no sample');
 
+  // CatBoost's own JSON: categorical features are strings in the rows.
+  var cbDoc = JSON.parse(readText(fx + 'catboost_categories.lk.json'));
+  var cbRef = lk.loadModel(readText(fx + 'catboost_categories.lk.json'));
+  var cbFile = lk.loadModel(readText(fx + 'catboost_categories.model.json'));
+  var cbRows = cbDoc.sample.inputs;
+  check(cbFile.task === 'classification' && same(cbFile.featureNames, cbRef.featureNames) &&
+        sameBits(flat(cbFile.predictProba(cbRows)), flat(cbRef.predictProba(cbRows))) &&
+        same(cbFile.predict(cbRows), cbRef.predict(cbRows)) &&
+        sameBits(flat(cbFile.decisionFunction(cbRows)), flat(cbDoc.sample.outputs.decision_function)),
+        'a CatBoost JSON model: string categories, CatBoost\'s raw scores');
+  check(cbRef.selfTest().passed, 'an exported CatBoost model passes its self test');
+  var cbPart = lk.loadModel(readText(fx + 'catboost_categories.model.json'), undefined, [0, 3]);
+  check(!sameBits(flat(cbPart.decisionFunction(cbRows)), flat(cbFile.decisionFunction(cbRows))) && !cbPart.hasSample,
+        'iterationRange on a CatBoost model');
+  var cbBad = Object.assign({}, cbRows[0]);
+  cbBad[cbFile.featureNames[0]] = null;
+  throws(function () { cbFile.predict([cbBad]); }, /is missing: it is a categorical feature/,
+         'a CatBoost model refuses a missing category');
+
   // iterationRange: react-native-forest's xgb_iteration_limit, with what
   // XGBoost gave for iteration_range=(0, 5).
   var lib = FIXTURES + '/../library/';

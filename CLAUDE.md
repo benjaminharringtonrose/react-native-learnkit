@@ -9,7 +9,7 @@ no dependencies and must match scikit-learn's outputs.
 Status: released (npm and PyPI, 0.18.0), working through the roadmap toward
 "everything scikit-learn does" by 0.20: preprocessing, linear, tree,
 ensemble, neighbours, SVM, naive Bayes, MLP, clustering, decomposition,
-text, multi-output and XGBoost/LightGBM models run end to end (C++, JSI,
+text, multi-output and XGBoost/LightGBM/CatBoost models run end to end (C++, JSI,
 TS, WebAssembly), sync and `*Async`, object rows and `Float64Array`. The
 roadmap (`ROADMAP.md`) is private: it's in `.git/info/exclude`, never commit
 it. `docs/supported-models.md` is the public list of what runs.
@@ -42,6 +42,7 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 | `cpp/Sha256.*` | SHA-256, for the optional expected hash `loadModel*` takes |
 | `cpp/Mlp.cpp` | `MLPClassifier`, `MLPRegressor`: `_forward_pass_fast` per row, layer by layer |
 | `cpp/Boosters.cpp` | XGBoost and LightGBM (`XGB*`, `LGBM*`): the library's own model (XGBoost JSON object, LightGBM text) lowered into one node array, from react-native-forest's loader; XGBoost's arithmetic in float32 as XGBoost does it (the softmax sum in double; DART's tolerance allows for XGBoost's arm64 builds fusing `leaf * weight` and the add), LightGBM's in double |
+| `cpp/CatBoost.cpp` | CatBoost (`CatBoostClassifier`, `CatBoostRegressor`): CatBoost's own JSON model (`save_model(format="json")`, trimmed by the exporter), symmetric and non-symmetric trees, float32 inputs against borders; a categorical feature is text (a `category` feature read with `textOf()`, or a whole number as its digits) hashed with CityHash64 v1.0; one-hot splits and CTRs (tables in `ctr_data`, keys folded with `foldHash()`, values in float32). `catboostDocument()` turns CatBoost's own file into a document, as `Boosters.cpp` does for the other two. Raw scores are exact; CatBoost's x86 builds use a fast `exp` for probabilities. `apply` only for symmetric trees (the JSON doesn't keep the others' leaf numbers) |
 | `cpp/Svm.cpp` | Kernel SVMs (`SVC`, `NuSVC`, `SVR`, `NuSVR`, `OneClassSVM`) as libsvm predicts: kernels, pairwise decisions and votes, Platt probabilities with `multiclass_probability` |
 | `cpp/Text.*` | Python's `str.lower()` and `re` word splitting, per Unicode version, from `cpp/UnicodeTables.h` (written by `scripts/generate_unicode_tables.py`, which asks Python 3.10 to 3.14 about every code point); tested against `test/text/cases.json` (`scripts/generate_text_cases.py`) |
 | `cpp/Vectorizers.cpp` | `CountVectorizer` (word analyzer, `WordAnalyzer`), `TfidfVectorizer`, `TfidfTransformer`, `HashingVectorizer` (MurmurHash3; up to 2^20 columns, named on demand by `ColumnNames`; `kMaxOutputColumns` caps what a call returns); a text column holds string ids, read back with `textOf()` from the call's strings (`CallStringsScope`, set by `run()`). They write `SparseRow`s (`Steps.h`), which `forward()` in `Inference.cpp` passes to steps that take them (`sparseInput()`: TF-IDF, linear models, discrete naive Bayes) and writes out densely before any other; both paths must give the same bits |

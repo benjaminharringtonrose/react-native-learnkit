@@ -1195,6 +1195,81 @@ def test_boosters_export_the_early_stopping_iteration(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def _catboost():
+    """catboost, or skip: it's optional."""
+    try:
+        import catboost
+    except (ImportError, OSError) as e:
+        pytest.skip(f"catboost isn't usable here: {e}")
+    return catboost
+
+
+def _shops(n=120, seed=0):
+    rng = np.random.default_rng(seed)
+    X = pd.DataFrame({
+        "shop": rng.choice(["north", "south", "east"], n).astype(object),
+        "floor": rng.integers(0, 4, n),
+        "price": rng.gamma(2.0, 10.0, n).round(2),
+    })
+    y = (X["price"] > 18).astype(int) ^ (X["shop"] == "east").astype(int)
+    return X, y
+
+
+def test_catboost_refusals():
+    catboost = _catboost()
+    X, y = _shops()
+    small = dict(iterations=4, depth=2, verbose=0, thread_count=1, allow_writing_files=False)
+    with pytest.raises(ExportError, match="CatBoostRegressor with loss_function 'RMSEWithUncertainty' isn't supported"):
+        build_document(catboost.CatBoostRegressor(loss_function="RMSEWithUncertainty", **small).fit(X[["price"]], y))
+    moved = catboost.CatBoostClassifier(**small).fit(X[["price"]], y)
+    moved.set_probability_threshold(0.3)
+    with pytest.raises(ExportError, match="a probability threshold of 0.3 isn't supported"):
+        build_document(moved)
+    words = X.assign(note=np.where(y == 1, "fine thanks", "too dear by far"))
+    texts = catboost.CatBoostClassifier(text_features=["note"], cat_features=["shop"], **small).fit(words, y)
+    with pytest.raises(ExportError, match="CatBoostClassifier with text features isn't supported"):
+        build_document(texts)
+    with pytest.raises(UnsupportedStepError, match="CatBoostRanker"):
+        build_document(catboost.CatBoostRanker(**small).fit(X[["price"]], y, group_id=np.arange(len(y)) // 10))
+
+
+def test_catboost_categories_are_strings(tmp_path):
+    """A CatBoost model's categorical columns are category features: the
+    app passes strings, and a whole-number category as its digits. A model
+    read back with load_model exports as the fitted one."""
+    catboost = _catboost()
+    X, y = _shops()
+    small = dict(iterations=6, depth=3, verbose=0, thread_count=1, allow_writing_files=False, random_seed=0)
+    model = catboost.CatBoostClassifier(cat_features=["shop", "floor"], **small).fit(X, y)
+    doc = build_document(model, sample=X.iloc[:20])
+    assert doc["input"]["features"] == [
+        {"name": "shop", "type": "category"},
+        {"name": "floor", "type": "category"},
+        {"name": "price", "type": "number"},
+    ]
+    assert doc["steps"][0]["type"] == "CatBoostClassifier" and doc["steps"][0]["loss"] == "Logloss"
+    assert set(doc["steps"][0]["model"]) <= {"features_info", "oblivious_trees", "ctr_data", "scale_and_bias"}
+    assert all(isinstance(row["floor"], str) and row["floor"].isdigit() for row in doc["sample"]["inputs"])
+    assert doc["output"]["methods"] == ["predict", "predict_proba", "decision_function", "apply"]
+
+    model.save_model(str(tmp_path / "model.cbm"))
+    again = catboost.CatBoostClassifier().load_model(str(tmp_path / "model.cbm"))
+    assert build_document(again, sample=X.iloc[:20]) == doc
+
+    # Trees that aren't symmetric keep no leaf numbers, so no apply.
+    grown = catboost.CatBoostRegressor(grow_policy="Lossguide", **small).fit(X[["price"]], y)
+    assert build_document(grown)["output"]["methods"] == ["predict", "decision_function"]
+
+    binary = ROOT / "build" / "test" / "learnkit_test"
+    if binary.exists():
+        export(model, tmp_path / "shops.lk.json", sample=X.iloc[:20])
+        export(make_pipeline(StandardScaler(), catboost.CatBoostRegressor(**small)).fit(X[["price"]], y),
+               tmp_path / "piped.lk.json", sample=X[["price"]].iloc[:20])
+        (tmp_path / "model.cbm").unlink()
+        result = subprocess.run([str(binary), "--fixtures", str(tmp_path)], capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_lightgbm_keeps_its_column_names():
     _, lightgbm = _booster_libraries()
     X, y = load_breast_cancer(return_X_y=True, as_frame=True)

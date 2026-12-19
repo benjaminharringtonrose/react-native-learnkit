@@ -68,8 +68,8 @@ export interface LearnkitModelFile {
  * A model to load: the imported JSON object, the file's text, or its bytes
  * as an `ArrayBuffer` or `Uint8Array` (for example read from an asset or the
  * file system). A `.lk.json` file, or
- * an XGBoost (JSON or UBJSON) or LightGBM (text) model as `save_model`
- * writes it.
+ * an XGBoost (JSON or UBJSON), LightGBM (text) or CatBoost (JSON) model as
+ * `save_model` writes it.
  */
 export type ModelSource = LearnkitModelFile | string | ArrayBuffer | Uint8Array;
 
@@ -84,9 +84,10 @@ export interface LoadOptions {
    */
   sha256?: string;
   /**
-   * For a model whose final step is XGBoost or LightGBM: use only boosting
-   * rounds `[begin, end)`, as XGBoost's `iteration_range` (LightGBM's
-   * `start_iteration=begin, num_iteration=end - begin`). Every method uses
+   * For a model whose final step is XGBoost, LightGBM or CatBoost: use only
+   * boosting rounds `[begin, end)`, as XGBoost's `iteration_range` (LightGBM's
+   * `start_iteration=begin, num_iteration=end - begin`; CatBoost's
+   * `ntree_start=begin, ntree_end=end`). Every method uses
    * them. The file's parity sample, computed with every round, is dropped.
    */
   iterationRange?: readonly [number, number];

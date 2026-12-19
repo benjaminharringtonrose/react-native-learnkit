@@ -30,7 +30,10 @@ from ._steps import (
     SELECTORS,
     TRANSFORMING_ESTIMATORS,
     _unfrozen,
+    CATBOOST,
     booster_encoder,
+    catboost_categorical,
+    catboost_feature_names,
     dict_keys,
     exporter_for,
     input_categories,
@@ -107,10 +110,40 @@ def _booster_encoded(step):
     return type(step).__name__.startswith(("XGB", "LGBM")) and booster_encoder(step) is not None
 
 
+def _feature_names_in(estimator):
+    """The input column names a model was fitted with, or None. A CatBoost
+    model keeps them in feature_names_."""
+    names = getattr(estimator, "feature_names_in_", None)
+    if names is None and type(unwrapped(estimator)).__name__ in CATBOOST:
+        names = catboost_feature_names(unwrapped(estimator))
+    return names
+
+
+def _n_features_in(estimator, default=None):
+    """n_features_in_. A CatBoost model read back with load_model says 0, so
+    its feature names are counted."""
+    final = unwrapped(estimator)
+    if type(final).__name__ in CATBOOST and not getattr(final, "n_features_in_", 0):
+        return len(final.feature_names_ or [])
+    return getattr(estimator, "n_features_in_", default)
+
+
+def _catboost_categories(estimator):
+    """The names of the input columns a model that is a CatBoost model (with
+    no steps before it) reads as categories."""
+    final = unwrapped(estimator)
+    while hasattr(final, "steps") and len(final.steps) == 1:
+        final = unwrapped(final.steps[-1][1])
+    if type(final).__name__ not in CATBOOST:
+        return set()
+    names = catboost_feature_names(final) or [f"x{j}" for j in range(_n_features_in(final))]
+    return {names[j] for j in catboost_categorical(final)}
+
+
 def _input_schema(estimator, steps, text_feature, hashed_feature="features"):
     """The input features, and the indices of input columns no step reads
     (columns a leading ColumnTransformer drops), which the file leaves out."""
-    names = getattr(estimator, "feature_names_in_", None)
+    names = _feature_names_in(estimator)
     optional = type(steps[0]).__name__ == "DictVectorizer"
     if optional:
         names = dict_keys(steps[0])[0]  # its rows are dicts: each key a feature a row may leave out
@@ -119,7 +152,7 @@ def _input_schema(estimator, steps, text_feature, hashed_feature="features"):
     if names is None and input_kinds(steps[0]) == ["hashed"]:
         names = [hashed_feature]  # FeatureHasher first: the input is a list of dicts or lists
     if names is None:
-        n = getattr(estimator, "n_features_in_", None)
+        n = _n_features_in(estimator)
         if n is None and type(steps[0]).__name__ == "IsotonicRegression":
             n = 1  # fitted on one column, which it doesn't record
         if n is None:
@@ -251,15 +284,26 @@ _BOOSTER_METHODS = {
     "XGBRFRegressor": ("predict", "decision_function", "apply"),
     "LGBMClassifier": ("predict", "predict_proba", "decision_function", "apply"),
     "LGBMRegressor": ("predict", "decision_function", "apply"),
+    # CatBoost: prediction_type="RawFormulaVal" and calc_leaf_indexes.
+    "CatBoostClassifier": ("predict", "predict_proba", "decision_function", "apply"),
+    "CatBoostRegressor": ("predict", "decision_function", "apply"),
 }
 
 
 def _booster_output(estimator, method, X):
     """decision_function or apply of a pipeline (or model) ending in an XGBoost
     or LightGBM model, or None for anything else."""
+    final, Xt = _final_and_input(estimator, X)
+    if type(final).__name__ in CATBOOST:
+        if method == "apply":
+            return np.asarray(final.calc_leaf_indexes(Xt), dtype=np.float64)
+        if method == "decision_function":
+            return final.predict(Xt, prediction_type="RawFormulaVal")
+        if method == "predict" and type(final).__name__ == "CatBoostClassifier":
+            return np.asarray(final.predict(Xt)).reshape(-1)  # a column for several classes
+        return None
     if method not in ("decision_function", "apply"):
         return None
-    final, Xt = _final_and_input(estimator, X)
     if type(final).__name__ not in _BOOSTER_METHODS:
         return None
     if type(final).__name__.startswith("LGBM"):
@@ -416,7 +460,7 @@ def _sample(estimator, X, methods, feature_names, features):
         pd = None
     X = _float64_sample(X, pd)
     if pd is not None and isinstance(X, pd.DataFrame):
-        names = getattr(estimator, "feature_names_in_", None)
+        names = _feature_names_in(estimator)
         if (
             type(estimator).__name__ in ("LGBMClassifier", "LGBMRegressor")
             and names is not None
@@ -463,19 +507,23 @@ def _sample(estimator, X, methods, feature_names, features):
         rows = [{features[0]["name"]: text} for text in X]  # a list of texts, as the vectorizer takes
     else:
         arr = np.asarray(X, dtype=object)
-        names = getattr(estimator, "feature_names_in_", None)
+        names = _feature_names_in(estimator)
         if names is None:
-            names = [f"x{i}" for i in range(getattr(estimator, "n_features_in_", len(feature_names)))]
+            names = [f"x{i}" for i in range(_n_features_in(estimator, len(feature_names)))]
         if arr.ndim != 2 or arr.shape[1] != len(names):
             raise ExportError(f"sample must have {len(names)} columns")
         rows = [dict(zip([str(n) for n in names], row)) for row in arr]
     keep = set(feature_names)
     numeric = {f["name"] for f in features if f["type"] == "number"}
     hashed = {f["name"] for f in features if f["type"] == "hashed"}
+    # CatBoost hashes a whole number category as its digits: a string in the app.
+    digits = _catboost_categories(estimator)
 
     def cell(name, v):
         if name in hashed:
             return _hashed_value(v, name)
+        if name in digits and isinstance(v, (numbers.Integral, np.integer)) and not isinstance(v, (bool, np.bool_)):
+            return str(int(v))
         # A boolean column (pd.get_dummies writes them) is 0 and 1 to
         # scikit-learn; the file has numbers.
         if name in numeric and isinstance(v, (bool, np.bool_)):
@@ -491,7 +539,8 @@ def _sample(estimator, X, methods, feature_names, features):
         return _plain(v)
 
     inputs = [{str(k): cell(str(k), v) for k, v in row.items() if str(k) in keep} for row in rows]
-    scored = _scored_sample(X, pd)
+    # A CatBoost model takes a whole-number category column as it is (not as floats).
+    scored = X if digits else _scored_sample(X, pd)
     _check_count_sketch(estimator, scored, methods)
     outputs = {}
     for m in methods:
@@ -779,6 +828,10 @@ def build_document(
         methods.remove("transform")  # solver="lsqr" has none
     if type(final).__name__ in _BOOSTER_METHODS:
         methods = list(_BOOSTER_METHODS[type(final).__name__])
+        if "trees" in exported[-1].get("model", {}):
+            # CatBoost's non-symmetric trees (grow_policy Depthwise or
+            # Lossguide): its JSON model doesn't keep the leaves' numbers.
+            methods.remove("apply")
     if type(final).__name__ == "VotingClassifier" and final.voting == "soft" and not final.flatten_transform:
         methods.remove("transform")  # one 2-D array per member, not rows
     targets = 1
@@ -794,6 +847,8 @@ def build_document(
         targets = len(exported[-1]["layers"][-1]["intercept"])  # one output unit per target
     elif exported[-1]["type"] in ("XGBRegressor", "XGBRFRegressor"):
         targets = _xgb_targets(final)  # 0.20: one output per target
+    elif exported[-1]["type"] == "CatBoostRegressor":
+        targets = len(exported[-1]["model"]["scale_and_bias"][1])  # MultiRMSE: one output per target
     if targets > 1 and type(final).__name__ not in _BOOSTER_METHODS:
         # The runtime predicts several targets; apply etc. stay single-target,
         # but for XGBoost (its margins and leaves).

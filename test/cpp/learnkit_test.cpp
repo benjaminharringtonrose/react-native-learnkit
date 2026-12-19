@@ -3865,6 +3865,7 @@ std::string jsonString(const std::string& text) {
 }
 
 void testBoosters20();
+void testCatBoost();
 
 void testBoosters() {
   std::printf("boosters\n");
@@ -4001,6 +4002,135 @@ std::string xgbTargets(const std::string& objective, const std::string& trees, c
       "base_score": "[5E-1,5E-1]"}, "objective": {"name": ")" +
          objective + R"("}, "gradient_booster": {"name": "gbtree", "model": {"trees": [)" + trees +
          R"(], "tree_info": [)" + treeInfo + "]}}}}";
+}
+
+// A CatBoost model as CatBoost's JSON: one float feature (border 0.5) and one
+// categorical feature tested one-hot for "x"; two symmetric trees and a bias
+// of 10. `edit` replaces text in it.
+std::string catboostJson(const std::string& from = "", const std::string& to = "", const std::string& loss = "RMSE") {
+  std::string text = R"({"model_info": {"params": {"loss_function": {"type": ")" + loss +
+                     R"("}}, "catboost_version_info": "Branch: tags/v1.2.10\n"},
+    "features_info": {
+      "float_features": [{"feature_index": 0, "flat_feature_index": 0, "feature_id": "size", "borders": [0.5],
+                          "has_nans": false, "nan_value_treatment": "AsIs"}],
+      "categorical_features": [{"feature_index": 0, "flat_feature_index": 1, "feature_id": "", "values": [-784473192]}]},
+    "oblivious_trees": [
+      {"splits": [{"split_type": "FloatFeature", "float_feature_index": 0, "border": 0.5, "split_index": 0},
+                  {"split_type": "OneHotFeature", "cat_feature_index": 0, "value": -784473192, "split_index": 1}],
+       "leaf_values": [1, 2, 3, 4], "leaf_weights": [1, 1, 1, 1]},
+      {"splits": [], "leaf_values": [0.25]}],
+    "scale_and_bias": [1, [10]]})";
+  if (!from.empty()) {
+    const size_t at = text.find(from);
+    check(at != std::string::npos, "catboostJson: '" + from + "' is in the model");
+    if (at != std::string::npos) text.replace(at, from.size(), to);
+  }
+  return text;
+}
+
+void testCatBoost() {
+  std::printf("catboost\n");
+  const double nan = std::nan("");
+  auto m = load(catboostJson());
+  check(m->task == Task::Regression && m->features.size() == 2 && m->features[0].name == "size" &&
+            m->features[0].type == FeatureType::Number && m->features[1].name == "1" &&
+            m->features[1].type == FeatureType::Category &&
+            m->methods == std::vector<std::string>{"predict", "decision_function", "apply", "score"} &&
+            m->metadata.find("\"library_version\":\"1.2.10\"") != std::string::npos,
+        "CatBoost's JSON loads with its features, a categorical one as a category");
+  // CityHash64("x") & 0xffffffff is -784473192 as a signed number: the
+  // one-hot test's value.
+  const double x = m->strings.intern("x"), y = m->strings.intern("y");
+  check(sameValues(runRows(*m, Method::Predict, {0.25, y, 0.75, y, 0.25, x, 0.75, x, nan, x, 0.5, y}),
+                   {11.25, 12.25, 13.25, 14.25, 13.25, 11.25}),
+        "CatBoost: x > border, a one-hot test on the category's hash, the bias");
+  check(sameValues(runRows(*m, Method::Apply, {0.75, x}), {3, 0}), "CatBoost apply: each tree's leaf");
+  check(sameValues(runRows(*m, Method::Predict, {0.75, kUnknownString}), {12.25}),
+        "CatBoost: a category whose text is unknown matches no value");
+  throwsWith([&] { runRows(*m, Method::Predict, {0.25, nan}); },
+             "'1' is missing: it is a categorical feature of step 0 (CatBoostRegressor)",
+             "CatBoost: a missing category");
+  auto nanAbove = load(catboostJson("\"has_nans\": false, \"nan_value_treatment\": \"AsIs\"",
+                                    "\"has_nans\": true, \"nan_value_treatment\": \"AsTrue\""));
+  check(sameValues(runRows(*nanAbove, Method::Predict, {nan, kUnknownString}), {12.25}),
+        "CatBoost: NaN above every border with nan_mode Max");
+
+  // iterationRange, as CatBoost's ntree_start and ntree_end: the bias only
+  // from the first tree.
+  auto first = load(catboostJson());
+  keepIterations(*first, 0, 1);
+  auto second = load(catboostJson());
+  keepIterations(*second, 1, 2);
+  check(sameValues(runRows(*first, Method::Predict, {0.75, kUnknownString}), {12}) &&
+            sameValues(runRows(*second, Method::Predict, {0.75, kUnknownString}), {0.25}),
+        "CatBoost keepIterations: the trees asked for, the bias only from the first");
+
+  // A classifier: the second class's probability from one score.
+  auto cls = load(catboostJson("\"scale_and_bias\": [1, [10]]", "\"scale_and_bias\": [1, [-2.5]]", "Logloss"));
+  const double p = 1. / (1. + std::exp(-(1 + 0.25 - 2.5)));
+  check(
+      cls->task == Task::Classification && cls->classes.size() == 2 &&
+          sameValues(runRows(*cls, Method::PredictProba, {0.25, kUnknownString}), {1. - p, p}) &&
+          sameValues(runRows(*cls, Method::Predict, {0.25, kUnknownString, 0.75, cls->strings.intern("x")}), {0, 1}) &&
+          sameValues(runRows(*cls, Method::PredictLogProba, {0.25, kUnknownString}),
+                     {-std::log(1. + std::exp(-1.25)), -std::log(1. + std::exp(1.25))}),
+      "CatBoost Logloss: probabilities, labels and CatBoost's own log probabilities");
+
+  // A whole number in a categorical column is hashed as its digits.
+  const std::string numberStep = "[{\"type\": \"CatBoostRegressor\", \"loss\": \"RMSE\", \"model\": " +
+                                 catboostJson("-784473192]", std::to_string(-784473192) + "]") + "}]";
+  auto number = pipeline(2, numberStep, "{\"task\": \"regression\", \"methods\": [\"predict\"]}");
+  check(sameValues(runRows(*number, Method::Predict, {0.25, 7}), {11.25}),
+        "CatBoost: a categorical feature in a number column");
+  throwsWith([&] { runRows(*number, Method::Predict, {0.25, 1.5}); }, "'x1' must be a whole number",
+             "CatBoost: a fraction as a category");
+
+  throwsWith([] { load(catboostJson("\"split_index\": 1", "\"split_index\": 2")); },
+             "split_index' must be a whole number from 0 to 1", "CatBoost: a split_index past the features' borders");
+  throwsWith([] { load(catboostJson("\"border\": 0.5, \"split_index\": 0", "\"border\": 0.75, \"split_index\": 0")); },
+             "isn't the feature and border its split_index stands for",
+             "CatBoost: a split that isn't its split_index's");
+  throwsWith([] { load(catboostJson("[1, 2, 3, 4]", "[1, 2, 3]")); }, "leaf_values' must hold 4 values",
+             "CatBoost: too few leaf values");
+  throwsWith([] { load(catboostJson("\"borders\": [0.5]", "\"borders\": [0.5, 0.25]")); }, "borders' must be ascending",
+             "CatBoost: borders out of order");
+  throwsWith([] { load(catboostJson("\"flat_feature_index\": 1", "\"flat_feature_index\": 0")); },
+             "names column 0 a second time", "CatBoost: two features on one column");
+  throwsWith([] { load(catboostJson("\"flat_feature_index\": 1", "\"flat_feature_index\": 5")); },
+             "flat_feature_index' must be a whole number from 0 to 1", "CatBoost: a column past the features");
+  throwsWith([] { load(catboostJson("", "", "YetiRank")); },
+             "loss' is 'YetiRank', which isn't a regressor's loss this runtime knows", "CatBoost: a ranking loss");
+  throwsWith([] { load(catboostJson("\"params\"", "\"other\"")); }, "CatBoost model: can't tell its loss function",
+             "CatBoost JSON without its parameters");
+  throwsWith([] { load(catboostJson("\"scale_and_bias\": [1, [10]]", "\"scale_and_bias\": [1, 10]")); },
+             "scale_and_bias' must be [scale, [a bias per output]]", "CatBoost: a bias that isn't a list");
+  throwsWith(
+      [] {
+        load(catboostJson("\"categorical_features\"",
+                          "\"ctrs\": [{\"ctr_type\": \"Borders\", \"elements\": [{\"combination_element\": "
+                          "\"cat_feature_value\", \"cat_feature_index\": 0}], \"identifier\": \"k\", "
+                          "\"prior_numerator\": 0, \"prior_denomerator\": 1, \"shift\": 0, \"scale\": 1, "
+                          "\"target_border_idx\": 0, \"borders\": [0.5]}], \"categorical_features\""));
+      },
+      "ctr_data' must hold the tables of the model's CTRs", "CatBoost: CTRs without their tables");
+  throwsWith(
+      [] {
+        load(catboostJson("\"float_features\"", "\"text_features\": [{\"feature_index\": 0}], \"float_features\""));
+      },
+      "CatBoost's text and embedding features aren't supported", "CatBoost: a text feature");
+  // Non-symmetric trees: right when the test passes; no apply.
+  auto grown = load(catboostJson(
+      "\"oblivious_trees\": [",
+      "\"trees\": [{\"split\": {\"split_type\": \"FloatFeature\", \"float_feature_index\": 0, \"border\": 0.5, "
+      "\"split_index\": 0}, \"left\": {\"value\": 5, \"weight\": 1}, \"right\": {\"split\": {\"split_type\": "
+      "\"OneHotFeature\", \"cat_feature_index\": 0, \"value\": -784473192, \"split_index\": 1}, \"left\": "
+      "{\"value\": 6}, \"right\": {\"value\": 7}}}], \"unused\": ["));
+  check(grown->methods == std::vector<std::string>{"predict", "decision_function", "score"} &&
+            sameValues(
+                runRows(*grown, Method::Predict,
+                        {0.25, kUnknownString, 0.75, grown->strings.intern("y"), 0.75, grown->strings.intern("x")}),
+                {15, 16, 17}),
+        "CatBoost: non-symmetric trees");
 }
 
 void testBoosters20() {
@@ -4152,7 +4282,8 @@ void testNativeModels() {
                                  "{\"task\": \"regression\", \"methods\": [\"predict\"]}"),
                        0, 1);
       },
-      "iterationRange is for a model whose final step is XGBoost or LightGBM (this one ends in LinearRegression)",
+      "iterationRange is for a model whose final step is XGBoost, LightGBM or CatBoost (this one ends in "
+      "LinearRegression)",
       "an iteration range on a linear model");
 
   // UBJSON: a hand-written `{"learner": ...}` cut short, and lengths that
@@ -4476,8 +4607,17 @@ void checkNativeFixture(const std::string& fixture, const std::string& native) {
   check(info.supported() && info.task == taskName(m->task) && info.methods == m->methods &&
             info.numFeatures == m->numFeatures() && !info.hasSample && info.bytes == bytes.size(),
         name + ": inspectModel describes it" + (info.problems.empty() ? std::string() : ": " + info.problems[0]));
+  // The sample's rows for the library's file: a category's string has an
+  // id in each model's own table (a CatBoost model reads its text).
+  std::vector<double> inputs = ref->sample.inputs;
+  const size_t width = ref->numFeatures();
+  for (size_t i = 0; i < inputs.size(); ++i) {
+    if (ref->features[i % width].type == FeatureType::Category && inputs[i] >= 0) {
+      inputs[i] = m->strings.intern(ref->strings.text(inputs[i]));
+    }
+  }
   for (const SampleOutput& o : ref->sample.outputs) {
-    check(sameBits(runRows(*m, o.method, ref->sample.inputs), runRows(*ref, o.method, ref->sample.inputs)),
+    check(sameBits(runRows(*m, o.method, inputs), runRows(*ref, o.method, ref->sample.inputs)),
           name + ": " + methodName(o.method) + " gives the exported model's bits");
   }
 }
@@ -4790,6 +4930,7 @@ int main(int argc, char** argv) {
       testSvm();
       testMlp();
       testBoosters();
+      testCatBoost();
       testNativeModels();
       if (argc >= 3) testFixtures(argv[2], true);
       if (argc >= 4) testLibrary(argv[3], true);

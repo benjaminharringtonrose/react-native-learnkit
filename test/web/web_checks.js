@@ -291,7 +291,11 @@ async function runChecks(api, files, cold) {
           X.push(row[f] === null ? NaN : row[f]);
         });
       });
-      var matrix = new Float64Array(X);
+      // Row objects where a feature is a string (a CatBoost category).
+      var strings = X.some(function (v) {
+        return typeof v === 'string';
+      });
+      var matrix = strings ? doc.sample.inputs : new Float64Array(X);
       var lib = api.loadModel(files.bytes('fixtures/' + nativeName));
       model.methods.forEach(function (method) {
         var fn = { predict: 'predict', predict_proba: 'predictProba', decision_function: 'decisionFunction', apply: 'apply' }[method];
@@ -530,6 +534,23 @@ async function runChecks(api, files, cold) {
   var fromView = api.loadModel(padded.subarray(8, 8 + ubj.byteLength));
   var x = new Float64Array([5.1, 3.5, 1.4, 0.2]);
   check(sameBits(fromView.predictProba(x), fromBuffer.predictProba(x)), 'a Uint8Array source');
+  // CatBoost's own JSON: categorical features are strings in the rows.
+  var cbDoc = JSON.parse(files.text('fixtures/catboost_categories.lk.json'));
+  var cbRef = api.loadModel(cbDoc);
+  var cbFile = api.loadModel(files.text('fixtures/catboost_categories.model.json'));
+  var cbRows = cbDoc.sample.inputs;
+  check(
+    cbFile.task === 'classification' &&
+      JSON.stringify(cbFile.featureNames) === JSON.stringify(cbRef.featureNames) &&
+      JSON.stringify(cbFile.predictProba(cbRows)) === JSON.stringify(cbRef.predictProba(cbRows)) &&
+      JSON.stringify(cbFile.decisionFunction(cbRows)) === JSON.stringify(cbDoc.sample.outputs.decision_function),
+    "a CatBoost JSON model: string categories, CatBoost's raw scores",
+  );
+  var cbPart = api.loadModel(files.text('fixtures/catboost_categories.model.json'), { iterationRange: [0, 3] });
+  check(
+    JSON.stringify(cbPart.decisionFunction(cbRows)) !== JSON.stringify(cbFile.decisionFunction(cbRows)),
+    'iterationRange on a CatBoost model',
+  );
   var limit = JSON.parse(files.text('library/xgb_iteration_limit.expected.json'));
   var limitX = new Float64Array(
     [].concat.apply(

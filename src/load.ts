@@ -40,8 +40,8 @@ function toNativeSource(source: ModelSource, options?: LoadOptions): string | Ar
 }
 
 /**
- * Loads a model exported with learnkit-export, or an XGBoost or LightGBM
- * model file as the library saves it, on the JS thread.
+ * Loads a model exported with learnkit-export, or an XGBoost, LightGBM or
+ * CatBoost model file as the library saves it, on the JS thread.
  *
  * ```ts
  * import churnFile from './models/churn.lk.json';

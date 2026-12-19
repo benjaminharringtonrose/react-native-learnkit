@@ -33,7 +33,7 @@ const [pChurn, pStay] = model.predictProbaOne({ plan: 'pro', device: 'ios', tenu
 | Text | `CountVectorizer`, `TfidfVectorizer`, `TfidfTransformer`, `HashingVectorizer` |
 | Linear models | every linear model in scikit-learn, from `LinearRegression` and `LogisticRegression` to the `*CV` forms, the GLMs and `SGDClassifier` |
 | Trees | decision trees, random forests, extra trees, `GradientBoosting*`, `HistGradientBoosting*`, `IsolationForest` |
-| XGBoost and LightGBM | `XGB*` and `LGBM*` models, from a pipeline or from the files the libraries save |
+| XGBoost, LightGBM and CatBoost | `XGB*`, `LGBM*` and `CatBoost*` models, from a pipeline or from the files the libraries save |
 | Other models | naive Bayes, nearest neighbours, kernel SVMs, `MLPClassifier` and `MLPRegressor`, `KMeans`, `LocalOutlierFactor` |
 | Ensembles and wrappers | voting, stacking, bagging, AdaBoost, one-vs-rest, `CalibratedClassifierCV`, `TransformedTargetRegressor`, and a `GridSearchCV` exported as it is |
 | Methods | `predict`, `predict_proba`, `decision_function`, `transform`, `score_samples`, `apply`, and more where scikit-learn has them, such as `inverse_transform` and `kneighbors` |

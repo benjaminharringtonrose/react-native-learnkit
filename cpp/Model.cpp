@@ -200,6 +200,8 @@ const std::vector<StepKind>& stepKinds() {
       {"XGBRFRegressor", Role::Regressor, nullptr, makeXGBRegressor},
       {"LGBMClassifier", Role::Classifier, nullptr, makeLGBMClassifier},
       {"LGBMRegressor", Role::Regressor, nullptr, makeLGBMRegressor},
+      {"CatBoostClassifier", Role::Classifier, nullptr, makeCatBoostClassifier},
+      {"CatBoostRegressor", Role::Regressor, nullptr, makeCatBoostRegressor},
       {"IsolationForest", Role::AnomalyDetector, nullptr, makeIsolationForest},
       {"RandomTreesEmbedding", Role::Transformer, makeRandomTreesEmbedding, nullptr},
       {"KMeans", Role::Clusterer, nullptr, makeKMeans},
@@ -722,7 +724,10 @@ void readSample(const Value& root, Model& m) {
       } else if (f.type == FeatureType::Number && v->type() == Value::Type::Number) {
         s.inputs.push_back(v->number());
       } else if (f.type == FeatureType::Category && v->isString()) {
-        s.inputs.push_back(m.categoryValue(v->string()));
+        // A string no step knows gets an id of its own, as in a call's rows
+        // (steps only compare ids), so a step that reads a category's text
+        // (CatBoost hashes it) can.
+        s.inputs.push_back(m.strings.intern(v->string()));
       } else if (f.type == FeatureType::Text && v->isString()) {
         // The sample's text joins the table, so selfTest can read it back.
         s.inputs.push_back(m.strings.intern(v->string()));
@@ -1065,6 +1070,14 @@ Value parseModelDocument(const char* data, size_t size) {
       fail(std::string("XGBoost model: ") + e.what());
     }
   }
+  if (root.isObject() && !root.find("format") && root.find("features_info") &&
+      (root.find("oblivious_trees") || root.find("trees"))) {
+    try {
+      return catboostDocument(std::move(root));
+    } catch (const std::exception& e) {
+      fail(std::string("CatBoost model: ") + e.what());
+    }
+  }
   return root;
 }
 
@@ -1133,7 +1146,8 @@ Model::LogProba logProbaFor(const std::string& finalType) {
                                                       "QuadraticDiscriminantAnalysis",
                                                       "FixedThresholdClassifier",
                                                       "BaggingClassifier",
-                                                      "TunedThresholdClassifierCV"};
+                                                      "TunedThresholdClassifierCV",
+                                                      "CatBoostClassifier"};
   if (logOfProba.count(finalType)) return Model::LogProba::LogOfProba;
   if (own.count(finalType)) return Model::LogProba::Own;
   return Model::LogProba::None;
@@ -1240,7 +1254,7 @@ std::string readModelFile(const std::string& pathOrUri, std::string* resolvedPat
 void keepIterations(Model& m, double begin, double end) {
   const size_t rounds = m.estimator ? m.estimator->iterations() : 0;
   if (rounds == 0) {
-    fail("iterationRange is for a model whose final step is XGBoost or LightGBM (this one ends in " +
+    fail("iterationRange is for a model whose final step is XGBoost, LightGBM or CatBoost (this one ends in " +
          (m.steps.empty() ? std::string("no estimator") : m.steps.back().type) + ")");
   }
   const bool whole = begin == std::floor(begin) && end == std::floor(end);

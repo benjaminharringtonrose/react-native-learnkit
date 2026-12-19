@@ -102,6 +102,7 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `CategoricalNB` (category codes from 0; after an `OrdinalEncoder` for strings) | `predict`, `predict_proba`, `predict_log_proba`, `predict_joint_log_proba` |
 | `XGBClassifier`, `XGBRegressor`, `XGBRFClassifier`, `XGBRFRegressor` (`gbtree` and `dart`; objectives `binary:logistic` and `multi:softprob` for classifiers, `reg:squarederror`, `reg:squaredlogerror`, `reg:pseudohubererror`, `reg:absoluteerror`, `reg:logistic`, `count:poisson`, `reg:gamma`, `reg:tweedie` for regressors; several targets, with a tree per target or multi-output trees; multilabel classifiers; pandas categorical columns (`enable_categorical`); NaN as the missing value) | `predict`, `predict_proba`, `decision_function` (the raw scores, `output_margin=True`), `apply` (each tree's leaf, as `apply`) |
 | `LGBMClassifier`, `LGBMRegressor` (`gbdt`, `dart`, `goss`, `rf`; `binary`, `multiclass`, `multiclassova`; the regression objectives, `poisson`, `gamma`, `tweedie`, `cross_entropy`, `cross_entropy_lambda`, `reg_sqrt`; numeric categorical features and pandas categorical columns; linear trees (`linear_tree=True`); `zero_as_missing`, `use_missing`) | `predict`, `predict_proba`, `decision_function` (the raw scores, `raw_score=True`), `apply` (each tree's leaf, `pred_leaf=True`) |
+| `CatBoostClassifier`, `CatBoostRegressor` (symmetric, `Depthwise` and `Lossguide` trees; `Logloss`, `CrossEntropy`, `MultiClass`, `MultiClassOneVsAll`; `RMSE`, `MAE`, `Quantile`, `LogLinQuantile`, `MAPE`, `Lq`, `Huber`, `Expectile`, `LogCosh`, `Poisson`, `Tweedie`, `MultiRMSE`, `MultiQuantile`; categorical features as strings, one-hot and with CTRs, feature combinations included; NaN as the missing value, `nan_mode` `Min` and `Max`; from v0.21) | `predict`, `predict_proba`, `predict_log_proba`, `decision_function` (the raw scores, `prediction_type="RawFormulaVal"`), `apply` (each tree's leaf, `calc_leaf_indexes`; symmetric trees only) |
 | `KNeighborsClassifier`, `KNeighborsRegressor`, `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` (single output; `weights` `"uniform"` or `"distance"`; `metric` `euclidean`, `manhattan`, `chebyshev`, `minkowski` with any `p >= 1`, or `cosine`; fitted on dense float64 data) | `predict`, `predict_proba` (classifiers), `kneighbors` (the `KNeighbors*` models), `radius_neighbors` (the `RadiusNeighbors*` models) |
 | `NearestNeighbors` (task `neighbors`; the same metrics; fitted on dense float64 data) | `kneighbors`, `radius_neighbors` |
 | `Binarizer`, `Normalizer` (`"l1"`, `"l2"`, `"max"`) | `transform` |
@@ -132,9 +133,15 @@ with it, as in scikit-learn; see [Predicting](predicting.md#inversetransform).
 | `TargetEncoder` (binary, multiclass and continuous targets; string and number categories) | `transform` |
 | Feature selectors: `VarianceThreshold`, `SelectKBest`, `SelectPercentile`, `SelectFpr`, `SelectFdr`, `SelectFwe`, `GenericUnivariateSelect`, `SelectFromModel`, `RFE`, `RFECV`, `SequentialFeatureSelector` | `transform`, `inverse_transform` |
 
-The XGBoost and LightGBM fixtures come from XGBoost 3.4 and LightGBM 4.7.
-Their own model files load too, without exporting: see
-[Loading models](loading-models.md#xgboost-and-lightgbm-files).
+The XGBoost, LightGBM and CatBoost fixtures come from XGBoost 3.4, LightGBM
+4.7 and CatBoost 1.2. Their own model files load too, without exporting: see
+[Loading models](loading-models.md#xgboost-lightgbm-and-catboost-files).
+
+A CatBoost model's categorical features are strings in the app (a category
+that was a whole number in training is its digits, `"3"`), hashed as
+CatBoost hashes them; one the model never saw is scored as CatBoost scores
+an unseen category. Text and embedding features, ranking and uncertainty
+losses, and `apply` on non-symmetric trees aren't supported.
 
 In the app, each method is a camel-cased call with an `*Async` form:
 `predict`, `predictProba`, `decisionFunction`, `transform`, `scoreSamples`
@@ -145,7 +152,7 @@ pipeline of transformers only; its output keeps category strings as strings
 Tree models take missing values and infinities exactly where the fitted
 scikit-learn model does: `HistGradientBoosting*` and `IsolationForest` take both,
 `DecisionTree*` and the forests take NaN when the scikit-learn version supports it,
-`GradientBoosting*` takes neither. XGBoost and LightGBM take both.
+`GradientBoosting*` takes neither. XGBoost, LightGBM and CatBoost take both.
 
 A feature selector is written as the columns it keeps. When it is the
 pipeline's first step, the columns it drops are left out of the file, so
@@ -167,7 +174,7 @@ categories).
 To use fewer boosting rounds than `predict` does, load with the
 `iterationRange` option ([API reference](api-reference.md#loadmodel-source-options)).
 
-The libraries' own model files ([Loading models](loading-models.md#xgboost-and-lightgbm-files))
+The libraries' own model files ([Loading models](loading-models.md#xgboost-lightgbm-and-catboost-files))
 also take ranking objectives (`rank:pairwise`, `rank:ndcg`, `rank:map`,
 `lambdarank`, `rank_xendcg`), `survival:cox`, `survival:aft`, `binary:logitraw`,
 `binary:hinge`, `multi:softmax` and several targets (`reg:quantileerror`

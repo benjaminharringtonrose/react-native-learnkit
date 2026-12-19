@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+CatBoost models run on the phone.
+
+- CatBoost: `CatBoostClassifier` and `CatBoostRegressor` export and run,
+  alone or as a pipeline's final step, with `predict`, `predict_proba`,
+  `predict_log_proba`, `decision_function` (the raw scores) and `apply`
+  (symmetric trees). Raw scores match CatBoost bit for bit. Symmetric,
+  `Depthwise` and `Lossguide` trees; `Logloss`, `CrossEntropy`, `MultiClass`
+  and `MultiClassOneVsAll`; the regression losses, `Poisson`, `Tweedie`,
+  `MultiRMSE` and `MultiQuantile`; missing values with `nan_mode` `Min` and
+  `Max`. Categorical features are strings in the app, hashed as CatBoost
+  hashes them (CityHash64), with one-hot splits and the CTR types
+  (`Borders`, `Buckets`, `BinarizedTargetMeanValue`, `Counter`; GPU
+  training's `FloatTargetMeanValue` and `FeatureFreq` are read by the same
+  formulas, but no fixture covers them), feature combinations included; a category the
+  model never saw is scored as CatBoost scores it. Not supported, and
+  refused by the exporter: text and embedding features, ranking and
+  uncertainty losses, a probability threshold other than 0.5. The parity
+  fixtures come from CatBoost 1.2.
+- `loadModel` and the other loaders take CatBoost's own JSON model
+  (`save_model(path, format="json")`), as they take XGBoost's and
+  LightGBM's files; `inspectModel` reads it too.
+- `iterationRange` works for CatBoost models, as CatBoost's `ntree_start`
+  and `ntree_end`.
+- The loader keeps the text of a parity sample's category strings that no
+  step lists, so `selfTest` can pass them to a step that reads text.
+
+Files with a CatBoost step need this version; older runtimes refuse them by
+name. Files written by earlier exporters load unchanged.
+
 Faster, with the same outputs bit for bit (measured on the iOS simulator, the
 Android emulator and Chrome; see `benchmark/README.md`).
 
