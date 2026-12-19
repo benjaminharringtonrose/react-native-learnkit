@@ -36,7 +36,7 @@ the size down.
 
 ### `OneClassSVM`
 
-- as `SVR`
+- `SVR`'s fields
 - plus `offset` (`offset_`)
 
 **Output:** `decision_function`: the sum above. `score_samples`: `decision + offset`. `predict`: 1

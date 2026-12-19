@@ -113,14 +113,19 @@ cmake -S test/fuzz -B build/fuzz && cmake --build build/fuzz -j && ASAN_OPTIONS=
   never inside a row, so the bits don't change.
 - **The file is strict JSON** so apps can import it: NaN is `null`, infinities
   are refused by the exporter. The C++ reads `null` as NaN in numeric places.
+- **The format only grows** by the rule in `docs/model-format.md` ("Compatibility"): a new
+  step, method or option value needs no new `schema_version` (older runtimes refuse it by
+  name); a new optional field an older runtime must not ignore raises it, only for files that
+  carry the field; nothing changes meaning or becomes required.
 - **The format has two sides.** A change to the file format touches
   `cpp/Model.*`, `python/learnkit_export/`, and `docs/model-format.md`.
   `schema_version` lives in `kSchemaVersion` (`cpp/Model.h`) and
   `SCHEMA_VERSION` (`_format.py`); a test checks they agree.
 - **A new step kind is registered twice:** `stepKinds()` in `cpp/Model.cpp`
   and in the exporter's family module under `_steps/` (a test checks they match). Document its
-  parameters in its family's page under `docs/format/`, list it in `docs/supported-models.md`,
-  and add fixtures.
+  parameters in its family's page under `docs/format/` (a heading naming the step in backticks;
+  a test checks the page names every field the fixtures' steps carry, and "`X`'s fields" counts
+  as naming X's), list it in `docs/supported-models.md`, and add fixtures.
 - **Keep the core C++17.** `test/cpp` builds `JsonValue`/`Model` as C++17.
   Only `LearnkitJsi.cpp` and `NativeLearnkitModule.cpp` may use C++20. The
   core also builds as WebAssembly (`scripts/build-wasm.sh` takes every

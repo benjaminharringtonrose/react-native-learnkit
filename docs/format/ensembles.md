@@ -159,6 +159,7 @@ lacks stay as they are), minus `log(n_members)`; with `"proba"`, `log(predict_pr
 | Field | Meaning |
 | --- | --- |
 | `estimators` | `[{name, steps}]`, one classifier per output, in order, each fitted on its output's labels: `output.classes[k]` |
+| `native` | Optional (0.20), `true` for a classifier scikit-learn fitted on several class columns itself (below); it decides `score` |
 
 **Output:** `predict`: each estimator's class, side by side; `predict_proba` (when every estimator
 has it): each estimator's probabilities, one output after another. The exporter also writes a

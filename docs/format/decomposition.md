@@ -137,6 +137,7 @@ refuse NaN and infinities, and match within the [parity tolerance](../model-form
 - the search (`KNeighborsTransformer`'s `n_neighbors`, plus one in `"distance"` mode as its
   `transform` asks)
 - `mode` (`"distance"` or `"connectivity"`)
+- `weights`: always `"uniform"` (the search's own field, which a graph doesn't use)
 
 **Transform:** `kneighbors_graph` or `radius_neighbors_graph` written out: a column per training
 point (`kneighborstransformer0`, ...), the distance (or 1) at each neighbour and 0 elsewhere. At

@@ -429,3 +429,71 @@ def test_a_whole_number_sample_is_scored_as_doubles(tmp_path):
         expected = fitted.score_samples(np.asarray(sample, dtype=float))
         assert np.array_equal(np.ravel(doc["sample"]["outputs"]["score_samples"]), expected)
     _runtime_checks(tmp_path)
+
+
+def _doc_sections():
+    """Each step kind's text in docs/format/*.md: the sections whose heading
+    names it in backticks (`KNeighbors*` names every kind that starts so) or
+    whose table names it in a row's first cell, with their parents'
+    introductions; and, where that text says "`X`'s fields", X's text too."""
+    kinds = set(learnkit_export.supported_steps())
+    sections = {}
+
+    def add(name, text):
+        sections[name] = sections.get(name, "") + text
+
+    for page in sorted((ROOT / "docs" / "format").glob("*.md")):
+        lines = page.read_text().split("\n")
+        heads = [(i, len(m.group(1)), line) for i, line in enumerate(lines) if (m := re.match(r"(#+) ", line))]
+        for n, (i, level, line) in enumerate(heads):
+            following = heads[n + 1][0] if n + 1 < len(heads) else len(lines)
+            end = next((j for j, lv, _ in heads[n + 1 :] if lv <= level), len(lines))
+            text, own, lv = "\n".join(lines[i:end]), "\n".join(lines[i:following]), level
+            for k in range(n - 1, -1, -1):
+                if heads[k][1] < lv:
+                    text += "\n" + "\n".join(lines[heads[k][0] : heads[k + 1][0]])
+                    lv = heads[k][1]
+            named = set(re.findall(r"`([A-Za-z0-9_]+)`", line))
+            named |= {k for stem in re.findall(r"`([A-Za-z0-9_]+)\*`", line) for k in kinds if k.startswith(stem)}
+            for row in re.findall(r"^\| (`[^|]*) \|", own, re.M):
+                named |= set(re.findall(r"`([A-Za-z0-9_]+)`", row))
+            for name in named & kinds:
+                add(name, text)
+    for _ in range(3):
+        for name in list(sections):
+            for ref in re.findall(r"`([A-Za-z0-9_]+)`'s (?:fields|parameters)", sections[name]):
+                if ref in sections and ref != name and sections[ref] not in sections[name]:
+                    add(name, sections[ref])
+    return kinds, sections
+
+
+def test_the_spec_names_every_step_and_field():
+    """The format's step pages are complete (docs/model-format.md, "Steps"):
+    every step kind has a section, and every field a step carries in the
+    parity fixtures is named there."""
+    kinds, sections = _doc_sections()
+    assert not sorted(kinds - set(sections)), f"no section in docs/format/ names {sorted(kinds - set(sections))}"
+    fields = {}
+
+    def walk(v):
+        if isinstance(v, dict):
+            if isinstance(v.get("type"), str) and v["type"] in kinds:
+                fields.setdefault(v["type"], set()).update(v)
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+
+    files = sorted((ROOT / "test" / "fixtures").glob("*.lk.json"))
+    assert len(files) > 500
+    for path in files:
+        walk(json.loads(path.read_text())["steps"])
+    common = {"type", "fit_dtype"}  # model-format.md, "Steps"
+    gaps = {
+        t: sorted(f for f in found - common if not re.search(r"`" + re.escape(f) + r"\b", sections[t]))
+        for t, found in sorted(fields.items())
+    }
+    gaps = {t: missing for t, missing in gaps.items() if missing}
+    assert not gaps, f"fields the fixtures' steps carry that their docs/format section doesn't name: {gaps}"
+

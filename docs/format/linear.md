@@ -31,7 +31,7 @@ adds](../model-format.md#methods-the-runtime-adds)). The exporter writes a model
 
 ### `PoissonRegressor`, `GammaRegressor`, `TweedieRegressor`
 
-- as above
+- `LinearRegression`'s fields
 - plus `link`: `"log"` or `"identity"`, and (from 0.20, optional) `power`: the Tweedie power of the
   model's deviance (1 for Poisson, 2 for Gamma, Tweedie's `power`; at most 0 or at least 1), which
   `score` needs
@@ -57,7 +57,7 @@ writes the link `predict` inverts: `"log"` for Poisson and Gamma; for Tweedie, i
 
 ### `LinearDiscriminantAnalysis` (0.17)
 
-- as `LogisticRegression`, with `proba` `"logistic"` for two classes and `"softmax"` for more
+- `LogisticRegression`'s fields, with `proba` `"logistic"` for two classes and `"softmax"` for more
 - `transform`: a [projection](decomposition.md#projections) (`mean` `xbar_` for `solver="svd"`, `null` for
   `"eigen"`; one map, `scalings_[:, :_max_components].T`), or `null` for `"lsqr"`
 
@@ -154,7 +154,9 @@ The exporter refuses `"stratified"` and `"uniform"`, which draw at random.
 
 ## Isotonic regression
 
-`IsotonicRegression` (0.14), on one column: `x` (`X_thresholds_`,
+### `IsotonicRegression` (0.14)
+
+On one column: `x` (`X_thresholds_`,
 increasing), `y` (`y_thresholds_`), `out_of_bounds` (`"clip"`, `"nan"` or
 `"raise"`), and with `"clip"`, `low` and `high` (`X_min_`, `X_max_`).
 `predict` and `transform` are the same: the value clipped to

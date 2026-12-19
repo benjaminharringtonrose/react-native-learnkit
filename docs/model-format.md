@@ -55,18 +55,22 @@ each other, and both check `schema_version`.
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `format` | `"learnkit"` | yes | Identifies the file |
-| `schema_version` | integer | yes | Version of this spec: 1, 2 for a file with [packed arrays](#packed-arrays), 3 for a classifier with several outputs, 4 for a `ColumnTransformer` with weights, or 5 for a text vectorizer with a character analyzer or `strip_accents`, a CatBoost classifier's `probability_threshold`, a step fitted on float32 data (`fit_dtype`), or the other 0.22 additions listed under [Compatibility](#compatibility). The runtime refuses a file newer than it reads |
+| `schema_version` | integer | yes | Version of this spec, a whole number from 1; the lowest one the file needs ([Compatibility](#compatibility)): 1, 2 for a file with [packed arrays](#packed-arrays), 3 for a classifier with several outputs, 4 for a `ColumnTransformer` with weights, or 5 for a text vectorizer with a character analyzer or `strip_accents`, a CatBoost classifier's `probability_threshold`, a step fitted on float32 data (`fit_dtype`), or the other 0.22 additions listed under [Compatibility](#compatibility). The runtime refuses a file newer than it reads |
 | `exporter_version` | string | yes | `learnkit-export` version that wrote the file |
 | `sklearn_version` | string | yes | scikit-learn version the model was fitted with |
-| `metadata` | object | no | The app's own fields, written at export and read as `model.metadata`. Any JSON object; the runtime only checks that it is one |
-| `input.features` | array | yes | One entry per input column, in order: `name` (unique, from `feature_names_in_`, or `x0`, `x1`, ... for array input) and `type`: `"number"` (a number or `null`; from 0.22 also `true` or `false`, read as 1 and 0 as numpy reads them, so a boolean column, and an encoder fitted on one, whose categories are written as 0 and 1, takes either), `"category"` (a string or `null`), `"text"` (a string, read by a text vectorizer) or, from 0.20, `"hashed"` (an object or array, read by a `FeatureHasher`). The first step that reads a column decides its type ([Categories](#categories), [Text](#text), [Hashed features](#hashed-features)). A pipeline fitted on a list of strings, with a vectorizer first, has one text feature named by the exporter's `text_feature` (`"text"` by default); one with a `FeatureHasher` first has one hashed feature named by `hashed_feature` (`"features"` by default). A category feature may list `categories`: the strings its encoder was fitted with (`categories_`, through any steps before the encoder), for apps to offer; the runtime doesn't read them. A feature may be `optional` (`true`): a row may leave it out, which reads as 0 for a number, as a string the model doesn't know for a category, and (from 0.22) as an empty list for a hashed feature ([Dicts](#dicts)). Columns a leading `ColumnTransformer` drops are left out, and its column indices count only the columns kept |
+| `metadata` | object | no | From 0.6. The app's own fields, written at export and read as `model.metadata`. Any JSON object; the runtime only checks that it is one |
+| `input.features` | array | yes | One entry per input column, in order, at least one: `name` (unique, not empty, from `feature_names_in_`, or `x0`, `x1`, ... for array input) and `type`: `"number"` (a number or `null`; from 0.22 also `true` or `false`, read as 1 and 0 as numpy reads them, so a boolean column, and an encoder fitted on one, whose categories are written as 0 and 1, takes either), `"category"` (a string or `null`), `"text"` (a string, read by a text vectorizer) or, from 0.20, `"hashed"` (an object or array, read by a `FeatureHasher`). The first step that reads a column decides its type ([Categories](#categories), [Text](#text), [Hashed features](#hashed-features)). A pipeline fitted on a list of strings, with a vectorizer first, has one text feature named by the exporter's `text_feature` (`"text"` by default); one with a `FeatureHasher` first has one hashed feature named by `hashed_feature` (`"features"` by default). A category feature may list `categories`: the strings its encoder was fitted with (`categories_`, through any steps before the encoder), for apps to offer; the runtime doesn't read them (only a category feature may have the list). A number, category or hashed feature may be `optional` (`true`; from 0.16): a row may leave it out, which reads as 0 for a number, as a string the model doesn't know for a category, and (from 0.22) as an empty list for a hashed feature ([Dicts](#dicts)). Columns a leading `ColumnTransformer` drops are left out, and its column indices count only the columns kept |
 | `steps` | array | yes | Pipeline steps in order, at least one: any number of transformers, then at most one final estimator. Each is `{ "type": <sklearn class name>, ...fitted parameters }` ([Steps](#steps)). A nested `Pipeline` is flattened |
 | `output.task` | string | yes | `classification`, `regression`, `anomaly_detection`, `transform`, `clustering`, `neighbors` (0.11), `density` (0.19) or `covariance` (0.19). It must agree with the final step: a classifier, a regressor, an anomaly detector (`IsolationForest`), a clusterer (`KMeans`, `GaussianMixture`), `NearestNeighbors`, `KernelDensity`, a covariance estimator (`EmpiricalCovariance`), or none (`transform`) |
 | `output.classes` | array | classifiers only | `classes_` of the final estimator, strings or numbers, or from 0.22 booleans (`schema_version` 5: a runtime before it would read them as 0 and 1; never mixed with other labels), which the app gets as `true` and `false`. One class (0.22) for a classifier fitted on one, written as a `DummyClassifier`. For a classifier with several outputs (`schema_version` 3; a final `MultiOutputClassifier` or `ClassifierChain` step, or a multilabel `OneVsRestClassifier`, `MLPClassifier` or (from 0.16) `RidgeClassifier`, each label `[0, 1]`), a list per output: `[["no", "yes"], [1, 2, 3]]`. `predict` then gives a label per output, and the sample's `predict` an array per row; `predict_proba` gives each output's probabilities one after another (a `ClassifierChain` and a multilabel model, as scikit-learn does, give each output's positive-class probability) |
-| `output.names` | array | no | Each output's name, strings or numbers, for a model with several outputs: one per `output.classes` list or per target. The exporter writes it for a multilabel model fitted on a `MultiLabelBinarizer`'s (or a multiclass `LabelBinarizer`'s) columns: their `classes_` |
-| `output.targets` | number | no | Values `predict` gives per row, 1 when absent. More than 1 only for regression, and it must match the final step (a `MultiOutputRegressor` with that many estimators). A classifier with several outputs has no `targets`: its outputs are `output.classes`' lists |
-| `output.methods` | array | yes | Methods the model supports: any of `predict`, `predict_proba`, `decision_function`, `transform`, `score_samples`, `apply`, `kneighbors` (0.11; written only for `NearestNeighbors`, whose only method it is), and `mahalanobis` (0.19; the covariance estimators and `EllipticEnvelope`). The runtime refuses a file that lists a method it can't compute for the model. A file doesn't list `predict_log_proba`, `inverse_transform`, `decision_path`, or `kneighbors` for any model but `NearestNeighbors`: the runtime offers them where scikit-learn has them ([Methods the runtime adds](#methods-the-runtime-adds)) |
-| `sample` | object | no | Parity sample: `inputs` (rows keyed by feature name, every feature present, `null` for missing) and `outputs` (one array per method, one entry per input row, shaped as scikit-learn returns them; an entry may be nested, as `GradientBoosting*.apply`'s stages × trees, and is read in row-major order). `selfTest()` runs it |
+| `output.names` | array | no | From 0.15. Each output's name, strings or numbers, for a model with several outputs: one per `output.classes` list or per target. The exporter writes it for a multilabel model fitted on a `MultiLabelBinarizer`'s (or a multiclass `LabelBinarizer`'s) columns: their `classes_` |
+| `output.targets` | number | no | From 0.5. Values `predict` gives per row, a whole number from 1 to 2²⁰; 1 when absent. More than 1 only for regression, and it must match the final step (a `MultiOutputRegressor` with that many estimators). A classifier with several outputs has no `targets`: its outputs are `output.classes`' lists |
+| `output.methods` | array | yes | Methods the model supports, at least one: any of `predict`, `predict_proba`, `decision_function`, `transform`, `score_samples`, `apply`, `kneighbors` (0.11; written only for `NearestNeighbors`, whose only method it is), and `mahalanobis` (0.19; the covariance estimators and `EllipticEnvelope`). The runtime refuses a file that lists a method it can't compute for the model. A file doesn't list `predict_log_proba`, `inverse_transform`, `decision_path`, or `kneighbors` for any model but `NearestNeighbors`: the runtime offers them where scikit-learn has them ([Methods the runtime adds](#methods-the-runtime-adds)) |
+| `sample` | object | no | Parity sample (absent or `null`: none): `inputs` (rows keyed by feature name, every feature present but an `optional` one a row leaves out, `null` for missing, a boolean column's values as 0 and 1) and `outputs` (one array per method, each one of `output.methods`, one entry per input row, shaped as scikit-learn returns them; an entry may be nested, as `GradientBoosting*.apply`'s stages × trees, and is read in row-major order). `selfTest()` runs it |
+
+A reader ignores a field it doesn't know, here and in a step: that is how optional fields
+arrive without breaking older runtimes, and why a field an older runtime must not ignore
+raises the file's `schema_version` ([Compatibility](#compatibility)).
 
 ## Methods the runtime adds
 
@@ -310,6 +314,14 @@ the scikit-learn operations in the same order, so transformer outputs are
 bit-identical to scikit-learn, except where scikit-learn's own order depends
 on the machine (see [Parity](#parity)).
 
+Every step is an object with `type`, the scikit-learn class's name, which decides its other
+fields. A field is required unless its page calls it optional or names the release that added
+it: a file written before that release doesn't have it, and reads as before. Any step may have
+`fit_dtype` (`"float32"` or `"float64"`, optional, from 0.22; [Parity](#parity)). A step that
+holds other steps (a `ColumnTransformer`'s `transformers`, an ensemble's `estimators`) holds
+them as `steps` lists like the file's own. The repository checks that every field a step
+carries in the parity fixtures is named on its page.
+
 | Page | Steps |
 | --- | --- |
 | [Preprocessing steps](format/preprocessing.md) | Scalers, imputers, `DictVectorizer`, the row-wise transformers and the feature selectors. |
@@ -397,8 +409,38 @@ Every other transform listed on this page is exact.
 
 ## Compatibility
 
-- A runtime reads every `schema_version` up to its own (`schemaVersion` on
-  `globalThis.__learnkit`).
+The format changes only in ways that keep two promises: a file any released exporter wrote
+loads in every later runtime with the same outputs (`test/compat` holds a file from each
+release), and a runtime never computes something else from a file than its exporter meant.
+
+**What a reader does**
+
+- It reads every `schema_version` up to its own (`schemaVersion` on `globalThis.__learnkit`)
+  and refuses a newer one.
+- It ignores fields it doesn't know.
+- It refuses, by name, what it doesn't know where a name decides the arithmetic: a step
+  `type`, a method in `output.methods`, an `output.task`, a feature `type`, and a value of a
+  step's named option (a metric, kernel, loss, objective, link or activation).
+
+**How the format grows**
+
+- A new step kind, a new method, or a new value of a named option needs no new version: an
+  older runtime refuses the file and names what it lacks.
+- A new optional field an older runtime may ignore, because what it then computes is still
+  right, needs no new version: `metadata`, a feature's `categories`, a step's `score_samples`
+  (it adds a method; the others are unchanged).
+- A new optional field an older runtime must not ignore, because it changes what the model
+  computes, raises `schema_version`, and only for the files that carry it: the exporter writes
+  the lowest version a file needs, so every other file still loads in older runtimes.
+- A field's meaning never changes, a field a released exporter wrote is never dropped from
+  what a runtime reads, and no field becomes required. A change that needs one of these is a
+  new major version of the format.
+- Methods the runtime derives ([above](#methods-the-runtime-adds)) are never listed in a file.
+- A binary file's `LKB1` changes only with the container's layout; its header follows these
+  rules.
+
+**The versions so far**
+
 - Version 2 adds [packed arrays](#packed-arrays) (react-native-learnkit 0.8).
   The exporter writes 2 only for a file that has one, so other files still
   load in 0.7 and earlier.
@@ -421,8 +463,6 @@ Every other transform listed on this page is exact.
   a number, and refuse a target transformer's file for lacking `inverse`. (0.22's new metrics and
   kernels need no new version: an older runtime refuses them by name.) The exporter
   writes 5 only for such a file.
-- Adding an optional field doesn't change the version. Changing the meaning of
-  a field, or adding a required one, does. A new step kind doesn't: an older
-  runtime refuses a file with a step it doesn't know and names the step.
-- To change the version, update `kSchemaVersion` in `cpp/Model.h`,
-  `SCHEMA_VERSION` in `python/learnkit_export/_format.py`, and this page.
+
+To change the version, update `kSchemaVersion` in `cpp/Model.h`, `SCHEMA_VERSION` in
+`python/learnkit_export/_format.py`, and this page.
