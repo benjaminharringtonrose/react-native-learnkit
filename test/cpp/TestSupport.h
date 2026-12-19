@@ -187,6 +187,7 @@ void testBoosters();
 void testCatBoost();
 void testBoosters20();
 void testNativeModels();
+void testXGBoostLinear();
 // fixtures_test.cpp
 void testFixtures(const std::string& dir, bool generated);
 void testLibrary(const std::string& dir, bool otherPlatform);

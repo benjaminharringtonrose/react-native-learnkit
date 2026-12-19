@@ -33,6 +33,13 @@ def diabetes():
     return frame(load_diabetes)
 
 
+def survival():
+    """diabetes as survival times for Cox regression: every third row
+    censored (a negative time, as XGBoost's survival:cox takes it)."""
+    X, y = diabetes()
+    return X, np.where(np.arange(len(y)) % 3 == 0, -y, y)
+
+
 def ranking(binary=False):
     """diabetes as a ranking task: each row's relevance is its target's
     quintile (0 to 4; 0 or 1 when binary, above the median), in queries of

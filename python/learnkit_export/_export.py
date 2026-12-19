@@ -854,6 +854,14 @@ def build_document(
             # CatBoost's non-symmetric trees (grow_policy Depthwise or
             # Lossguide): its JSON model doesn't keep the leaves' numbers.
             methods.remove("apply")
+        booster = exported[-1].get("booster")
+        learner = booster.get("learner", {}) if isinstance(booster, dict) else {}
+        if learner.get("gradient_booster", {}).get("name") == "gblinear":
+            methods.remove("apply")  # no trees
+        if learner.get("objective", {}).get("name") == "binary:logitraw":
+            # XGBClassifier's predict_proba is [1 - margin, margin] here,
+            # which XGBoost itself calls unsupported: not offered.
+            methods.remove("predict_proba")
     if type(final).__name__ == "VotingClassifier" and final.voting == "soft" and not final.flatten_transform:
         methods.remove("transform")  # one 2-D array per member, not rows
     targets = 1
