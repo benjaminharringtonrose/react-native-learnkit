@@ -1,0 +1,12 @@
+# ThreadSanitizer suppressions for the JSI tests (scripts/test-jsi.sh sets
+# TSAN_OPTIONS to this file).
+#
+# A sync method's host function owns a CallCache of JS handles
+# (cpp/LearnkitJsi.cpp). Hermes finalizes host functions on its collector's
+# thread, so the handles are released there. Hermes allows that: a handle's
+# release only decrements an atomic count (ManagedValue::dec() in
+# API/hermes/hermes.cpp, whose comment covers this case), and the runtime's
+# thread frees the slot later. TSan sees the ordering only when Hermes itself
+# is built with TSan, which this test's Hermes is not, so it reports the
+# release against the later free.
+race:CallCache

@@ -3,6 +3,7 @@
  * Build it in Release (`npm run ios`, `npm run android`): a Debug build runs
  * the C++ unoptimized and the JS without bytecode.
  */
+import { File, Paths } from 'expo-file-system';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -20,7 +21,12 @@ export default function App() {
     const id = setTimeout(() => {
       runBenchmark((s) => setSections((prev) => [...prev, s]))
         .then(() => setDone(true))
-        .catch((e) => setError(String(e?.stack ?? e)));
+        .catch((e) => {
+          const text = String(e?.stack ?? e);
+          console.log(`[learnkit-bench-error] ${text}`);
+          new File(Paths.document, 'learnkit-bench-error.txt').write(text);
+          setError(text);
+        });
     }, 500);
     return () => clearTimeout(id);
   }, []);

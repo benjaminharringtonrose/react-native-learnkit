@@ -220,7 +220,30 @@ std::vector<unsigned char> decodeBase64(const std::string& text) {
   if (text.size() >= 2 && text[text.size() - 2] == '=') ++padding;
   std::vector<unsigned char> out;
   out.reserve(text.size() / 4 * 3);
-  for (size_t i = 0; i < text.size(); i += 4) {
+  // The groups before the last, which have no padding: four table reads and
+  // three bytes written in place, with one test for all four characters. A
+  // group with a character outside the alphabet is left to the loop below,
+  // which names it.
+  size_t i = 0;
+  if (text.size() > 4) {
+    const size_t whole = text.size() - 4;
+    out.resize(whole / 4 * 3);
+    const auto* in = reinterpret_cast<const unsigned char*>(text.data());
+    unsigned char* o = out.data();
+    for (; i < whole; i += 4) {
+      const int a = kBase64.value[in[i]], b = kBase64.value[in[i + 1]];
+      const int c = kBase64.value[in[i + 2]], d = kBase64.value[in[i + 3]];
+      if ((a | b | c | d) < 0) break;
+      const uint32_t group = (static_cast<uint32_t>(a) << 18) | (static_cast<uint32_t>(b) << 12) |
+                             (static_cast<uint32_t>(c) << 6) | static_cast<uint32_t>(d);
+      o[0] = static_cast<unsigned char>(group >> 16);
+      o[1] = static_cast<unsigned char>(group >> 8);
+      o[2] = static_cast<unsigned char>(group);
+      o += 3;
+    }
+    out.resize(i / 4 * 3);
+  }
+  for (; i < text.size(); i += 4) {
     const bool last = i + 4 == text.size();
     const size_t pad = last ? padding : 0;
     uint32_t group = 0;

@@ -20,6 +20,6 @@ config.resolver.blockList = [
 ];
 
 // The 50 MB neighbours model ships as an asset, read from disk by native code.
-config.resolver.assetExts.push('lkmodel');
+config.resolver.assetExts.push('lkmodel', 'lkb');
 
 module.exports = config;

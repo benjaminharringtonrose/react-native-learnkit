@@ -32,15 +32,15 @@ import { churnOnnx } from './models/churnOnnx';
 import { testRows } from './models/rows';
 import textClassifierFile from './models/textClassifier.lk.json';
 import { textRows } from './models/textRows';
+import { binaryMeasures, familyMeasures, overheadMeasures, swapMeasures } from './more';
 
 declare const performance: { now(): number };
 const now = () => performance.now();
 
 /**
- * ONNX Runtime is linked on Android only: on iOS its CocoaPod downloads from
- * download.onnxruntime.ai, whose TLS certificate doesn't match the host name,
- * so `pod install` fails (see the README). Without it the ONNX measures are
- * skipped and the learnkit ones still run.
+ * ONNX Runtime is linked on Android and iOS (`plugins/withOnnx.js`; on iOS
+ * with the workarounds the README describes). In a build without it the ONNX
+ * measures are skipped and the learnkit ones still run.
  */
 const onnxAvailable = NativeModules.Onnxruntime != null;
 // Required only when linked: importing the package calls its native module's
@@ -344,6 +344,9 @@ export async function runBenchmark(onSection: (s: Section) => void): Promise<Sec
   const add = (s: Section) => {
     sections.push(s);
     onSection(s);
+    // As each section finishes, so a run that stops part-way shows where.
+    console.log(`[learnkit-bench-progress] ${sections.length} ${s.title}`);
+    new File(Paths.document, 'learnkit-bench-progress.json').write(JSON.stringify({ sections }));
   };
   const rows = testRows.rows as Row[];
 
@@ -517,6 +520,10 @@ export async function runBenchmark(onSection: (s: Section) => void): Promise<Sec
   add(await classicPair('SVC: RBF kernel, 2,322 support vectors, 16 features, probabilities', svcFile,
     classicOnnx.svc, classicRows.expected.svc as number[][]));
   add(await bigNeighboursMeasures());
+  add(await overheadMeasures());
+  add(await familyMeasures());
+  add(await binaryMeasures());
+  add(await swapMeasures());
 
   lk.dispose();
   await ort?.release();

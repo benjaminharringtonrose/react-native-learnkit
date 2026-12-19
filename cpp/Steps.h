@@ -10,6 +10,7 @@
 // Core file: C++17.
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -468,9 +469,18 @@ class Estimator : public StepBase {
   }
 };
 
+// The smallest magnitude that rounds to infinity as a float32 (FLT_MAX plus
+// half an ulp; the tie rounds to even, which is infinity).
+constexpr double kFloat32Overflow = 0x1.ffffffp127;
+
 // The double nearest the float32 that numpy's astype(np.float32) gives
-// (infinite past float32's range).
-double toFloat32(double v);
+// (infinite past float32's range). Inline: tree models call it for every
+// value of every row.
+inline double toFloat32(double v) {
+  if (std::isnan(v)) return v;
+  if (std::fabs(v) >= kFloat32Overflow) return v > 0 ? INFINITY : -INFINITY;
+  return static_cast<double>(static_cast<float>(v));
+}
 
 // Factories, one per step kind. Each reads the step's parameters from
 // `in.json`, checks them against the columns it receives, and throws

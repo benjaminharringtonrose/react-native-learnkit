@@ -25,4 +25,7 @@ fi
 cmake -S "$ROOT/test/jsi" -B "$ROOT/build/jsi" -DHERMES_SRC="$HERMES_DIR/src" -DHERMES_BUILD="$HERMES_DIR/build" \
   -DLEARNKIT_SANITIZE="${LEARNKIT_SANITIZE:-OFF}" -DLEARNKIT_TSAN="${LEARNKIT_TSAN:-OFF}"
 cmake --build "$ROOT/build/jsi" -j
+if [ "${LEARNKIT_TSAN:-OFF}" = "ON" ]; then
+  export TSAN_OPTIONS="suppressions=$ROOT/test/jsi/tsan.supp ${TSAN_OPTIONS:-}"
+fi
 "$ROOT/build/jsi/jsi_host" "$ROOT/test/jsi/jsi_test.js" "$ROOT/test/format" "$ROOT/lib/commonjs"

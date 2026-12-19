@@ -840,12 +840,66 @@ const Node& leafOf(const Ensemble& m, size_t t, const double* x) {
   return *n;
 }
 
-// Tree t's output for row x (its output for group g, for a multi-output
+// Whether every split is numeric, so that forEachLeaf() can walk the trees
+// together.
+bool numericOnly(const Ensemble& m) {
+  for (const Node& n : m.nodes) {
+    if (!n.isLeaf() && (n.flags & node_flags::kCategorical)) return false;
+  }
+  return m.numFeatures > 0;
+}
+
+// Calls f(t, leafOf(m, t, x)) for every tree, in order. With `together`
+// (numericOnly()), 16 trees are walked at a time, a level of each per round,
+// by step()'s rules written without branches: down one tree each step waits
+// for the node before it to arrive from memory, and several trees' waits
+// overlap. A tree at its leaf stays there (the masks), and the rounds end
+// when all of them are.
+template <typename F>
+void forEachLeaf(const Ensemble& m, bool together, const double* x, F&& f) {
+  const size_t n = m.numTrees();
+  if (!together || n == 1) {
+    for (size_t t = 0; t < n; ++t) f(t, leafOf(m, t, x));
+    return;
+  }
+  using namespace node_flags;
+  constexpr size_t kTogether = 16;
+  const Node* nodes = m.nodes.data();
+  const bool xgboost = m.xgboost;
+  for (size_t first = 0; first < n; first += kTogether) {
+    const size_t count = std::min(kTogether, n - first);
+    int32_t at[kTogether];
+    for (size_t i = 0; i < count; ++i) at[i] = static_cast<int32_t>(m.treeRoots[first + i]);
+    for (;;) {
+      int32_t done = -1;  // all ones while every tree seen this round is at a leaf
+      for (size_t i = 0; i < count; ++i) {
+        const Node& node = nodes[at[i]];
+        const int32_t leaf = -static_cast<int32_t>((node.flags & kLeaf) != 0);  // all ones at a leaf
+        // A leaf's `feature` is its number, not a column: column 0 is read
+        // for it, and the result dropped.
+        double v = x[node.feature & ~leaf];
+        if (xgboost) v = static_cast<double>(static_cast<float>(v));
+        const bool nan = v != v;
+        const double z = nan ? 0.0 : v;  // NaN counts as 0 unless it is "missing"
+        const bool missing = (nan & ((node.flags & kMissingNaN) != 0)) |
+                             (((node.flags & kMissingZero) != 0) & (z >= -kZeroThreshold) & (z <= kZeroThreshold));
+        const bool below = xgboost ? z < node.value : z <= node.value;
+        const bool left = missing ? (node.flags & kDefaultLeft) != 0 : below;
+        const int32_t next = node.right ^ ((node.left ^ node.right) & -static_cast<int32_t>(left));
+        at[i] = (at[i] & leaf) | (next & ~leaf);
+        done &= leaf;
+      }
+      if (done) break;
+    }
+    for (size_t i = 0; i < count; ++i) f(first + i, nodes[at[i]]);
+  }
+}
+
+// A leaf's output for row x (its output for group g, for a multi-output
 // tree). A LightGBM linear leaf: leaf_const plus each coefficient times its
 // feature, in order, or the leaf's plain value when one of them is NaN
 // (LightGBM's Tree::Predict).
-double leafValue(const Ensemble& m, size_t t, const double* x, size_t g = 0) {
-  const Node& n = leafOf(m, t, x);
+double leafValue(const Ensemble& m, const Node& n, const double* x, size_t g = 0) {
   if (n.flags & node_flags::kVectorLeaf) return m.leafData[n.catBegin + g];
   if (!(n.flags & node_flags::kLinearLeaf)) return n.value;
   const double* d = m.leafData.data() + n.catBegin;
@@ -873,6 +927,7 @@ class Booster : public Estimator {
       fail("the " + std::string(xgboost ? "XGBoost" : "LightGBM") + " model takes " + std::to_string(m_.numFeatures) +
            " columns, but the step receives " + std::to_string(in.width()));
     }
+    together_ = numericOnly(m_);
     if (!in.outputClasses.empty()) {
       // Multilabel (an XGBClassifier fitted on a 0/1 column per label): a
       // logistic output per label.
@@ -1053,14 +1108,14 @@ class Booster : public Estimator {
   double termSum(const double* x) const {
     std::vector<double> s(m_.numGroups);
     for (size_t g = 0; g < m_.numGroups; ++g) s[g] = std::fabs(m_.baseMargin[g]);
-    for (size_t t = 0; t < m_.numTrees(); ++t) {
+    forEachLeaf(m_, together_, x, [&](size_t t, const Node& leaf) {
       const uint32_t group = m_.treeGroups[t];
       for (size_t g = group == kAllGroups ? 0 : group; g < (group == kAllGroups ? m_.numGroups : group + 1u); ++g) {
-        double v = leafValue(m_, t, x, g);
+        double v = leafValue(m_, leaf, x, g);
         if (!m_.treeWeights.empty()) v *= m_.treeWeights[t];
         s[g] += std::fabs(v);
       }
-    }
+    });
     return *std::max_element(s.begin(), s.end());
   }
 
@@ -1073,14 +1128,14 @@ class Booster : public Estimator {
       std::vector<float> heap;
       float* acc = groups <= kMaxStack ? margin : (heap.resize(groups), heap.data());
       for (size_t g = 0; g < groups; ++g) acc[g] = static_cast<float>(m_.baseMargin[g]);
-      for (size_t t = 0; t < m_.numTrees(); ++t) {
+      forEachLeaf(m_, together_, x, [&](size_t t, const Node& leaf) {
         const uint32_t group = m_.treeGroups[t];
         // A multi-output tree adds its leaf vector, a value to each output.
         const size_t first = group == kAllGroups ? 0 : group;
         const size_t last = group == kAllGroups ? groups : first + 1;
-        const Node* leaf = group == kAllGroups ? &leafOf(m_, t, x) : nullptr;
         for (size_t g = first; g < last; ++g) {
-          const float v = static_cast<float>(leaf ? m_.leafData[leaf->catBegin + g] : leafValue(m_, t, x));
+          const float v =
+              static_cast<float>(group == kAllGroups ? m_.leafData[leaf.catBegin + g] : leafValue(m_, leaf, x));
           float& a = acc[g];
           if (m_.treeWeights.empty()) {
             a += v;
@@ -1093,7 +1148,7 @@ class Booster : public Estimator {
             a += weighted;
           }
         }
-      }
+      });
       if (raw) {
         for (size_t g = 0; g < groups; ++g) out[g] = static_cast<double>(acc[g]);
       } else {
@@ -1104,7 +1159,7 @@ class Booster : public Estimator {
       return;
     }
     for (size_t g = 0; g < groups; ++g) out[g] = 0;
-    for (size_t t = 0; t < m_.numTrees(); ++t) out[m_.treeGroups[t]] += leafValue(m_, t, x);
+    forEachLeaf(m_, together_, x, [&](size_t t, const Node& leaf) { out[m_.treeGroups[t]] += leafValue(m_, leaf, x); });
     if (m_.averageOutput && !raw) {  // raw_score is the sum, even for a random forest
       // Whole iterations: the tree count is a multiple of treesPerIteration.
       const double iterations = static_cast<double>(m_.numTrees() / m_.treesPerIteration);
@@ -1180,6 +1235,7 @@ class Booster : public Estimator {
   size_t numClasses_;  // 0 for a regressor and a multilabel classifier
   size_t labels_ = 0;  // a multilabel classifier's labels
   Ensemble m_;
+  bool together_ = false;  // numericOnly(m_)
 };
 
 }  // namespace

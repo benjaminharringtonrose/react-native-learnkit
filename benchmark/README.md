@@ -78,9 +78,125 @@ and bundles the app.
   Gradle 9 removed. [`scripts/patch-onnxruntime.js`](scripts/patch-onnxruntime.js)
   runs after `npm install` and removes that check, which only matters below
   React Native 0.71.
+- **iOS: the framework's download.** The package depends on the
+  `onnxruntime-c` CocoaPod, whose archive is on `download.onnxruntime.ai`.
+  That host answers with a certificate for `*.azureedge.net`, so
+  `pod install` refuses it. [`plugins/withOnnx.js`](plugins/withOnnx.js)
+  points the Podfile at
+  [`plugins/onnxruntime-c.podspec.json`](plugins/onnxruntime-c.podspec.json):
+  the same version's static xcframework, taken from Microsoft's NuGet
+  package on `api.nuget.org` and checked against a SHA-256. The first
+  `pod install` downloads 125 MB.
+- **iOS: the New Architecture.** The package's iOS module finds the JS
+  runtime through `RCTCxxBridge`, which React Native 0.88 no longer has.
+  The same patch script makes it use the `RCTBridgeProxy` that the interop
+  layer hands it. The plugin also adds the package's pod, which Expo's
+  autolinking skips.
+
+Until December 2026 the app linked ONNX Runtime on Android only, so the
+iPhone results below have no ONNX column.
 - **Autolinking.** Expo's autolinking skips the package because it ships a
   `unimodule.json`. [`react-native.config.js`](react-native.config.js)
   registers its Android package.
+
+## Simulator, emulator and web (December 2026)
+
+A baseline before 1.0 and the same measures after the speed-ups in the
+changelog's "Unreleased". Release builds on an M-series Mac: the iPhone 17
+Pro simulator, the Pixel 9 emulator, and headless Chrome for the web build.
+Median of three runs. These say how the library compares with itself; the
+phone numbers below say how fast a phone is.
+
+`scripts/build_family_models.py` (part of `npm run models`) fits one model
+per family on one 16-feature, 3-class problem, and writes binary and packed
+copies of the two large models. The web measures run with
+`npm run build:wasm && npm run build && node benchmark/web/run.mjs` from the
+repository root.
+
+Per row, in a 1,000-row `Float64Array` (the C++ alone, nearly):
+
+| Model | iOS simulator | Android emulator | Chrome |
+|---|---|---|---|
+| RandomForestClassifier, 100 trees | 7.55 → **1.64 µs** | 7.47 → **1.72 µs** | 4.6 → **1.8 µs** |
+| ExtraTreesClassifier, 100 trees | 7.15 → 1.56 µs | 7.51 → 1.71 µs | 3.9 → 1.7 µs |
+| GradientBoostingClassifier, 100 × 3 | 4.42 → 1.24 µs | 4.58 → 1.31 µs | 1.8 → 1.7 µs |
+| HistGradientBoostingClassifier, 100 × 3 | 12.6 → 4.49 µs | 12.5 → 4.63 µs | 15.4 → 5.5 µs |
+| LGBMClassifier, 100 × 3 | 16.1 → 5.22 µs | 18.2 → 5.95 µs | 18.4 → 9.3 µs |
+| XGBClassifier, 100 × 3 | 5.14 → 3.58 µs | 16.7 → 4.11 µs | 6.8 → 6.7 µs |
+| IsolationForest, 100 trees | 4.27 → 0.99 µs | 4.08 → 1.17 µs | 2.5 → 1.2 µs |
+| AdaBoostClassifier, 50 stumps | 4.69 → 1.87 µs | 5.7 → 2.19 µs | 5.4 → 2.7 µs |
+| VotingClassifier (forest, logistic, NB) | 2.66 → 0.82 µs | 2.96 → 0.99 µs | 1.9 → 1.0 µs |
+| LogisticRegression | 0.09 → 0.05 µs | 0.10 → 0.06 µs | 0.12 → 0.06 µs |
+| Quantile + polynomial + select + logistic | 0.97 → 0.65 µs | 1.22 → 0.87 µs | 1.3 → 0.8 µs |
+| MLPClassifier (64, 32) | 0.64 → 0.61 µs | 0.64 → 0.60 µs | 1.3 µs |
+| GaussianMixture, 8 full | 1.32 µs | 1.31 µs | 1.3 µs |
+| KernelRidge, 1,000 points | 7.4 µs | 7.5 µs | 11.9 µs |
+| GaussianProcessRegressor, 1,000 points | 10.2 µs | 10.3 µs | 18.9 µs |
+| LocalOutlierFactor, 5,000 points | 21.9 µs | 24.2 µs | 39.3 µs |
+| GaussianProcessClassifier, 400 points | 129 µs | 132 µs | 149 µs |
+
+What a call costs (logistic regression, 16 features, whose own arithmetic is
+0.05 µs):
+
+| Call | iOS simulator | Android emulator | Chrome |
+|---|---|---|---|
+| `predictProbaOne(row object)` | 1.61 → **0.80 µs** | 1.62 → **0.82 µs** | 0.75 → 0.70 µs |
+| `predictProba(Float64Array)`, one row | 1.19 → 0.50 µs | 1.28 → 0.56 µs | 0.45 → 0.40 µs |
+| the native method alone, `Float64Array` | 1.02 → 0.67 µs | 1.11 → 0.73 µs | |
+
+The churn pipeline (two strings, three numbers, 100 trees):
+
+| Measure | iOS simulator | Android emulator | Chrome |
+|---|---|---|---|
+| 10,000 rows, `predictProba` | 52.9 → **15.7 ms** | 54.2 → **17.7 ms** | 36.7 → 17.7 ms |
+| 10,000 rows, `predictProbaAsync` | 15.7 → 5.1 ms | 21.3 → 7.2 ms | 46 → 22 ms |
+
+Loading from a file (`loadModelFromFileAsync`; in Chrome, fetched bytes):
+
+| File | iOS simulator | Android emulator | Chrome |
+|---|---|---|---|
+| 75-tree forest, JSON, 10.5 MB | 35 ms | 40 ms | 46 ms |
+| the same, packed JSON, 9.8 MB | 24.5 → 22.9 ms | 27.9 → 26.7 ms | 48 → 33 ms |
+| the same, binary `.lkb`, 6.4 MB | **9.9 ms** | **12 ms** | **13 ms** |
+| 150,000 neighbours, packed JSON, 51.5 MB | 62 → 54 ms | 86 → 76 ms | 230 → 99 ms |
+| the same, binary `.lkb`, 38.6 MB | 28 ms | 43 ms | 52 ms |
+
+Swapping a model in (the measure left open since v0.6): an app scores a row
+on every timer tick while a new version of its model loads, then switches to
+it and disposes of the old one.
+
+| Measure | iOS simulator | Android emulator |
+|---|---|---|
+| 1 MB pipeline from a file: new model ready after | 3.6 ms | 5.8 ms |
+| 10 MB forest, JSON file: ready after | 35 ms | 49 ms |
+| 10 MB forest, binary file: ready after | 10.8 ms | 17.7 ms |
+| slowest call on the old model meanwhile | 17–50 µs | 19–33 µs |
+| the switch and disposing of the old model | 0.03–0.16 ms | 0.01–0.5 ms |
+| first call on the new model | 15–127 µs | 18–29 µs |
+| JS thread's longest gap during the load | no more than idle (one frame) | no more than idle |
+
+On the web an async load builds the model in the worker, and the page builds
+its own copy on its first sync call: 4.7 ms for the 1 MB pipeline, 11 ms for
+the binary forest, 42 ms for the JSON forest. A page that only calls the
+`*Async` methods never pays it.
+
+ONNX Runtime 1.24.3 against learnkit on the same builds (after the
+speed-ups), now on iOS too:
+
+| Measure | learnkit, iOS simulator | ONNX Runtime, iOS simulator | learnkit, Android emulator | ONNX Runtime, Android emulator |
+|---|---|---|---|---|
+| Churn pipeline: largest difference from scikit-learn | **0** | 0.015 | **0** | 0.015 |
+| Churn pipeline, one row | **1.9 µs** | 46 µs | **2.1 µs** | 181 µs |
+| 10,000 rows (learnkit async) | **5.1 ms** | 12.4 ms | **8.0 ms** | 22.8 ms |
+| Load the 1 MB pipeline | 21 ms | **15 ms** (+41 ms to decode the bundled bytes) | **15 ms** | 43 ms |
+| k-NN (5,000 points), one row | **22 µs** | 3,130 µs | **25 µs** | 4,070 µs |
+| k-NN, 1,000 rows (learnkit async) | **11.9 ms** | 75 ms | **13.4 ms** | 71 ms |
+| SVC (2,322 support vectors), one row | **15 µs** | 47 µs | **15 µs** | 152 µs |
+| SVC, 1,000 rows (learnkit async) | **7.4 ms** | 10.6 ms | **7.6 ms** | 13.1 ms |
+
+Android: Gradle doesn't watch `../src`, so after a change there run
+`./gradlew :app:createBundleReleaseJsAndAssets --rerun-tasks` before
+`assembleRelease`, or the app keeps its old JavaScript.
 
 ## Results
 
@@ -90,8 +206,8 @@ measured again for v0.8.
 
 - **Pixel 7** (Android 16, Tensor G2): the Android numbers, learnkit and ONNX
   Runtime.
-- **iPhone 17** (iOS 27.2): learnkit only; ONNX Runtime can't be installed
-  on iOS (see above).
+- **iPhone 17** (iOS 27.2): learnkit only; ONNX Runtime wasn't linked on
+  iOS when these were measured (see above).
 
 | Measure | learnkit, Pixel 7 | learnkit, iPhone 17 | ONNX Runtime, Pixel 7 |
 |---|---|---|---|
@@ -269,15 +385,16 @@ An Android 16 emulator (Pixel 9 image, 4 cores, Apple-silicon Mac) gave the
 v0.1 numbers. It ran about twice as fast as the Pixel 7, and showed none of
 the JS-thread stalls.
 
-### iOS without ONNX Runtime
+### ONNX Runtime on iOS
 
 The `onnxruntime-c` CocoaPod downloads from `download.onnxruntime.ai`, whose
 TLS certificate doesn't match the host name (still so in December 2026), so
-`pod install` fails. On iOS the app therefore leaves ONNX Runtime out:
-[`plugins/withOnnxAndroid.js`](plugins/withOnnxAndroid.js) applies the
-package's config plugin for Android only, `package.json` excludes it from
-iOS autolinking, and the app loads it only where its native module exists
-(importing it calls the native module at once). The ONNX measures show as
+`pod install` fails with the pod as published. The app gets round it as
+"What the ONNX side needed" describes
+([`plugins/withOnnx.js`](plugins/withOnnx.js),
+[`scripts/patch-onnxruntime.js`](scripts/patch-onnxruntime.js)). It still
+loads the package only where its native module exists (importing it calls
+the native module at once), so a build without it shows the ONNX measures as
 "skipped". Run on a phone, a release build doesn't show `console.log`, so the
 app also writes its results to `Documents/learnkit-bench.json`:
 

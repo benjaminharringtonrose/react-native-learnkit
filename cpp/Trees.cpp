@@ -211,6 +211,7 @@ class Trees {
         node.threshold = threshold[i];
         node.missingLeft = missing[i] != 0;
         if (categories) readCategories(categories->at(i), p + "categories[" + std::to_string(i) + "]", node);
+        if (node.split != Split::Numeric) numeric_ = false;
       }
       nodes_.push_back(node);
     }
@@ -225,11 +226,66 @@ class Trees {
   size_t leaf(size_t t, const double* x) const {
     const Node* base = &nodes_[roots_[t]];
     const Node* node = base;
+    if (numeric_) {
+      // Numeric splits only (most models): the same test as goesLeft(),
+      // written without a branch on the value. Which way a row goes is as
+      // good as random to the processor, and a wrong guess at each node was
+      // most of a forest's time; this way only reaching the leaf is guessed.
+      while (node->left >= 0) {
+        const double v = x[node->feature];
+        const bool left = (v <= node->threshold) | ((v != v) & node->missingLeft);
+        // right, or left where `left`: a mask, since the compiler turns
+        // `left ? a : b` back into a branch.
+        node = base + (node->right ^ ((node->left ^ node->right) & -static_cast<int32_t>(left)));
+      }
+      return static_cast<size_t>(node - base);
+    }
     while (node->left >= 0) node = base + (goesLeft(*node, x) ? node->left : node->right);
     return static_cast<size_t>(node - base);
   }
 
   const double* value(size_t t, size_t leaf) const { return &values_[(roots_[t] + leaf) * valueWidth_]; }
+
+  // Calls f(t, leaf(t, x)) for every tree, in order. Trees with numeric
+  // splits are walked kTogether at a time, a level of each per round: down
+  // one tree every step waits for the node before it to arrive from memory,
+  // and several trees' waits overlap. A tree already at its leaf stays
+  // there (the masks), so a round has no branch, and there are as many
+  // rounds as the deepest of the trees has levels.
+  template <typename F>
+  void forEachLeaf(const double* x, F&& f) const {
+    const size_t n = roots_.size();
+    if (!numeric_ || n == 1) {
+      for (size_t t = 0; t < n; ++t) f(t, leaf(t, x));
+      return;
+    }
+    const Node* nodes = nodes_.data();
+    for (size_t first = 0; first < n; first += kTogether) {
+      const size_t count = std::min(kTogether, n - first);
+      const Node* base[kTogether];
+      int32_t at[kTogether];
+      size_t rounds = 0;
+      for (size_t i = 0; i < count; ++i) {
+        base[i] = nodes + roots_[first + i];
+        at[i] = 0;
+        rounds = std::max(rounds, slots_[first + i]);
+      }
+      for (size_t r = 1; r < rounds; ++r) {
+        int32_t done = -1;  // all ones while every tree seen this round is at a leaf
+        for (size_t i = 0; i < count; ++i) {
+          const Node& node = base[i][at[i]];
+          const double v = x[node.feature];
+          const bool left = (v <= node.threshold) | ((v != v) & node.missingLeft);
+          const int32_t next = node.right ^ ((node.left ^ node.right) & -static_cast<int32_t>(left));
+          const int32_t leaf = node.left >> 31;  // all ones at a leaf
+          at[i] = (at[i] & leaf) | (next & ~leaf);
+          done &= leaf;
+        }
+        if (done) break;
+      }
+      for (size_t i = 0; i < count; ++i) f(first + i, static_cast<size_t>(at[i]));
+    }
+  }
 
   // decision_path's width: each tree's slot (its depth + 1), side by side.
   size_t pathWidth() const {
@@ -295,7 +351,9 @@ class Trees {
     return false;
   }
 
+  static constexpr size_t kTogether = 16;
   size_t valueWidth_;
+  bool numeric_ = true;  // no categorical split in any tree
   std::vector<Node> nodes_;
   std::vector<size_t> roots_;
   std::vector<size_t> slots_;  // per tree: its depth + 1
@@ -385,10 +443,10 @@ class ForestClassifier : public TreeModel {
       proba = scratch.data();
     }
     for (size_t k = 0; k < numClasses_; ++k) proba[k] = 0;
-    for (size_t t = 0; t < trees_.size(); ++t) {
-      const double* v = trees_.value(t, trees_.leaf(t, x));
+    trees_.forEachLeaf(x, [&](size_t t, size_t leaf) {
+      const double* v = trees_.value(t, leaf);
       for (size_t k = 0; k < numClasses_; ++k) proba[k] += v[k];
-    }
+    });
     const auto n = static_cast<double>(trees_.size());
     for (size_t k = 0; k < numClasses_; ++k) proba[k] /= n;
     if (m == Method::Predict) out[0] = static_cast<double>(argmax(proba, numClasses_));
@@ -425,7 +483,7 @@ class ForestRegressor : public TreeModel {
       return;
     }
     double sum = 0;
-    for (size_t t = 0; t < trees_.size(); ++t) sum += trees_.value(t, trees_.leaf(t, x))[0];
+    trees_.forEachLeaf(x, [&](size_t t, size_t leaf) { sum += trees_.value(t, leaf)[0]; });
     out[0] = sum / static_cast<double>(trees_.size());
   }
 
@@ -583,7 +641,16 @@ class Boosting : public TreeModel {
 
   void raw(const double* x, double* out) const {
     for (size_t k = 0; k < k_; ++k) out[k] = start_[k];
-    for (size_t st = 0; st < stages_; ++st) addStage(x, st, out);
+    // Every stage's trees in order, as addStage() adds them.
+    trees_.forEachLeaf(x, [&](size_t t, size_t leaf) {
+      const double v = trees_.value(t, leaf)[0];
+      if (hist_) {
+        out[t % k_] += v;
+      } else {
+        const double scaled = scale_ * v;
+        out[t % k_] += scaled;
+      }
+    });
   }
 
   // Stage `st`'s trees added to the raw values.
@@ -662,7 +729,7 @@ class IsolationForest : public TreeModel {
 
   void compute(Method m, const double* x, double* out) const override {
     double depths = 0;
-    for (size_t t = 0; t < trees_.size(); ++t) depths += trees_.value(t, trees_.leaf(t, x))[0];
+    trees_.forEachLeaf(x, [&](size_t t, size_t leaf) { depths += trees_.value(t, leaf)[0]; });
     // For a single training sample, sklearn sets the ratio to 1.
     const double ratio = denominator_ != 0 ? depths / denominator_ : 1.0;
     const double score = -std::pow(2.0, -ratio);
