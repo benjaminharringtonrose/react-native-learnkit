@@ -8,6 +8,16 @@
   ("Compatibility"). Every step kind has a section naming each of its fields, which a test
   now checks against the parity fixtures. The supported-models page describes the current
   release, without per-option version notes (the changelog has them).
+- Faster nearest neighbours: the Euclidean distance has a loop of its own in the search
+  over the stored points. 0.22's shared metric code had made that search 5 to 8% slower
+  (found by rerunning the phone benchmarks); it is now about a quarter faster than 0.21:
+  one row against 5,000 points takes 40 µs on a Pixel 7 (55 before 0.22) and 19 µs on an
+  iPhone 17 (24). For the k-neighbours and radius models, `LocalOutlierFactor`,
+  `NearestNeighbors`, the neighbour transformers, `Isomap` and `LocallyLinearEmbedding`;
+  the same bits.
+- The phone benchmarks, measured again on 0.22 (Pixel 7, iPhone 17, ONNX Runtime on both):
+  the rest is unchanged within the runs' spread. The native library is 1.99 MB per Android
+  ABI (1.7 MB before 0.22), just inside the 2 MB target.
 
 ## 0.22.0
 

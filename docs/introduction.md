@@ -22,7 +22,7 @@ const [pChurn, pStay] = model.predictProbaOne({ plan: 'pro', device: 'ios', tenu
 - **The same numbers as Python.** Outputs match scikit-learn within a tight tolerance, and transforms are bit-identical. Every supported step has parity fixtures in CI, and each exported file can carry a sample that the app checks on the device with [`selfTest()`](checking-parity.md).
 - **Your preprocessing comes along.** Scalers, `SimpleImputer`, `OneHotEncoder`, `OrdinalEncoder` and `ColumnTransformer` run as part of the pipeline. Rows are plain objects keyed by column name, with strings for categories and `null` for missing values, as in a pandas DataFrame.
 - **Fast.** One row through a `ColumnTransformer` and a 100-tree random forest takes about 6 µs on a Pixel 7 and 4 µs on an iPhone 17, so you can score on every keystroke. Large batches run off the JS thread on several cores. See [Compared with ONNX Runtime](compared-with-onnx.md).
-- **Small and safe.** A C++ core with no dependencies: the benchmark app's whole native library is 1.7 MB, against 36 MB for ONNX Runtime. Models are plain JSON: no pickles, so loading a file never runs code.
+- **Small and safe.** A C++ core with no dependencies: the benchmark app's whole native library is 2.0 MB, against 36 MB for ONNX Runtime. Models are plain JSON: no pickles, so loading a file never runs code.
 - **React Native first.** A pure C++ TurboModule for the New Architecture. It autolinks on iOS and Android and works in Expo development builds, and on react-native-web the same core runs as WebAssembly.
 
 ## What you can run
