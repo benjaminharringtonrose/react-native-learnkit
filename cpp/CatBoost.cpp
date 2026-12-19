@@ -1087,7 +1087,7 @@ class CatBoost : public Estimator {
   // The number of the leaf tree t sends the row to.
   size_t leafOf(const Tree& t, const uint32_t* bins) const {
     if (oblivious_) {
-      const Test* tests = &tests_[t.first];
+      const Test* tests = tests_.data() + t.first;
       size_t leaf = 0;
       for (uint32_t i = 0; i < t.count; ++i) leaf |= static_cast<size_t>(passes(tests[i], bins)) << i;
       return leaf;
