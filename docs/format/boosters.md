@@ -24,6 +24,11 @@ then what the runtime computes from them; the rules every step follows are under
 - `tree_info` (each tree's output)
 - optionally `gbtree_model_param.num_parallel_tree` and `weight_drop` (XGBoost 3.4 keeps DART
   weights here). The exporter keeps only these fields
+- or (0.22) `{"name": "gblinear", "model": {"weights": [...]}}`: `(num_feature + 1) * outputs`
+  float32 weights, `weights[feature * outputs + g]`, then each output's bias
+- `probabilities` (optional, 0.22): `true` for an `XGBClassifier` with `binary:hinge` or
+  `multi:softmax`, whose `predict_proba` is then the wrapper's (below); without it such a model
+  predicts classes only, as XGBoost's own file does
 
 **Output:** XGBoost's arithmetic, in float32: a feature is rounded to float32 and goes left when `x
 < split_condition`, a missing one by `default_left`. Each output starts at `base_score` turned into
@@ -39,6 +44,15 @@ as float32), added to every output. A multilabel `XGBClassifier` (classes `[0, 1
 `binary:logistic`): `predict_proba` each label's probability, `predict` 1 where it is above 0.5.
 `decision_function`: the margins before the transform (`output_margin=True`), one per output.
 `apply`: per tree, the number of the leaf it reaches, as XGBoost numbers nodes (`apply`).
+
+From 0.22, `gblinear`: each output is `psum = bias + base margin`, then `psum += x * w` for each
+feature in order, skipping missing ones, in float32 (XGBoost's `Pred`); no `apply`. The objectives
+the wrapper fits beyond those above: `binary:logitraw` (`predict` class 1 when the margin is above
+0.5, as `XGBClassifier` has it; no `predict_proba`), `binary:hinge` (`predict` class 1 when the
+margin is above 0; `predict_proba` `[1 - c, c]` of that class), `multi:softmax` (`predict` the
+largest margin, the first on a tie; `predict_proba` scipy's `softmax` of the float32 margins:
+`exp(m - max)` in float32, their float32 sum, each divided by it), `reg:quantileerror` with several
+`quantile_alpha` (an output each, sorted ascending), and `survival:cox` (`exp(m)`).
 
 ### `LGBMClassifier`, `LGBMRegressor`
 

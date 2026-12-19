@@ -19,6 +19,11 @@
   their libraries fit). `predict` is the raw score, one per row; the file's task is
   `regression`, without `score`, which for a ranker is a ranking metric over query groups.
   CatBoost's own JSON with a ranking loss loads as a `CatBoostRanker`.
+- XGBoost through the wrapper: `booster="gblinear"` (XGBoost's float32 sum, feature by feature;
+  no `apply`), `XGBClassifier` with `binary:logitraw`, `binary:hinge` and `multi:softmax`
+  (their `predict_proba` as the wrapper gives it, behind a new optional `probabilities` field
+  for the last two), and `XGBRegressor` with several quantiles (`reg:quantileerror`) and
+  `survival:cox`. XGBoost's own `gblinear` files load too.
 
 ## 0.21.0
 

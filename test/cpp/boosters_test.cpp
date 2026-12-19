@@ -404,6 +404,54 @@ void testBoosters20() {
       "leaf_const and num_features must have num_leaves values", "a leaf_const per leaf missing");
 }
 
+// gblinear (0.22): two features, weights then the bias; and the wrapper's
+// classifiers that predict classes.
+void testXGBoostLinear() {
+  std::printf("xgboost gblinear\n");
+  const double nan = std::nan("");
+  const auto linear = [](const std::string& weights, const std::string& numClass = "0",
+                         const std::string& objective = "reg:squarederror") {
+    return R"({"learner": {"learner_model_param": {"num_feature": "2", "num_class": ")" + numClass +
+           R"(", "base_score": "[5E-1]"}, "objective": {"name": ")" + objective +
+           R"("}, "gradient_booster": {"name": "gblinear", "model": {"weights": )" + weights + "}}}}";
+  };
+  auto m = load(linear("[0.1, 0.2, 0.3]"));
+  check(m->methods == std::vector<std::string>{"predict", "decision_function", "score"},
+        "gblinear: no apply, as it has no trees");
+  float psum = 0.3f + 0.5f;  // bias + base margin
+  psum += static_cast<float>(2.0) * 0.1f;
+  psum += static_cast<float>(0.7) * 0.2f;
+  check(sameValues(runRows(*m, Method::Predict, {2.0, 0.7}), {static_cast<double>(psum)}),
+        "gblinear: bias + base margin, then x * w in float32, feature by feature");
+  float skip = 0.3f + 0.5f;
+  skip += static_cast<float>(0.7) * 0.2f;
+  check(sameValues(runRows(*m, Method::Predict, {nan, 0.7}), {static_cast<double>(skip)}),
+        "gblinear: a missing feature adds nothing");
+  throwsWith([&] { load(linear("[0.1, 0.2]")); }, "weights' must have (num_feature + 1) * 1 values; it has 2",
+             "gblinear: too few weights");
+  throwsWith([&] { load(linear("[0.1, 0.2, 0.3, 0.4, 0.5, 0.6]", "3", "multi:softprob")); },
+             "weights' must have (num_feature + 1) * 3 values; it has 6", "gblinear: too few weights for the classes");
+  throwsWith([&] { load(linear("[0.1, null, 0.3]")); }, "model.weights[1]' must be a number",
+             "gblinear: a null weight");
+
+  // The wrapper's predict_proba for binary:hinge: offered only with "probabilities".
+  const std::string hinge = linear("[1, 0, -1]", "0", "binary:hinge");
+  const std::string probaOut =
+      "{\"task\": \"classification\", \"classes\": [0, 1], \"methods\": [\"predict\", \"predict_proba\"]}";
+  auto wrapped =
+      pipeline(2, "[{\"type\": \"XGBClassifier\", \"probabilities\": true, \"booster\": " + hinge + "}]", probaOut);
+  check(sameValues(runRows(*wrapped, Method::PredictProba, {2, 0, 0, 0}), {0, 1, 1, 0}) &&
+            sameValues(runRows(*wrapped, Method::Predict, {2, 0, 0, 0}), {1, 0}),
+        "binary:hinge through XGBClassifier: predict_proba [1 - class, class]");
+  throwsWith([&] { pipeline(2, "[{\"type\": \"XGBClassifier\", \"booster\": " + hinge + "}]", probaOut); },
+             "lists 'predict_proba', which this version of react-native-learnkit can't compute",
+             "binary:hinge without \"probabilities\" has no predict_proba");
+  auto own = load(hinge);
+  check(own->methods == std::vector<std::string>{"predict", "decision_function", "score"} &&
+            !supports(*own, Method::PredictProba),
+        "XGBoost's own binary:hinge file predicts classes only");
+}
+
 void testNativeModels() {
   std::printf("native models\n");
   // XGBoost's JSON as XGBoost saves it: a classifier named f0, f1, ...

@@ -2,7 +2,7 @@
 
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import OrdinalEncoder
+from sklearn.preprocessing import OrdinalEncoder, StandardScaler
 try:
     import xgboost
 except Exception:  # ImportError, or XGBoostError without OpenMP
@@ -14,7 +14,7 @@ except Exception:  # ImportError, or OSError without OpenMP
 
 from .data import (
     cancer, churn, churn_columns, churn_regression, diabetes, iris, missing_categories, multilabel,
-    pandas_categories, query_sizes, ranking, two_targets, unseen, unseen_categories, with_missing, with_nan,
+    pandas_categories, query_sizes, ranking, survival, two_targets, unseen, unseen_categories, with_missing, with_nan,
 )
 
 
@@ -38,6 +38,23 @@ def add_fixtures(add):
         add("xgb_classifier_multiclass", xgboost.XGBClassifier(**xgb), iris(), native="ubj")
         add("xgb_classifier_missing", xgboost.XGBClassifier(**xgb), with_missing())
         add("xgb_regressor", xgboost.XGBRegressor(**xgb), diabetes(), extra=with_nan, native="ubj")
+        # 0.22: the other objectives through the wrapper, and gblinear.
+        add("xgb_classifier_logitraw", xgboost.XGBClassifier(objective="binary:logitraw", **xgb), cancer(),
+            extra=with_nan)
+        add("xgb_classifier_hinge", xgboost.XGBClassifier(objective="binary:hinge", **xgb), cancer())
+        add("xgb_classifier_softmax", xgboost.XGBClassifier(objective="multi:softmax", **xgb), iris(), extra=with_nan)
+        add("xgb_regressor_quantiles",
+            xgboost.XGBRegressor(objective="reg:quantileerror", quantile_alpha=[0.1, 0.5, 0.9], **xgb), diabetes(),
+            extra=with_nan)
+        add("xgb_regressor_cox", xgboost.XGBRegressor(objective="survival:cox", **xgb), survival(), extra=with_nan)
+        linear = dict(booster="gblinear", n_estimators=40, random_state=0)
+        add("xgb_gblinear", xgboost.XGBRegressor(**linear), diabetes(), extra=with_nan, native="json")
+        add("xgb_gblinear_coord_descent",
+            xgboost.XGBRegressor(updater="coord_descent", feature_selector="greedy", top_k=4, **linear), diabetes())
+        add("xgb_gblinear_binary", make_pipeline(StandardScaler(), xgboost.XGBClassifier(**linear)), cancer(),
+            extra=with_nan)
+        add("xgb_gblinear_multiclass", xgboost.XGBClassifier(**linear), iris(), extra=with_nan, native="ubj")
+        add("xgb_gblinear_poisson", xgboost.XGBRegressor(objective="count:poisson", **linear), diabetes())
         # Rankers (0.22): predict is the objective's raw score.
         graded, query = ranking()
         add("xgb_ranker_ndcg", xgboost.XGBRanker(**xgb), graded, extra=with_nan, fit={"qid": query})

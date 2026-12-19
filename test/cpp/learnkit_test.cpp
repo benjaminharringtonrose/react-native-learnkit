@@ -84,6 +84,7 @@ int main(int argc, char** argv) {
       testBoosters();
       testCatBoost();
       testNativeModels();
+      testXGBoostLinear();
       if (argc >= 3) testFixtures(argv[2], true);
       if (argc >= 4) testLibrary(argv[3], true);
       if (argc >= 5) testCompat(argv[4]);
