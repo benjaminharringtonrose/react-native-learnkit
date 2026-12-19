@@ -57,7 +57,10 @@ def unwrapped(step):
         name = type(step).__name__
         if name in SEARCHES:
             if not hasattr(step, "best_estimator_"):
-                raise ExportError(f"{name} was fitted with refit=False, so it has no best_estimator_ to export")
+                raise ExportError(
+                    f"{name} was fitted with refit=False, so it has no best_estimator_ to export",
+                    reason="not_recorded",
+                )
             step = step.best_estimator_
         elif name == "FrozenEstimator":
             step = step.estimator
@@ -104,11 +107,14 @@ def _branch_steps(owner, name, steps):
         if fn is None or not hasattr(inner, "transform") or predicts:
             raise ExportError(
                 f"{owner} transformer {name!r} step {k} ({type(inner).__name__}) is not supported by "
-                f"learnkit-export; supported steps: {', '.join(supported_steps())}"
+                f"learnkit-export; supported steps: {', '.join(supported_steps())}", reason="python_code"
             )
         doc = fn(inner)
         if doc.get("transform", True) is None:
-            raise ExportError(f"{owner} transformer {name!r} step {k} ({type(inner).__name__}) has no transform")
+            raise ExportError(
+                f"{owner} transformer {name!r} step {k} ({type(inner).__name__}) has no transform",
+                reason="invalid",
+            )
         docs.append(doc)
     return docs
 
@@ -157,7 +163,7 @@ def _feature_union(step):
             branch["weight"] = weight
         transformers.append(branch)
     if not transformers:
-        raise ExportError("FeatureUnion drops every transformer, so it outputs no columns")
+        raise ExportError("FeatureUnion drops every transformer, so it outputs no columns", reason="invalid")
     return {"type": "FeatureUnion", "transformers": transformers}
 
 

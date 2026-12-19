@@ -21,7 +21,7 @@ def _normalizer(step):
     # transform: x = x / norm(x) per row; "max" is exact, "l1" and "l2" match
     # within the parity tolerance (numpy's sum order depends on the machine).
     if step.norm not in ("l1", "l2", "max"):
-        raise ExportError(f"Normalizer(norm={step.norm!r}) is not supported; use 'l1', 'l2' or 'max'")
+        raise ExportError(f"Normalizer(norm={step.norm!r}) is not supported; use 'l1', 'l2' or 'max'", reason="invalid")
     return {"type": "Normalizer", "norm": step.norm}
 
 
@@ -32,7 +32,10 @@ def _kbins_discretizer(step):
     encode = "ordinal" if step.encode == "ordinal" else "onehot"
     dtype = getattr(step, "dtype", None)
     if dtype not in (None, np.float64, np.float32):
-        raise ExportError(f"KBinsDiscretizer(dtype={dtype!r}) is not supported; use None, np.float64 or np.float32")
+        raise ExportError(
+            f"KBinsDiscretizer(dtype={dtype!r}) is not supported; use None, np.float64 or np.float32",
+            reason="invalid",
+        )
     return {
         "type": "KBinsDiscretizer",
         "bin_edges": [_floats(e, f"KBinsDiscretizer.bin_edges_[{j}]") for j, e in enumerate(step.bin_edges_)],
@@ -90,7 +93,7 @@ def _polynomial_features(step):
     if got.shape != step.powers_.shape or not np.array_equal(got, step.powers_):
         raise ExportError(
             f"PolynomialFeatures in scikit-learn {sklearn_version()} orders its terms in a way this exporter "
-            "doesn't know; please report it"
+            "doesn't know; please report it", reason="unmatchable"
         )
     return {"type": "PolynomialFeatures", "terms": terms, "output": output}
 
@@ -135,7 +138,7 @@ def selector_support(step):
     name = type(step).__name__
     support = [int(j) for j in step.get_support(indices=True)]
     if not support:
-        raise ExportError(f"{name} keeps no columns; scikit-learn would output an empty array")
+        raise ExportError(f"{name} keeps no columns; scikit-learn would output an empty array", reason="invalid")
     return support
 
 
@@ -239,7 +242,7 @@ def _numpy_function(fn, what):
     raise ExportError(
         f"{what} {getattr(fn, '__name__', fn)!r} is Python code the runtime can't run; supported: None, an "
         "element-wise numpy function (" + ", ".join(f"np.{v}" for v in dict.fromkeys(NUMPY_FUNCTIONS.values()))
-        + ") or scipy.special.expit or logit"
+        + ") or scipy.special.expit or logit", reason="python_code"
     )
 
 
@@ -247,7 +250,7 @@ def _numpy_function(fn, what):
 def _function_transformer(step):
     # Only identity FunctionTransformers are dropped before this (is_identity).
     if step.kw_args or step.inv_kw_args:
-        raise ExportError("FunctionTransformer with kw_args or inv_kw_args isn't supported")
+        raise ExportError("FunctionTransformer with kw_args or inv_kw_args isn't supported", reason="python_code")
     return {
         "type": "FunctionTransformer",
         "func": _numpy_function(step.func, "FunctionTransformer func"),

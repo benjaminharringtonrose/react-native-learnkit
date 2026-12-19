@@ -34,7 +34,10 @@ def _gp_kernel(kernel, name):
         nu = float(kernel.nu)
         # Other values (0.22): through the Bessel function, up to 100.
         if not math.isinf(nu) and not 0 < nu <= 100:
-            raise ExportError(f"{name}: Matern(nu={kernel.nu!r}) is not supported: use a nu up to 100, or inf")
+            raise ExportError(
+                f"{name}: Matern(nu={kernel.nu!r}) is not supported: use a nu up to 100, or inf",
+                reason="limit",
+            )
         return {"kind": "matern", "length_scale": scales, "nu": None if math.isinf(nu) else nu}
     if isinstance(kernel, k.RBF):
         return {"kind": "rbf", "length_scale": scales}
@@ -46,7 +49,7 @@ def _gp_kernel(kernel, name):
                 "periodicity": _float(kernel.periodicity, f"{name} periodicity")}
     raise ExportError(
         f"{name}: kernel {type(kernel).__name__} is not supported; use RBF, Matern, RationalQuadratic, "
-        "ExpSineSquared, DotProduct, ConstantKernel, WhiteKernel and their sums, products and powers"
+        "ExpSineSquared, DotProduct, ConstantKernel, WhiteKernel and their sums, products and powers", reason="not_yet"
     )
 
 
@@ -58,7 +61,10 @@ def _lower_rows(L, what, name):
 
 def _gp_points(X, name):
     if sp.issparse(X) or np.asarray(X).dtype.kind not in "fiub":
-        raise ExportError(f"{name} was fitted on non-numeric or sparse data; the runtime takes dense numeric rows")
+        raise ExportError(
+            f"{name} was fitted on non-numeric or sparse data; the runtime takes dense numeric rows",
+            reason="invalid",
+        )
     return _matrix(np.asarray(X, dtype=np.float64), f"{name}.X_train_", name)
 
 
@@ -68,7 +74,7 @@ def _gaussian_process_regressor(step):
     # return_cov through v = L_^-1 k(x, X_train_).
     name = "GaussianProcessRegressor"
     if not hasattr(step, "X_train_"):
-        raise ExportError(f"{name} is not fitted")
+        raise ExportError(f"{name} is not fitted", reason="invalid")
     alpha = np.asarray(step.alpha_, dtype=np.float64)
     if alpha.ndim == 1:
         alpha = alpha[:, np.newaxis]
@@ -109,6 +115,6 @@ def _gaussian_process_classifier(step):
     else:
         raise ExportError(
             f"{name}(multi_class={step.multi_class!r}) is not supported: one_vs_one has no predict_proba; use "
-            "one_vs_rest"
+            "one_vs_rest", reason="not_yet"
         )
     return {"type": name, "estimators": [_laplace(e, name) for e in estimators]}

@@ -182,7 +182,7 @@ def _unicode_version():
         raise ExportError(
             f"this Python has Unicode {version}, but the runtime splits text by Unicode {UNICODE_VERSIONS[0]} to "
             f"{UNICODE_VERSIONS[-1]} (Python 3.10 to 3.14); export with one of those Pythons, the one the model "
-            "was trained with, or with a newer learnkit-export"
+            "was trained with, or with a newer learnkit-export", reason="limit"
         )
     return version
 
@@ -199,38 +199,51 @@ def _word_analyzer(step):
     name = type(step).__name__
     if callable(step.analyzer):
         raise ExportError(f"{name}(analyzer=...) is Python code, which the runtime can't run: use 'word', 'char' or "
-                          "'char_wb'")
+                          "'char_wb'", reason="python_code")
     if step.analyzer not in ANALYZERS:
-        raise ExportError(f"{name}(analyzer={step.analyzer!r}) is not supported: use 'word', 'char' or 'char_wb'")
+        raise ExportError(
+            f"{name}(analyzer={step.analyzer!r}) is not supported: use 'word', 'char' or 'char_wb'",
+            reason="invalid",
+        )
     # scikit-learn's character analyzers use neither the tokenizer, the token
     # pattern nor the stop words.
     words = step.analyzer == "word"
     for param in ("preprocessor", "tokenizer") if words else ("preprocessor",):
         if getattr(step, param) is not None:
             raise ExportError(
-                f"{name}({param}=...) is Python code, which the runtime can't run: use the default {param}"
+                f"{name}({param}=...) is Python code, which the runtime can't run: use the default {param}",
+                reason="python_code",
             )
     if callable(step.strip_accents):
         raise ExportError(f"{name}(strip_accents=...) is Python code, which the runtime can't run: use 'unicode' or "
-                          "'ascii'")
+                          "'ascii'", reason="python_code")
     if step.strip_accents not in (None, "unicode", "ascii"):
-        raise ExportError(f"{name}(strip_accents={step.strip_accents!r}) is not supported: use 'unicode' or 'ascii'")
+        raise ExportError(
+            f"{name}(strip_accents={step.strip_accents!r}) is not supported: use 'unicode' or 'ascii'",
+            reason="invalid",
+        )
     # From 0.22 (schema_version 5); written only when set, so other files
     # still load in older runtimes.
     accents = {"strip_accents": step.strip_accents} if step.strip_accents else {}
     if step.input != "content":
-        raise ExportError(f"{name}(input={step.input!r}) is not supported: the app passes the text itself")
+        raise ExportError(
+            f"{name}(input={step.input!r}) is not supported: the app passes the text itself",
+            reason="limit",
+        )
     problem = token_pattern_problem(step.token_pattern) if words else None
     if problem:
         raise ExportError(
             f"{name}(token_pattern={step.token_pattern!r}) is not supported: {problem}. The runtime runs a subset "
             "of re: \\b, literals, ., \\w \\d \\s and their negations, sets [...] and greedy repeats, in "
-            "alternatives"
+            "alternatives", reason="not_yet"
         )
     lo, hi = step.ngram_range
     if not 1 <= lo <= hi <= 32:
         unit = "words" if words else "characters"
-        raise ExportError(f"{name}(ngram_range={step.ngram_range!r}): the runtime takes n-grams of 1 to 32 {unit}")
+        raise ExportError(
+            f"{name}(ngram_range={step.ngram_range!r}): the runtime takes n-grams of 1 to 32 {unit}",
+            reason="limit",
+        )
     if not words:
         return {
             "analyzer": step.analyzer,
@@ -256,7 +269,7 @@ def _vocabulary(step):
     for term, index in step.vocabulary_.items():
         terms[int(index)] = str(term)
     if any(t is None for t in terms):
-        raise ExportError(f"{type(step).__name__}.vocabulary_ has gaps in its indices")
+        raise ExportError(f"{type(step).__name__}.vocabulary_ has gaps in its indices", reason="invalid")
     return terms
 
 
@@ -265,7 +278,7 @@ def _vectorizer_dtype(step):
     be rounded to it, which the runtime (float64) doesn't do."""
     dtype = np.dtype(step.dtype)
     if np.issubdtype(dtype, np.floating) and dtype != np.float64:
-        raise ExportError(f"{type(step).__name__}(dtype={dtype.name}) is not supported: use float64")
+        raise ExportError(f"{type(step).__name__}(dtype={dtype.name}) is not supported: use float64", reason="not_yet")
 
 
 @register("CountVectorizer")
@@ -282,7 +295,7 @@ def _count_vectorizer(step):
 def _tfidf_weights(step, name):
     """TfidfTransformer's settings: idf_ (with use_idf), norm, sublinear_tf."""
     if step.norm not in (None, "l1", "l2"):
-        raise ExportError(f"{name}(norm={step.norm!r}) is not supported: use 'l1', 'l2' or None")
+        raise ExportError(f"{name}(norm={step.norm!r}) is not supported: use 'l1', 'l2' or None", reason="invalid")
     return {
         "idf": _floats(step.idf_, f"{name}.idf_") if step.use_idf else None,
         "norm": step.norm,
@@ -293,13 +306,19 @@ def _tfidf_weights(step, name):
 @register("HashingVectorizer")
 def _hashing_vectorizer(step):
     if np.dtype(step.dtype) != np.float64:
-        raise ExportError(f"HashingVectorizer(dtype={np.dtype(step.dtype).name}) is not supported: use float64")
+        raise ExportError(
+            f"HashingVectorizer(dtype={np.dtype(step.dtype).name}) is not supported: use float64",
+            reason="not_yet",
+        )
     if step.n_features > MAX_HASH_FEATURES:
         raise ExportError(
             f"HashingVectorizer(n_features={step.n_features}) is not supported: the runtime takes at most "
-            f"{MAX_HASH_FEATURES} (2**20)")
+            f"{MAX_HASH_FEATURES} (2**20)", reason="limit")
     if step.norm not in (None, "l1", "l2"):
-        raise ExportError(f"HashingVectorizer(norm={step.norm!r}) is not supported: use 'l1', 'l2' or None")
+        raise ExportError(
+            f"HashingVectorizer(norm={step.norm!r}) is not supported: use 'l1', 'l2' or None",
+            reason="invalid",
+        )
     return {
         "type": "HashingVectorizer",
         **_word_analyzer(step),
@@ -315,14 +334,17 @@ def _feature_hasher(step):
     # 0.20. Its input column is a "hashed" feature: what FeatureHasher takes
     # per row, which the runtime hashes as _hashing_fast does.
     if np.dtype(step.dtype) != np.float64:
-        raise ExportError(f"FeatureHasher(dtype={np.dtype(step.dtype).name}) is not supported: use float64")
+        raise ExportError(
+            f"FeatureHasher(dtype={np.dtype(step.dtype).name}) is not supported: use float64",
+            reason="not_yet",
+        )
     if step.n_features > MAX_HASH_FEATURES:
         raise ExportError(
             f"FeatureHasher(n_features={step.n_features}) is not supported: the runtime takes at most "
-            f"{MAX_HASH_FEATURES} (2**20)"
+            f"{MAX_HASH_FEATURES} (2**20)", reason="limit"
         )
     if step.input_type not in ("dict", "pair", "string"):
-        raise ExportError(f"FeatureHasher(input_type={step.input_type!r}) is not supported")
+        raise ExportError(f"FeatureHasher(input_type={step.input_type!r}) is not supported", reason="invalid")
     return {
         "type": "FeatureHasher",
         "n_features": int(step.n_features),

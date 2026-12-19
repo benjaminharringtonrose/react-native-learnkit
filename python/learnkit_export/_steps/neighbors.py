@@ -34,7 +34,7 @@ def _metric_params(name, metric, params, width):
         if v is None:
             raise ExportError(
                 f"{name}(metric='seuclidean') needs metric_params={{'V': ...}}: without it scikit-learn takes the "
-                "variances of each call's rows, which depend on the batch"
+                "variances of each call's rows, which depend on the batch", reason="unmatchable"
             )
         return {"V": _floats(np.asarray(v, dtype=np.float64).ravel(), f"{name} V")}
     if metric == "mahalanobis":
@@ -42,14 +42,17 @@ def _metric_params(name, metric, params, width):
         if vi is None and v is None:
             raise ExportError(
                 f"{name}(metric='mahalanobis') needs metric_params with 'V' or 'VI': without them scikit-learn "
-                "takes the covariance of each call's rows, which depends on the batch"
+                "takes the covariance of each call's rows, which depends on the batch", reason="unmatchable"
             )
         vi = np.linalg.inv(v) if vi is None else np.asarray(vi, dtype=np.float64)
         if vi.shape != (width, width):
-            raise ExportError(f"{name}: VI must be {width} x {width}")
+            raise ExportError(f"{name}: VI must be {width} x {width}", reason="invalid")
         return {"VI": [_floats(r, f"{name} VI") for r in vi]}
     if metric == "haversine" and width != 2:
-        raise ExportError(f"{name}(metric='haversine') needs 2 columns (latitude, longitude in radians)")
+        raise ExportError(
+            f"{name}(metric='haversine') needs 2 columns (latitude, longitude in radians)",
+            reason="invalid",
+        )
     return {}
 
 
@@ -57,13 +60,16 @@ def _neighbors_base(step):
     name = type(step).__name__
     weights = getattr(step, "weights", "uniform") or "uniform"
     if callable(weights) or weights not in ("uniform", "distance"):
-        raise ExportError(f"{name}(weights={step.weights!r}) is not supported: use 'uniform' or 'distance'")
+        raise ExportError(
+            f"{name}(weights={step.weights!r}) is not supported: use 'uniform' or 'distance'",
+            reason="python_code",
+        )
     metric = step.effective_metric_
     params = {k: v for k, v in (step.effective_metric_params_ or {}).items() if v is not None}
     if callable(metric) or metric not in _METRICS:
         raise ExportError(
             f"{name}(metric={step.metric!r}) is not supported: use 'euclidean', 'manhattan', 'chebyshev', "
-            "'minkowski', 'cosine', 'seuclidean', 'mahalanobis' or 'haversine'"
+            "'minkowski', 'cosine', 'seuclidean', 'mahalanobis' or 'haversine'", reason="not_yet"
         )
     metric = _METRICS[metric]
     extra = _metric_params(name, metric, params, step._fit_X.shape[1])
@@ -78,9 +84,12 @@ def _neighbors_base(step):
         elif math.isinf(p):
             metric = "chebyshev"
     if metric == "minkowski" and not p >= 1:
-        raise ExportError(f"{name}(p={p!r}) is not supported: Minkowski distances need p >= 1")
+        raise ExportError(f"{name}(p={p!r}) is not supported: Minkowski distances need p >= 1", reason="not_yet")
     if params:
-        raise ExportError(f"{name}(metric_params={step.metric_params!r}) is not supported (no weighted metrics)")
+        raise ExportError(
+            f"{name}(metric_params={step.metric_params!r}) is not supported (no weighted metrics)",
+            reason="not_yet",
+        )
     # Fitted on a sparse matrix (0.22): the points written densely.
     # Fitted on float32 data (0.22): the points are exact as float64, and
     # scikit-learn computes the distances in float64.
@@ -102,7 +111,10 @@ def _neighbors_base(step):
     else:
         n = step._fit_X.shape[0]
         if step.n_neighbors > n:
-            raise ExportError(f"{name}(n_neighbors={step.n_neighbors}) asks for more neighbours than its {n} points")
+            raise ExportError(
+                f"{name}(n_neighbors={step.n_neighbors}) asks for more neighbours than its {n} points",
+                reason="invalid",
+            )
         doc["n_neighbors"] = int(step.n_neighbors)
     return doc
 
@@ -118,7 +130,7 @@ def _neighbors_transformer(step):
         if step.n_neighbors + 1 > n:
             raise ExportError(
                 f"KNeighborsTransformer(n_neighbors={step.n_neighbors}, mode='distance') asks for "
-                f"{step.n_neighbors + 1} neighbours of its {n} points"
+                f"{step.n_neighbors + 1} neighbours of its {n} points", reason="invalid"
             )
         doc["n_neighbors"] = int(step.n_neighbors) + 1
     return doc
@@ -181,7 +193,10 @@ def _nearest_centroid(step):
     # np.isclose decides in NearestCentroid.predict), else the largest score.
     metric = step.metric
     if metric not in ("euclidean", "manhattan"):
-        raise ExportError(f"NearestCentroid metric={metric!r} isn't supported (euclidean and manhattan are)")
+        raise ExportError(
+            f"NearestCentroid metric={metric!r} isn't supported (euclidean and manhattan are)",
+            reason="invalid",
+        )
     prior = np.asarray(step.class_prior_, dtype=float)
     return {
         "type": "NearestCentroid",
@@ -195,7 +210,7 @@ def _nearest_centroid(step):
 
 def _plain_label(value):
     if isinstance(value, (bool, np.bool_)):
-        raise ExportError(f"outlier_label {value!r}: boolean labels aren't supported")
+        raise ExportError(f"outlier_label {value!r}: boolean labels aren't supported", reason="not_yet")
     if isinstance(value, (np.integer, int)):
         return int(value)
     if isinstance(value, (np.floating, float)):
@@ -224,7 +239,7 @@ def _neighbors_classifier(step, output=None):
             elif output is not None:
                 raise ExportError(
                     f"{name}(outlier_label={step.outlier_label!r}) with several outputs must be one of each "
-                    "output's classes"
+                    "output's classes", reason="not_yet"
                 )
             else:
                 # Not a class (0.22): predict gives it, so output.classes ends
@@ -240,7 +255,10 @@ def _neighbors_regressor(step):
     name = type(step).__name__
     y = np.asarray(step._y)
     if y.ndim > 1:
-        raise ExportError(f"{name} fitted on several targets (or a 2-D y) is not supported: fit it on a 1-D y")
+        raise ExportError(
+            f"{name} fitted on several targets (or a 2-D y) is not supported: fit it on a 1-D y",
+            reason="not_yet",
+        )
     _refuse_float32(step, y, "scikit-learn then averages the targets in float32")
     doc = _neighbors_base(step)
     doc["targets"] = _floats(y, f"{name} training targets")
@@ -252,7 +270,7 @@ def _local_outlier_factor(step):
     if not step.novelty:
         raise ExportError(
             "LocalOutlierFactor(novelty=False) has no predict for new rows: fit it with novelty=True "
-            "(scikit-learn's fit_predict labels only the training data)"
+            "(scikit-learn's fit_predict labels only the training data)", reason="training_only"
         )
     doc = _neighbors_base(step)
     k = step.n_neighbors_

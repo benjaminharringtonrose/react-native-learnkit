@@ -36,7 +36,7 @@ def _mlp_classifier(step):
     if step._label_binarizer.y_type_ not in ("binary", "multiclass", "multilabel-indicator"):
         raise ExportError(
             f"MLPClassifier fitted on {step._label_binarizer.y_type_} targets is not supported: "
-            "fit it on one column of class labels"
+            "fit it on one column of class labels", reason="not_yet"
         )
     return _mlp(step)
 

@@ -55,14 +55,17 @@ def _input_flags(step):
 
 def _single_output(step):
     if getattr(step, "n_outputs_", 1) != 1:
-        raise ExportError(f"{type(step).__name__} was fitted on {step.n_outputs_} targets; multi-output isn't supported")
+        raise ExportError(
+            f"{type(step).__name__} was fitted on {step.n_outputs_} targets; multi-output isn't supported",
+            reason="not_yet",
+        )
 
 
 def _thresholds(values, name):
     """Split thresholds; an infinite one is written as "inf" or "-inf"."""
     values = np.asarray(values, dtype=np.float64)
     if np.isnan(values).any():
-        raise ExportError(f"{name} has NaN thresholds")
+        raise ExportError(f"{name} has NaN thresholds", reason="invalid")
     return [("inf" if v > 0 else "-inf") if math.isinf(v) else float(v) for v in values.tolist()]
 
 
@@ -105,7 +108,10 @@ def _tree(tree, values, name, keep_missing=True, position=None):
             elif kind in (_SPLIT_LEAF, _SPLIT_NUMERIC):
                 categories.append(None)
             else:
-                raise ExportError(f"{name} node {i} has split kind {kind}, which learnkit-export doesn't know")
+                raise ExportError(
+                    f"{name} node {i} has split kind {kind}, which learnkit-export doesn't know",
+                    reason="unmatchable",
+                )
             if kind in (_SPLIT_BITSET, _SPLIT_HASH):
                 threshold[i] = 0.0  # not read for a categorical split
         doc["categories"] = categories
@@ -174,7 +180,7 @@ _BOOST_PROBA = {"HalfBinomialLoss": "logistic", "ExponentialLoss": "exponential"
 def _boost_proba(step):
     loss = type(step._loss).__name__
     if loss not in _BOOST_PROBA:
-        raise ExportError(f"{type(step).__name__} with loss {loss} isn't supported")
+        raise ExportError(f"{type(step).__name__} with loss {loss} isn't supported", reason="invalid")
     return _BOOST_PROBA[loss]
 
 
@@ -227,12 +233,12 @@ def _init_estimator(step, name):
     if isinstance(step.init_, Pipeline):
         raise ExportError(
             f"{name} with a Pipeline as init isn't supported: scikit-learn runs it on float32 rows, so its "
-            "transformers compute in float32; use a single estimator"
+            "transformers compute in float32; use a single estimator", reason="not_yet"
         )
     if is_classifier(step):
         loss = type(step._loss).__name__
         if loss not in _INIT_LINKS:
-            raise ExportError(f"{name} with loss {loss} and an init estimator isn't supported")
+            raise ExportError(f"{name} with loss {loss} and an init estimator isn't supported", reason="invalid")
         nested = _nested_pipeline(name, "init", step.init_, "classification", len(step.classes_))
         link = _INIT_LINKS[loss]
     else:
@@ -294,7 +300,7 @@ def _hist_gradient_boosting(step):
         links = {"IdentityLink": "identity", "LogLink": "log"}
         link = type(step._loss.link).__name__
         if link not in links:
-            raise ExportError(f"{name} with loss {step.loss!r} isn't supported")
+            raise ExportError(f"{name} with loss {step.loss!r} isn't supported", reason="invalid")
         doc["link"] = links[link]
     return _with_preprocessor(pre_doc, doc)
 

@@ -121,7 +121,7 @@ def ensemble_members(step):
         names = [n for n, e in step.estimators if not _is_drop(e)]
         pairs = list(zip(names, step.estimators_))
     if len(pairs) != len(step.estimators_):
-        raise ExportError(f"{type(step).__name__}: can't match its fitted estimators to their names")
+        raise ExportError(f"{type(step).__name__}: can't match its fitted estimators to their names", reason="invalid")
     return pairs
 
 
@@ -135,33 +135,37 @@ def _nested_pipeline(owner, name, est, task, classes=None, labels=None):
     est = _unfrozen(est)
     steps = with_final_estimator(flatten(est))
     if not steps:
-        raise ExportError(f"{owner} estimator {name!r} has no steps")
+        raise ExportError(f"{owner} estimator {name!r} has no steps", reason="invalid")
     docs = []
     for k, inner in enumerate(steps):
         fn = exporter_for(inner)
         if fn is None:
             raise ExportError(
                 f"{owner} estimator {name!r} step {k} ({type(inner).__name__}) is not supported by learnkit-export; "
-                f"supported steps: {', '.join(supported_steps())}"
+                f"supported steps: {', '.join(supported_steps())}", reason="python_code"
             )
         docs.append(fn(inner))
     if docs and "outlier_label" in docs[-1]:
         raise ExportError(
-            f"{owner} estimator {name!r}: a RadiusNeighborsClassifier's outlier_label must be one of its classes here"
+            f"{owner} estimator {name!r}: a RadiusNeighborsClassifier's outlier_label must be one of its classes here",
+            reason="not_yet",
         )
     final = steps[-1]
     if task == "classification":
         if not is_classifier(final):
-            raise ExportError(f"{owner} estimator {name!r} ({type(final).__name__}) is not a classifier")
+            raise ExportError(
+                f"{owner} estimator {name!r} ({type(final).__name__}) is not a classifier",
+                reason="invalid",
+            )
         got = np.asarray(final.classes_)
         encoded = len(got) == classes and np.array_equal(got, np.arange(classes))
         if not encoded and not (labels is not None and np.array_equal(got, np.asarray(labels))):
             raise ExportError(
                 f"{owner} estimator {name!r} has classes {got.tolist()!r}, not the ensemble's encoded labels "
-                f"0 to {classes - 1}"
+                f"0 to {classes - 1}", reason="invalid"
             )
     elif not is_regressor(final):
-        raise ExportError(f"{owner} estimator {name!r} ({type(final).__name__}) is not a regressor")
+        raise ExportError(f"{owner} estimator {name!r} ({type(final).__name__}) is not a regressor", reason="invalid")
     return {"name": str(name), "steps": docs}
 
 
@@ -191,7 +195,7 @@ def _stacking(step, task):
     methods = [m for m in step.stack_method_ if m != "drop"]
     pairs = ensemble_members(step)
     if len(methods) != len(pairs):
-        raise ExportError(f"{owner}: can't match stack_method_ to its estimators")
+        raise ExportError(f"{owner}: can't match stack_method_ to its estimators", reason="invalid")
     classes = len(step.classes_) if task == "classification" else None
     members = []
     for (name, est), method in zip(pairs, methods):
@@ -202,7 +206,10 @@ def _stacking(step, task):
     final = _nested_pipeline(owner, "final_estimator", step.final_estimator_, task, classes)
     del final["name"]
     if step.passthrough and any(k == "category" for k in (inputs.input_kinds(step) or [])):
-        raise ExportError(f"{owner} passes its input through to the final estimator, which needs numbers")
+        raise ExportError(
+            f"{owner} passes its input through to the final estimator, which needs numbers",
+            reason="invalid",
+        )
     return {
         "type": owner,
         "stack_methods": methods,
@@ -232,7 +239,10 @@ def _one_vs_rest(step):
     members = []
     for name, est in zip([str(c) for c in step.classes_], step.estimators_):
         if type(est).__name__ == "_ConstantPredictor":
-            raise ExportError(f"OneVsRestClassifier: class {name!r} was constant in training; it has no model to export")
+            raise ExportError(
+                f"OneVsRestClassifier: class {name!r} was constant in training; it has no model to export",
+                reason="not_yet",
+            )
         members.append(_nested_pipeline("OneVsRestClassifier", name, est, "classification", 2))
     response = "decision_function" if hasattr(step.estimators_[0], "decision_function") else "predict_proba"
     doc = {"type": "OneVsRestClassifier", "response": response, "estimators": members}
@@ -253,7 +263,10 @@ def _output_code(step):
     members = []
     for i, est in enumerate(step.estimators_):
         if type(est).__name__ == "_ConstantPredictor":
-            raise ExportError(f"OutputCodeClassifier: code-book column {i} was constant in training; it has no model to export")
+            raise ExportError(
+                f"OutputCodeClassifier: code-book column {i} was constant in training; it has no model to export",
+                reason="not_yet",
+            )
         labels = np.asarray(_unfrozen(est).classes_)
         members.append(_nested_pipeline("OutputCodeClassifier", str(i), est, "classification", 2, labels=labels))
     response = "decision_function" if hasattr(step.estimators_[0], "decision_function") else "predict_proba"
@@ -279,13 +292,16 @@ def _one_vs_one(step):
     # One binary member per pair (i, j), i < j, fitted on 0 (class i) and 1
     # (class j). Scores as OneVsRestClassifier's (multiclass._predict_binary).
     if getattr(step, "pairwise_indices_", None) is not None:
-        raise ExportError("OneVsOneClassifier with a precomputed kernel isn't supported")
+        raise ExportError("OneVsOneClassifier with a precomputed kernel isn't supported", reason="python_code")
     classes = [str(c) for c in step.classes_]
     pairs = [(a, b) for i, a in enumerate(classes) for b in classes[i + 1 :]]
     members = []
     for (a, b), est in zip(pairs, step.estimators_):
         if type(est).__name__ == "_ConstantPredictor" or not hasattr(est, "classes_"):
-            raise ExportError(f"OneVsOneClassifier: the member for classes {a!r} and {b!r} isn't a classifier")
+            raise ExportError(
+                f"OneVsOneClassifier: the member for classes {a!r} and {b!r} isn't a classifier",
+                reason="invalid",
+            )
         members.append(_nested_pipeline("OneVsOneClassifier", f"{a} vs {b}", est, "classification", 2))
     response = "decision_function" if hasattr(step.estimators_[0], "decision_function") else "predict_proba"
     return {"type": "OneVsOneClassifier", "response": response, "estimators": members}
@@ -307,19 +323,26 @@ def _calibrated_classifier(step):
         method = cc.method
         if method not in ("sigmoid", "isotonic", "temperature"):
             raise ExportError(
-                f"CalibratedClassifierCV: method={method!r} isn't supported (sigmoid, isotonic and temperature are)"
+                f"CalibratedClassifierCV: method={method!r} isn't supported (sigmoid, isotonic and temperature are)",
+                reason="invalid",
             )
         est = _unfrozen(cc.estimator)
         response = next((m for m in order if hasattr(est, m)), None)
         if response is None:
-            raise ExportError("CalibratedClassifierCV: the classifier has neither decision_function nor predict_proba")
+            raise ExportError(
+                "CalibratedClassifierCV: the classifier has neither decision_function nor predict_proba",
+                reason="invalid",
+            )
         member_classes = np.asarray(est.classes_)
         if method == "temperature" and np.array_equal(member_classes, np.arange(len(outer))):
             index = np.arange(len(outer))  # fitted on the encoded labels
         else:
             index = np.searchsorted(outer, member_classes)
             if np.any(index >= len(outer)) or not np.array_equal(outer[np.minimum(index, len(outer) - 1)], member_classes):
-                raise ExportError("CalibratedClassifierCV: a calibrated classifier has classes the model doesn't")
+                raise ExportError(
+                    "CalibratedClassifierCV: a calibrated classifier has classes the model doesn't",
+                    reason="invalid",
+                )
         doc = _nested_pipeline(
             "CalibratedClassifierCV", str(k), est, "classification", len(member_classes), labels=member_classes
         )
@@ -330,7 +353,7 @@ def _calibrated_classifier(step):
         if method == "temperature":
             # softmax(beta_ * logits) over every class.
             if len(member_classes) != len(outer):
-                raise ExportError("CalibratedClassifierCV: a fold was fitted without every class")
+                raise ExportError("CalibratedClassifierCV: a fold was fitted without every class", reason="not_yet")
             doc["beta"] = _float(cc.calibrators[0].beta_, f"CalibratedClassifierCV.calibrated_classifiers_[{k}] beta_")
             if response == "predict_proba":
                 doc["proba_logits"] = "multinomial" if newer else "log"
@@ -359,7 +382,7 @@ def _target_inverse(t, targets=1):
                 return [{"op": op}]
         raise ExportError(
             f"TransformedTargetRegressor: inverse_func {getattr(fn, '__name__', fn)!r} is Python code the runtime "
-            "can't run; supported: None, " + ", ".join(f"np.{v}" for v in known.values())
+            "can't run; supported: None, " + ", ".join(f"np.{v}" for v in known.values()), reason="python_code"
         )
 
     def ops(op, values):
@@ -382,7 +405,7 @@ def _target_inverse(t, targets=1):
         return out + (ops("add", t.center_) if t.center_ is not None else [])
     raise ExportError(
         f"TransformedTargetRegressor: a {name} on the target isn't supported; supported: StandardScaler, "
-        "MinMaxScaler, MaxAbsScaler, RobustScaler, or func/inverse_func numpy functions"
+        "MinMaxScaler, MaxAbsScaler, RobustScaler, or func/inverse_func numpy functions", reason="not_yet"
     )
 
 
@@ -393,7 +416,7 @@ def _adaboost_classifier(step):
     # as "norm" (numpy's own sum).
     classes = np.asarray(step.classes_)
     if len(classes) < 2:
-        raise ExportError("AdaBoostClassifier was fitted on one class; the runtime needs two")
+        raise ExportError("AdaBoostClassifier was fitted on one class; the runtime needs two", reason="not_yet")
     n = len(step.estimators_)
     members = [
         _nested_pipeline("AdaBoostClassifier", str(i), est, "classification", len(classes), labels=classes)
@@ -427,14 +450,17 @@ def _bagging(step):
     name = type(step).__name__
     classifier = name == "BaggingClassifier"
     if len(step.estimators_) != step.n_estimators:
-        raise ExportError(f"{name} has {len(step.estimators_)} estimators but n_estimators={step.n_estimators}")
+        raise ExportError(
+            f"{name} has {len(step.estimators_)} estimators but n_estimators={step.n_estimators}",
+            reason="invalid",
+        )
     if not classifier:
         final = flatten(_unfrozen(step.estimators_[0]))[-1]
         coef = getattr(final, "coef_", None)
         if getattr(final, "n_outputs_", 1) > 1 or (coef is not None and np.ndim(coef) == 2 and len(coef) > 1):
             raise ExportError(
                 "BaggingRegressor fitted on several target columns isn't supported yet: export one model per target, "
-                "or wrap it in MultiOutputRegressor"
+                "or wrap it in MultiOutputRegressor", reason="not_yet"
             )
     members = []
     for i, (est, features) in enumerate(zip(step.estimators_, step.estimators_features_)):
@@ -461,9 +487,9 @@ def _response_method(est, response_method, owner):
     for m in names:
         if hasattr(est, m):
             if m not in ("predict_proba", "decision_function"):
-                raise ExportError(f"{owner} response_method={m!r} isn't supported")
+                raise ExportError(f"{owner} response_method={m!r} isn't supported", reason="invalid")
             return m
-    raise ExportError(f"{owner}: its estimator has none of {names}")
+    raise ExportError(f"{owner}: its estimator has none of {names}", reason="invalid")
 
 
 @register("FixedThresholdClassifier", "TunedThresholdClassifierCV")
@@ -475,7 +501,7 @@ def _threshold_classifier(step):
     est = getattr(step, "estimator_", None) or step.estimator
     classes = list(step.classes_)
     if len(classes) != 2:
-        raise ExportError(f"{name} needs a binary classifier (got {len(classes)} classes)")
+        raise ExportError(f"{name} needs a binary classifier (got {len(classes)} classes)", reason="invalid")
     response = _response_method(est, step.response_method, name)
     if name == "FixedThresholdClassifier":
         pos_label = step.pos_label

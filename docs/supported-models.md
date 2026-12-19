@@ -172,11 +172,47 @@ them. A string the model never saw follows the encoder's `handle_unknown`.
 An ensemble's members, and a stacking model's final estimator, can be
 whole pipelines of supported steps, other ensembles included.
 
-Not supported: `FunctionTransformer` with any other function, or with
-`kw_args` (never: it is arbitrary Python), and sparse coding with
-`transform_algorithm="lasso_cd"`, whose codes stop short of the lasso
-solution by rules that change with each scikit-learn version (use
-`"lasso_lars"`). From XGBoost and LightGBM: custom objectives.
+## What the exporter refuses
+
+Every refusal is an `ExportError` with a `reason`
+([Exporting models](exporting-models.md#what-it-refuses)). Most say the
+model can't be reproduced from a file at all, and stay refused:
+
+- Python code (`python_code`): `FunctionTransformer` with a function outside
+  the list or with `kw_args`, custom kernels, metrics, analyzers, tokenizers
+  and objectives, and other libraries' estimators.
+- Random draws at predict time (`random`): `DummyClassifier`'s
+  `stratified` and `uniform`, `IterativeImputer(sample_posterior=True)`.
+- No prediction for new rows (`training_only`): the estimators under
+  "Won't be supported" below, `LocalOutlierFactor(novelty=False)`.
+- Results scikit-learn itself can't repeat (`unmatchable`): sparse coding
+  with `transform_algorithm="lasso_cd"`, whose codes stop short of the lasso
+  solution by rules that change with each scikit-learn version (use
+  `"lasso_lars"`); `KernelDensity` with a nonzero `rtol` or `atol`;
+  `seuclidean` and `mahalanobis` without `metric_params`, which take each
+  call's batch.
+
+## Not supported yet
+
+These the runtime could run, and will:
+
+- `CalibratedClassifierCV(method="temperature")` with a fold that lacked a class
+- `DummyClassifier` with sparse output
+- `kernel_params` (`Nystroem`, `KernelRidge`), kernels outside the list for Gaussian processes, and `GaussianProcessClassifier(multi_class="one_vs_one")`
+- `TransformedTargetRegressor` with a transformer other than the scalers
+- A `Pipeline` as gradient boosting's `init`
+- A `RadiusNeighborsClassifier` `outlier_label` outside the classes inside an ensemble or with several outputs
+- A float dtype other than float64 for the vectorizers, `DictVectorizer` and `FeatureHasher`
+- Boolean class labels and boolean feature values (encode them as 0/1 or strings)
+- CatBoost losses beyond those listed above
+- Classifiers fitted on one class, and one-vs-rest or output-code members that were constant in training
+- Other neighbour and `KernelDensity` metrics, `metric_params` beyond `V`/`VI`, and Minkowski `p` below 1
+- Several targets for trees, neighbour regressors, `DummyClassifier` and `BaggingRegressor`; a multilabel `MLPClassifier`
+- Token patterns outside the runtime's subset of `re` (groups, anchors, lookarounds)
+- XGBoost with a `missing` value other than NaN
+
+## Other notes
+
 To use fewer boosting rounds than `predict` does, load with the
 `iterationRange` option ([API reference](api-reference.md#loadmodel-source-options)).
 

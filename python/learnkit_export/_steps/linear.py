@@ -44,7 +44,7 @@ def _glm_link(step):
     if step.link == "auto":
         return "identity" if step.power <= 0 else "log"
     if step.link not in ("identity", "log"):
-        raise ExportError(f"TweedieRegressor link={step.link!r} isn't supported (identity or log)")
+        raise ExportError(f"TweedieRegressor link={step.link!r} isn't supported (identity or log)", reason="invalid")
     return step.link
 
 
@@ -121,7 +121,10 @@ def _classifier(step, proba, multilabel=False):
     # A multilabel model has a decision per label, two labels included.
     rows = n_classes if multilabel or n_classes != 2 else 1
     if coef.shape[0] != rows:
-        raise ExportError(f"{name}.coef_ has {coef.shape[0]} rows; expected {rows} for {n_classes} classes")
+        raise ExportError(
+            f"{name}.coef_ has {coef.shape[0]} rows; expected {rows} for {n_classes} classes",
+            reason="invalid",
+        )
     intercept = np.broadcast_to(np.asarray(step.intercept_, dtype=np.float64), (rows,))
     doc = {
         "type": name,
@@ -185,18 +188,22 @@ def _dummy_classifier(step):
     strategy = step._strategy if hasattr(step, "_strategy") else step.strategy
     if strategy not in ("most_frequent", "prior", "constant"):
         raise ExportError(
-            f"DummyClassifier strategy={strategy!r} draws at random; most_frequent, prior and constant are supported"
+            f"DummyClassifier strategy={strategy!r} draws at random; most_frequent, prior and constant are supported",
+            reason="random",
         )
     if getattr(step, "n_outputs_", 1) != 1:
-        raise ExportError(f"DummyClassifier was fitted on {step.n_outputs_} targets; multi-output isn't supported")
+        raise ExportError(
+            f"DummyClassifier was fitted on {step.n_outputs_} targets; multi-output isn't supported",
+            reason="not_yet",
+        )
     if getattr(step, "sparse_output_", False):
-        raise ExportError("DummyClassifier with sparse output isn't supported")
+        raise ExportError("DummyClassifier with sparse output isn't supported", reason="not_yet")
     probe = np.zeros((1, max(getattr(step, "n_features_in_", 1), 1)))
     proba = np.asarray(step.predict_proba(probe), dtype=np.float64)[0]
     label = step.predict(probe)[0]
     index = [k for k, c in enumerate(step.classes_) if c == label]
     if len(index) != 1:
-        raise ExportError(f"DummyClassifier predicts {label!r}, which isn't one of its classes")
+        raise ExportError(f"DummyClassifier predicts {label!r}, which isn't one of its classes", reason="invalid")
     return {"type": "DummyClassifier", "proba": _floats(proba, "DummyClassifier.predict_proba"), "predict": index[0]}
 
 
@@ -212,7 +219,10 @@ def _dummy_regressor(step, target=None):
 def _isotonic_regression(step):
     x = np.asarray(step.X_thresholds_)
     if x.dtype != np.float64:
-        raise ExportError(f"IsotonicRegression was fitted on {x.dtype} values; the runtime takes float64 ones")
+        raise ExportError(
+            f"IsotonicRegression was fitted on {x.dtype} values; the runtime takes float64 ones",
+            reason="unmatchable",
+        )
     doc = {
         "type": "IsotonicRegression",
         "x": _floats(x, "IsotonicRegression.X_thresholds_"),

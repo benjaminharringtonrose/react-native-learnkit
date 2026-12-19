@@ -56,7 +56,7 @@ def _xgb_model(model, name):
         out = {k: tree[k] for k in _XGB_TREE_FIELDS if k in tree}
         conditions = np.asarray(out["split_conditions"], dtype=np.float64)
         if not np.all(np.isfinite(conditions)):
-            raise ExportError(f"{name} tree {i} has a split or leaf value that isn't finite")
+            raise ExportError(f"{name} tree {i} has a split or leaf value that isn't finite", reason="limit")
         size = tree.get("tree_param", {}).get("size_leaf_vector")
         if size is not None:
             out["tree_param"] = {"size_leaf_vector": size}
@@ -79,7 +79,10 @@ def _xgboost(step):
         name, "XGBRegressor")
     missing = getattr(step, "missing", np.nan)
     if missing is not None and not (isinstance(missing, float) and math.isnan(missing)):
-        raise ExportError(f"{name} with missing={missing!r} isn't supported: only NaN marks a missing value")
+        raise ExportError(
+            f"{name} with missing={missing!r} isn't supported: only NaN marks a missing value",
+            reason="not_yet",
+        )
     booster = step.get_booster()
     try:
         best = step.best_iteration  # set by early stopping, which predict honours
@@ -92,7 +95,10 @@ def _xgboost(step):
     objective = learner["objective"]["name"]
     if objective not in _XGB_OBJECTIVES[kind]:
         allowed = ", ".join(sorted(_XGB_OBJECTIVES[kind]))
-        raise ExportError(f"{name} with objective {objective!r} isn't supported (supported: {allowed})")
+        raise ExportError(
+            f"{name} with objective {objective!r} isn't supported (supported: {allowed})",
+            reason="python_code",
+        )
     lmp = learner["learner_model_param"]
     gb = learner["gradient_booster"]
     if gb["name"] == "gbtree":
@@ -104,7 +110,10 @@ def _xgboost(step):
     elif gb["name"] == "gblinear":  # 0.22: a weight per feature per output, the biases last
         booster_doc = {"name": "gblinear", "model": {"weights": _floats(gb["model"]["weights"], f"{name} weights")}}
     else:
-        raise ExportError(f"{name} with booster={gb['name']!r} isn't supported: use 'gbtree', 'dart' or 'gblinear'")
+        raise ExportError(
+            f"{name} with booster={gb['name']!r} isn't supported: use 'gbtree', 'dart' or 'gblinear'",
+            reason="invalid",
+        )
     keep = ("num_feature", "num_class", "num_target", "base_score")
     # 0.22: XGBClassifier's predict_proba for objectives whose booster
     # predicts classes (the runtime offers it only with this field).
@@ -199,7 +208,10 @@ def _lightgbm(step):
             objective = line[len("objective=") :].split(" ")[0]
     if objective not in _LGBM_OBJECTIVES[name]:
         allowed = ", ".join(sorted(_LGBM_OBJECTIVES[name]))
-        raise ExportError(f"{name} with objective {objective!r} isn't supported (supported: {allowed})")
+        raise ExportError(
+            f"{name} with objective {objective!r} isn't supported (supported: {allowed})",
+            reason="python_code",
+        )
     return {"type": name, "booster": _lgbm_text(text)}
 
 
@@ -220,7 +232,7 @@ def booster_categories(step):
         if "cats" not in model:
             raise ExportError(
                 f"{name} with categorical features needs XGBoost 3.1 or later, which keeps the training "
-                "categories in the model"
+                "categories in the model", reason="not_recorded"
             )
         out = []
         for enc in model["cats"]["enc"]:
@@ -240,7 +252,10 @@ def booster_categories(step):
         found = re.search(r"^\[categorical_feature: ([0-9,]*)\]$", params, re.M)
         columns = [int(c) for c in found.group(1).split(",") if c] if found else []
         if len(columns) != len(lists):
-            raise ExportError(f"{name}: can't tell which columns its pandas categories belong to")
+            raise ExportError(
+                f"{name}: can't tell which columns its pandas categories belong to",
+                reason="not_recorded",
+            )
         out = [None] * step.n_features_in_
         for j, cats in zip(columns, lists):
             out[j] = [c.item() if isinstance(c, np.generic) else c for c in cats]

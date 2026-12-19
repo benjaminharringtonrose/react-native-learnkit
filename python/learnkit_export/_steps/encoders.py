@@ -76,7 +76,9 @@ def _check_missing_categories(step):
         missing = [v for v in cats if v is None or _is_nan(v)]
         if len(missing) > 1:
             raise ExportError(
-                f"{type(step).__name__}.categories_[{j}] has both None and NaN as categories; the app reads both as null"
+                f"{type(step).__name__}.categories_[{j}] has both None and NaN as categories; the app reads both "
+                "as null",
+                reason="limit",
             )
 
 

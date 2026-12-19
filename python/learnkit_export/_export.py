@@ -168,7 +168,7 @@ def _input_schema(estimator, steps, text_feature, hashed_feature="features", lis
         if n is None:
             raise ExportError(
                 "can't tell the model's input columns: it has no n_features_in_ (an IsotonicRegression inside a "
-                "wrapper doesn't record it; export it on its own)"
+                "wrapper doesn't record it; export it on its own)", reason="not_recorded"
             )
         names = [f"x{i}" for i in range(n)]
     # The first step decides what each column holds: strings for a column an
@@ -177,7 +177,10 @@ def _input_schema(estimator, steps, text_feature, hashed_feature="features", lis
     kinds = input_kinds(steps[0], steps[1:]) or ["number"] * len(names)
     kinds = ["number" if k == "either" else k for k in kinds]  # read as numbers when nothing says strings
     if len(kinds) != len(names):
-        raise ExportError(f"the model has {len(names)} input columns but its first step reads {len(kinds)}")
+        raise ExportError(
+            f"the model has {len(names)} input columns but its first step reads {len(kinds)}",
+            reason="invalid",
+        )
     categories = input_categories(steps) or [None] * len(names)
     features = []
     for name, kind, cats in zip(names, kinds, categories):
@@ -238,7 +241,8 @@ def _task(final):
     if hasattr(final, "transform"):
         return "transform"
     raise ExportError(
-        f"{type(final).__name__} is not a classifier, regressor, outlier detector, clusterer or transformer"
+        f"{type(final).__name__} is not a classifier, regressor, outlier detector, clusterer or transformer",
+        reason="invalid",
     )
 
 
@@ -251,12 +255,15 @@ def _hashed_value(value, name, depth=0):
     of names, or a list of (name, value) pairs) as JSON: NaN as null, and an
     infinity, which strict JSON can't hold, refused."""
     if depth > 8:
-        raise ExportError(f"sample column {name!r} is nested too deeply")
+        raise ExportError(f"sample column {name!r} is nested too deeply", reason="limit")
     if isinstance(value, collections.abc.Mapping):
         out = {}
         for k, v in value.items():
             if not isinstance(k, str):
-                raise ExportError(f"sample column {name!r} has a feature name that isn't a string: {k!r}")
+                raise ExportError(
+                    f"sample column {name!r} has a feature name that isn't a string: {k!r}",
+                    reason="invalid",
+                )
             out[k] = _hashed_value(v, name, depth + 1)
         return out
     if isinstance(value, (list, tuple, np.ndarray)):
@@ -281,10 +288,10 @@ def _plain(value):
     if value is None or type(value).__name__ in ("NAType", "NaTType"):
         return None  # pandas' missing values
     if isinstance(value, float) and math.isinf(value):
-        raise ExportError("can't write an infinite value to a model file")
+        raise ExportError("can't write an infinite value to a model file", reason="limit")
     if isinstance(value, (str, bool, numbers.Number)) or value is None:
         return value
-    raise ExportError(f"can't write a value of type {type(value).__name__} to a model file")
+    raise ExportError(f"can't write a value of type {type(value).__name__} to a model file", reason="invalid")
 
 
 # What the runtime computes for XGBoost and LightGBM. Neither wrapper has a
@@ -495,7 +502,7 @@ def _check_count_sketch(estimator, X, methods):
                     f"{'them' if len(dead) > 1 else 'it'}), but scikit-learn leaves rounding noise of about 1e-16 "
                     f"there, and the steps after it were fitted on that noise: their {m} changes when the noise "
                     "is removed, so the runtime can't repeat it. Refit with fewer n_components (or another "
-                    "random_state) so every column is used"
+                    "random_state) so every column is used", reason="unmatchable"
                 )
 
 
@@ -523,12 +530,12 @@ def _sample(estimator, X, methods, feature_names, features, float32=False):
             # Fitted on an array: the model's features are x0, x1, ... by
             # position, whatever the DataFrame calls its columns.
             if X.shape[1] != len(feature_names):
-                raise ExportError(f"sample must have {len(feature_names)} columns")
+                raise ExportError(f"sample must have {len(feature_names)} columns", reason="invalid")
             rows = [dict(zip(feature_names, row)) for row in X.to_numpy(dtype=object)]
         else:
             absent = [n for n in feature_names if n not in {str(c) for c in X.columns}]
             if absent:
-                raise ExportError(f"sample has no column {absent[0]!r}, which the model takes")
+                raise ExportError(f"sample has no column {absent[0]!r}, which the model takes", reason="invalid")
             rows = X.to_dict(orient="records")
     elif (
         len(features) == 1
@@ -550,9 +557,15 @@ def _sample(estimator, X, methods, feature_names, features, float32=False):
             for k, v in row.items():
                 kind = kinds.get(str(k))
                 if kind == "number" and not (v is None or isinstance(v, numbers.Number)):
-                    raise ExportError(f"sample row {r}: key {k!r} holds numbers, but this row gives {v!r}")
+                    raise ExportError(
+                        f"sample row {r}: key {k!r} holds numbers, but this row gives {v!r}",
+                        reason="invalid",
+                    )
                 if kind == "category" and not isinstance(v, str):
-                    raise ExportError(f"sample row {r}: key {k!r} holds strings, but this row gives {v!r}")
+                    raise ExportError(
+                        f"sample row {r}: key {k!r} holds strings, but this row gives {v!r}",
+                        reason="invalid",
+                    )
             # A list key's string is a list of one (scikit-learn counts both
             # the same); its strings must be strings, as DictVectorizer's.
             out = {}
@@ -560,7 +573,10 @@ def _sample(estimator, X, methods, feature_names, features, float32=False):
                 if kinds.get(str(k)) == "hashed":
                     v = [v] if isinstance(v, str) else v
                     if v is not None and (not _is_string_list(v) or not all(isinstance(s, str) for s in v)):
-                        raise ExportError(f"sample row {r}: key {k!r} holds lists of strings, but this row gives {v!r}")
+                        raise ExportError(
+                            f"sample row {r}: key {k!r} holds lists of strings, but this row gives {v!r}",
+                            reason="invalid",
+                        )
                     v = None if v is None else list(v)
                 out[str(k)] = v
             rows.append(out)
@@ -572,7 +588,7 @@ def _sample(estimator, X, methods, feature_names, features, float32=False):
         if names is None:
             names = [f"x{i}" for i in range(_n_features_in(estimator, len(feature_names)))]
         if arr.ndim != 2 or arr.shape[1] != len(names):
-            raise ExportError(f"sample must have {len(names)} columns")
+            raise ExportError(f"sample must have {len(names)} columns", reason="invalid")
         rows = [dict(zip([str(n) for n in names], row)) for row in arr]
     keep = set(feature_names)
     numeric = {f["name"] for f in features if f["type"] == "number"}
@@ -595,7 +611,7 @@ def _sample(estimator, X, methods, feature_names, features, float32=False):
             raise ExportError(
                 f"sample column {name!r} holds a string ({str(v)!r}), but the model reads it as a number, so the app "
                 "must pass a number there. Fit the model on numeric columns (a Dummy model ignores its columns' "
-                "values, so drop or encode its string columns)"
+                "values, so drop or encode its string columns)", reason="invalid"
             )
         return _plain(v)
 
@@ -788,7 +804,7 @@ def _output_classes(final, k, classes):
     if any(isinstance(c, bool) or not isinstance(c, (str, numbers.Number)) for c in classes):
         raise ExportError(
             f"{type(final).__name__}: output {k}'s classes must be strings or numbers (got {classes!r}); "
-            "encode boolean labels as 0/1 or strings"
+            "encode boolean labels as 0/1 or strings", reason="not_yet"
         )
     return classes
 
@@ -798,14 +814,17 @@ def _metadata(metadata):
     strings, finite numbers, booleans, None, lists and objects. Anything else
     (NaN, a datetime, a numpy array) is refused rather than changed."""
     if not isinstance(metadata, dict):
-        raise ExportError(f"metadata must be a dict, not {type(metadata).__name__}")
+        raise ExportError(f"metadata must be a dict, not {type(metadata).__name__}", reason="invalid")
     try:
         text = json.dumps(metadata, allow_nan=False)
     except (TypeError, ValueError) as e:
-        raise ExportError(f"metadata must be plain JSON (strings, finite numbers, booleans, None, lists, dicts): {e}") from e
+        raise ExportError(
+            f"metadata must be plain JSON (strings, finite numbers, booleans, None, lists, dicts): {e}",
+            reason="invalid",
+        ) from e
     copy = json.loads(text)
     if copy != metadata:
-        raise ExportError("metadata must have string keys and lists, not tuples or other keys")
+        raise ExportError("metadata must have string keys and lists, not tuples or other keys", reason="invalid")
     return copy
 
 
@@ -859,12 +878,12 @@ def build_document(
         try:
             check_is_fitted(estimator)
         except NotFittedError as e:
-            raise ExportError(f"the model is not fitted: {e}") from e
+            raise ExportError(f"the model is not fitted: {e}", reason="invalid") from e
 
     _check_sklearn_version(sklearn.__version__)
     steps = with_final_estimator(_steps_of(estimator))
     if not steps:
-        raise ExportError("the pipeline has no steps")
+        raise ExportError("the pipeline has no steps", reason="invalid")
     exported = []
     for index, step in enumerate(steps):
         fn = exporter_for(step)
@@ -878,11 +897,14 @@ def build_document(
         name = type(step).__name__
         kind = "transform" if name in SELECTORS or name in TRANSFORMING_ESTIMATORS else _task(step)
         if name == "LinearDiscriminantAnalysis" and exported[index]["transform"] is None:
-            raise ExportError(f"step {index} (LinearDiscriminantAnalysis) has no transform with solver='lsqr'")
+            raise ExportError(
+                f"step {index} (LinearDiscriminantAnalysis) has no transform with solver='lsqr'",
+                reason="invalid",
+            )
         if kind != "transform":
             raise ExportError(
                 f"step {index} ({type(step).__name__}) is a {kind.replace('_', ' ')} model in the middle of the "
-                "pipeline; the runtime runs only transformers before the final step"
+                "pipeline; the runtime runs only transformers before the final step", reason="invalid"
             )
 
     lists = _list_keys(sample) if type(steps[0]).__name__ == "DictVectorizer" else set()
@@ -965,12 +987,12 @@ def build_document(
         if any(isinstance(c, bool) or not isinstance(c, (str, numbers.Number)) for c in classes):
             raise ExportError(
                 f"{type(final).__name__}.classes_ must be strings or numbers (got {classes!r}); "
-                "boolean labels aren't supported: encode them as 0/1 or strings"
+                "boolean labels aren't supported: encode them as 0/1 or strings", reason="not_yet"
             )
         if len(classes) < 2:
             raise ExportError(
                 f"{type(final).__name__} was fitted on one class ({classes[0]!r}); the runtime needs a classifier "
-                "with at least two"
+                "with at least two", reason="not_yet"
             )
         if "outlier_label" in exported[-1]:
             # A RadiusNeighborsClassifier's outlier_label that isn't a class
@@ -978,7 +1000,9 @@ def build_document(
             label = exported[-1]["outlier_label"]
             if isinstance(label, str) != isinstance(classes[0], str):
                 raise ExportError(
-                    f"{type(final).__name__}(outlier_label={label!r}) must be of the classes' type (strings or numbers)"
+                    f"{type(final).__name__}(outlier_label={label!r}) must be of the classes' type (strings or "
+                    "numbers)",
+                    reason="invalid",
                 )
             classes = classes + [label]
             methods[:] = [m for m in methods if m not in ("predict_proba", "predict_log_proba")]

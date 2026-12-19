@@ -52,7 +52,7 @@ def _quadratic_discriminant_analysis(step):
         if not np.all(np.asarray(s) > 0):
             raise ExportError(
                 f"{name}.scalings_[{k}] has a zero variance (collinear features in class {step.classes_[k]!r}), "
-                "where scikit-learn's scores are infinite; fit it with reg_param > 0"
+                "where scikit-learn's scores are infinite; fit it with reg_param > 0", reason="invalid"
             )
     return {
         "type": name,
@@ -88,7 +88,7 @@ def _kernel_ridge(step):
     if dual.ndim == 1:
         dual = dual[:, np.newaxis]
     if step.kernel_params:
-        raise ExportError(f"{name}(kernel_params={step.kernel_params!r}) is not supported")
+        raise ExportError(f"{name}(kernel_params={step.kernel_params!r}) is not supported", reason="not_yet")
     return {
         "type": name,
         **_kernel(name, kernel, gamma, step.degree, step.coef0, points),
@@ -110,20 +110,20 @@ def _kernel_density(step):
     if step.rtol != 0 or step.atol != 0:
         raise ExportError(
             f"{name}(rtol={step.rtol!r}, atol={step.atol!r}) is not supported: its tree stops at that tolerance, "
-            "in its own order; fit it with rtol=0 and atol=0 (the defaults) for the exact density"
+            "in its own order; fit it with rtol=0 and atol=0 (the defaults) for the exact density", reason="unmatchable"
         )
     params = dict(step.metric_params or {})
     metric = step.metric
     if callable(metric) or metric not in _DENSITY_METRICS:
         raise ExportError(
             f"{name}(metric={metric!r}) is not supported: use 'euclidean', 'manhattan', 'chebyshev', 'minkowski', "
-            "'seuclidean', 'mahalanobis' or 'haversine'"
+            "'seuclidean', 'mahalanobis' or 'haversine'", reason="not_yet"
         )
     metric = _DENSITY_METRICS[metric]
     extra = _metric_params(name, metric, params, step.n_features_in_)
     p = params.pop("p", 2)
     if params:
-        raise ExportError(f"{name}(metric_params={step.metric_params!r}) is not supported")
+        raise ExportError(f"{name}(metric_params={step.metric_params!r}) is not supported", reason="not_yet")
     doc = {"type": name, "kernel": step.kernel, "bandwidth": _float(step.bandwidth_, f"{name}.bandwidth_")}
     if metric == "minkowski":
         if p == 1:
@@ -161,7 +161,7 @@ def _label_propagation(step):
         doc.pop("radius", None)
         doc.update({"type": name, "n_neighbors": int(step.n_neighbors)})
     else:
-        raise ExportError(f"{name}(kernel={step.kernel!r}) is not supported: use 'rbf' or 'knn'")
+        raise ExportError(f"{name}(kernel={step.kernel!r}) is not supported: use 'rbf' or 'knn'", reason="python_code")
     doc.update({"kernel": step.kernel, "label_distributions": dist})
     return doc
 
