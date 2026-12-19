@@ -88,9 +88,10 @@ npm run docs:build   # build/docs/index.html
 # Sanitizers (CI runs this)
 cmake -S test/cpp -B build/asan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_SANITIZE=ON && cmake --build build/asan -j && ./build/asan/learnkit_test test/format test/fixtures test/library test/compat
 cmake -S test/cpp -B build/tsan -DCMAKE_BUILD_TYPE=Debug -DLEARNKIT_TSAN=ON && cmake --build build/tsan -j && ./build/tsan/learnkit_test test/format test/fixtures test/library test/compat
+scripts/test-cpp-sharded.sh build/asan  # the same tests in one process per core (learnkit_test --shard I/N); CI runs the sanitizers so
 LEARNKIT_TSAN=ON scripts/test-jsi.sh  # JSI tests under TSan (one model from two runtimes on two threads)
 
-# Loader fuzzing (ASan + UBSan; a failing input is left in fuzz-crash.lk.json)
+# Loader fuzzing (ASan + UBSan; a failing input is left in fuzz-crash.lk.json, or --crash FILE's)
 cmake -S test/fuzz -B build/fuzz && cmake --build build/fuzz -j && ASAN_OPTIONS=max_allocation_size_mb=64:allocator_may_return_null=0 ./build/fuzz/learnkit_fuzz_standalone --mutate 100000 test/format/*.lk.json test/fixtures/*.lk.json test/fixtures/*.lkb test/fixtures/*.model.* test/library/*.json test/library/*.ubj test/library/*.txt test/compat/*/*.lk.json
 ```
 

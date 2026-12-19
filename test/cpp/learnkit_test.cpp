@@ -4,6 +4,7 @@
 //   ./learnkit_test test/format test/fixtures   # everything
 //   ./learnkit_test --fixtures <dir>            # only the fixtures in <dir>
 //   ./learnkit_test --load <file.lk.json>...    # only load the files
+//   ./learnkit_test --shard 2/4 <the arguments above>  # every 4th file from the third; other tests in 0/4 only
 //
 // Each fixture in test/fixtures (written by scripts/generate_fixtures.py)
 // embeds the outputs scikit-learn gave for its sample rows; the runtime must
@@ -37,6 +38,20 @@ int main(int argc, char** argv) {
                  "--fixtures <dir> | --library <dir> | --load <file>...\n");
     return 2;
   }
+  if (std::string(argv[1]) == "--shard") {
+    unsigned long index = 0, count = 0;
+    char slash = 0;
+    if (argc < 4 || std::sscanf(argv[2], "%lu%c%lu", &index, &slash, &count) != 3 || slash != '/' || count == 0 ||
+        index >= count) {
+      std::fprintf(stderr, "--shard takes I/N, with I from 0 to N - 1, then the other arguments\n");
+      return 2;
+    }
+    shardIndex = index;
+    shardCount = count;
+    argv[2] = argv[0];
+    argv += 2;
+    argc -= 2;
+  }
   const std::string first = argv[1];
   if (first == "--load") return loadOnly(argc, argv);
   try {
@@ -46,6 +61,10 @@ int main(int argc, char** argv) {
     } else if (first == "--library") {
       if (argc < 3) throw std::runtime_error("--library needs a directory");
       testLibrary(argv[2], false);
+    } else if (shardIndex > 0) {
+      if (argc >= 3) testFixtures(argv[2], true);
+      if (argc >= 4) testLibrary(argv[3], true);
+      if (argc >= 5) testCompat(argv[4]);
     } else {
       testJson();
       testValidFiles(first);
