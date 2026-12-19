@@ -53,14 +53,6 @@ def _input_flags(step):
     return {"accepts_missing": _accepts(step, np.nan), "accepts_infinite": _accepts(step, np.inf)}
 
 
-def _single_output(step):
-    if getattr(step, "n_outputs_", 1) != 1:
-        raise ExportError(
-            f"{type(step).__name__} was fitted on {step.n_outputs_} targets; multi-output isn't supported",
-            reason="not_yet",
-        )
-
-
 def _thresholds(values, name):
     """Split thresholds; an infinite one is written as "inf" or "-inf"."""
     values = np.asarray(values, dtype=np.float64)
@@ -239,7 +231,8 @@ def _init_estimator(step, name):
         loss = type(step._loss).__name__
         if loss not in _INIT_LINKS:
             raise ExportError(f"{name} with loss {loss} and an init estimator isn't supported", reason="invalid")
-        nested = _nested_pipeline(name, "init", step.init_, "classification", len(step.classes_))
+        # scikit-learn reads the init estimator's predict_proba.
+        nested = _nested_pipeline(name, "init", step.init_, "classification", len(step.classes_), outliers="zeros")
         link = _INIT_LINKS[loss]
     else:
         nested = _nested_pipeline(name, "init", step.init_, "regression")

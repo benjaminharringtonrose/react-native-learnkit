@@ -14,7 +14,7 @@ from sklearn.compose import TransformedTargetRegressor
 from sklearn.linear_model import (
     LinearRegression, LogisticRegression, Ridge, RidgeClassifier, RidgeClassifierCV,
 )
-from sklearn.neural_network import MLPClassifier
+from sklearn.neural_network import MLPClassifier, MLPRegressor
 from sklearn.naive_bayes import GaussianNB
 from sklearn.neighbors import KNeighborsClassifier, RadiusNeighborsClassifier
 from sklearn.pipeline import make_pipeline
@@ -252,6 +252,14 @@ def add_fixtures(add):
         BaggingClassifier(make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000)), n_estimators=5,
                           max_features=0.5, random_state=0), cancer())
     add("bagging_regressor", BaggingRegressor(Ridge(), n_estimators=7, max_features=5, random_state=0), diabetes())
+    # Several targets (0.22): each member predicts them all.
+    add("bagging_regressor_two_targets", BaggingRegressor(n_estimators=5, random_state=0), two_targets())
+    add("bagging_regressor_two_targets_ridge",
+        BaggingRegressor(Ridge(), n_estimators=6, max_features=6, random_state=0), two_targets())
+    add("bagging_regressor_two_targets_mlp",
+        make_pipeline(StandardScaler(), BaggingRegressor(MLPRegressor(hidden_layer_sizes=(8,), max_iter=200,
+                                                                     random_state=0), n_estimators=3, random_state=0)),
+        two_targets())
     add("bagging_regressor_trees",
         BaggingRegressor(n_estimators=6, bootstrap_features=True, random_state=0), diabetes(), extra=with_nan)
     # TransformedTargetRegressor: the regressor, then the target's inverse.
@@ -305,6 +313,35 @@ def add_fixtures(add):
         two_labels())
     add("multi_output_classifier_radius", RadiusNeighborsClassifier(radius=1.0, outlier_label="most_frequent"),
         two_labels())
+
+    # A RadiusNeighborsClassifier whose outlier_label isn't a class, as a
+    # member (0.22): an owner reading its predict_proba gets zeros for a row
+    # with no neighbours (the far rows), and a MultiOutputClassifier its label.
+    def far(X):
+        return X.iloc[:3] * 0 + 50.0
+
+    def radius(**kw):
+        return RadiusNeighborsClassifier(radius=1.0, outlier_label=-1, **kw)
+
+    add("bagging_radius_outlier", make_pipeline(StandardScaler(), BaggingClassifier(radius(), n_estimators=4,
+                                                                                    random_state=0)), iris(), extra=far)
+    add("voting_soft_radius_outlier",
+        make_pipeline(StandardScaler(), VotingClassifier(
+            [("radius", radius()), ("logistic", LogisticRegression(max_iter=1000))], voting="soft")),
+        iris(), extra=far)
+    add("ovr_radius_outlier", make_pipeline(StandardScaler(), OneVsRestClassifier(radius())), iris(), extra=far)
+    add("stacking_radius_outlier",
+        make_pipeline(StandardScaler(), StackingClassifier(
+            [("radius", radius()), ("logistic", LogisticRegression(max_iter=1000))],
+            final_estimator=LogisticRegression(max_iter=1000), cv=3)),
+        iris(), extra=far)
+    add("stacking_predict_radius_outlier",
+        make_pipeline(StandardScaler(), StackingClassifier(
+            [("radius", radius()), ("logistic", LogisticRegression(max_iter=1000))],
+            final_estimator=LogisticRegression(max_iter=1000), stack_method="predict", cv=3)),
+        iris(), extra=far)
+    add("multi_output_classifier_radius_outlier",
+        make_pipeline(StandardScaler(), MultiOutputClassifier(radius())), two_labels(numbers=True), extra=far)
 
     # Chains: each estimator also reads the earlier ones' values.
     add("classifier_chain_logistic", ClassifierChain(LogisticRegression(max_iter=1000), order="random", random_state=0),

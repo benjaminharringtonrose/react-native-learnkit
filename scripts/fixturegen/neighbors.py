@@ -15,7 +15,7 @@ from sklearn.multiclass import OneVsRestClassifier
 
 from .data import (
     cancer, cancer_named, diabetes, grid_classes, halves, held_out, iris, messages, places, sparse_classes,
-    sparse_counts, stack, unseen_text,
+    sparse_counts, stack, two_labels, two_targets, unseen_text,
 )
 
 
@@ -66,6 +66,18 @@ def add_fixtures(add):
     neighbours("one_vs_rest_knn", OneVsRestClassifier(KNeighborsClassifier(n_neighbors=4)), grid_classes())
     neighbours("knn_regressor", KNeighborsRegressor(), diabetes())
     neighbours("knn_regressor_distance", KNeighborsRegressor(n_neighbors=10, weights="distance"), diabetes())
+    # Several targets (0.22): a copy per target. 10 neighbours, where numpy's
+    # order of summing them matters.
+    neighbours("knn_regressor_two_targets", make_pipeline(StandardScaler(), KNeighborsRegressor()), two_targets())
+    neighbours("knn_regressor_two_targets_ten", make_pipeline(StandardScaler(), KNeighborsRegressor(n_neighbors=10)),
+               two_targets())
+    neighbours("knn_regressor_two_targets_distance",
+               make_pipeline(StandardScaler(), KNeighborsRegressor(n_neighbors=12, weights="distance")), two_targets())
+    neighbours("radius_regressor_two_targets", make_pipeline(StandardScaler(), RadiusNeighborsRegressor(radius=3.0)),
+               two_targets(), far=1e4)
+    neighbours("radius_regressor_two_targets_distance",
+               make_pipeline(StandardScaler(), RadiusNeighborsRegressor(radius=3.0, weights="distance")), two_targets(),
+               far=1e4)
     neighbours("knn_regressor_brute_scaled",
                make_pipeline(StandardScaler(), KNeighborsRegressor(n_neighbors=3, weights="distance", algorithm="brute")),
                diabetes())
@@ -79,6 +91,13 @@ def add_fixtures(add):
                iris(), far=50.0)
     neighbours("radius_classifier_outlier_string", make_pipeline(StandardScaler(), RadiusNeighborsClassifier(
         radius=3.0, outlier_label="unknown")), cancer_named(), far=1e4)
+    # Several outputs (0.22): each output's outlier label after its classes.
+    neighbours("radius_classifier_two_outputs_outlier",
+               make_pipeline(StandardScaler(), RadiusNeighborsClassifier(radius=1.0, outlier_label=-1)),
+               two_labels(numbers=True), far=1e4)
+    neighbours("radius_classifier_two_outputs_outlier_strings",
+               make_pipeline(StandardScaler(), RadiusNeighborsClassifier(radius=1.0, outlier_label=["none", "medium"])),
+               two_labels(), far=1e4)
     neighbours("radius_regressor", RadiusNeighborsRegressor(radius=0.1), diabetes(), far=5.0)
     neighbours("radius_regressor_distance_manhattan",
                RadiusNeighborsRegressor(radius=0.25, weights="distance", metric="manhattan"), diabetes())

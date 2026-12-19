@@ -18,7 +18,10 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MaxAbsScaler, MinMaxScaler, RobustScaler, StandardScaler
 from sklearn.svm import LinearSVC, LinearSVR
 
-from .data import cancer, diabetes, has_param, iris, iris_named, numpy_regression, two_targets, with_missing
+from .data import (
+    cancer, diabetes, has_param, iris, iris_named, numpy_regression, two_labels, two_labels_sparse, two_targets,
+    with_missing,
+)
 
 
 def add_fixtures(add):
@@ -131,6 +134,11 @@ def add_fixtures(add):
                 make_pipeline(StandardScaler(), linear_model.PassiveAggressiveClassifier(random_state=0)), cancer())
     add("dummy_classifier", DummyClassifier(), iris_named())
     add("dummy_classifier_prior", DummyClassifier(strategy="prior"), with_missing())
+    # Several outputs (0.22): a copy per output; fitted on a sparse y, the
+    # same values.
+    add("dummy_classifier_two_outputs", DummyClassifier(), two_labels(numbers=True))
+    add("dummy_classifier_two_outputs_prior", DummyClassifier(strategy="prior"), two_labels())
+    add("dummy_classifier_sparse_output", DummyClassifier(strategy="constant", constant=[1, 2]), two_labels_sparse())
     add("dummy_classifier_constant", DummyClassifier(strategy="constant", constant="virginica"), iris_named())
     # IsotonicRegression on one column. Extra rows fall outside the fitted
     # range (clipped, or NaN).

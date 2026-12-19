@@ -292,15 +292,41 @@ def test_transformer_weights():
         export(FeatureUnion([("d", "drop")]).fit(X))
 
 
-def test_bagging_regressor_refuses_several_targets():
+def test_bagging_regressor_of_several_targets():
     from sklearn.ensemble import BaggingRegressor
     from sklearn.tree import DecisionTreeRegressor
 
     X, y = iris_frame()
     Y = np.column_stack([y, -y])
     model = BaggingRegressor(DecisionTreeRegressor(max_depth=3), n_estimators=3, random_state=0).fit(X, Y)
-    with pytest.raises(ExportError, match="several target columns"):
-        build_document(model)
+    doc = build_document(model)
+    assert doc["steps"][-1]["targets"] == 2 and doc["output"]["targets"] == 2
+    assert doc["schema_version"] == 5
+
+
+def test_radius_outlier_label_inside_ensembles():
+    from sklearn.ensemble import StackingClassifier, VotingClassifier
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.neighbors import RadiusNeighborsClassifier
+
+    X, y = iris_frame()
+
+    def members():
+        return [("radius", RadiusNeighborsClassifier(radius=0.8, outlier_label=-1)),
+                ("logistic", LogisticRegression(max_iter=500))]
+
+    def radius_step(doc):
+        return next(m["steps"][-1] for m in doc["steps"][-1]["estimators"] if m["name"] == "radius")
+
+    soft = build_document(VotingClassifier(members(), voting="soft").fit(X, y))
+    assert radius_step(soft)["outlier_zeros"] and radius_step(soft)["outlier_class"] is None
+    stacked = StackingClassifier(members(), stack_method="predict", cv=3).fit(X, y)
+    assert radius_step(build_document(stacked))["outlier_value"] == -1.0
+    # Hard voting decodes the outlier label as a class, which scikit-learn
+    # can't do either.
+    with pytest.raises(ExportError, match="outlier_label") as e:
+        build_document(VotingClassifier(members(), voting="hard").fit(X, y))
+    assert e.value.reason == "invalid"
 
 
 def test_isotonic_inside_a_wrapper_is_refused():

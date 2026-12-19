@@ -8,6 +8,7 @@ import scipy.sparse as sp
 from ..errors import ExportError
 from ._base import _float, _floats, _matrix, _refuse_float32, register
 from .ensembles import _per_output
+from .linear import _per_target
 
 
 # ---------------------------------------------------------------------------
@@ -236,32 +237,28 @@ def _neighbors_classifier(step, output=None):
             matches = np.flatnonzero(classes == outlier)
             if matches.size == 1:
                 doc["outlier_class"] = int(matches[0])
-            elif output is not None:
-                raise ExportError(
-                    f"{name}(outlier_label={step.outlier_label!r}) with several outputs must be one of each "
-                    "output's classes", reason="not_yet"
-                )
             else:
-                # Not a class (0.22): predict gives it, so output.classes ends
-                # with it (the export adds it) and outlier_class points there;
-                # predict_proba (zeros for such a row) isn't offered.
+                # Not a class (0.22): predict gives it, so output.classes (that
+                # output's, with several) ends with it (the export adds it) and
+                # outlier_class points there; predict_proba (zeros for such a
+                # row) isn't offered.
                 doc["outlier_class"] = len(classes)
                 doc["outlier_label"] = _plain_label(outlier)
     return doc
 
 
 @register("KNeighborsRegressor", "RadiusNeighborsRegressor")
-def _neighbors_regressor(step):
+def _neighbors_regressor(step, target=None):
     name = type(step).__name__
     y = np.asarray(step._y)
-    if y.ndim > 1:
-        raise ExportError(
-            f"{name} fitted on several targets (or a 2-D y) is not supported: fit it on a 1-D y",
-            reason="not_yet",
-        )
     _refuse_float32(step, y, "scikit-learn then averages the targets in float32")
+    if y.ndim > 1 and target is None:
+        # Several targets (0.22): a copy per target, each averaging its own
+        # column over the same neighbours.
+        return _per_target(step, y.shape[1], _neighbors_regressor)
     doc = _neighbors_base(step)
-    doc["targets"] = _floats(y, f"{name} training targets")
+    column = y[:, target] if target is not None else y.reshape(-1)
+    doc["targets"] = _floats(column, f"{name} training targets")
     return doc
 
 

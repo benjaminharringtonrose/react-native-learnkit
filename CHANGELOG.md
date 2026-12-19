@@ -96,6 +96,19 @@
   with a new optional `decision` field (`schema_version` 5).
 - `predict_log_proba` is derived only where the file lists `predict_proba`, as
   `inspectModel` already assumed.
+- More models with several outputs: the k-neighbours and radius regressors
+  fitted on several targets (a copy per target), `DummyClassifier` fitted on
+  several columns or on a sparse `y` (a copy per output), and
+  `BaggingRegressor` fitted on several targets (a new optional `targets`
+  field, `schema_version` 5). A multiclass-multioutput `MLPClassifier`, which
+  scikit-learn can't fit, is now refused as `invalid`.
+- A `RadiusNeighborsClassifier` whose `outlier_label` isn't one of its classes
+  now also exports with several outputs (each output's classes end with its
+  label) and inside the ensembles that read its `predict_proba`, which is a
+  row of zeros for such a row as in scikit-learn (new optional
+  `outlier_zeros` and, for a stacking member read through `predict`,
+  `outlier_value`; `schema_version` 5). Hard voting on one is refused as
+  `invalid`, since scikit-learn can't decode its label either.
 - Every `ExportError` (and `UnsupportedStepError`) has a `reason`, one of
   `learnkit_export.errors.REASONS`: `python_code`, `random`, `training_only`,
   `not_recorded`, `unmatchable`, `limit`, `invalid` or `not_yet`, so a program

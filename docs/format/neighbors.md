@@ -27,7 +27,15 @@ points in full; the neighbour-based transformers, `Isomap`, `KernelPCA` and
   also `outlier_class` (the class index of `outlier_label_`, or `null`)
 - from 0.22, a `RadiusNeighborsClassifier` whose `outlier_label` isn't one of its classes: its
   `outlier_class` is the number of classes, and `output.classes` ends with the label (of the
-  classes' type). The file then has no `predict_proba`, as scikit-learn's gives that row zeros
+  classes' type). The file then has no `predict_proba`, as scikit-learn's gives that row zeros.
+  With several outputs (a `MultiOutputClassifier` of them, or one fitted on several class
+  columns), each output's `output.classes` ends with that output's label
+- from 0.22, such a model inside an ensemble that reads its `predict_proba` (bagging, soft
+  voting, stacking, one-vs-rest, calibration, gradient boosting's `init`): `outlier_class` is
+  `null` and `outlier_zeros` `true`, and `predict_proba` gives that row zeros, as scikit-learn's
+  does. A stacking member read through `predict` also has `outlier_value`, the label as a number,
+  which its `predict` gives that row (the final estimator reads it); otherwise its `predict`
+  refuses the row (`schema_version` 5)
 - the metric's fields (0.22): `V` for `"seuclidean"` (one variance per column, above 0), `VI`
   for `"mahalanobis"` (the inverse covariance, a row per column); `"haversine"` takes two columns,
   latitude and longitude in radians
@@ -47,7 +55,7 @@ The distances, as scikit-learn's `DistanceMetric`: `"seuclidean"` `sqrt(sum((x -
 | Field | Meaning |
 | --- | --- |
 | `points` | — |
-| `targets` | Each point's target |
+| `targets` | Each point's target. Several targets (0.22): a `MultiOutputRegressor` of one copy per target, each with its own column |
 | `metric` | — |
 | `p` | — |
 | `weights` | — |

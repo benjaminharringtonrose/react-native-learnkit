@@ -748,6 +748,10 @@ def _new_options(node):
             return True
         if node.get("type") == "DummyClassifier" and "decision" in node:
             return True  # a constant one-vs-rest or output-code member
+        if node.get("type") == "BaggingRegressor" and node.get("targets", 1) > 1:
+            return True  # several targets
+        if node.get("type") == "RadiusNeighborsClassifier" and node.get("outlier_zeros"):
+            return True  # an outlier_label outside an ensemble's classes
         return any(_new_options(v) for v in node.values())
     if isinstance(node, list):
         return any(_new_options(v) for v in node)
@@ -808,6 +812,23 @@ def _classes_per_output(final):
 # two columns (HistGradientBoosting's sigmoid, MLP's logistic output), or an
 # error (LinearDiscriminantAnalysis).
 _ONE_CLASS_NO_PROBA = ("HistGradientBoostingClassifier", "MLPClassifier", "LinearDiscriminantAnalysis")
+
+
+def _with_outlier_label(final, classes, label):
+    """classes, then a RadiusNeighborsClassifier's outlier_label that isn't
+    one of them, which must be of their type (the app couldn't tell them
+    apart otherwise)."""
+
+    def kind(c):
+        return bool if isinstance(c, bool) else str if isinstance(c, str) else float
+
+    if kind(label) != kind(classes[0]):
+        raise ExportError(
+            f"{type(final).__name__}(outlier_label={label!r}) must be of the classes' type (strings, numbers or "
+            "booleans)",
+            reason="invalid",
+        )
+    return classes + [label]
 
 
 def _one_class(final):
@@ -1011,7 +1032,7 @@ def build_document(
         targets = len(exported[-1]["dual_coef"][0])
     elif exported[-1]["type"] == "GaussianProcessRegressor" and np.ndim(final.alpha_) == 2:
         targets = len(exported[-1]["alpha"][0])
-    elif exported[-1]["type"] == "TransformedTargetRegressor":
+    elif exported[-1]["type"] in ("TransformedTargetRegressor", "BaggingRegressor"):
         targets = exported[-1].get("targets", 1)  # 0.22: several target columns
     elif exported[-1]["type"] == "MLPRegressor":
         targets = len(exported[-1]["layers"][-1]["intercept"])  # one output unit per target
@@ -1034,23 +1055,19 @@ def build_document(
         output["targets"] = targets
     if multi_output:
         output["classes"] = [_output_classes(final, k, c) for k, c in enumerate(_classes_per_output(final))]
+        # A RadiusNeighborsClassifier's outlier_label outside an output's
+        # classes (0.22): predict gives it, after that output's classes.
+        for k, member in enumerate(exported[-1].get("estimators", [])):
+            last = member["steps"][-1] if member.get("steps") else {}
+            if "outlier_label" in last:
+                output["classes"][k] = _with_outlier_label(final, output["classes"][k], last["outlier_label"])
+                methods[:] = [m for m in methods if m not in ("predict_proba", "predict_log_proba")]
     elif task == "classification":
         classes = _class_labels(final.classes_, f"{type(final).__name__}.classes_")
         if "outlier_label" in exported[-1]:
             # A RadiusNeighborsClassifier's outlier_label that isn't a class
             # (0.22): predict gives it, after the classes.
-            label = exported[-1]["outlier_label"]
-
-            def kind(c):
-                return bool if isinstance(c, bool) else str if isinstance(c, str) else float
-
-            if kind(label) != kind(classes[0]):
-                raise ExportError(
-                    f"{type(final).__name__}(outlier_label={label!r}) must be of the classes' type (strings, "
-                    "numbers or booleans)",
-                    reason="invalid",
-                )
-            classes = classes + [label]
+            classes = _with_outlier_label(final, classes, exported[-1]["outlier_label"])
             methods[:] = [m for m in methods if m not in ("predict_proba", "predict_log_proba")]
         output["classes"] = classes
 

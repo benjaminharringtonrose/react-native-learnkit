@@ -74,6 +74,15 @@ def two_labels(numbers=False):
     return X, np.column_stack([y.to_numpy(), np.array(["small", "medium", "large"])[size]]).astype(object)
 
 
+def two_labels_sparse():
+    """two_labels(numbers=True) with y as a sparse matrix (a DummyClassifier
+    then predicts sparsely)."""
+    import scipy.sparse as sparse
+
+    X, y = two_labels(numbers=True)
+    return X, sparse.csc_matrix(y)
+
+
 def multilabel(n=300, labels=4, seed=3):
     """make_multilabel_classification: count-like features, 0/1 per label."""
     from sklearn.datasets import make_multilabel_classification
@@ -123,7 +132,7 @@ def halves(data):
     neighbour, at distance 0)."""
     X, y = data
     held = X.iloc[1::2]
-    return (X.iloc[::2], y.iloc[::2]), lambda _: held.iloc[np.linspace(0, len(held) - 1, 20).astype(int)]
+    return (X.iloc[::2], y.iloc[::2] if hasattr(y, "iloc") else y[::2]), lambda _: held.iloc[np.linspace(0, len(held) - 1, 20).astype(int)]
 
 
 def held_out(data, rows=30):

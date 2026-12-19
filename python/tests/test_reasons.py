@@ -20,17 +20,8 @@ KERNELS = (
     '`GaussianProcessClassifier(multi_class="one_vs_one")`'
 )
 TARGET_TRANSFORMERS = "`TransformedTargetRegressor` with a transformer other than the scalers"
-OUTLIER_LABEL = (
-    "A `RadiusNeighborsClassifier` `outlier_label` outside the classes inside an ensemble or with "
-    "several outputs"
-)
-MULTI_OUTPUT = (
-    "Several targets for trees, neighbour regressors, `DummyClassifier` and `BaggingRegressor`; a "
-    "multilabel `MLPClassifier`"
-)
 CALIBRATION_FOLDS = '`CalibratedClassifierCV(method="temperature")` with a fold that lacked a class'
 DTYPES = "A float dtype other than float64 for the vectorizers, `DictVectorizer` and `FeatureHasher`"
-SPARSE_DUMMY = "`DummyClassifier` with sparse output"
 METRICS = "Other neighbour and `KernelDensity` metrics, `metric_params` beyond `V`/`VI`, and Minkowski `p` below 1"
 TOKEN_PATTERNS = "Token patterns outside the runtime's subset of `re` (groups, anchors, lookarounds)"
 PIPELINE_INIT = "A `Pipeline` as gradient boosting's `init`"
@@ -40,20 +31,13 @@ NOT_YET = {
     ("catboost.py", 'f"{name} with loss_function {loss!r}'): CATBOOST_LOSSES,
     ("decomposition.py", '"Nystroem(kernel_params=...)'): KERNELS,
     ("ensembles.py", 'f"TransformedTargetRegressor: a {name} on the target'): TARGET_TRANSFORMERS,
-    ("ensembles.py", "f\"{owner} estimator {name!r}: a RadiusNeighborsClassifier's outlier_label"): OUTLIER_LABEL,
-    ("ensembles.py", '"BaggingRegressor fitted on several target columns'): MULTI_OUTPUT,
     ("ensembles.py", '"CalibratedClassifierCV: a fold was fitted without every class'): CALIBRATION_FOLDS,
     ("gaussian_process.py", 'f"{name}: kernel {type(kernel).__name__} is not supported'): KERNELS,
     ("gaussian_process.py", 'f"{name}(multi_class={step.multi_class!r})'): KERNELS,
     ("inputs.py", 'f"DictVectorizer(dtype={np.dtype(step.dtype).name})'): DTYPES,
-    ("linear.py", 'f"DummyClassifier was fitted on {step.n_outputs_} targets'): MULTI_OUTPUT,
-    ("linear.py", '"DummyClassifier with sparse output'): SPARSE_DUMMY,
-    ("mlp.py", 'f"MLPClassifier fitted on {step._label_binarizer.y_type_} targets'): MULTI_OUTPUT,
     ("neighbors.py", 'f"{name}(metric={step.metric!r}) is not supported'): METRICS,
     ("neighbors.py", 'f"{name}(p={p!r})'): METRICS,
     ("neighbors.py", 'f"{name}(metric_params={step.metric_params!r})'): METRICS,
-    ("neighbors.py", 'f"{name} fitted on several targets'): MULTI_OUTPUT,
-    ("neighbors.py", 'f"{name}(outlier_label={step.outlier_label!r}) with several outputs'): OUTLIER_LABEL,
     ("probabilistic.py", 'f"{name}(kernel_params={step.kernel_params!r})'): KERNELS,
     ("probabilistic.py", 'f"{name}(metric={metric!r}) is not supported'): METRICS,
     ("probabilistic.py", 'f"{name}(metric_params={step.metric_params!r})'): METRICS,
@@ -61,7 +45,6 @@ NOT_YET = {
     ("text.py", 'f"{type(step).__name__}(dtype={dtype.name})'): DTYPES,
     ("text.py", 'f"HashingVectorizer(dtype='): DTYPES,
     ("text.py", 'f"FeatureHasher(dtype='): DTYPES,
-    ("trees.py", 'f"{type(step).__name__} was fitted on {step.n_outputs_} targets'): MULTI_OUTPUT,
     ("trees.py", 'f"{name} with a Pipeline as init'): PIPELINE_INIT,
 }
 
