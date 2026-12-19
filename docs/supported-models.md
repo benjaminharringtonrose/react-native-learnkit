@@ -51,7 +51,7 @@ regressor with float32 targets, or a vectorizer or encoder writing float32.
 | `LogisticRegressionCV` | `predict`, `predict_proba`, `decision_function` |
 | `RidgeClassifier`, `RidgeClassifierCV` (multilabel below), `Perceptron`, `PassiveAggressiveClassifier` (scikit-learn 1.6 to 1.9) | `predict`, `decision_function` |
 | `SGDOneClassSVM` | `predict`, `decision_function`, `score_samples` |
-| `DummyClassifier` (`"most_frequent"`, `"prior"`, `"constant"`; one target) | `predict`, `predict_proba` |
+| `DummyClassifier` (`"most_frequent"`, `"prior"`, `"constant"`; one output, or from v0.22 several, sparse output too) | `predict`, `predict_proba` |
 | `DummyRegressor` (every strategy; one target or several) | `predict` |
 | `DecisionTreeClassifier`, `DecisionTreeRegressor`, with categorical features from scikit-learn 1.10 (also in the forests); `ExtraTreeClassifier`, `ExtraTreeRegressor` (v0.13) | `predict`, `predict_proba`, `apply`, `decision_path` |
 | `RandomForestClassifier`, `RandomForestRegressor`, `ExtraTreesClassifier`, `ExtraTreesRegressor` | `predict`, `predict_proba`, `apply`, `decision_path` |
@@ -80,7 +80,7 @@ regressor with float32 targets, or a vectorizer or encoder writing float32.
 | `GridSearchCV`, `RandomizedSearchCV`, `HalvingGridSearchCV`, `HalvingRandomSearchCV` (exported as their `best_estimator_`; not with `refit=False`), `FrozenEstimator` and `SelfTrainingClassifier` (as the estimator they wrap), anywhere in a pipeline | as the estimator has them |
 | `AdaBoostClassifier` (SAMME) | `predict`, `predict_proba`, `decision_function`, `predict_log_proba`, `staged_predict`, `staged_predict_proba`, `staged_decision_function` |
 | `AdaBoostRegressor` | `predict`, `staged_predict` |
-| `BaggingClassifier`, `BaggingRegressor` (any supported member, `max_samples`, `max_features`, `bootstrap_features`) | `predict`, `predict_proba`, `predict_log_proba`, `decision_function` (as the members have them) |
+| `BaggingClassifier`, `BaggingRegressor` (any supported member, `max_samples`, `max_features`, `bootstrap_features`; a regressor fitted on several targets from v0.22) | `predict`, `predict_proba`, `predict_log_proba`, `decision_function` (as the members have them) |
 | `NearestCentroid` (`euclidean` or `manhattan`, `shrink_threshold`, any `priors`) | `predict`, and for `euclidean` `predict_proba`, `predict_log_proba`, `decision_function` |
 | `IsotonicRegression` (one column; every `out_of_bounds`; fitted on float64 values) | `predict`, `transform` |
 | `MultiOutputClassifier`, and decision trees, random forests, extra trees and k-neighbours classifiers fitted on several class columns | `predict` (a label per output per row), `predict_proba` (each output's probabilities, side by side) |
@@ -111,7 +111,7 @@ regressor with float32 targets, or a vectorizer or encoder writing float32.
 | `LGBMClassifier`, `LGBMRegressor` (`gbdt`, `dart`, `goss`, `rf`; `binary`, `multiclass`, `multiclassova`; the regression objectives, `poisson`, `gamma`, `tweedie`, `cross_entropy`, `cross_entropy_lambda`, `reg_sqrt`; numeric categorical features and pandas categorical columns; linear trees (`linear_tree=True`); `zero_as_missing`, `use_missing`) | `predict`, `predict_proba`, `decision_function` (the raw scores, `raw_score=True`), `apply` (each tree's leaf, `pred_leaf=True`) |
 | `XGBRanker` (`rank:ndcg`, `rank:pairwise`, `rank:map`), `LGBMRanker` (`lambdarank`, `rank_xendcg`), `CatBoostRanker` (`YetiRank`, `YetiRankPairwise`, `PairLogit`, `PairLogitPairwise`, `QueryRMSE`, `QuerySoftMax`, `LambdaMart`, `StochasticRank`); the options of their regressors; from v0.22 | `predict` (the raw score, a number per row), `decision_function` (the same), `apply`; no `score` (theirs is a ranking metric over query groups) |
 | `CatBoostClassifier`, `CatBoostRegressor` (symmetric, `Depthwise` and `Lossguide` trees; `Logloss`, `CrossEntropy`, `MultiClass`, `MultiClassOneVsAll`; `RMSE`, `MAE`, `Quantile`, `LogLinQuantile`, `MAPE`, `Lq`, `Huber`, `Expectile`, `LogCosh`, `Poisson`, `Tweedie`, `MultiRMSE`, `MultiQuantile`, and from v0.22 `RMSEWithUncertainty` (the mean and the variance); from v0.22 a probability threshold (`set_probability_threshold`); categorical features as strings, one-hot and with CTRs, feature combinations included; NaN as the missing value, `nan_mode` `Min` and `Max`; not text or embedding features, which CatBoost saves only in its binary format; from v0.21) | `predict`, `predict_proba`, `predict_log_proba`, `decision_function` (the raw scores, `prediction_type="RawFormulaVal"`), `apply` (each tree's leaf, `calc_leaf_indexes`; symmetric trees only) |
-| `KNeighborsClassifier`, `KNeighborsRegressor`, `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` (single output; `weights` `"uniform"` or `"distance"`; `metric` `euclidean`, `manhattan`, `chebyshev`, `minkowski` with any `p >= 1`, or `cosine`, and from v0.22 `seuclidean`, `mahalanobis`, `haversine`; a `RadiusNeighborsClassifier`'s `outlier_label` outside its classes from v0.22; fitted on dense data or from v0.22 a sparse matrix) | `predict`, `predict_proba` (classifiers), `kneighbors` (the `KNeighbors*` models), `radius_neighbors` (the `RadiusNeighbors*` models) |
+| `KNeighborsClassifier`, `KNeighborsRegressor`, `RadiusNeighborsClassifier`, `RadiusNeighborsRegressor` (one output, and from v0.22 several for the classifiers and the regressors; `weights` `"uniform"` or `"distance"`; `metric` `euclidean`, `manhattan`, `chebyshev`, `minkowski` with any `p >= 1`, or `cosine`, and from v0.22 `seuclidean`, `mahalanobis`, `haversine`; a `RadiusNeighborsClassifier`'s `outlier_label` outside its classes from v0.22, on its own, with several outputs or inside an ensemble; fitted on dense data or from v0.22 a sparse matrix) | `predict`, `predict_proba` (classifiers), `kneighbors` (the `KNeighbors*` models), `radius_neighbors` (the `RadiusNeighbors*` models) |
 | `NearestNeighbors` (task `neighbors`; the same metrics; fitted on dense data or from v0.22 a sparse matrix) | `kneighbors`, `radius_neighbors` |
 | `Binarizer`, `Normalizer` (`"l1"`, `"l2"`, `"max"`) | `transform` |
 | `KBinsDiscretizer` (every strategy; `"ordinal"`, `"onehot"`, `"onehot-dense"`; `dtype` float64 or float32) | `transform`, `inverse_transform` |
@@ -197,15 +197,12 @@ model can't be reproduced from a file at all, and stay refused:
 These the runtime could run, and will:
 
 - `CalibratedClassifierCV(method="temperature")` with a fold that lacked a class
-- `DummyClassifier` with sparse output
 - `kernel_params` (`Nystroem`, `KernelRidge`), kernels outside the list for Gaussian processes, and `GaussianProcessClassifier(multi_class="one_vs_one")`
 - `TransformedTargetRegressor` with a transformer other than the scalers
 - A `Pipeline` as gradient boosting's `init`
-- A `RadiusNeighborsClassifier` `outlier_label` outside the classes inside an ensemble or with several outputs
 - A float dtype other than float64 for the vectorizers, `DictVectorizer` and `FeatureHasher`
 - CatBoost losses beyond those listed above
 - Other neighbour and `KernelDensity` metrics, `metric_params` beyond `V`/`VI`, and Minkowski `p` below 1
-- Several targets for trees, neighbour regressors, `DummyClassifier` and `BaggingRegressor`; a multilabel `MLPClassifier`
 - Token patterns outside the runtime's subset of `re` (groups, anchors, lookarounds)
 - XGBoost with a `missing` value other than NaN
 

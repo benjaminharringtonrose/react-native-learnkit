@@ -144,11 +144,13 @@ whose sum reaches half the total. `staged_predict`: the same over the first `i` 
 - for a classifier: `classes` (its classes as indices into `output.classes`, increasing: a bootstrap
   can miss some)
 - `log_proba` (classifier: `"members"` when the members have `predict_log_proba`, else `"proba"`)
+- `targets` (regressor, optional, 0.22, `schema_version` 5): the number of targets when above 1;
+  each member then predicts them all, and `output.targets` is the same
 
 **Output:** `predict_proba`: per class, the members' probabilities summed (a member without
 `predict_proba` adds 1 for its predicted class instead), divided by the number of members;
 `predict`: its largest. `decision_function` (when every member has it and knows every class) and a
-regressor's `predict`: the members' sum divided by their number. `predict_log_proba`: with
+regressor's `predict`: the members' sum divided by their number (per target). `predict_log_proba`: with
 `"members"`, the members' log probabilities combined with numpy's `logaddexp` (classes a member
 lacks stay as they are), minus `log(n_members)`; with `"proba"`, `log(predict_proba)`.
 

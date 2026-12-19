@@ -60,14 +60,17 @@ def test_neighbors_refusals(model, message):
         build_document(model)
 
 
-def test_neighbors_refuse_float32_and_several_targets():
+def test_neighbors_refuse_float32_and_take_several_targets():
     X, y = load_iris(return_X_y=True)
     with pytest.raises(ExportError, match="float32"):
         build_document(KNeighborsRegressor().fit(X, y.astype(np.float32)))
     # Points fitted as float32: scikit-learn's distances are float64, so no mark.
     assert "fit_dtype" not in build_document(KNeighborsRegressor().fit(X.astype(np.float32), y))["steps"][0]
-    with pytest.raises(ExportError, match="several targets"):
-        build_document(KNeighborsRegressor().fit(X, np.column_stack([y, y])))
+    # Several targets (0.22): a copy per target, each with its column.
+    doc = build_document(KNeighborsRegressor().fit(X, np.column_stack([y, -y])))
+    copies = doc["steps"][0]["estimators"]
+    assert doc["steps"][0]["type"] == "MultiOutputRegressor" and doc["output"]["targets"] == 2
+    assert copies[1]["steps"][0]["targets"] == (-y).astype(float).tolist()
     doc = build_document(KNeighborsClassifier().fit(X, np.column_stack([y, y % 2])))
     assert doc["steps"][0]["type"] == "MultiOutputClassifier" and doc["output"]["classes"] == [[0, 1, 2], [0, 1]]
 

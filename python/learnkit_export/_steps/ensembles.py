@@ -28,7 +28,7 @@ def _multi_output_classifier(step):
     for k, est in enumerate(step.estimators_):
         classes = np.asarray(_unfrozen(est).classes_)
         members.append(_nested_pipeline("MultiOutputClassifier", str(k), est, "classification", len(classes),
-                                        labels=classes))
+                                        labels=classes, outliers="label"))
     return {"type": "MultiOutputClassifier", "estimators": members}
 
 
@@ -125,11 +125,20 @@ def ensemble_members(step):
     return pairs
 
 
-def _nested_pipeline(owner, name, est, task, classes=None, labels=None):
+def _nested_pipeline(owner, name, est, task, classes=None, labels=None, outliers=None):
     """A member pipeline as {"name", "steps"}. A classifier member must use
     the ensemble's encoded labels (0 to n - 1), as sklearn fits them; one
     fitted on the original `labels` (a prefit stacking member) passes only
-    when the caller allows it."""
+    when the caller allows it.
+
+    `outliers`: what the owner makes of a last RadiusNeighborsClassifier
+    whose outlier_label isn't a class (0.22). "zeros": the owner reads its
+    predict_proba, a row of zeros for an outlier, as scikit-learn's is.
+    "label": the owner gives its label (MultiOutputClassifier). "value": the
+    owner reads its predict as a number, the label itself for an outlier (a
+    stacking member with stack_method "predict"). "invalid":
+    scikit-learn's owner raises on it. None: the owner reads its predict,
+    which the runtime doesn't give such a label through."""
     from sklearn.base import is_classifier, is_regressor
 
     est = _unfrozen(est)
@@ -145,11 +154,29 @@ def _nested_pipeline(owner, name, est, task, classes=None, labels=None):
                 f"supported steps: {', '.join(supported_steps())}", reason="python_code"
             )
         docs.append(fn(inner))
-    if docs and "outlier_label" in docs[-1]:
-        raise ExportError(
-            f"{owner} estimator {name!r}: a RadiusNeighborsClassifier's outlier_label must be one of its classes here",
-            reason="not_yet",
-        )
+    if docs and "outlier_label" in docs[-1] and outliers != "label":
+        label = docs[-1].pop("outlier_label")
+        if outliers == "value" and (isinstance(label, bool) or not isinstance(label, (int, float))):
+            outliers = "invalid"  # the final estimator can't read a string
+        if outliers in ("zeros", "value"):
+            # predict_proba a row of zeros for an outlier; predict refuses it,
+            # or gives the label as a number.
+            docs[-1]["outlier_class"] = None
+            docs[-1]["outlier_zeros"] = True
+            if outliers == "value":
+                docs[-1]["outlier_value"] = _float(label, f"{owner} estimator {name!r} outlier_label")
+        elif outliers == "invalid":
+            raise ExportError(
+                f"{owner} estimator {name!r}: a RadiusNeighborsClassifier's outlier_label isn't one of its classes, "
+                f"which scikit-learn's {owner} can't decode either",
+                reason="invalid",
+            )
+        else:
+            raise ExportError(
+                f"{owner} estimator {name!r}: a RadiusNeighborsClassifier's outlier_label isn't one of its classes, "
+                f"and {owner} reads its predict as a class",
+                reason="invalid",
+            )
     final = steps[-1]
     if task == "classification":
         if not is_classifier(final):
@@ -179,7 +206,11 @@ def _voting_classifier(step):
     # soft: argmax of np.average(probas, axis=0, weights); hard: argmax of
     # np.bincount(predictions, weights). Members were fitted on le_'s codes.
     n = len(step.classes_)
-    members = [_nested_pipeline("VotingClassifier", name, est, "classification", n) for name, est in ensemble_members(step)]
+    outliers = "zeros" if step.voting == "soft" else "invalid"  # hard: np.bincount of a label it can't decode
+    members = [
+        _nested_pipeline("VotingClassifier", name, est, "classification", n, outliers=outliers)
+        for name, est in ensemble_members(step)
+    ]
     return {"type": "VotingClassifier", "voting": step.voting, "weights": _weights(step), "estimators": members}
 
 
@@ -202,8 +233,10 @@ def _stacking(step, task):
         # A prefit member keeps its own labels; its probabilities and scores
         # are in the same class order, but predict gives labels, not codes.
         labels = step.classes_ if task == "classification" and method != "predict" else None
-        members.append(_nested_pipeline(owner, name, est, task, classes, labels))
-    final = _nested_pipeline(owner, "final_estimator", step.final_estimator_, task, classes)
+        outliers = {"predict_proba": "zeros", "predict": "value"}.get(method)
+        members.append(_nested_pipeline(owner, name, est, task, classes, labels, outliers=outliers))
+    # The final estimator's label is decoded by the stacking's label encoder.
+    final = _nested_pipeline(owner, "final_estimator", step.final_estimator_, task, classes, outliers="invalid")
     del final["name"]
     if step.passthrough and any(k == "category" for k in (inputs.input_kinds(step) or [])):
         raise ExportError(
@@ -257,12 +290,13 @@ def _one_vs_rest(step):
     # Multilabel: a member per label, each thresholded on its own (classes_
     # are the labels' numbers).
     members = []
+    response = _binary_response(step.estimators_)
+    outliers = "zeros" if response == "predict_proba" else None
     for name, est in zip([str(c) for c in step.classes_], step.estimators_):
         if type(est).__name__ == "_ConstantPredictor":
             members.append(_constant_member(name, est))
         else:
-            members.append(_nested_pipeline("OneVsRestClassifier", name, est, "classification", 2))
-    response = _binary_response(step.estimators_)
+            members.append(_nested_pipeline("OneVsRestClassifier", name, est, "classification", 2, outliers=outliers))
     doc = {"type": "OneVsRestClassifier", "response": response, "estimators": members}
     # Before 1.8, predict took the last of tied classes (the first since);
     # before 1.7, predict_proba divided a row summing to 0 by 0 (NaN).
@@ -279,13 +313,15 @@ def _output_code(step):
     # (0/1, or -1/1 for members with decision_function), scored as
     # multiclass._predict_binary scores it.
     members = []
+    response = _binary_response(step.estimators_)
+    outliers = "zeros" if response == "predict_proba" else None
     for i, est in enumerate(step.estimators_):
         if type(est).__name__ == "_ConstantPredictor":
             members.append(_constant_member(str(i), est))
             continue
         labels = np.asarray(_unfrozen(est).classes_)
-        members.append(_nested_pipeline("OutputCodeClassifier", str(i), est, "classification", 2, labels=labels))
-    response = _binary_response(step.estimators_)
+        members.append(_nested_pipeline("OutputCodeClassifier", str(i), est, "classification", 2, labels=labels,
+                                        outliers=outliers))
     code_book = [_floats(row, "OutputCodeClassifier.code_book_") for row in step.code_book_]
     return {"type": "OutputCodeClassifier", "response": response, "code_book": code_book, "estimators": members}
 
@@ -360,7 +396,8 @@ def _calibrated_classifier(step):
                     reason="invalid",
                 )
         doc = _nested_pipeline(
-            "CalibratedClassifierCV", str(k), est, "classification", len(member_classes), labels=member_classes
+            "CalibratedClassifierCV", str(k), est, "classification", len(member_classes), labels=member_classes,
+            outliers="zeros" if response == "predict_proba" else None,
         )
         del doc["name"]
         doc["response"] = response
@@ -472,19 +509,13 @@ def _bagging(step):
             f"{name} has {len(step.estimators_)} estimators but n_estimators={step.n_estimators}",
             reason="invalid",
         )
-    if not classifier:
-        final = flatten(_unfrozen(step.estimators_[0]))[-1]
-        coef = getattr(final, "coef_", None)
-        if getattr(final, "n_outputs_", 1) > 1 or (coef is not None and np.ndim(coef) == 2 and len(coef) > 1):
-            raise ExportError(
-                "BaggingRegressor fitted on several target columns isn't supported yet: export one model per target, "
-                "or wrap it in MultiOutputRegressor", reason="not_yet"
-            )
+    targets = 1 if classifier else _regressor_targets(flatten(_unfrozen(step.estimators_[0]))[-1])
     members = []
     for i, (est, features) in enumerate(zip(step.estimators_, step.estimators_features_)):
         if classifier:
             member_classes = np.asarray(_unfrozen(est).classes_)
-            doc = _nested_pipeline(name, str(i), est, "classification", len(member_classes), labels=member_classes)
+            doc = _nested_pipeline(name, str(i), est, "classification", len(member_classes), labels=member_classes,
+                                   outliers="zeros")  # the members' predict_proba
             doc["classes"] = [int(c) for c in member_classes]
         else:
             doc = _nested_pipeline(name, str(i), est, "regression")
@@ -493,7 +524,24 @@ def _bagging(step):
     doc = {"type": name, "estimators": members}
     if classifier:
         doc["log_proba"] = "members" if hasattr(step.estimator_, "predict_log_proba") else "proba"
+    elif targets > 1:
+        doc["targets"] = targets  # 0.22: each member predicts them all
     return doc
+
+
+def _regressor_targets(final):
+    """How many targets a fitted regressor predicts: n_outputs_, its
+    coefficients' rows, or its stored training targets' columns."""
+    n = getattr(final, "n_outputs_", None)
+    if n is not None:
+        return int(n)
+    coef = getattr(final, "coef_", None)
+    if coef is not None and np.ndim(coef) == 2:
+        return len(coef)
+    y = getattr(final, "_y", None)
+    if y is not None and np.ndim(y) == 2:
+        return np.shape(y)[1]
+    return 1
 
 
 def _response_method(est, response_method, owner):
@@ -530,7 +578,8 @@ def _threshold_classifier(step):
         pos_label = step._curve_scorer._get_pos_label()
         threshold = step.best_threshold_
     pos = 1 if pos_label is None else [k for k, c in enumerate(classes) if c == pos_label][0]
-    inner = _nested_pipeline(name, "estimator", est, "classification", 2, labels=classes)
+    inner = _nested_pipeline(name, "estimator", est, "classification", 2, labels=classes,
+                             outliers="zeros" if response == "predict_proba" else None)
     del inner["name"]
     return {
         "type": name,

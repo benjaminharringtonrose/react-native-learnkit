@@ -124,7 +124,9 @@ in them.
 | `decision` | Optional (0.22, `schema_version` 5): `decision_function`'s value |
 
 **Methods:** `predict`, `predict_proba` = `proba`, and with `decision`,
-`decision_function` = `decision`.
+`decision_function` = `decision`. Several outputs (0.22): a `MultiOutputClassifier` of one copy
+per output. One fitted on a sparse `y` predicts the same values, stored sparsely, so it is written
+the same way.
 
 The exporter also writes two things scikit-learn fits as this step (0.22):
 

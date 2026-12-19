@@ -35,8 +35,8 @@ def _mlp_classifier(step):
     # Multilabel: a logistic unit per label (output.classes per label).
     if step._label_binarizer.y_type_ not in ("binary", "multiclass", "multilabel-indicator"):
         raise ExportError(
-            f"MLPClassifier fitted on {step._label_binarizer.y_type_} targets is not supported: "
-            "fit it on one column of class labels", reason="not_yet"
+            f"MLPClassifier fitted on {step._label_binarizer.y_type_} targets: scikit-learn fits it only on "
+            "class labels or a multilabel indicator", reason="invalid"
         )
     return _mlp(step)
 

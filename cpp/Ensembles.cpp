@@ -1256,6 +1256,12 @@ double logAddExp(double x, double y) {
 class Bagging : public Estimator {
  public:
   Bagging(const StepInput& in, bool classifier) : Estimator(in), classifier_(classifier), n_(in.numClasses) {
+    // A regressor of several "targets" (0.22): each member predicts them all,
+    // and predict averages each.
+    if (const Value* t = in.json.find("targets"); !classifier_ && t && !t->isNull()) {
+      targets_ = static_cast<size_t>(wholeNumber(number(in.json, "targets", in.path), in.path + "targets", 1,
+                                                 int64_t{1} << 20));
+    }
     const Value& list = array(in.json, "estimators", in.path);
     if (list.size() == 0) fail("'" + in.path + "estimators' must not be empty");
     for (size_t i = 0; i < list.size(); ++i) {
@@ -1289,7 +1295,7 @@ class Bagging : public Estimator {
       const std::string name = string(json, "name", path);
       m.pipeline = readNestedPipeline(json, path, in.label + ", estimator '" + name + "'", sub,
                                       classifier_ ? Task::Classification : Task::Regression,
-                                      classifier_ ? "BaggingClassifier" : "BaggingRegressor");
+                                      classifier_ ? "BaggingClassifier" : "BaggingRegressor", targets_);
       if (classifier_) {
         m.proba = m.pipeline->supports(Method::PredictProba);
         const Value& steps = array(json, "steps", path);
@@ -1328,7 +1334,7 @@ class Bagging : public Estimator {
   size_t width(Method m) const override {
     if (m == Method::PredictProba || m == Method::PredictLogProba) return n_;
     if (m == Method::DecisionFunction) return n_ == 2 ? 1 : n_;
-    return 1;
+    return classifier_ ? 1 : targets_;
   }
 
   void compute(Method m, const double* x, double* out) const override {
@@ -1336,7 +1342,7 @@ class Bagging : public Estimator {
     std::vector<double> row;
     if (!classifier_ || m == Method::DecisionFunction) {
       const Method each = classifier_ ? Method::DecisionFunction : Method::Predict;
-      const size_t w = classifier_ ? width(m) : 1;
+      const size_t w = width(m);
       std::vector<double> sum(w, 0.0), v(w);
       for (const auto& mem : members_) {
         mem.pipeline->compute(each, subRow(mem, x, row), v.data());
@@ -1437,6 +1443,7 @@ class Bagging : public Estimator {
 
   bool classifier_;
   size_t n_;
+  size_t targets_ = 1;  // a regressor's (0.22)
   std::vector<BagMember> members_;
   bool memberLogs_ = false;
   bool decision_ = false;

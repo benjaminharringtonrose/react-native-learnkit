@@ -1309,6 +1309,27 @@ void testV014Steps() {
         pipeline(1, steps, cls);
       },
       "'steps[0].log_proba' must be \"members\" or \"proba\"", "bagging log_proba");
+  {
+    // A regressor of several targets (0.22): the members' predictions
+    // averaged per target.
+    const auto member = [](double a, double b) {
+      return "{\"name\": \"m\", \"features\": [0], \"steps\": [{\"type\": \"MultiOutputRegressor\", "
+             "\"estimators\": [{\"name\": \"0\", \"steps\": [{\"type\": \"DummyRegressor\", \"constant\": " +
+             std::to_string(a) +
+             "}]}, {\"name\": \"1\", \"steps\": [{\"type\": \"DummyRegressor\", \"constant\": " +
+             std::to_string(b) + "}]}]}]}";
+    };
+    const auto bagReg = [&](int targets, const std::string& output) {
+      return pipeline(1,
+                      "[{\"type\": \"BaggingRegressor\", \"targets\": " + std::to_string(targets) +
+                          ", \"estimators\": [" + member(1, 2) + ", " + member(3, 6) + "]}]",
+                      output);
+    };
+    auto m = bagReg(2, "{\"task\": \"regression\", \"targets\": 2, \"methods\": [\"predict\"]}");
+    check(runRows(*m, Method::Predict, {0}) == std::vector<double>{2, 4}, "BaggingRegressor: several targets");
+    throwsWith([&] { bagReg(3, "{\"task\": \"regression\", \"targets\": 3, \"methods\": [\"predict\"]}"); },
+               "must predict 3 values per row", "a member predicting fewer targets than the bagging's");
+  }
 
   // NearestCentroid.
   const auto nc = [&](const std::string& metric, const std::string& prior) {

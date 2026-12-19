@@ -481,6 +481,24 @@ class NeighborsClassifier : public Neighbors {
             static_cast<int64_t>(wholeNumber(number(in.json, "outlier_class", in.path), in.path + "outlier_class", 0,
                                              static_cast<int64_t>(numClasses_) - 1));
       }
+      // "outlier_zeros" (0.22): an outlier_label that isn't one of the classes
+      // an ensemble reads this model's predict_proba for: a row of zeros, as
+      // scikit-learn gives it. predict has no class to give such a row.
+      if (const Value* z = in.json.find("outlier_zeros"); z && !z->isNull()) {
+        if (z->type() != Value::Type::Bool) fail("'" + in.path + "outlier_zeros' must be true or false");
+        outlierZeros_ = z->number() != 0;
+        if (outlierZeros_ && outlierClass_ >= 0) {
+          fail("'" + in.path + "outlier_zeros' is only for a null 'outlier_class'");
+        }
+      }
+      // "outlier_value" (0.22): what predict gives such a row, as a number
+      // (a stacking member's outlier_label, which the final estimator reads).
+      if (const Value* v = in.json.find("outlier_value"); v && !v->isNull()) {
+        if (!outlierZeros_) fail("'" + in.path + "outlier_value' needs 'outlier_zeros'");
+        outlierValue_ = number(in.json, "outlier_value", in.path);
+        if (!std::isfinite(outlierValue_)) fail("'" + in.path + "outlier_value' must be a finite number");
+        hasOutlierValue_ = true;
+      }
     }
   }
 
@@ -499,6 +517,14 @@ class NeighborsClassifier : public Neighbors {
       size_t best = 0;
       for (size_t c = 1; c < numClasses_; ++c) {
         if (votes[c] > votes[best]) best = c;
+      }
+      if (none && hasOutlierValue_) {
+        out[0] = outlierValue_;
+        return;
+      }
+      if (none && outlierZeros_) {
+        throw ValueError("no training point lies within radius " + formatDouble(radiusValue_) + " of this row, and " +
+                         label() + "'s outlier_label isn't one of the classes it predicts here");
       }
       out[0] = static_cast<double>(none ? static_cast<size_t>(outlierClass_) : best);
       return;
@@ -524,6 +550,7 @@ class NeighborsClassifier : public Neighbors {
   bool vote(const double* x, double* votes) const {
     const std::vector<Hit>& hits = neighbours(x);
     if (hits.empty()) {
+      if (outlierZeros_) return true;  // every vote 0
       if (outlierClass_ < 0) {
         throw ValueError("no training point lies within radius " + formatDouble(radiusValue_) + " of this row, and " +
                          label() + " has no outlier_label to give it (as in scikit-learn)");
@@ -547,6 +574,9 @@ class NeighborsClassifier : public Neighbors {
   size_t numClasses_;
   std::vector<size_t> labels_;
   int64_t outlierClass_ = -1;
+  bool outlierZeros_ = false;  // "outlier_zeros"
+  bool hasOutlierValue_ = false;
+  double outlierValue_ = 0;  // "outlier_value"
 };
 
 class NeighborsRegressor : public Neighbors {

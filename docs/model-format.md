@@ -55,7 +55,7 @@ each other, and both check `schema_version`.
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `format` | `"learnkit"` | yes | Identifies the file |
-| `schema_version` | integer | yes | Version of this spec: 1, 2 for a file with [packed arrays](#packed-arrays), 3 for a classifier with several outputs, 4 for a `ColumnTransformer` with weights, or 5 for a text vectorizer with a character analyzer or `strip_accents`, a CatBoost classifier's `probability_threshold`, or a step fitted on float32 data (`fit_dtype`). The runtime refuses a file newer than it reads |
+| `schema_version` | integer | yes | Version of this spec: 1, 2 for a file with [packed arrays](#packed-arrays), 3 for a classifier with several outputs, 4 for a `ColumnTransformer` with weights, or 5 for a text vectorizer with a character analyzer or `strip_accents`, a CatBoost classifier's `probability_threshold`, a step fitted on float32 data (`fit_dtype`), or the other 0.22 additions listed under [Compatibility](#compatibility). The runtime refuses a file newer than it reads |
 | `exporter_version` | string | yes | `learnkit-export` version that wrote the file |
 | `sklearn_version` | string | yes | scikit-learn version the model was fitted with |
 | `metadata` | object | no | The app's own fields, written at export and read as `model.metadata`. Any JSON object; the runtime only checks that it is one |
@@ -401,10 +401,13 @@ Every other transform listed on this page is exact.
   (react-native-learnkit 0.16): an older runtime would ignore the field and
   give unweighted outputs. The exporter writes 4 only for such a file.
 - Version 5 adds a text vectorizer's `analyzer`, `"char"` or `"char_wb"`, and
-  its `strip_accents`, a CatBoost classifier's `probability_threshold`, and
-  a step's `fit_dtype` (react-native-learnkit 0.22): an older runtime would
+  its `strip_accents`, a CatBoost classifier's `probability_threshold`, a
+  step's `fit_dtype`, boolean classes, a `DummyClassifier`'s `decision`, a
+  `BaggingRegressor`'s `targets` and a `RadiusNeighborsClassifier`'s
+  `outlier_zeros` (react-native-learnkit 0.22): an older runtime would
   ignore the fields, split the text into words, keep its accents, predict at
-  0.5 and hold a float32 model's sample to float64's tolerance. The exporter
+  0.5, hold a float32 model's sample to float64's tolerance, read booleans as
+  numbers, and run the rest with the wrong widths or methods. The exporter
   writes 5 only for such a file.
 - Adding an optional field doesn't change the version. Changing the meaning of
   a field, or adding a required one, does. A new step kind doesn't: an older

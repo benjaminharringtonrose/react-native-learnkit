@@ -219,6 +219,20 @@ void testNeighbors() {
   bad("\"points\": [[0]], \"labels\": [0], \"metric\": \"euclidean\", \"weights\": \"gaussian\", \"n_neighbors\": 1",
       "'steps[0].weights' must be 'uniform' or 'distance' (got 'gaussian')", "unknown weights");
   throwsWith([&] { rnc("2"); }, "steps[0].outlier_class", "an outlier class past the classes");
+  // outlier_zeros, outlier_value (0.22): an ensemble member's outlier label
+  // outside the classes.
+  auto zeros = rnc("null, \"outlier_zeros\": true");
+  check(sameValues(runRows(*zeros, Method::PredictProba, {-0.5, 50}), {1, 0, 0, 0}), "outlier_zeros: a row of zeros");
+  throwsWith([&] { runRows(*zeros, Method::Predict, {50}); }, "outlier_label isn't one of the classes it predicts",
+             "outlier_zeros: predict refuses an outlier");
+  auto value = rnc("null, \"outlier_zeros\": true, \"outlier_value\": -1");
+  check(sameValues(runRows(*value, Method::Predict, {0.5, 50}), {0, -1}), "outlier_value: predict gives it");
+  throwsWith([&] { rnc("1, \"outlier_zeros\": true"); }, "'steps[0].outlier_zeros' is only for a null",
+             "outlier_zeros with an outlier class");
+  throwsWith([&] { rnc("null, \"outlier_zeros\": 1"); }, "'steps[0].outlier_zeros' must be true or false",
+             "outlier_zeros not a boolean");
+  throwsWith([&] { rnc("null, \"outlier_value\": -1"); }, "'steps[0].outlier_value' needs 'outlier_zeros'",
+             "outlier_value without outlier_zeros");
   throwsWith(
       [&] {
         pipeline(1,

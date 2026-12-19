@@ -224,7 +224,8 @@ def score_targets(model, rows, doc):
     task = doc["output"]["task"]
     if task not in ("classification", "regression", "anomaly_detection"):
         return None
-    pred = np.asarray(model.predict(rows))
+    pred = model.predict(rows)
+    pred = pred.toarray() if hasattr(pred, "toarray") else np.asarray(pred)  # a sparse output's
     if doc["steps"][-1]["type"] == "CatBoostClassifier":
         pred = pred.reshape(-1)  # CatBoost gives several classes' labels as a column
     if task == "anomaly_detection":

@@ -182,26 +182,32 @@ def _sgd_one_class_svm(step):
 
 
 @register("DummyClassifier")
-def _dummy_classifier(step):
+def _dummy_classifier(step, output=None):
     # predict and predict_proba as DummyClassifier computes them; "stratified"
-    # and "uniform" draw at random, which no file can repeat.
+    # and "uniform" draw at random, which no file can repeat. Several outputs
+    # (0.22): a copy per output. Sparse output (fitted on a sparse y) gives the
+    # same values, stored sparsely.
     strategy = step._strategy if hasattr(step, "_strategy") else step.strategy
     if strategy not in ("most_frequent", "prior", "constant"):
         raise ExportError(
             f"DummyClassifier strategy={strategy!r} draws at random; most_frequent, prior and constant are supported",
             reason="random",
         )
-    if getattr(step, "n_outputs_", 1) != 1:
-        raise ExportError(
-            f"DummyClassifier was fitted on {step.n_outputs_} targets; multi-output isn't supported",
-            reason="not_yet",
-        )
-    if getattr(step, "sparse_output_", False):
-        raise ExportError("DummyClassifier with sparse output isn't supported", reason="not_yet")
+    outputs = getattr(step, "n_outputs_", 1)
+    if outputs != 1 and output is None:
+        from .ensembles import _per_output
+
+        return _per_output(step, outputs, _dummy_classifier)
     probe = np.zeros((1, max(getattr(step, "n_features_in_", 1), 1)))
-    proba = np.asarray(step.predict_proba(probe), dtype=np.float64)[0]
-    label = step.predict(probe)[0]
-    index = [k for k, c in enumerate(step.classes_) if c == label]
+    proba = step.predict_proba(probe)
+    label = step.predict(probe)
+    label = label.toarray() if hasattr(label, "toarray") else np.asarray(label)
+    if outputs != 1:
+        proba, label, classes = proba[output], label[0, output], step.classes_[output]
+    else:
+        label, classes = label.reshape(-1)[0], step.classes_
+    proba = np.asarray(proba, dtype=np.float64)[0]
+    index = [k for k, c in enumerate(classes) if c == label]
     if len(index) != 1:
         raise ExportError(f"DummyClassifier predicts {label!r}, which isn't one of its classes", reason="invalid")
     return {"type": "DummyClassifier", "proba": _floats(proba, "DummyClassifier.predict_proba"), "predict": index[0]}
