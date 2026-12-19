@@ -14,6 +14,12 @@ There are two packages: **react-native-learnkit** runs models in the app, and **
 - Expo: a [development build](https://docs.expo.dev/develop/development-builds/introduction/), not Expo Go.
 - For the exporter: Python 3.10 or later and scikit-learn 1.6 to 1.10.
 
+## Support policy
+
+- **React Native:** the two latest minor releases, New Architecture only (0.88 and 0.89 today). When React Native ships a new minor, the oldest one drops out of the range in a minor release of learnkit.
+- **scikit-learn:** every release of the last two years (1.6 to 1.10 today). A new scikit-learn release is added in a patch release, after the parity fixtures and the coverage test pass on it. Dropping an old one is a minor release.
+- **Files keep loading.** Support is about what the exporter runs with. A file exported with a scikit-learn version that has dropped out of the range still loads in every later runtime.
+
 ## Add the package
 
 ```sh
