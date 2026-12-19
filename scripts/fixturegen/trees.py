@@ -78,6 +78,21 @@ def add_fixtures(add):
     add("gradient_boosting_init_multiclass_forest",
         GradientBoostingClassifier(init=RandomForestClassifier(n_estimators=5, max_depth=3, random_state=0),
                                    n_estimators=15, random_state=0), iris_named())
+    # 0.22: a Pipeline as init (its transformers on scikit-learn's float32 rows).
+    from sklearn.decomposition import PCA
+    from sklearn.preprocessing import PolynomialFeatures
+    add("gradient_boosting_init_pipeline_ridge",
+        GradientBoostingRegressor(init=make_pipeline(StandardScaler(), Ridge(alpha=0.5)), n_estimators=20,
+                                  random_state=0), diabetes())
+    add("gradient_boosting_init_pipeline_logistic",
+        GradientBoostingClassifier(init=make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000)),
+                                   n_estimators=20, random_state=0), cancer())
+    add("gradient_boosting_init_pipeline_pca_multiclass",
+        GradientBoostingClassifier(init=make_pipeline(StandardScaler(), PCA(n_components=2), LogisticRegression()),
+                                   n_estimators=15, random_state=0), iris_named())
+    add("gradient_boosting_init_pipeline_poly_huber",
+        GradientBoostingRegressor(loss="huber", init=make_pipeline(PolynomialFeatures(2), StandardScaler(), Ridge()),
+                                  n_estimators=20, random_state=0), diabetes())
 
     # Histogram gradient boosting.
     add("hist_gradient_boosting_binary", HistGradientBoostingClassifier(max_iter=20, random_state=0), with_missing())

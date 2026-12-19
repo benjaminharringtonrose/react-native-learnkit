@@ -4,11 +4,10 @@ import json
 
 import numpy as np
 import pandas as pd
-import pytest
 from sklearn.datasets import load_iris
 from sklearn.linear_model import LinearRegression
 
-from learnkit_export import ExportError, build_document
+from learnkit_export import build_document
 
 from support import iris_frame
 
@@ -67,12 +66,12 @@ def test_refuses_custom_gradient_boosting_init():
     from sklearn.preprocessing import StandardScaler
 
     X, y = iris_frame()
-    # An estimator as init (0.22); not a Pipeline, whose transformers
-    # scikit-learn runs on float32 rows.
+    # An estimator or a Pipeline as init (0.22), held to float32's tolerance.
     assert build_document(GradientBoostingRegressor(init=LinearRegression(), n_estimators=2).fit(X, y))
-    with pytest.raises(ExportError, match="a Pipeline as init isn't supported"):
-        build_document(GradientBoostingRegressor(init=make_pipeline(StandardScaler(), LinearRegression()),
-                                                 n_estimators=2).fit(X, y))
+    step = build_document(GradientBoostingRegressor(init=make_pipeline(StandardScaler(), LinearRegression()),
+                                                    n_estimators=2).fit(X, y))["steps"][-1]
+    assert [s["type"] for s in step["init_estimator"]["steps"]] == ["StandardScaler", "LinearRegression"]
+    assert step["fit_dtype"] == "float32"
 
 
 def test_hist_gradient_boosting_links():

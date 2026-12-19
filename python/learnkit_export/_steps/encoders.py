@@ -4,7 +4,7 @@ import warnings
 import numpy as np
 import scipy.sparse as sp
 from ..errors import ExportError
-from ._base import _category_value, _float, _floats, _is_nan, register
+from ._base import _category_value, _float, _floats, _is_nan, output_dtype, register
 from .inputs import dict_keys
 
 
@@ -17,6 +17,7 @@ def _dict_vectorizer(step):
         "columns": [{"feature": k, "value": value} for k, value in columns],
         # A sparse matrix: the scalers after it then multiply by 1 / scale_.
         "sparse": bool(step.sparse),
+        **output_dtype(step, "DictVectorizer"),
     }
 
 

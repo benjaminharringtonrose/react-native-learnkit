@@ -28,11 +28,6 @@ def dict_keys(step):
     sep = step.separator
     if not isinstance(sep, str) or not sep:
         raise ExportError("DictVectorizer.separator must be a non-empty string", reason="invalid")
-    if np.dtype(step.dtype) != np.float64:
-        raise ExportError(
-            f"DictVectorizer(dtype={np.dtype(step.dtype).name}) is not supported: the runtime writes float64 (use the "
-            "default dtype)", reason="not_yet"
-        )
     by_column = sorted(step.vocabulary_.items(), key=lambda kv: kv[1])
     if [c for _, c in by_column] != list(range(len(by_column))):
         raise ExportError("DictVectorizer.vocabulary_ doesn't number its columns 0 to n - 1", reason="invalid")

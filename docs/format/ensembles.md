@@ -213,11 +213,15 @@ outputs are the same.
 | `regressor` | `{"steps"}` |
 | `inverse` | Operations in order: `{"op": "add" \| "subtract" \| "multiply" \| "divide", "value"}`, or `{"op": "exp" \| "expm1" \| "exp2" \| "square" \| "sqrt" \| "log" \| "log1p"}` |
 | `targets` | Optional (0.22): the number of targets, 1 when absent. With more, the regressor predicts that many values a row, and an arithmetic operation's `value` is a number or a list of one per target |
+| `transformer` | Instead of `inverse` (0.22, `schema_version` 5): `transformer_` as a list of transformer steps on the targets (a `Pipeline`'s steps in order), each one the runtime can run `inverse_transform` for. The regressor predicts the last step's columns |
 
 **Output:** `predict`: the regressor's prediction, then each operation, on each target. The exporter writes
 `inverse_func` (a numpy function; none is `[]`) or the target scaler's `inverse_transform` in its
 own order (`StandardScaler`: multiply by `scale_`, add `mean_`; `MinMaxScaler`: subtract `min_`,
-divide by `scale_`).
+divide by `scale_`). Any other transformer (`PowerTransformer`, `QuantileTransformer`, a `Pipeline`,
+`PCA` on several targets, ...) is written as `transformer`: the prediction goes through each step's
+`inverse_transform`, last step first. Its `scale` is the regressor's times the steepest slope of
+those inverses at the prediction.
 
 
 `CalibratedClassifierCV` with `temperature` (scikit-learn 1.8 and later)
@@ -226,7 +230,9 @@ and other decisions are used as they are. A probability `p` (with two classes, `
 `log(p + 1e-12)` with `proba_logits` `"log"` (scikit-learn 1.8, 1.9),
 or, with `"multinomial"` (1.10), `p` clipped to
 `[DBL_EPSILON, 1 - DBL_EPSILON]` and then `log(p / gmean(p))`. The fold's
-probabilities are `softmax(beta * logits)`. A fold lists every class.
+probabilities are `softmax(beta * logits)`. A fold lists every class: the
+exporter refuses a fold fitted without one as `invalid`, since scikit-learn's
+`predict_proba` then has fewer columns than classes (an unstratified `cv`).
 
 Ensembles match scikit-learn within the tolerance; `scale` is the largest
 of the members' and the final estimator's. For `CalibratedClassifierCV` it

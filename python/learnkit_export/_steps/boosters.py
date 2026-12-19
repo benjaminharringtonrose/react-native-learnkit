@@ -77,11 +77,13 @@ def _xgboost(step):
     name = type(step).__name__
     kind = {"XGBClassifier": "XGBClassifier", "XGBRFClassifier": "XGBClassifier", "XGBRanker": "XGBRanker"}.get(
         name, "XGBRegressor")
+    # missing (0.22): a value other than NaN that marks a missing value (NaN
+    # still does), compared in float32 as XGBoost compares it.
     missing = getattr(step, "missing", np.nan)
-    if missing is not None and not (isinstance(missing, float) and math.isnan(missing)):
+    missing = None if missing is None or math.isnan(float(missing)) else float(missing)
+    if missing is not None and math.isinf(missing):
         raise ExportError(
-            f"{name} with missing={missing!r} isn't supported: only NaN marks a missing value",
-            reason="not_yet",
+            f"{name}(missing={missing!r}): the file holds no infinities (strict JSON)", reason="limit"
         )
     booster = step.get_booster()
     try:
@@ -118,6 +120,8 @@ def _xgboost(step):
     # 0.22: XGBClassifier's predict_proba for objectives whose booster
     # predicts classes (the runtime offers it only with this field).
     wrapped = {"probabilities": True} if objective in ("binary:hinge", "multi:softmax") else {}
+    if missing is not None:
+        wrapped["missing"] = missing
     return {
         "type": name,
         **wrapped,

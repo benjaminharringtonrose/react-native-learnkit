@@ -56,7 +56,7 @@ def test_text_pipeline_is_written_with_its_unicode_version():
         ({"tokenizer": str.split, "token_pattern": None}, r"tokenizer=\.\.\.\) is Python code"),
         ({"preprocessor": str.lower}, r"preprocessor=\.\.\.\) is Python code"),
         ({"strip_accents": lambda t: t}, r"strip_accents=\.\.\.\) is Python code"),
-        ({"token_pattern": r"(\w+)"}, r"token_pattern='\(\\\\w\+\)'\) is not supported: groups"),
+        ({"token_pattern": r"(?i)\w+"}, r"token_pattern='\(\?i\)\\\\w\+'\) is not supported: inline flags"),
         ({"token_pattern": r"\w*"}, r"is not supported: an alternative can match an empty string"),
     ],
 )
@@ -187,7 +187,7 @@ def test_hashing_vectorizer_is_written_with_its_settings():
 
 @pytest.mark.parametrize("settings, message", [
     ({"n_features": 2**21}, "n_features=2097152"),
-    ({"dtype": np.float32}, "dtype=float32"),
+    ({"dtype": np.float16}, "dtype=float16"),
 ])
 def test_hashing_vectorizer_refusals(settings, message):
     from sklearn.feature_extraction.text import HashingVectorizer
@@ -246,5 +246,5 @@ def test_feature_hasher_rows():
     doc = build_document(make_pipeline(ct, LinearRegression()).fit(frame, np.arange(30.0)), sample=frame.iloc[:2])
     assert doc["input"]["features"] == [{"name": "n", "type": "number"}, {"name": "words", "type": "hashed"}]
     assert doc["sample"]["inputs"][0] == {"n": 0.0, "words": ["a", "b"]}
-    with pytest.raises(ExportError, match="FeatureHasher\\(dtype=float32\\) is not supported"):
-        build_document(make_pipeline(FeatureHasher(dtype=np.float32), LogisticRegression()).fit(rows, y))
+    doc = build_document(make_pipeline(FeatureHasher(dtype=np.float32), LogisticRegression()).fit(rows, y))
+    assert doc["steps"][0]["fit_dtype"] == "float32"

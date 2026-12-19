@@ -10,11 +10,16 @@
 - Text vectorizers with `strip_accents="unicode"` or `"ascii"`, with either analyzer, from
   Unicode decomposition tables per Unicode version (as for lowercasing). Also
   `schema_version` 5.
-- Other `token_pattern`s: any in a subset of Python's `re` (`\b`, literals, `.`, `\w`
-  `\d` `\s` and their negations, sets with ranges, greedy repeats, alternatives), matched
-  as `re.findall` does, by the Unicode version of the exporting Python (`\d` has a table of
-  its own now). Groups, anchors and lazy repeats are refused by name, on both sides. Older
-  runtimes refuse these patterns by name, so the file keeps its `schema_version`.
+- Other `token_pattern`s: any in a subset of Python's `re` (literals, `.`, `\w` `\d` `\s`
+  and their negations, sets with ranges, groups with at most one capturing, whose text is
+  then the token as in `re.findall`, lookaheads and fixed-width lookbehinds, `\b` `\B` `^`
+  `$` `\A` `\Z`, greedy and lazy repeats, alternatives), matched as `re.findall` does, by
+  the Unicode version of the exporting Python (`\d` has a table of its own now). The
+  runtime's matcher remembers the states that failed, so a pattern that backtracks a lot in
+  Python stays quick. Backreferences, inline flags but a leading `(?u)`, atomic groups and
+  possessive repeats are refused by name, on both sides (two capturing groups, which
+  scikit-learn refuses, as `invalid`). Older runtimes refuse these patterns by name, so the
+  file keeps its `schema_version`.
 - Rankers: `XGBRanker`, `LGBMRanker` and `CatBoostRanker` (every ranking objective and loss
   their libraries fit). `predict` is the raw score, one per row; the file's task is
   `regression`, without `score`, which for a ranker is a ranking metric over query groups.
@@ -54,7 +59,7 @@
   one value per target, and each inverse operation's value may be one per
   target (a new optional `targets` field; older runtimes refuse the file).
 - `GradientBoostingClassifier` and `GradientBoostingRegressor` with an
-  estimator as `init` (not a `Pipeline`): the estimator is nested in the
+  estimator or a `Pipeline` as `init`: the estimator is nested in the
   step as `init_estimator`, with the loss's link (`init_link`), and runs on
   float32 rows as in scikit-learn, so the file is held to float32's
   precision. Older runtimes refuse it.
@@ -133,7 +138,33 @@
   can tell a refusal that will stay from one a later release lifts. The
   supported-models page lists what the exporter refuses for good and, from a
   list a test keeps in step with the exporter, what isn't supported yet.
-  `ExportError` now needs `reason=` when constructed.
+  `ExportError` now needs `reason=` when constructed. By the end of 0.22 no
+  refusal is `not_yet` (the reason stays, so code checking for it keeps
+  working), and a test keeps it that way.
+- XGBoost's `missing`: a model fitted with `missing=-999.0` or `0.0` treats
+  that value in a row as missing, compared in float32 as XGBoost does (a new
+  optional `missing` field, `schema_version` 5). An infinite `missing` is
+  refused (`limit`): the file holds no infinities.
+- Text and dictionary vectorizers with `dtype=np.float32`
+  (`CountVectorizer`, `TfidfVectorizer`, `HashingVectorizer`,
+  `FeatureHasher`, `DictVectorizer`), and `TfidfTransformer` fitted on
+  float32 counts: the outputs are rounded to float32 where scikit-learn
+  stores them (TF-IDF's norms sum in double and square in float32, as
+  scikit-learn does), with `"fit_dtype": "float32"`. `float16` is refused as
+  `unmatchable`.
+- `TransformedTargetRegressor` with any transformer that has an
+  `inverse_transform` the runtime runs (`PowerTransformer`,
+  `QuantileTransformer`, `PCA`, a `Pipeline` of them, ...): a new optional
+  `transformer` field holds its steps, run backwards on the predictions
+  (`schema_version` 5).
+- `CalibratedClassifierCV(method="temperature")` with a fold that lacked a
+  class is refused as `invalid`, not `not_yet`: scikit-learn's own
+  `predict_proba` then has fewer columns than classes.
+- More CatBoost losses: `Focal`, `MultiLogloss` and `MultiCrossEntropy`
+  (multilabel: a probability per label, `predict` 1 where the raw score is
+  positive), and the regressors' `Cox`, `SurvivalAft`, `RMSPE` and
+  `MultiRMSEWithMissingValues`. A custom objective is refused as
+  `python_code`.
 
 ## 0.21.0
 

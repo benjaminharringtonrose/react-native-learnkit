@@ -485,6 +485,22 @@ void testXGBoostLinear() {
   throwsWith([&] { pipeline(2, "[{\"type\": \"XGBClassifier\", \"booster\": " + hinge + "}]", probaOut); },
              "lists 'predict_proba', which this version of react-native-learnkit can't compute",
              "binary:hinge without \"probabilities\" has no predict_proba");
+  // "missing" (0.22): XGBoost's missing value other than NaN, compared in float32.
+  const std::string regOut = "{\"task\": \"regression\", \"methods\": [\"predict\"]}";
+  const std::string plain = linear("[0.1, 0.2, 0.3]");
+  auto sentinel = pipeline(2, "[{\"type\": \"XGBRegressor\", \"missing\": -1.1, \"booster\": " + plain + "}]", regOut);
+  check(sameValues(runRows(*sentinel, Method::Predict, {-1.1, 0.7}), runRows(*m, Method::Predict, {nan, 0.7})) &&
+            sameValues(runRows(*sentinel, Method::Predict, {static_cast<float>(-1.1), 0.7}),
+                       runRows(*m, Method::Predict, {nan, 0.7})) &&
+            sameValues(runRows(*sentinel, Method::Predict, {nan, 0.7}), runRows(*m, Method::Predict, {nan, 0.7})) &&
+            sameValues(runRows(*sentinel, Method::Predict, {2.0, 0.7}), runRows(*m, Method::Predict, {2.0, 0.7})),
+        "XGBoost's missing: the value (in float32) and NaN are missing, others aren't");
+  throwsWith([&] { pipeline(2, "[{\"type\": \"XGBRegressor\", \"missing\": \"x\", \"booster\": " + plain + "}]",
+                            regOut); },
+             "missing' must be a number", "XGBoost's missing: not a number");
+  throwsWith([&] { pipeline(2, "[{\"type\": \"XGBRegressor\", \"missing\": [1], \"booster\": " + plain + "}]",
+                            regOut); },
+             "missing' must be a number", "XGBoost's missing: a list");
   auto own = load(hinge);
   check(own->methods == std::vector<std::string>{"predict", "decision_function", "score"} &&
             !supports(*own, Method::PredictProba),

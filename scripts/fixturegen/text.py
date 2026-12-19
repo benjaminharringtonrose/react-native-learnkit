@@ -24,6 +24,23 @@ from .data import (
 
 def add_fixtures(add):
     """Text vectorizers, FeatureHasher, and sparse rows into dense steps."""
+    # 0.22: float32 output (dtype=np.float32), held to float32's precision.
+    import numpy as np
+    f32 = dict(dtype=np.float32)
+    add("tfidf_float32_transform", TfidfVectorizer(sublinear_tf=True, **f32), messages(), extra=unseen_text)
+    add("tfidf_float32_logistic", make_pipeline(TfidfVectorizer(**f32), LogisticRegression(max_iter=1000)),
+        messages(), extra=unseen_text)
+    add("count_float32_nb", make_pipeline(CountVectorizer(**f32), MultinomialNB()), messages(), extra=unseen_text)
+    add("hashing_float32_transform", HashingVectorizer(n_features=2**8, **f32), messages(), extra=unseen_text)
+    add("tfidf_float32_l1_transform", TfidfVectorizer(norm="l1", **f32), messages(), extra=unseen_text)
+    add("count_float32_tfidf_transformer", make_pipeline(CountVectorizer(**f32), TfidfTransformer(norm="l1")),
+        messages(), extra=unseen_text)
+    add("feature_hasher_float32", FeatureHasher(n_features=2**4, input_type="pair", **f32), pair_rows(),
+        extra=unseen_pairs)
+    add("dict_vectorizer_float32", DictVectorizer(sparse=False, **f32), dicts(seed=26), extra=unseen_dicts)
+    add("dict_vectorizer_float32_logistic",
+        make_pipeline(DictVectorizer(**f32), StandardScaler(with_mean=False), LogisticRegression(max_iter=2000)),
+        dicts(seed=27), extra=unseen_dicts)
     # A sparse matrix into a scaler: scikit-learn multiplies its stored values
     # by 1 / scale_ (after a text vectorizer too: count_standard_scaler).
     add("dict_vectorizer_max_abs_scaler", make_pipeline(DictVectorizer(), MaxAbsScaler()), dicts(seed=24),
@@ -104,6 +121,20 @@ def add_fixtures(add):
     add("hashing_pattern_tags_transform",
         HashingVectorizer(token_pattern=r"[#@]?\w+'?\w*", n_features=2**8, strip_accents="ascii"), messages(),
         extra=spaced_text)
+    # 0.22: groups (one capturing: the token is its text), lookarounds,
+    # anchors and lazy repeats.
+    add("count_pattern_group_transform", CountVectorizer(token_pattern=r"(?u)\b(\w\w+)(?:'s)?\b"), messages(),
+        extra=spaced_text)
+    add("tfidf_pattern_lookaround_logistic",
+        make_pipeline(TfidfVectorizer(token_pattern=r"(?<![\d.])\b[a-z]+(?:-[a-z]+)*\b(?!')", ngram_range=(1, 2)),
+                      LogisticRegression(max_iter=1000)),
+        messages(), extra=spaced_text)
+    add("count_pattern_lazy_nb",
+        make_pipeline(CountVectorizer(token_pattern=r"^\w+|\w{2,}?(?=\W|$)|[!?]"), MultinomialNB()), messages(),
+        extra=spaced_text)
+    add("hashing_pattern_named_group_transform",
+        HashingVectorizer(token_pattern=r"(?:#|@)?(?P<tag>\w\w+)",
+                          n_features=2**8), messages(), extra=spaced_text)
     add("hashing_char_wb_svc",
         make_pipeline(HashingVectorizer(analyzer="char_wb", ngram_range=(1, 3), n_features=2**10),
                       LinearSVC(random_state=0)),

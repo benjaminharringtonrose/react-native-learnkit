@@ -1,6 +1,7 @@
 """XGBoost, LightGBM and CatBoost."""
 
 import subprocess
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -18,8 +19,12 @@ def test_booster_refusals():
     xgboost, lightgbm = _booster_libraries()
     X, y = load_breast_cancer(return_X_y=True)
     small = dict(n_estimators=3, max_depth=2)
-    with pytest.raises(ExportError, match="missing=0"):
-        build_document(xgboost.XGBClassifier(missing=0.0, **small).fit(X, y))
+    # 0.22: missing= other than NaN is written; an infinity can't be.
+    doc = build_document(xgboost.XGBClassifier(missing=0.0, **small).fit(X, y))
+    assert doc["steps"][-1]["missing"] == 0.0 and doc["schema_version"] == 5
+    assert "missing" not in build_document(xgboost.XGBClassifier(**small).fit(X, y))["steps"][-1]
+    with pytest.raises(ExportError, match="no infinities"):
+        build_document(xgboost.XGBClassifier(missing=np.inf, **small).fit(X, y))
     with pytest.raises(ExportError, match="objective 'reg:squarederror' isn't supported"):
         build_document(xgboost.XGBClassifier(objective="reg:squarederror", **small).fit(X, y))
     with pytest.raises(ExportError, match="LGBMRegressor with objective 'binary' isn't supported"):
@@ -131,8 +136,21 @@ def test_catboost_refusals():
     catboost = _catboost()
     X, y = _shops()
     small = dict(iterations=4, depth=2, verbose=0, thread_count=1, allow_writing_files=False)
-    with pytest.raises(ExportError, match="CatBoostRegressor with loss_function 'Cox' isn't supported"):
-        build_document(catboost.CatBoostRegressor(loss_function="Cox", **small).fit(X[["price"]], y + 1))
+    # 0.22: Cox and the other losses export; a custom objective can't.
+    doc = build_document(catboost.CatBoostRegressor(loss_function="Cox", **small).fit(X[["price"]], y + 1))
+    assert doc["steps"][-1]["loss"] == "Cox"
+
+    class Objective:
+        def calc_ders_range(self, approxes, targets, weights):
+            return [(t - a, -1.0) for a, t in zip(approxes, targets)]
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        custom = catboost.CatBoostRegressor(loss_function=Objective(), eval_metric="RMSE", **small)
+        custom.fit(X[["price"]], y + 1)
+    with pytest.raises(ExportError, match="custom loss_function") as e:
+        build_document(custom)
+    assert e.value.reason == "python_code"
     words = X.assign(note=np.where(y == 1, "fine thanks", "too dear by far"))
     texts = catboost.CatBoostClassifier(text_features=["note"], cat_features=["shop"], **small).fit(words, y)
     with pytest.raises(ExportError, match="CatBoostClassifier with text features isn't supported .CatBoost saves"):

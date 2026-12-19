@@ -661,6 +661,8 @@ class DictVectorizer : public Transformer {
       if (sparse->type() != Value::Type::Bool) fail("'" + path + "sparse' must be true or false");
       sparse_ = sparse->number() != 0;
     }
+    // "fit_dtype": "float32" (0.22): dtype=np.float32, the values stored as float32.
+    if (const Value* f = in.json.find("fit_dtype"); f && f->isString() && f->string() == "float32") float32_ = true;
   }
 
   bool acceptsMissing() const override { return true; }
@@ -671,6 +673,9 @@ class DictVectorizer : public Transformer {
   void transform(const double* in, double* out) const override {
     for (size_t k = 0; k < columns_.size(); ++k) out[k] = valueOf(columns_[k], in);
     countLists(in, out);
+    if (float32_) {
+      for (size_t k = 0; k < columns_.size(); ++k) out[k] = static_cast<double>(static_cast<float>(out[k]));
+    }
   }
 
   // The columns that aren't 0 (a NaN is stored).
@@ -693,12 +698,13 @@ class DictVectorizer : public Transformer {
       const double v = valueOf(columns_[k], in);
       if (v != 0) {
         out.index.push_back(k);
-        out.value.push_back(v);
+        out.value.push_back(float32_ ? static_cast<double>(static_cast<float>(v)) : v);
       }
     }
   }
 
  private:
+  bool float32_ = false;
   struct Column {
     size_t feature;
     double value;  // the string's id, or NaN for the key's number

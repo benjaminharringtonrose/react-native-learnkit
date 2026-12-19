@@ -166,6 +166,8 @@ void testText(const std::string& formatDir) {
   // A pattern that backtracks a lot in re stays polynomial here.
   const text::TokenPattern slow("\\w*\\w*\\w*\\w*\\w*\\w*\\w*\\w*x");
   check(slow.findall(std::u32string(3000, U'a'), 4).empty(), "a backtracking pattern on a long word");
+  const text::TokenPattern nested("(?:(?:\\w\\w?)+)+(?=\\w*!)x|(\\w+?)+?y");  // 0.22: groups and lookarounds
+  check(nested.findall(std::u32string(3000, U'a'), 4).empty(), "a backtracking pattern with groups on a long word");
 
   // Bytes that aren't UTF-8 become U+FFFD, which splits words.
   const std::u32string broken =
@@ -278,8 +280,9 @@ void testVectorizer() {
   refused(vocab + ngrams + ", \"unicode_version\": \"17.0.0\"",
           "'steps[0].unicode_version' is '17.0.0', but this runtime knows Unicode 13.0.0 to 16.0.0",
           "an unknown Unicode version");
-  refused(vocab + ngrams + ", \"token_pattern\": \"(\\\\w+)\"",
-          "'steps[0].token_pattern' is '(\\w+)', which this runtime can't run: groups", "a token pattern with a group");
+  refused(vocab + ngrams + ", \"token_pattern\": \"(\\\\w)(\\\\w+)\"",
+          "'steps[0].token_pattern' is '(\\w)(\\w+)', which this runtime can't run: it has more than one capturing group",
+          "a token pattern with two groups");
   refused(vocab + ", \"ngram_range\": [2, 1]", "min_n <= max_n", "ngram_range backwards");
   refused(vocab + ", \"ngram_range\": [0, 1]", "ngram_range", "ngram_range from 0");
   refused(vocab + ", \"ngram_range\": [1, 33]", "ngram_range", "ngram_range past 32");

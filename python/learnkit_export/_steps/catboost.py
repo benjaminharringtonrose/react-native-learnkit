@@ -11,12 +11,18 @@ from ._base import register
 CATBOOST = ("CatBoostClassifier", "CatBoostRegressor", "CatBoostRanker")
 
 _CATBOOST_LOSSES = {
-    "CatBoostClassifier": {"Logloss", "CrossEntropy", "MultiClass", "MultiClassOneVsAll"},
+    "CatBoostClassifier": {
+        "Logloss", "CrossEntropy", "MultiClass", "MultiClassOneVsAll",
+        # 0.22: Focal as Logloss; multilabel (a 0/1 label per output).
+        "Focal", "MultiLogloss", "MultiCrossEntropy",
+    },
     "CatBoostRegressor": {
         "RMSE", "MAE", "Quantile", "LogLinQuantile", "MAPE", "Lq", "Huber", "Expectile", "LogCosh", "Poisson",
         "Tweedie", "MultiRMSE", "MultiQuantile",
         # 0.22: predict is [mean, variance], exp(2 * raw) the second.
         "RMSEWithUncertainty",
+        # 0.22: predict is the raw score.
+        "Cox", "SurvivalAft", "RMSPE", "MultiRMSEWithMissingValues",
     },
     # 0.22: predict is the raw score for every ranking loss.
     "CatBoostRanker": {
@@ -67,6 +73,17 @@ def _catboost_tree(node):
     return {"split": node["split"], "left": _catboost_tree(node["left"]), "right": _catboost_tree(node["right"])}
 
 
+def catboost_labels(step):
+    """A multilabel CatBoostClassifier's labels (0.22: MultiLogloss,
+    MultiCrossEntropy, a 0/1 column per label), or 0."""
+    if type(step).__name__ != "CatBoostClassifier":
+        return 0
+    loss = str(step.get_all_params().get("loss_function", "")).split(":")[0]
+    if loss not in ("MultiLogloss", "MultiCrossEntropy"):
+        return 0
+    return len(step.get_scale_and_bias()[1])  # a bias per output
+
+
 def catboost_categorical(step):
     """The input columns a CatBoost model reads as categories."""
     return [int(j) for j in step.get_cat_feature_indices()]
@@ -101,9 +118,15 @@ def _catboost(step):
         ) from None
     if loss not in _CATBOOST_LOSSES[name]:
         allowed = ", ".join(sorted(_CATBOOST_LOSSES[name]))
+        if loss.startswith(("PythonUserDefined", "UserPerObj", "UserQuerywise")):
+            raise ExportError(
+                f"{name} with a custom loss_function (an objective object) isn't supported: its predictions "
+                f"come from Python code (supported: {allowed})", reason="python_code")
+        # Every loss CatBoost 1.2 fits for this class is listed: another
+        # comes from a newer CatBoost.
         raise ExportError(
-            f"{name} with loss_function {loss!r} isn't supported (supported: {allowed})",
-            reason="not_yet",
+            f"{name} with loss_function {loss!r} isn't supported: it isn't one this version of learnkit-export "
+            f"knows (supported: {allowed})", reason="limit",
         )
     options = {}
     if name == "CatBoostClassifier":

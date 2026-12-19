@@ -29,6 +29,9 @@ then what the runtime computes from them; the rules every step follows are under
 - `probabilities` (optional, 0.22): `true` for an `XGBClassifier` with `binary:hinge` or
   `multi:softmax`, whose `predict_proba` is then the wrapper's (below); without it such a model
   predicts classes only, as XGBoost's own file does
+- `missing` (optional, 0.22, `schema_version` 5): the wrapper's `missing` when it isn't NaN. A
+  value equal to it once both are rounded to float32 is missing, as NaN still is (XGBoost's
+  `DMatrix(missing=...)`)
 
 **Output:** XGBoost's arithmetic, in float32: a feature is rounded to float32 and goes left when `x
 < split_condition`, a missing one by `default_left`. Each output starts at `base_score` turned into
@@ -129,10 +132,11 @@ right before the booster, on the columns the booster was fitted on.
 
 ### `CatBoostClassifier`, `CatBoostRegressor`
 
-- `loss`: the model's loss function (`Logloss`, `CrossEntropy`, `MultiClass`, `MultiClassOneVsAll`
-  for a classifier; `RMSE`, `MAE`, `Quantile`, `LogLinQuantile`, `MAPE`, `Lq`, `Huber`, `Expectile`,
-  `LogCosh`, `Poisson`, `Tweedie`, `MultiRMSE`, `MultiQuantile` and from 0.22 `RMSEWithUncertainty`
-  for a regressor)
+- `loss`: the model's loss function (`Logloss`, `CrossEntropy`, `MultiClass`, `MultiClassOneVsAll`,
+  and from 0.22 `Focal`, `MultiLogloss` and `MultiCrossEntropy` for a classifier; `RMSE`, `MAE`,
+  `Quantile`, `LogLinQuantile`, `MAPE`, `Lq`, `Huber`, `Expectile`, `LogCosh`, `Poisson`, `Tweedie`,
+  `MultiRMSE`, `MultiQuantile` and from 0.22 `RMSEWithUncertainty`, `Cox`, `SurvivalAft`, `RMSPE` and
+  `MultiRMSEWithMissingValues` for a regressor, whose `predict` is the raw score)
 - `probability_threshold` (optional, 0.22): a binary classifier's `set_probability_threshold`,
   between 0 and 1. A file with it is `schema_version` 5, since an older runtime would ignore it.
   CatBoost's own JSON keeps it as text in `model_info.binclass_probability_threshold`
@@ -163,10 +167,12 @@ largest raw score (class 1 when a binary model's is above 0, or from 0.22 above
 `log(t / (1 - t))` for a `probability_threshold` `t`; `predict_proba` doesn't change). For
 `RMSEWithUncertainty` (0.22) `predict` is `[raw mean, exp(2 * raw spread)]`, the mean and the
 variance, as `CatBoostRegressor.predict` gives them, and there's no `score`. `predict_proba`: `1 / (1 + exp(-raw))`
-for `Logloss`, `CrossEntropy` and each class of `MultiClassOneVsAll` (not normalised, as CatBoost),
+for `Logloss`, `CrossEntropy`, `Focal` and each class of `MultiClassOneVsAll` (not normalised, as CatBoost),
 the softmax for `MultiClass`. `decision_function`: the raw scores
 (`prediction_type="RawFormulaVal"`). `apply` (symmetric trees only): each tree's leaf index,
-`calc_leaf_indexes`.
+`calc_leaf_indexes`. Multilabel (0.22, `MultiLogloss` and `MultiCrossEntropy`, the output's
+`classes` `[0, 1]` per label): `predict_proba` each label's `1 / (1 + exp(-raw))`,
+`predict_log_proba` its `-log(1 + exp(-raw))`, `predict` 1 where the raw score is above 0.
 
 ### `CatBoostRanker`
 
@@ -207,7 +213,7 @@ vectorised `exp` for probabilities, so those are held to the parity
 tolerance, not to the bit. `scale` is `|bias| + |scale| * sum |leaf|` over
 the leaves a row reaches. The exporter refuses text and embedding features
 (CatBoost saves such a model only in its binary `.cbm` format, not JSON) and
-the loss functions not listed (the survival losses among them). `score` is accuracy
+a custom objective (`python_code`). `score` is accuracy
 for a classifier and scikit-learn's R² for a regressor; with several
 targets that is the mean of each target's R², where CatBoost's own `score`
 pools the targets.

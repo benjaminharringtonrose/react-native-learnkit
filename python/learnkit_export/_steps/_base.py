@@ -44,6 +44,22 @@ def fitted_on_float32(step):
     return False
 
 
+def output_dtype(step, name):
+    """A vectorizer's float dtype (0.22): float64 (or an integer type) needs
+    nothing; float32 writes "fit_dtype": "float32", since scikit-learn writes
+    its output in float32 (and computes TF-IDF and the norms in float32), so
+    the sample is held to float32's precision. Other float types (float16)
+    round more than float32's tolerance allows."""
+    dtype = np.dtype(step.dtype)
+    if not np.issubdtype(dtype, np.floating) or dtype == np.float64:
+        return {}
+    if dtype == np.float32:
+        return {"fit_dtype": "float32"}
+    raise ExportError(
+        f"{name}(dtype={dtype.name}) is not supported: {dtype.name} rounds more than the runtime's tolerance "
+        "allows (use float32 or float64)", reason="unmatchable")
+
+
 def register(*cls_names):
     def wrap(fn):
         # A step fitted on float32 data says "fit_dtype": "float32": scikit-learn

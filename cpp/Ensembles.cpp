@@ -1548,7 +1548,9 @@ class ThresholdClassifier : public Estimator {
 // operations in order: the inverse of the target's transformation (a numpy
 // function, or a fitted scaler's inverse_transform). With several "targets"
 // (0.22), the regressor predicts one per target and a scaler's operation
-// has a value per target.
+// has a value per target. Or (0.22) "transformer": transformer steps on the
+// targets (any with an inverse_transform here), whose inverses run last step
+// first on the regressor's prediction, which has the last step's width.
 class TransformedTarget : public Estimator {
  public:
   explicit TransformedTarget(const StepInput& in) : Estimator(in) {
@@ -1556,10 +1558,37 @@ class TransformedTarget : public Estimator {
       targets_ = static_cast<size_t>(wholeNumber(number(in.json, "targets", in.path), in.path + "targets", 1,
                                                  int64_t{1} << 20));
     }
+    size_t predicted = targets_;
+    if (const Value* tj = in.json.find("transformer"); tj && !tj->isNull()) {
+      if (tj->type() != Value::Type::Array || tj->size() == 0) {
+        fail("'" + in.path + "transformer' must be a non-empty array of steps");
+      }
+      ColumnNames names = ColumnNames::numbered("target ", targets_);
+      std::vector<ColumnKind> kinds(targets_, ColumnKind::Number);
+      for (size_t k = 0; k < tj->size(); ++k) {
+        const std::string sp = in.path + "transformer[" + std::to_string(k) + "]";
+        const Value& sj = tj->at(k);
+        if (!sj.isObject()) fail("'" + sp + "' must be an object");
+        const std::string& type = string(sj, "type", sp + ".");
+        const std::string label = in.label + ", the target's step " + std::to_string(k) + " (" + type + ")";
+        StepInput inner{sj, sp + ".", label, names, kinds, in.strings, 0, {}};
+        auto t = makeTransformer(type, inner);
+        if (!t->hasInverse()) fail(label + " has no inverse_transform in this version of react-native-learnkit");
+        for (ColumnKind kind : t->outputKinds()) {
+          if (kind != ColumnKind::Number) fail(label + " must give numbers");
+        }
+        names = t->outputNames();
+        kinds = t->outputKinds();
+        steps_.push_back(std::move(t));
+      }
+      predicted = names.size();
+    }
+    predicted_ = predicted;
     const Value& reg = member(in.json, "regressor", in.path);
     if (!reg.isObject()) fail("'" + in.path + "regressor' must be an object");
     regressor_ = readNestedPipeline(reg, in.path + "regressor.", in.label + ", regressor", in, Task::Regression,
-                                    "TransformedTargetRegressor", targets_);
+                                    "TransformedTargetRegressor", predicted);
+    if (!steps_.empty() && !in.json.find("inverse")) return;
     const Value& ops = array(in.json, "inverse", in.path);
     for (size_t i = 0; i < ops.size(); ++i) {
       const std::string path = in.path + "inverse[" + std::to_string(i) + "].";
@@ -1592,7 +1621,14 @@ class TransformedTarget : public Estimator {
   size_t width(Method) const override { return targets_; }
 
   void compute(Method, const double* x, double* out) const override {
-    regressor_->compute(Method::Predict, x, out);
+    if (steps_.empty()) {
+      regressor_->compute(Method::Predict, x, out);
+    } else {
+      std::vector<double> y(predicted_);
+      regressor_->compute(Method::Predict, x, y.data());
+      inverse(y);
+      std::copy(y.begin(), y.end(), out);
+    }
     for (size_t t = 0; t < targets_; ++t) {
       for (const Op& op : ops_) out[t] = apply(op, out[t], t);
     }
@@ -1603,6 +1639,7 @@ class TransformedTarget : public Estimator {
   // The regressor's scale, carried through each operation by its slope (the
   // largest over the targets).
   double magnitude(const double* x) const override {
+    if (!steps_.empty()) return stepsMagnitude(x);
     std::vector<double> ys(targets_);
     regressor_->compute(Method::Predict, x, ys.data());
     const double base = regressor_->magnitude(x);
@@ -1616,6 +1653,51 @@ class TransformedTarget : public Estimator {
     std::string name;
     std::vector<double> values;  // one per target, for the arithmetic ops
   };
+
+  // The steps' inverse_transform, last step first; y ends with targets_ values.
+  void inverse(std::vector<double>& y) const {
+    for (size_t k = steps_.size(); k-- > 0;) {
+      const Transformer& step = *steps_[k];
+      std::vector<double> prev(step.inputWidth());
+      step.checkInverse(y.data());
+      step.inverseTransform(y.data(), prev.data());
+      y.swap(prev);
+    }
+  }
+
+  // The regressor's scale, carried through the steps' inverses by their
+  // steepest slope (a difference quotient per predicted column), and at
+  // least each step's own inverseMagnitude().
+  double stepsMagnitude(const double* x) const {
+    std::vector<double> y(predicted_);
+    regressor_->compute(Method::Predict, x, y.data());
+    const double base = regressor_->magnitude(x);
+    std::vector<double> at = y;
+    double most = 1;
+    try {
+      inverse(at);
+      for (size_t j = 0; j < predicted_; ++j) {
+        std::vector<double> moved = y;
+        const double h = 1e-6 * std::fmax(std::fabs(y[j]), 1.0);
+        moved[j] += h;
+        inverse(moved);
+        for (size_t t = 0; t < targets_; ++t) {
+          const double slope = std::fabs(moved[t] - at[t]) / h;
+          if (std::isfinite(slope)) most = std::fmax(most, base * slope);
+        }
+      }
+      std::vector<double> in = y;
+      for (size_t k = steps_.size(); k-- > 0;) {
+        most = std::fmax(most, steps_[k]->inverseMagnitude(in.data()));
+        std::vector<double> prev(steps_[k]->inputWidth());
+        steps_[k]->inverseTransform(in.data(), prev.data());
+        in.swap(prev);
+      }
+    } catch (const std::exception&) {
+      // compute() reports the row's error.
+    }
+    return most;
+  }
 
   double magnitudeOf(double y, double scale, size_t t) const {
     for (const Op& op : ops_) {
@@ -1635,6 +1717,9 @@ class TransformedTarget : public Estimator {
     }
     return std::fmax(scale, 1.0);
   }
+
+  std::vector<std::unique_ptr<Transformer>> steps_;  // "transformer"
+  size_t predicted_ = 1;                              // the regressor's outputs
 
   static double apply(const Op& op, double y, size_t t) {
     if (op.name == "add") return y + op.values[t];
