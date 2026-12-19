@@ -426,6 +426,21 @@ void testSteps() {
                  reg));
       },
       "'steps[0].inverse[0].value' must not be 0", "division by zero");
+  // "transformer" (0.22): steps on the target, inverted last first.
+  const auto ttrSteps = [&](const std::string& steps) {
+    return pipeline(1,
+                    "[{\"type\": \"TransformedTargetRegressor\", \"regressor\": {\"steps\": [" + lin +
+                        "2], \"intercept\": 1}]}, \"transformer\": " + steps + "}]",
+                    reg);
+  };
+  auto scaled = ttrSteps(
+      "[{\"type\": \"StandardScaler\", \"mean\": [10], \"scale\": [4]}, {\"type\": \"MaxAbsScaler\", "
+      "\"scale\": [0.5], \"clip\": false}]");
+  check(sameValues(runRows(*scaled, Method::Predict, {1}), {(3 * 0.5) * 4 + 10}),
+        "target steps: MaxAbsScaler's inverse, then StandardScaler's");
+  throwsWith([&] { ttrSteps("[]"); }, "transformer' must be a non-empty array", "target steps: none");
+  throwsWith([&] { ttrSteps("[{\"type\": \"Normalizer\", \"norm\": \"l2\"}]"); },
+             "the target's step 0 (Normalizer) has no inverse_transform", "target steps: no inverse");
 
   // Multi-output regression: output.targets values per row.
   const std::string twoTargets = "{\"task\": \"regression\", \"targets\": 2, \"methods\": [\"predict\"]}";

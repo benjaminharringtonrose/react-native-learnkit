@@ -122,13 +122,22 @@ COMMON_PATTERNS = [
     r"(?u)\b[^\d\W]+\b", r"\b[^\d\W]{2,}\b", r"[A-Za-z0-9]+", r"\d+", r"[#@]?\w+", r"\w+|[^\w\s]",
     r"(?u)\b\w\w+\b|[!?.]", r"[\w']+", r"\w+'?\w*", r"[a-zà-ÿ]+", r"\b\w\b", r".", r"\s+", r"[^a-z ]+",
     r"\w+[-_]\w+|\w+", "[\U0001F300-\U0001F64F]", r"\d{1,3}", r"\b\d{2,4}\b", r"Σ+|σ+",
+    # 0.22: groups (one capturing: its text is the token), anchors, lookarounds, lazy repeats.
+    r"(\w+)", r"(?:\w+)", r"^\w+", r"\w+$", r"\w+?", r"\B\w+", r"(?u)\b(\w\w+)\b", r"(?:\w+[-'])*\w+",
+    r"#(\w+)", r"(?:#|@)?\w+", r"\w+(?=[.!?])", r"(?<=#)\w+", r"(?<![#@])\b\w+", r"\b\w+(?!')\b",
+    r"\$?\d+(?:\.\d+)?", r"(?P<word>\w+)'s", r"(\w)\w*", r"\w+?\b", r"(?:ab)+|\w", r"\A\w+|\w+\Z",
+    r"[a-z]+(?:-[a-z]+){0,2}", r"(?:\w{2}){1,3}?", r"(a|ab)(?:c|bcd)?", r"(?=\w*\d)\w+", r".+?(?:\s|$)",
+    r"\w+(?<!s)\b",
 ]
 
 # Patterns outside the subset: both sides refuse them by name.
 REFUSED = [
-    r"(\w+)", r"(?:\w+)", r"(?i)\w+", r"^\w+", r"\w+$", r"\w+?", r"\w*", r"\b", r"a|", r"", r"\w{,}", r"a{2",
-    r"\w{3,2}", r"[]a]", r"[a--]", r"[z-a]", r"[\w-z]", r"[a", r"\x41", r"\1", r"\B\w+", r"\b+", r"]", r"\w{1001}",
-    r"[[a]]", r"[,--z]", r"\Z", r"\p{L}", r"a**",
+    r"(?i)\w+", r"\w*", r"\b", r"a|", r"", r"\w{,}", r"a{2", r"\w{3,2}", r"[]a]", r"[a--]", r"[z-a]", r"[\w-z]",
+    r"[a", r"\x41", r"\1", r"\b+", r"]", r"\w{1001}", r"[[a]]", r"[,--z]", r"\Z", r"\p{L}", r"a**",
+    # 0.22's groups and lookarounds: what stays outside.
+    r"(a)(b)", r"(?=(a))a", r"(?<=a+)b", r"(?<=a|bc)d", r"(?:a*)+", r"(a?)*b", r"(?P<x>a)(?P=x)", r"(?>a)b",
+    r"a*+", r"a+?+", r"(?#note)a", r"(?i:a)b", r"(?<name>a)", r"(?P<1>a)", r"(a", r"a)", r"(?=a)", r"\b(?!x)",
+    r"(?=a)+b", r"^*a", r"(?:\b)+a", "(?:" * 9 + "ab" + "){2}" * 9, r"(?u)a(?u)",
 ]
 
 
@@ -181,6 +190,55 @@ def random_patterns(rng, n):
     return out
 
 
+def random_group_patterns(rng, n):
+    """0.22: patterns with groups (at most one capturing), lookarounds,
+    anchors and lazy repeats; each alternative takes a character at least,
+    and a repeated group's body does too. Inside a group, repeats are
+    bounded, and a group repeated without bound has a body of fixed width,
+    so Python's own backtracking stays quick."""
+    atoms = [r"\w", r"\d", r"\s", r"\S", r"\W", "a", "b", "e", "'", "-", "[a-e]", r"[^\s]", ".", "σ"]
+    quants = ["", "", "+", "*", "?", "{1,2}", "+?", "*?", "??", "{2}"]
+    bounded = ["", "", "?", "{1,2}", "??", "{2}"]
+    asserts = [r"\b", r"\B", "^", "$", r"\A", r"\Z"]
+
+    def piece(depth, captured, fixed):
+        """(text, the least it consumes)."""
+        r = rng.random()
+        if depth < 2 and r < 0.25:
+            q = rng.choice(["", "", "+", "?", "*", "{1,2}", "+?"] if depth == 0 and not fixed else ["", "?"])
+            inner, least = seq(depth + 1, captured, fixed or q in ("+", "*", "+?") or q == "?" and fixed)
+            if fixed:
+                q = ""
+            capture = not captured[0] and rng.random() < 0.4
+            captured[0] = captured[0] or capture
+            k = {"": 1, "+": 1, "{1,2}": 1, "+?": 1}.get(q, 0) * least
+            return ("(" if capture else "(?:") + inner + ")" + q, k
+        if depth < 2 and r < 0.35:
+            kind = rng.choice(["?=", "?!", "?<=", "?<!"])
+            return "(" + kind + rng.choice(atoms) * rng.choice([1, 1, 2]) + ")", 0
+        if r < 0.42:
+            return rng.choice(asserts), 0
+        q = "" if fixed else rng.choice(quants if depth == 0 else bounded)
+        return rng.choice(atoms) + q, 0 if q in ("*", "?", "*?", "??") else 1
+
+    def seq(depth, captured, fixed=False):
+        parts, least = [], 0
+        for _ in range(rng.randint(1, 3)):
+            text, k = piece(depth, captured, fixed)
+            parts.append(text)
+            least += k
+        if least == 0:
+            parts.append(rng.choice(atoms))
+            least = 1
+        return "".join(parts), least
+
+    out = []
+    while len(out) < n:
+        captured = [False]
+        out.append("|".join(seq(0, captured)[0] for _ in range(rng.choice([1, 1, 2]))))
+    return out
+
+
 def pool():
     blocks = [
         (0x20, 0x7E), (0xA0, 0x24F), (0x300, 0x36F), (0x370, 0x3FF), (0x400, 0x52F), (0x530, 0x58F),
@@ -215,6 +273,7 @@ def main():
     rng = random.Random(20261217)
     texts = CRAFTED + random_strings(rng, 3000)
     patterns = COMMON_PATTERNS + random_patterns(random.Random(20261219), 120)
+    patterns += random_group_patterns(random.Random(20261220), 120)
     job = {"texts": texts, "patterns": patterns, "with_tokens": len(CRAFTED) + 400}
     found = [answers(v, job) for v in PYTHONS]
     newest = found[-1]

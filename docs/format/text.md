@@ -39,22 +39,33 @@ the vocabulary adds 1 to its column; `binary` sets every count above 0 to 1. Cou
 
 The default `"(?u)\\b\\w\\w+\\b"` and `"(?u)\\b\\w+\\b"` (with or without `(?u)`) run in every
 version. From 0.22 a pattern may be anything in this subset of Python's `re`, matched as
-`re.findall` does (alternatives in order at each position, each repeat longest first and
-backtracking), by the file's `unicode_version`:
+`re.findall` does (alternatives in order at each position, each greedy repeat longest first and
+each lazy one shortest first, backtracking), by the file's `unicode_version`:
 
 - an optional leading `(?u)` (Python 3's default for a text pattern);
-- alternatives separated by `|`, each a sequence of `\b` and atoms;
+- alternatives separated by `|`, each a sequence of atoms, groups and assertions;
 - an atom: a literal character, `.` (anything but a newline), `\w`, `\W`, `\d`, `\D`, `\s`, `\S`,
   an escaped ASCII punctuation character or space, `\t`, `\n`, `\r`, `\f`, `\v`, or a set `[...]` or
   `[^...]` of those (but `.`) and ranges `a-z`;
-- each atom optionally repeated, greedily: `*`, `+`, `?`, `{m}`, `{m,}`, `{,n}`, `{m,n}`, with
-  counts up to 1000.
+- a group: `(?:...)`, or a capturing `(...)` or `(?P<name>...)`, at most one capturing group in
+  the pattern. With one, as in `re.findall`, a match's token is the group's text (empty when the
+  group took no part), not the whole match;
+- a lookaround: `(?=...)`, `(?!...)`, `(?<=...)` or `(?<!...)`; a lookbehind matches a fixed number
+  of characters, as Python requires;
+- an assertion: `\b`, `\B`, `^` and `\A` (the text's start), `$` (its end, or before a newline that
+  ends it), `\Z` (its end);
+- each atom or group optionally repeated: `*`, `+`, `?`, `{m}`, `{m,}`, `{,n}`, `{m,n}`, with counts
+  up to 1000, greedy or, with a `?` after it, lazy.
 
-Anything else is refused: groups, inline flags but a leading `(?u)`, anchors, lazy or possessive
-repeats, other escapes, an alternative that can match the empty string, a set that starts with
-`]`, holds `[` or a doubled `-`, `&`, `~` or `|`, or has a `-` that is neither first, last nor a
-range. A pattern is at most 512 characters and 32 atoms and `\b`s. A runtime before 0.22 refuses
-such a pattern by name, so the file keeps its `schema_version`.
+Anything else is refused: inline flags but a leading `(?u)`, backreferences, comments, atomic
+groups and possessive repeats, other escapes, a capturing group inside a lookaround, a repeated
+group, assertion or lookaround that can match the empty string, an alternative that can match the
+empty string, a set that starts with `]`, holds `[` or a doubled `-`, `&`, `~` or `|`, or has a `-`
+that is neither first, last nor a range. A pattern is at most 512 characters and 32 atoms and
+assertions, and 64 once its repeated groups are written out. A runtime before 0.22 refuses such a
+pattern by name, so the file keeps its `schema_version`. Each match is searched over (instruction,
+position) states, remembering the ones that failed, so a pattern that backtracks a lot in Python
+stays quick.
 
 With `"char"` or `"char_wb"` the text is lowercased (if `lowercase`), then each run of two or more
 whitespace characters (`\s`, by the file's `unicode_version`) becomes one space; a lone tab or
@@ -108,6 +119,13 @@ string or `null` (NaN), or a row of the wrong shape for `input_type`, is a `Valu
 `sublinear_tf`), then `x *= idf[j]`, then each value divided by the row's norm (`sum |x|` for
 `"l1"`, `sqrt(sum x * x)` for `"l2"`, each summed in column order); a row whose sum is 0 is left as
 it is. Exact without `sublinear_tf` and with `"l1"` or `null`.
+
+**float32** (0.22, `"fit_dtype": "float32"` on any of these steps, `dtype=np.float32`): each value is
+stored as float32 where scikit-learn's float32 matrix stores it: the counts (and `FeatureHasher`'s
+values, then their duplicates summed in float32), `log(x)` and then `+ 1` (in float32), the product
+with `idf`, and each value after the norm (whose sum is still in double; `"l2"` squares each value
+in float32). `DictVectorizer` rounds its values. A `TfidfTransformer` has the field when its `idf_` is
+float32 (fitted on float32 counts).
 
 
 The exporter refuses what the runtime can't repeat: a custom `analyzer`,

@@ -9,8 +9,9 @@ except Exception:
     catboost = None
 
 from .data import (
-    cancer_named, catboost_churn, catboost_unseen, churn, churn_regression, churn_three, diabetes,
-    diabetes_missing, iris, iris_named, ranking, shop_sales, shop_unseen, two_targets, with_missing, with_nan,
+    cancer, cancer_named, catboost_churn, catboost_unseen, churn, churn_regression, churn_three, diabetes,
+    diabetes_missing, iris, iris_named, multilabel, ranking, shop_sales, shop_unseen, survival, two_targets,
+    with_missing, with_nan,
 )
 
 
@@ -61,6 +62,26 @@ def add_fixtures(add):
             after=lambda m: m.set_probability_threshold(0.06))
         add("catboost_regressor_uncertainty", catboost.CatBoostRegressor(loss_function="RMSEWithUncertainty", **cb),
             diabetes(), extra=with_nan, native="json")
+        # 0.22: the other losses. Focal as Logloss; multilabel (a 0/1
+        # column per label); the regressors whose predict is the raw score.
+        add("catboost_classifier_focal",
+            catboost.CatBoostClassifier(loss_function="Focal:focal_alpha=0.3;focal_gamma=2", **cb), cancer(),
+            extra=with_nan)
+        add("catboost_multilabel", catboost.CatBoostClassifier(loss_function="MultiLogloss", **cb), multilabel())
+        add("catboost_multilabel_cross_entropy",
+            catboost.CatBoostClassifier(loss_function="MultiCrossEntropy", **cb), multilabel(seed=4, labels=3))
+        add("catboost_regressor_cox", catboost.CatBoostRegressor(loss_function="Cox", **cb), survival(),
+            extra=with_nan)
+        X, y = diabetes()
+        censored = np.arange(len(y)) % 4 == 0
+        add("catboost_regressor_survival_aft", catboost.CatBoostRegressor(loss_function="SurvivalAft", **cb),
+            (X, np.column_stack([y, np.where(censored, -1, y)])))
+        add("catboost_regressor_rmspe", catboost.CatBoostRegressor(loss_function="RMSPE", **cb), diabetes())
+        X2, Y2 = two_targets()
+        Y2 = Y2.copy()
+        Y2[::5, 1] = np.nan
+        add("catboost_two_targets_missing",
+            catboost.CatBoostRegressor(loss_function="MultiRMSEWithMissingValues", **cb), (X2, Y2))
         add("catboost_classifier_missing", catboost.CatBoostClassifier(**cb), with_missing())
         add("catboost_classifier_multiclass", catboost.CatBoostClassifier(**cb), iris_named(), native="json")
         add("catboost_classifier_one_vs_all", catboost.CatBoostClassifier(loss_function="MultiClassOneVsAll", **cb),

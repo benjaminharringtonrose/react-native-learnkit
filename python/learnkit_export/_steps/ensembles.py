@@ -406,7 +406,14 @@ def _calibrated_classifier(step):
         if method == "temperature":
             # softmax(beta_ * logits) over every class.
             if len(member_classes) != len(outer):
-                raise ExportError("CalibratedClassifierCV: a fold was fitted without every class", reason="not_yet")
+                # scikit-learn's temperature calibrator then gives that fold's
+                # classes only, and averages them unaligned with the others:
+                # its predict_proba has the wrong width (1.10: two columns for
+                # three classes), so there is no result to repeat.
+                raise ExportError(
+                    "CalibratedClassifierCV(method='temperature'): a fold was fitted without every class, and "
+                    "scikit-learn's predict_proba then has fewer columns than classes; use a stratified cv",
+                    reason="invalid")
             doc["beta"] = _float(cc.calibrators[0].beta_, f"CalibratedClassifierCV.calibrated_classifiers_[{k}] beta_")
             if response == "predict_proba":
                 doc["proba_logits"] = "multinomial" if newer else "log"
@@ -456,10 +463,22 @@ def _target_inverse(t, targets=1):
     if name == "RobustScaler":  # X *= scale_; X += center_
         out = ops("multiply", t.scale_) if t.scale_ is not None else []
         return out + (ops("add", t.center_) if t.center_ is not None else [])
-    raise ExportError(
-        f"TransformedTargetRegressor: a {name} on the target isn't supported; supported: StandardScaler, "
-        "MinMaxScaler, MaxAbsScaler, RobustScaler, or func/inverse_func numpy functions", reason="not_yet"
-    )
+    return None  # any other transformer: written as steps (_target_steps)
+
+
+def _target_steps(t):
+    """0.22: a target transformer other than a scaler or a numpy function (a
+    PowerTransformer, QuantileTransformer, a Pipeline, ...), as the steps the
+    runtime runs backwards with each one's inverse_transform."""
+    from .pipelines import _branch_steps
+
+    steps = flatten(t)
+    for k, inner in enumerate(steps):
+        if not hasattr(inner, "inverse_transform"):
+            raise ExportError(
+                f"TransformedTargetRegressor: the target's step {k} ({type(inner).__name__}) has no "
+                "inverse_transform", reason="invalid")
+    return _branch_steps("TransformedTargetRegressor", "transformer", steps)
 
 
 @register("AdaBoostClassifier")
@@ -598,8 +617,14 @@ def _transformed_target(step):
     regressor = _nested_pipeline("TransformedTargetRegressor", "regressor", step.regressor_, "regression")
     del regressor["name"]
     targets = 1 if step._training_dim == 1 else int(step.transformer_.n_features_in_)
-    doc = {"type": "TransformedTargetRegressor", "regressor": regressor,
-           "inverse": _target_inverse(step.transformer_, targets)}
+    inverse = _target_inverse(step.transformer_, targets)
+    if inverse is None:
+        # The regressor predicts the transformed target's columns; an older
+        # runtime would ignore "transformer" (schema_version 5).
+        doc = {"type": "TransformedTargetRegressor", "regressor": regressor,
+               "transformer": _target_steps(step.transformer_)}
+    else:
+        doc = {"type": "TransformedTargetRegressor", "regressor": regressor, "inverse": inverse}
     if targets > 1:
         doc["targets"] = targets
     return doc

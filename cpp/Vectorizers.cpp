@@ -188,7 +188,23 @@ class Analyzer {
 
 // Sorts a row's columns and sums the values of equal ones, as scipy's
 // sum_duplicates: a sum of 0 stays stored.
-void sumDuplicates(SparseRow& row) {
+// "fit_dtype": "float32" (0.22) on a vectorizer: scikit-learn's dtype=float32,
+// whose matrix holds float32 values, each step of the arithmetic stored as one.
+bool float32Output(const Value& json) {
+  const Value* f = json.find("fit_dtype");
+  return f && f->isString() && f->string() == "float32";
+}
+
+double toFloat32(double x) { return static_cast<double>(static_cast<float>(x)); }
+
+void roundValues(SparseRow& row) {
+  for (double& x : row.value) x = toFloat32(x);
+}
+
+// scipy's sum_duplicates: in column order, summed in the matrix's dtype
+// (float32: each value rounded first, then the sums in float32).
+void sumDuplicates(SparseRow& row, bool float32 = false) {
+  if (float32) roundValues(row);
   std::vector<std::pair<size_t, double>> entries(row.index.size());
   for (size_t k = 0; k < entries.size(); ++k) entries[k] = {row.index[k], row.value[k]};
   std::stable_sort(entries.begin(), entries.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
@@ -196,7 +212,8 @@ void sumDuplicates(SparseRow& row) {
   row.value.clear();
   for (const auto& e : entries) {
     if (!row.index.empty() && row.index.back() == e.first) {
-      row.value.back() += e.second;
+      row.value.back() = float32 ? toFloat32(static_cast<float>(row.value.back()) + static_cast<float>(e.second))
+                                 : row.value.back() + e.second;
     } else {
       row.index.push_back(e.first);
       row.value.push_back(e.second);
@@ -222,6 +239,7 @@ class CountVectorizer : public Transformer {
       outputNames_.push_back(term);
     }
     outputKinds_.assign(outputNames_.size(), ColumnKind::Number);
+    float32_ = float32Output(in.json);
   }
 
   bool acceptsMissing() const override { return false; }
@@ -245,9 +263,12 @@ class CountVectorizer : public Transformer {
         out.value.push_back(1.0);
       }
     });
-    sumDuplicates(out);
+    sumDuplicates(out, float32_);
     if (binary_) std::fill(out.value.begin(), out.value.end(), 1.0);
   }
+
+ protected:
+  bool float32_ = false;
 
  private:
   Analyzer analyzer_;
@@ -268,7 +289,10 @@ Norm readNorm(const Value& json, const std::string& path) {
   fail("'" + path + "norm' must be 'l1', 'l2' or null");
 }
 
-void normalize(SparseRow& row, Norm norm) {
+// With float32 values (dtype=float32), as the Cython loops do it on a
+// float32 matrix: the sum still in double, l2's squares in float32, each
+// quotient stored as float32.
+void normalize(SparseRow& row, Norm norm, bool float32 = false) {
   std::vector<double>& v = row.value;
   if (norm == Norm::L1) {
     double sum = 0.0;
@@ -277,11 +301,19 @@ void normalize(SparseRow& row, Norm norm) {
     for (double& x : v) x /= sum;
   } else if (norm == Norm::L2) {
     double sum = 0.0;
-    for (double x : v) sum += x * x;
+    for (double x : v) {
+      if (float32) {
+        const float f = static_cast<float>(x);
+        sum += static_cast<double>(f * f);
+      } else {
+        sum += x * x;
+      }
+    }
     if (sum == 0.0) return;
     sum = std::sqrt(sum);
     for (double& x : v) x /= sum;
   }
+  if (float32) roundValues(row);
 }
 
 // MurmurHash3_x86_32 (Austin Appleby's, as sklearn.utils.murmurhash3_32),
@@ -352,6 +384,7 @@ class HashingVectorizer : public Transformer {
     norm_ = readNorm(in.json, in.path);
     outputNames_ = ColumnNames::numbered("hash", nFeatures_);
     outputKinds_.assign(nFeatures_, ColumnKind::Number);
+    float32_ = float32Output(in.json);
   }
 
   bool acceptsMissing() const override { return false; }
@@ -374,12 +407,13 @@ class HashingVectorizer : public Transformer {
       out.index.push_back(static_cast<size_t>(index));
       out.value.push_back(alternateSign_ && h < 0 ? -1.0 : 1.0);
     });
-    sumDuplicates(out);
+    sumDuplicates(out, float32_);
     if (binary_) std::fill(out.value.begin(), out.value.end(), 1.0);
-    normalize(out, norm_);
+    normalize(out, norm_, float32_);
   }
 
  private:
+  bool float32_ = false;
   Analyzer analyzer_;
   size_t nFeatures_ = 0;
   bool alternateSign_ = true;
@@ -423,6 +457,7 @@ class FeatureHasher : public Transformer {
     }
     outputNames_ = ColumnNames::numbered("hash", nFeatures_);
     outputKinds_.assign(nFeatures_, ColumnKind::Number);
+    float32_ = float32Output(in.json);
   }
 
   bool acceptsMissing() const override { return false; }
@@ -497,10 +532,11 @@ class FeatureHasher : public Transformer {
         }
         break;
     }
-    sumDuplicates(out);
+    sumDuplicates(out, float32_);
   }
 
  private:
+  bool float32_ = false;
   const StringTable& strings_;
   std::string label_;
   std::string column_;
@@ -522,6 +558,7 @@ class TfidfWeights {
   // "idf" (null without use_idf), "norm" ("l1", "l2" or null),
   // "sublinear_tf".
   void read(const Value& json, const std::string& path, size_t width) {
+    float32_ = float32Output(json);
     const Value& idf = member(json, "idf", path);
     if (!idf.isNull()) {
       idf_ = numbersOf(idf, path + "idf", width, "the vocabulary has terms:");
@@ -539,17 +576,27 @@ class TfidfWeights {
     std::vector<double>& v = row.value;
     if (sublinear_) {
       for (double& x : v) {
-        x = std::log(x);
-        x += 1.0;
+        if (float32_) {
+          // numpy's float32 log (within its last bit of the rounded double
+          // one), then += 1 in float32.
+          x = static_cast<double>(static_cast<float>(std::log(x)) + 1.0f);
+        } else {
+          x = std::log(x);
+          x += 1.0;
+        }
       }
     }
     if (!idf_.empty()) {
-      for (size_t k = 0; k < v.size(); ++k) v[k] *= idf_[row.index[k]];
+      for (size_t k = 0; k < v.size(); ++k) {
+        v[k] *= idf_[row.index[k]];
+        if (float32_) v[k] = toFloat32(v[k]);
+      }
     }
-    normalize(row, norm_);
+    normalize(row, norm_, float32_);
   }
 
  private:
+  bool float32_ = false;
   std::vector<double> idf_;
   Norm norm_ = Norm::L2;
   bool sublinear_ = false;

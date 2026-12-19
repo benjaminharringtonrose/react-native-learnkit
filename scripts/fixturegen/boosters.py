@@ -16,6 +16,7 @@ except Exception:  # ImportError, or OSError without OpenMP
 from .data import (
     cancer, churn, churn_columns, churn_regression, diabetes, iris, missing_categories, multilabel,
     pandas_categories, query_sizes, ranking, survival, two_targets, unseen, unseen_categories, with_missing, with_nan,
+    missing_as,
 )
 
 
@@ -50,6 +51,11 @@ def add_fixtures(add):
         add("xgb_classifier_binary", xgboost.XGBClassifier(**xgb), cancer(), extra=with_nan, native="json")
         add("xgb_classifier_multiclass", xgboost.XGBClassifier(**xgb), iris(), native="ubj")
         add("xgb_classifier_missing", xgboost.XGBClassifier(**xgb), with_missing())
+        # 0.22: missing= other than NaN (NaN is missing as well), and missing=0.
+        add("xgb_classifier_missing_sentinel", xgboost.XGBClassifier(missing=-999.0, **xgb), missing_as(-999.0),
+            extra=with_nan)
+        add("xgb_regressor_missing_zero", xgboost.XGBRegressor(missing=0.0, **xgb),
+            missing_as(0.0), extra=with_nan)
         add("xgb_regressor", xgboost.XGBRegressor(**xgb), diabetes(), extra=with_nan, native="ubj")
         # 0.22: the other objectives through the wrapper, and gblinear.
         add("xgb_classifier_logitraw", xgboost.XGBClassifier(objective="binary:logitraw", **xgb), cancer(),

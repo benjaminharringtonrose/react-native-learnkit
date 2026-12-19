@@ -236,8 +236,8 @@ def test_dict_vectorizer_keys_are_optional_features():
     assert doc["sample"]["inputs"][1] == {"city": "b"}  # a left-out key stays out
     with pytest.raises(ExportError, match="numbers and strings"):
         build_document(DictVectorizer().fit([{"x": 1.0}, {"x": "a"}]))
-    with pytest.raises(ExportError, match="dtype"):
-        build_document(DictVectorizer(dtype=np.float32).fit(X))
+    # float32 (0.22): the values stored as float32.
+    assert build_document(DictVectorizer(dtype=np.float32).fit(X))["steps"][0]["fit_dtype"] == "float32"
     # A key the sample gives lists (0.22): a hashed feature, each list's
     # strings counted; a string there is a list of one.
     lists = [{"tags": ["a", "b", "a"]}, {"tags": "b", "age": 2.0}, {}]

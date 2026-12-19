@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -39,21 +40,31 @@ std::u32string lower(std::u32string_view s, int unicode);
 // maximal runs of word characters at least that long.
 std::vector<std::u32string> words(std::u32string_view s, size_t minLength, int unicode);
 
-// A token_pattern outside the two above (0.22): a small subset of Python's
-// re, matched as `re.findall` does, by the Unicode version passed to
-// `findall`. The subset, enough for the patterns vectorizers are given:
+// A token_pattern outside the two above (0.22): a subset of Python's re,
+// matched as `re.findall` does, by the Unicode version passed to `findall`.
+// The subset, enough for the patterns vectorizers are given:
 //   - an optional "(?u)" first (Python 3's default for str patterns);
 //   - alternatives separated by `|`, tried in order at each position;
-//   - in each, a sequence of `\b` and atoms, each atom optionally followed
-//     by a greedy `*`, `+`, `?`, `{m}`, `{m,}`, `{,n}` or `{m,n}` (n <= 1000);
+//   - in each, a sequence of atoms, groups and assertions;
 //   - an atom: a literal character, `.` (anything but a newline), `\w \W
 //     \d \D \s \S`, an escaped punctuation character, `\t \n \r \f \v`, or
-//     a set `[...]` / `[^...]` of those (but `.`) and ranges `a-z`.
-// Refused: groups, anchors, lazy or possessive quantifiers, other escapes
-// and flags, and any alternative that can match the empty string (re's
-// rules for empty matches don't arise then). Each match is found by
-// backtracking in re's order, with the states that failed remembered, so the
-// time stays polynomial in the text's length whatever the pattern.
+//     a set `[...]` / `[^...]` of those (but `.`) and ranges `a-z`;
+//   - from 0.22 too: groups `(...)`, `(?:...)` and `(?P<name>...)`, at most
+//     one capturing (then, as re.findall, a match's token is that group's
+//     text, "" when it took no part); lookarounds `(?=...)`, `(?!...)`,
+//     `(?<=...)`, `(?<!...)` (behind: a fixed width, as Python requires);
+//     the assertions `\b \B ^ $ \A \Z`;
+//   - an atom or group optionally followed by a `*`, `+`, `?`, `{m}`,
+//     `{m,}`, `{,n}` or `{m,n}` (n <= 1000), greedy or (with a `?` after it)
+//     lazy.
+// Refused: inline flags but the leading (?u), backreferences, atomic groups
+// and possessive repeats, other escapes, a capturing group inside a
+// lookaround, a repeated group or assertion that can match the empty string,
+// and any alternative that can match the empty string (re's rules for empty
+// matches don't arise then). Each match is found by backtracking in re's
+// order over (instruction, position) states, with the states that failed
+// remembered, so the time stays polynomial in the text's length whatever
+// the pattern.
 class TokenPattern {
  public:
   // Throws std::runtime_error saying what the runtime doesn't run.
@@ -61,22 +72,15 @@ class TokenPattern {
   std::vector<std::u32string> findall(std::u32string_view s, int unicode) const;
 
   // Limits, so a pattern from a file stays small.
-  static constexpr size_t kMaxLength = 512;  // code points
-  static constexpr size_t kMaxItems = 32;    // `\b`s and atoms, over all alternatives
-  static constexpr size_t kMaxCount = 1000;  // a counted repeat's bounds
+  static constexpr size_t kMaxLength = 512;    // code points
+  static constexpr size_t kMaxItems = 32;      // atoms and assertions, over all alternatives
+  static constexpr size_t kMaxExpanded = 64;   // the same once repeated groups are written out
+  static constexpr size_t kMaxCount = 1000;    // a counted repeat's bounds
 
-  struct Item {
-    bool boundary = false;  // `\b`; otherwise a set of characters
-    bool any = false;       // `.`
-    bool negate = false;
-    unsigned categories = 0;  // \w \W \d \D \s \S, a bit each (Text.cpp)
-    std::vector<std::pair<char32_t, char32_t>> ranges;
-    size_t min = 1, max = 1;
-  };
+  struct Compiled;
 
  private:
-  std::vector<Item> items_;
-  std::vector<std::pair<size_t, size_t>> alternatives_;  // [begin, end) in items_
+  std::shared_ptr<const Compiled> compiled_;
 };
 
 // What Python's re matches with \d.

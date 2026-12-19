@@ -1,5 +1,8 @@
-"""Every refusal says why (ExportError.reason, 0.22), and what isn't run
-yet is a known list that only shrinks."""
+"""Every refusal says why (ExportError.reason, 0.22), and none is
+"not_yet": since 0.22 the runtime runs everything it could, so every
+refusal has a lasting reason. A new "not_yet" refusal is a regression (or
+needs this test, and docs/supported-models.md's "Not supported yet", to
+change in review)."""
 
 import ast
 import pathlib
@@ -7,33 +10,6 @@ import pathlib
 from learnkit_export.errors import REASONS
 
 PACKAGE = pathlib.Path(__file__).resolve().parents[1] / "learnkit_export"
-
-# The refusals that are "not_yet" (the file and the start of the message's
-# source), each with its line in docs/supported-models.md's "Not supported
-# yet" list. Supporting one means taking it off; a new "not_yet" means
-# adding it, which a review should question. When the list is empty, every
-# refusal has a lasting reason.
-XGB_MISSING = "XGBoost with a `missing` value other than NaN"
-CATBOOST_LOSSES = "CatBoost losses beyond those listed above"
-TARGET_TRANSFORMERS = "`TransformedTargetRegressor` with a transformer other than the scalers"
-CALIBRATION_FOLDS = '`CalibratedClassifierCV(method="temperature")` with a fold that lacked a class'
-DTYPES = "A float dtype other than float64 for the vectorizers, `DictVectorizer` and `FeatureHasher`"
-TOKEN_PATTERNS = "Token patterns outside the runtime's subset of `re` (groups, anchors, lookarounds)"
-PIPELINE_INIT = "A `Pipeline` as gradient boosting's `init`"
-
-NOT_YET = {
-    ("boosters.py", 'f"{name} with missing={missing!r}'): XGB_MISSING,
-    ("catboost.py", 'f"{name} with loss_function {loss!r}'): CATBOOST_LOSSES,
-    ("ensembles.py", 'f"TransformedTargetRegressor: a {name} on the target'): TARGET_TRANSFORMERS,
-    ("ensembles.py", '"CalibratedClassifierCV: a fold was fitted without every class'): CALIBRATION_FOLDS,
-    ("inputs.py", 'f"DictVectorizer(dtype={np.dtype(step.dtype).name})'): DTYPES,
-    ("text.py", 'f"{name}(token_pattern={step.token_pattern!r})'): TOKEN_PATTERNS,
-    ("text.py", 'f"{type(step).__name__}(dtype={dtype.name})'): DTYPES,
-    ("text.py", 'f"HashingVectorizer(dtype='): DTYPES,
-    ("text.py", 'f"FeatureHasher(dtype='): DTYPES,
-    ("trees.py", 'f"{name} with a Pipeline as init'): PIPELINE_INIT,
-}
-
 
 def _refusals():
     """(file, line, reason or None, the message's source) for every ExportError call."""
@@ -43,9 +19,12 @@ def _refusals():
         for node in ast.walk(ast.parse(src)):
             if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "ExportError":
                 reason = next((k.value for k in node.keywords if k.arg == "reason"), None)
-                value = reason.value if isinstance(reason, ast.Constant) else None
+                # A literal, or `"a" if ... else "b"` (both checked).
+                options = [reason.body, reason.orelse] if isinstance(reason, ast.IfExp) else [reason]
                 message = " ".join(ast.get_source_segment(src, node.args[0]).split()) if node.args else ""
-                out.append((path.name, node.lineno, value, message))
+                for option in options:
+                    value = option.value if isinstance(option, ast.Constant) else None
+                    out.append((path.name, node.lineno, value, message))
     return out
 
 
@@ -54,29 +33,17 @@ def test_every_refusal_gives_a_reason():
     assert not bad, f"ExportError without a reason=\"...\" from errors.REASONS at {', '.join(bad)}"
 
 
-def test_not_yet_is_a_known_list():
-    found = {(f, msg) for f, _, reason, msg in _refusals() if reason == "not_yet"}
-
-    def listed(f, msg):
-        return any(f == kf and msg.startswith(km) for kf, km in NOT_YET)
-
-    def still_there(kf, km):
-        return any(f == kf and msg.startswith(km) for f, msg in found)
-
-    unknown = sorted(f"{f}: {msg[:80]}" for f, msg in found if not listed(f, msg))
-    done = sorted(f"{kf}: {km}" for kf, km in NOT_YET if not still_there(kf, km))
-    assert not unknown, "new not_yet refusals (support them, or give a lasting reason): " + "; ".join(unknown)
-    assert not done, "these are no longer not_yet: take them off NOT_YET: " + "; ".join(done)
+def test_nothing_is_not_yet():
+    found = sorted(f"{f}:{line}: {msg[:80]}" for f, line, reason, msg in _refusals() if reason == "not_yet")
+    assert not found, "not_yet refusals (support them, or give a lasting reason): " + "; ".join(found)
 
 
-def test_docs_list_what_is_not_yet_supported():
+def test_docs_say_nothing_is_not_yet():
     docs = (PACKAGE.parents[1] / "docs" / "supported-models.md").read_text()
     section = docs[docs.index("## Not supported yet") :]
     section = section[: section.index("\n#")] if "\n#" in section else section
-    listed = {line[2:].strip() for line in section.splitlines() if line.startswith("- ")}
-    assert listed == set(NOT_YET.values()), (
-        "docs/supported-models.md's 'Not supported yet' list must be NOT_YET's lines: "
-        f"missing {sorted(set(NOT_YET.values()) - listed)}, extra {sorted(listed - set(NOT_YET.values()))}"
+    assert not [line for line in section.splitlines() if line.startswith("- ")], (
+        "docs/supported-models.md's 'Not supported yet' lists something, but no refusal is not_yet"
     )
 
 

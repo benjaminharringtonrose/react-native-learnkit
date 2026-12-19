@@ -409,7 +409,19 @@ class CatBoost : public Estimator {
            " with loss 'RMSEWithUncertainty', which has 2 (the mean and the log of the spread)");
     }
 
-    if (classifier) {
+    if (classifier && multilabel()) {
+      // MultiLogloss, MultiCrossEntropy (0.22): a 0/1 label per output, a
+      // logistic score each.
+      labels_ = in.outputClasses.size();
+      for (size_t c : in.outputClasses) {
+        if (c != 2) fail(in.label + ": a multilabel model has the classes [0, 1] for each label");
+      }
+      if (labels_ == 0 || dim_ != labels_) {
+        fail("the CatBoost model has " + std::to_string(dim_) + " output" + (dim_ == 1 ? "" : "s") + " with loss '" +
+             loss_ + "', but the file lists " + std::to_string(labels_) + " labels");
+      }
+      numClasses_ = 0;
+    } else if (classifier) {
       if (!in.outputClasses.empty()) fail(in.label + ": a CatBoost classifier has one output");
       const bool single = transform_ == Transform::Sigmoid;
       if (single ? (dim_ != 1 || numClasses_ != 2) : dim_ != numClasses_) {
@@ -435,7 +447,7 @@ class CatBoost : public Estimator {
     }
   }
 
-  bool isClassifier() const override { return numClasses_ > 0; }
+  bool isClassifier() const override { return numClasses_ > 0 || labels_ > 0; }
   // A float feature's NaN goes where the model's nan_mode sends it; a
   // category has no missing value (categories() refuses it).
   bool acceptsMissing() const override { return true; }
@@ -458,18 +470,19 @@ class CatBoost : public Estimator {
   // the others.
   bool supports(Method m) const override {
     return m == Method::Predict || m == Method::DecisionFunction || (oblivious_ && m == Method::Apply) ||
-           (numClasses_ > 0 && (m == Method::PredictProba || m == Method::PredictLogProba));
+           (numClasses_ > 0 && (m == Method::PredictProba || m == Method::PredictLogProba)) ||
+           (labels_ > 0 && (m == Method::PredictProba || m == Method::PredictLogProba));
   }
 
   size_t width(Method m) const override {
     switch (m) {
       case Method::PredictProba:
       case Method::PredictLogProba:
-        return numClasses_;
+        return labels_ > 0 ? labels_ : numClasses_;  // multilabel: each label's probability
       case Method::DecisionFunction:
         return dim_;
       case Method::Predict:
-        return numClasses_ > 0 ? 1 : dim_;
+        return numClasses_ > 0 ? 1 : dim_;  // multilabel: each label
       case Method::Apply:
         return trees_.size();
       default:
@@ -491,6 +504,10 @@ class CatBoost : public Estimator {
     RowBuffer<double, 16> scores(dim_);
     double* s = scores.data();
     raw(bins.data(), s);
+    if (method == Method::Predict && labels_ > 0) {
+      for (size_t k = 0; k < labels_; ++k) out[k] = s[k] > 0 ? 1 : 0;  // a probability above 0.5
+      return;
+    }
     if (method == Method::Predict && numClasses_ > 0) {
       if (transform_ == Transform::Sigmoid) {
         out[0] = s[0] > threshold_ ? 1 : 0;  // a probability above the threshold (0.5: a score above 0)
@@ -576,15 +593,20 @@ class CatBoost : public Estimator {
 
  private:
   Transform transformOf(bool classifier, bool ranker, const std::string& path) const {
-    static const char* const kPlain[] = {"RMSE",  "MAE",       "Quantile", "LogLinQuantile", "MAPE",         "Lq",
-                                         "Huber", "Expectile", "LogCosh",  "MultiRMSE",      "MultiQuantile"};
+    // predict is the raw score (0.22: Cox, SurvivalAft, RMSPE,
+    // MultiRMSEWithMissingValues too).
+    static const char* const kPlain[] = {"RMSE",      "MAE",           "Quantile",
+                                         "LogLinQuantile", "MAPE",     "Lq",
+                                         "Huber",     "Expectile",     "LogCosh",
+                                         "MultiRMSE", "MultiQuantile", "Cox",
+                                         "SurvivalAft", "RMSPE",       "MultiRMSEWithMissingValues"};
     if (classifier) {
-      if (loss_ == "Logloss" || loss_ == "CrossEntropy") return Transform::Sigmoid;
+      if (loss_ == "Logloss" || loss_ == "CrossEntropy" || loss_ == "Focal") return Transform::Sigmoid;
       if (loss_ == "MultiClass") return Transform::Softmax;
-      if (loss_ == "MultiClassOneVsAll") return Transform::SigmoidEach;
+      if (loss_ == "MultiClassOneVsAll" || multilabel()) return Transform::SigmoidEach;
       fail("'" + path + "loss' is '" + loss_ +
-           "', which isn't a classifier's loss this runtime knows (Logloss, CrossEntropy, MultiClass, "
-           "MultiClassOneVsAll)");
+           "', which isn't a classifier's loss this runtime knows (Logloss, CrossEntropy, Focal, MultiClass, "
+           "MultiClassOneVsAll, MultiLogloss, MultiCrossEntropy)");
     }
     if (ranker) {
       if (rankingLoss(loss_)) return Transform::Identity;  // CatBoostRanker.predict: RawFormulaVal
@@ -1166,6 +1188,9 @@ class CatBoost : public Estimator {
   std::string loss_;
   bool ranker_ = false;
   Transform transform_ = Transform::Identity;
+  size_t labels_ = 0;  // a multilabel classifier's labels (MultiLogloss, MultiCrossEntropy)
+
+  bool multilabel() const { return loss_ == "MultiLogloss" || loss_ == "MultiCrossEntropy"; }
   double threshold_ = 0;  // the logit of a binary classifier's probability threshold
 
   std::vector<FloatFeature> floats_;

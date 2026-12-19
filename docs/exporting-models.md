@@ -84,9 +84,10 @@ export with the Python you trained with, since the rules changed between
 them for some rare characters. Settings the runtime can't repeat are refused
 by name: a custom `analyzer`, `tokenizer`, `preprocessor` or `strip_accents`
 (Python code), and token patterns outside the subset of `re` the runtime
-runs: `\b`, literal characters, `.`, `\w`, `\d`, `\s` and their negations,
-sets like `[a-z#@]`, greedy repeats and `|` (so `r"\S+"`,
-`r"\b[^\d\W]{2,}\b"` and `r"\w+|[^\w\s]"` work; groups and anchors don't).
+runs: literal characters, `.`, `\w`, `\d`, `\s` and their negations, sets
+like `[a-z#@]`, groups (one capturing), lookarounds, `\b`, `^`, `$`, greedy
+and lazy repeats and `|` (so `r"\S+"`, `r"#(\w+)"` and
+`r"(?<![\d.])\b[a-z]+\b"` work; backreferences and inline flags don't).
 See [Token patterns](format/text.md#token-patterns).
 
 `TfidfVectorizer`, and `TfidfTransformer` after a `CountVectorizer`, export
@@ -128,7 +129,7 @@ of refusal it is:
 | `unmatchable` | scikit-learn's own result depends on things the runtime can't repeat: the batch a row came in, BLAS rounding left in outputs, or a solver whose stopping rules change with each version (`transform_algorithm="lasso_cd"`) |
 | `limit` | The file format or the runtime's bounds can't hold it: an infinite parameter, a column read as two types, more than 2^20 hashed features |
 | `invalid` | The model, sample or arguments are wrong, or scikit-learn itself can't run them |
-| `not_yet` | The runtime could run it but doesn't yet; the [list](supported-models.md#not-supported-yet) shrinks with each release |
+| `not_yet` | The runtime could run it but doesn't yet. No refusal gives this reason since 0.22 (the [list](supported-models.md#not-supported-yet) is empty); it stays so code that checks for it keeps working |
 
 `FunctionTransformer` with a function is never supported: it is arbitrary Python. Do that work in the app before calling the model, or rewrite it with supported steps.
 

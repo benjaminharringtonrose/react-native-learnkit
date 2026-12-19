@@ -4,7 +4,7 @@ import warnings
 
 import numpy as np
 import pytest
-from sklearn.datasets import load_breast_cancer, load_iris
+from sklearn.datasets import load_breast_cancer, load_diabetes, load_iris
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -337,3 +337,41 @@ def test_isotonic_inside_a_wrapper_is_refused():
     model = MultiOutputRegressor(IsotonicRegression()).fit(x, np.column_stack([x[:, 0], -x[:, 0]]))
     with pytest.raises(ExportError, match="IsotonicRegression inside a wrapper"):
         build_document(model)
+
+
+def test_target_transformers_as_steps():
+    """0.22: a target transformer other than a scaler or a numpy function is
+    written as steps the runtime inverts."""
+    from sklearn.compose import TransformedTargetRegressor
+    from sklearn.linear_model import LinearRegression
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import FunctionTransformer, PowerTransformer, StandardScaler
+
+    X, y = load_diabetes(return_X_y=True)
+    doc = build_document(TransformedTargetRegressor(LinearRegression(), transformer=PowerTransformer()).fit(X, y))
+    step = doc["steps"][-1]
+    assert [s["type"] for s in step["transformer"]] == ["PowerTransformer"] and "inverse" not in step
+    assert doc["schema_version"] == 5
+    pipe = make_pipeline(FunctionTransformer(np.log1p, np.expm1), StandardScaler())
+    step = build_document(TransformedTargetRegressor(LinearRegression(), transformer=pipe, check_inverse=False)
+                          .fit(X, y))["steps"][-1]
+    assert [s["type"] for s in step["transformer"]] == ["FunctionTransformer", "StandardScaler"]
+    # A scaler keeps its operations (older runtimes read them).
+    step = build_document(TransformedTargetRegressor(LinearRegression(), transformer=StandardScaler()).fit(X, y))
+    assert "inverse" in step["steps"][-1] and step["schema_version"] < 5
+
+
+def test_temperature_fold_without_a_class_is_invalid():
+    from sklearn.calibration import CalibratedClassifierCV
+    from sklearn.model_selection import KFold
+
+    if "temperature" not in CalibratedClassifierCV._parameter_constraints["method"][0].options:
+        pytest.skip("method='temperature' arrived in scikit-learn 1.8")
+    X, y = load_iris(return_X_y=True)  # sorted: each unshuffled fold's training rows lack a class
+    model = CalibratedClassifierCV(LogisticRegression(max_iter=500), method="temperature", cv=KFold(3))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        model.fit(X, y)
+    with pytest.raises(ExportError, match="fewer columns than classes") as e:
+        build_document(model)
+    assert e.value.reason == "invalid"

@@ -956,6 +956,15 @@ class Booster : public Estimator {
     // multi:softmax offers predict_proba as the wrapper gives it. The
     // library's own file doesn't: XGBoost's predict gives classes.
     probabilities_ = in.json.find("probabilities") && params::boolean(in.json, "probabilities", in.path);
+    // "missing" (optional, 0.22): XGBoost's missing value other than NaN. A
+    // value equal to it in float32 is missing, as NaN still is.
+    if (const Value* mv = in.json.find("missing"); mv && !mv->isNull()) {
+      if (!xgboost) fail("'" + in.path + "missing' is for XGBoost models");
+      const double v = params::number(in.json, "missing", in.path);
+      if (std::isnan(v)) fail("'" + in.path + "missing' must be a number (NaN is always missing)");
+      missing_ = static_cast<float>(v);
+      hasMissing_ = true;
+    }
     const Value& booster = params::member(in.json, "booster", in.path);
     const std::string path = in.path + "booster";
     if (xgboost) {
@@ -998,6 +1007,16 @@ class Booster : public Estimator {
   }
 
   bool isClassifier() const override { return numClasses_ > 0 || labels_ > 0; }
+
+  // The row with XGBoost's missing value as NaN (the row itself without one).
+  const double* withMissing(const double* x, std::vector<double>& buffer) const {
+    if (!hasMissing_) return x;
+    buffer.assign(x, x + inputWidth());
+    for (double& v : buffer) {
+      if (static_cast<float>(v) == missing_) v = NAN;
+    }
+    return buffer.data();
+  }
   bool acceptsMissing() const override { return true; }
   size_t iterations() const override { return m_.linear ? 0 : m_.numTrees() / m_.treesPerIteration; }
   // XGBoost's iteration_range, LightGBM's start_iteration and num_iteration:
@@ -1042,7 +1061,9 @@ class Booster : public Estimator {
     }
   }
 
-  void compute(Method method, const double* x, double* out) const override {
+  void compute(Method method, const double* row, double* out) const override {
+    std::vector<double> buffer;
+    const double* x = withMissing(row, buffer);
     if (method == Method::Apply) {
       for (size_t t = 0; t < m_.numTrees(); ++t) out[t] = static_cast<double>(leafOf(m_, t, x).feature);
       return;
@@ -1109,7 +1130,9 @@ class Booster : public Estimator {
     }
   }
 
-  bool predictScores(const double* x, std::vector<double>& out) const override {
+  bool predictScores(const double* row, std::vector<double>& out) const override {
+    std::vector<double> buffer;
+    const double* x = withMissing(row, buffer);
     if (numClasses_ == 0) return false;  // a regressor, or multilabel
     std::vector<double> o(std::max<size_t>(m_.numGroups, 2));
     outputs(x, o.data());
@@ -1129,7 +1152,9 @@ class Booster : public Estimator {
   // row's magnitude (as the library tests allow), and an output after the
   // transform within that error carried through it (at most twice it,
   // relative, for a softmax) plus two steps of its own.
-  void alignOutput(Method method, const double* x, const double* expected, double* actual) const override {
+  void alignOutput(Method method, const double* row, const double* expected, double* actual) const override {
+    std::vector<double> buffer;
+    const double* x = withMissing(row, buffer);
     if (!m_.xgboost) return;
     const bool margin = method == Method::DecisionFunction || (method == Method::Predict && numClasses_ == 0 &&
                                                                labels_ == 0 && m_.transform == Transform::Identity);
@@ -1150,7 +1175,9 @@ class Booster : public Estimator {
     }
   }
 
-  double magnitude(const double* x) const override {
+  double magnitude(const double* row) const override {
+    std::vector<double> buffer;
+    const double* x = withMissing(row, buffer);
     const double largest = termSum(x);
     if (!m_.xgboost || m_.treeWeights.empty()) return largest;
     // XGBoost DART: XGBoost's own builds differ by up to one float32 rounding
@@ -1331,6 +1358,8 @@ class Booster : public Estimator {
   size_t numClasses_;  // 0 for a regressor and a multilabel classifier
   bool ranker_;        // XGBRanker, LGBMRanker: no score
   bool probabilities_ = false;
+  bool hasMissing_ = false;
+  float missing_ = 0;  // "missing"
   size_t labels_ = 0;  // a multilabel classifier's labels
   Ensemble m_;
   bool together_ = false;  // numericOnly(m_)

@@ -218,15 +218,12 @@ def _init_estimator(step, name):
     predict_proba through the loss's link. Written without "init", which
     older runtimes require."""
     from sklearn.base import is_classifier
-    from sklearn.pipeline import Pipeline
 
     from .ensembles import _nested_pipeline
 
-    if isinstance(step.init_, Pipeline):
-        raise ExportError(
-            f"{name} with a Pipeline as init isn't supported: scikit-learn runs it on float32 rows, so its "
-            "transformers compute in float32; use a single estimator", reason="not_yet"
-        )
+    # A Pipeline (0.22) is written as its steps; its transformers compute in
+    # float32 on scikit-learn's float32 rows, which float32's tolerance
+    # (below) allows for.
     if is_classifier(step):
         loss = type(step._loss).__name__
         if loss not in _INIT_LINKS:

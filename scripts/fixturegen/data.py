@@ -226,6 +226,13 @@ def with_missing(seed=0, rate=0.15):
     return X, y
 
 
+def missing_as(value):
+    """with_missing() with its missing values written as a number, as
+    XGBoost's missing= marks them."""
+    X, y = with_missing(seed=5)
+    return X.fillna(value), y
+
+
 def with_empty_column():
     """Missing values, plus a column with no value at all in training."""
     X, y = with_missing(seed=1)

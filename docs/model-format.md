@@ -382,6 +382,14 @@ float32. A log-probability is held to its probability's tolerance (`scale`
 divided by the probability): scikit-learn forms a small probability as
 `1 - p` in float32, and its log magnifies that rounding.
 
+On a text vectorizer, `DictVectorizer` or `FeatureHasher` (0.22),
+`"fit_dtype": "float32"` is `dtype=np.float32`: scikit-learn stores its
+output in float32, and so does the runtime, rounding where scikit-learn's
+float32 matrix does (the [text page](format/text.md#text-vectorizers) says where), so these transforms
+stay exact (but for `sublinear_tf`'s float32 log and l2 norms, as in
+float64). The exporter refuses another float dtype (float16) as
+`unmatchable`.
+
 A pipeline of transformers is exported with `transform` (and `inverse_transform` and `apply`
 where the runtime derives them), plus from 0.22 a last `PCA`'s or `FactorAnalysis`'s
 `score_samples` and `score`, which the runtime derives from the step's `score_samples` field.
@@ -404,11 +412,13 @@ Every other transform listed on this page is exact.
   its `strip_accents`, a CatBoost classifier's `probability_threshold`, a
   step's `fit_dtype`, boolean classes, a `DummyClassifier`'s `decision`, a
   `BaggingRegressor`'s `targets`, a `RadiusNeighborsClassifier`'s
-  `outlier_zeros` and Minkowski's weights `w` (react-native-learnkit 0.22):
+  `outlier_zeros`, Minkowski's weights `w`, XGBoost's `missing` and a
+  `TransformedTargetRegressor`'s `transformer` (react-native-learnkit 0.22):
   an older runtime would ignore the fields, split the text into words, keep
   its accents, predict at 0.5, hold a float32 model's sample to float64's
   tolerance, read booleans as numbers, run the rest with the wrong widths or
-  methods, and leave the distances unweighted. (0.22's new metrics and
+  methods, leave the distances unweighted, read XGBoost's missing value as
+  a number, and refuse a target transformer's file for lacking `inverse`. (0.22's new metrics and
   kernels need no new version: an older runtime refuses them by name.) The exporter
   writes 5 only for such a file.
 - Adding an optional field doesn't change the version. Changing the meaning of

@@ -287,6 +287,25 @@ def add_fixtures(add):
     X2, Y2 = two_targets()
     add("target_two_log", TransformedTargetRegressor(LinearRegression(), func=np.log, inverse_func=np.exp),
         (X2, np.abs(Y2) + 1))
+    # 0.22: any transformer the runtime can invert, run as steps.
+    from sklearn.decomposition import PCA
+    from sklearn.preprocessing import FunctionTransformer, PowerTransformer, QuantileTransformer
+    add("target_power", TransformedTargetRegressor(make_pipeline(StandardScaler(), Ridge()),
+                                                   transformer=PowerTransformer()), diabetes())
+    add("target_box_cox_forest", TransformedTargetRegressor(
+        RandomForestRegressor(n_estimators=8, max_depth=4, random_state=0),
+        transformer=PowerTransformer(method="box-cox")), diabetes())
+    add("target_quantile_normal", TransformedTargetRegressor(
+        make_pipeline(StandardScaler(), Ridge()),
+        transformer=QuantileTransformer(n_quantiles=100, output_distribution="normal")), diabetes())
+    add("target_pipeline", TransformedTargetRegressor(
+        LinearRegression(), transformer=make_pipeline(FunctionTransformer(np.log1p, np.expm1), StandardScaler()),
+        check_inverse=False), diabetes())
+    add("target_two_pca", TransformedTargetRegressor(LinearRegression(), transformer=PCA(n_components=1)),
+        two_targets())
+    add("target_two_quantile", TransformedTargetRegressor(
+        RandomForestRegressor(n_estimators=8, max_depth=4, random_state=0),
+        transformer=QuantileTransformer(n_quantiles=50)), two_targets())
 
     # Multi-output regression: one value per target.
     add("multi_output_ridge", make_pipeline(StandardScaler(), Ridge()), two_targets())

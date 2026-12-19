@@ -491,10 +491,11 @@ void readSteps(const Value& root, Model& m) {
   for (const auto& c : m.outputClasses) outputClasses.push_back(c.size());
   if (!outputClasses.empty()) {
     // Only these final steps read classes per output (OneVsRestClassifier,
-    // MLPClassifier and RidgeClassifier fitted on a label indicator).
+    // MLPClassifier, RidgeClassifier, the XGBoost and, from 0.22, CatBoost
+    // classifiers fitted on a label indicator).
     static const std::unordered_set<std::string> multiOutput = {
-        "MultiOutputClassifier", "ClassifierChain",   "OneVsRestClassifier", "MLPClassifier",
-        "RidgeClassifier",       "RidgeClassifierCV", "XGBClassifier",       "XGBRFClassifier"};
+        "MultiOutputClassifier", "ClassifierChain", "OneVsRestClassifier", "MLPClassifier",     "RidgeClassifier",
+        "RidgeClassifierCV",     "XGBClassifier",   "XGBRFClassifier",     "CatBoostClassifier"};
     const Value& steps = requireArray(root, "steps", "");
     const Value* type = steps.size() > 0 && elementIsObject(steps, steps.size() - 1)
                             ? steps.at(steps.size() - 1).find("type")
@@ -502,7 +503,7 @@ void readSteps(const Value& root, Model& m) {
     if (!type || !type->isString() || !multiOutput.count(type->string())) {
       fail(
           "'output.classes' lists classes per output, which only a final MultiOutputClassifier, ClassifierChain, "
-          "OneVsRestClassifier, MLPClassifier, RidgeClassifier or XGBClassifier step predicts");
+          "OneVsRestClassifier, MLPClassifier, RidgeClassifier, XGBClassifier or CatBoostClassifier step predicts");
     }
   }
   Chain chain = readChain(root, "", "", names, kinds, m.strings, m.classes.size(), m.task,

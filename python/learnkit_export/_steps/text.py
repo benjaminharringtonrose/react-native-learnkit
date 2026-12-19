@@ -4,7 +4,7 @@ import unicodedata
 import numpy as np
 from .._format import UNICODE_VERSIONS
 from ..errors import ExportError
-from ._base import _floats, register
+from ._base import _floats, output_dtype, register
 
 
 # ---------------------------------------------------------------------------
@@ -19,6 +19,7 @@ MAX_HASH_FEATURES = 2**20
 # Limits on a token pattern, as TokenPattern in cpp/Text.h has them.
 _PATTERN_MAX_LENGTH = 512
 _PATTERN_MAX_ITEMS = 32
+_PATTERN_MAX_EXPANDED = 64
 _PATTERN_MAX_COUNT = 1000
 
 
@@ -26,29 +27,195 @@ def token_pattern_problem(pattern):
     """Why the runtime can't run a token pattern, or None when it can.
 
     The runtime runs a subset of re (TokenPattern in cpp/Text.h, which
-    documents it): an optional leading (?u); alternatives; \\b; literal
+    documents it): an optional leading (?u); alternatives; literal
     characters, `.`, \\w \\W \\d \\D \\s \\S, escaped punctuation, \\t \\n \\r
-    \\f \\v and sets of them with ranges, each with a greedy repeat. This is
-    the same reading, rule for rule (test/text/cases.json lists patterns both
-    must take and refuse)."""
-    if len(pattern) > _PATTERN_MAX_LENGTH:
-        return f"it is longer than {_PATTERN_MAX_LENGTH} characters"
-    p, i = pattern, 4 if pattern.startswith("(?u)") else 0
-    items, least = 0, 0
-    quantifiers = "*+?{"
+    \\f \\v and sets of them with ranges, each with a greedy or lazy repeat;
+    from 0.22 groups (at most one capturing), lookarounds and the assertions
+    \\b \\B ^ $ \\A \\Z. This is the same reading, rule for rule
+    (test/text/cases.json lists patterns both must take and refuse)."""
+    refusal = token_pattern_refusal(pattern)
+    return None if refusal is None else refusal[0]
 
-    def escape(i, in_set):
-        """(index after it, is a literal) for the escape whose backslash is before i."""
-        if i >= len(p):
+
+def token_pattern_refusal(pattern):
+    """(why, reason) for a token pattern the runtime can't run, or None.
+    The reason is "invalid" where Python or scikit-learn refuse the pattern
+    themselves, else "limit" (outside the runtime's subset of re)."""
+    try:
+        _PatternChecker(pattern).check()
+    except _Refused as e:
+        return str(e), e.reason
+    return None
+
+
+class _Refused(Exception):
+    def __init__(self, message, reason="limit"):
+        super().__init__(message)
+        self.reason = reason
+
+
+_NONE = None  # an unbounded repeat
+
+
+class _PatternChecker:
+    """TokenPattern's parser (cpp/Text.cpp), as a checker: each node is
+    (kind, least, fixed width or None, expanded parts)."""
+
+    def __init__(self, pattern):
+        self.p = pattern
+        self.i = 4 if pattern.startswith("(?u)") else 0
+        self.parts = self.captures = self.looks = 0
+
+    def check(self):
+        if len(self.p) > _PATTERN_MAX_LENGTH:
+            raise _Refused(f"it is longer than {_PATTERN_MAX_LENGTH} characters")
+        alternatives = self.alternation(False)
+        if self.i < len(self.p):
+            raise _Refused("a lone ) must be escaped")
+        if any(a[0] == 0 for a in alternatives):
+            raise _Refused("an alternative can match an empty string")
+        if sum(a[2] for a in alternatives) > _PATTERN_MAX_EXPANDED:
+            raise _Refused(f"its repeated groups make more than {_PATTERN_MAX_EXPANDED} parts")
+
+    # A sequence is (least, width or None, expanded); an alternation a list of them.
+    def alternation(self, in_group):
+        p, out, seq = self.p, [], [0, 0, 0]
+        while self.i < len(p):
+            c = p[self.i]
+            if c == ")":
+                if not in_group:
+                    raise _Refused("a lone ) must be escaped")
+                break
+            self.i += 1
+            if c == "|":
+                out.append(tuple(seq))
+                seq = [0, 0, 0]
+                continue
+            least, width, expanded = self.term(c)
+            seq[0] += least
+            seq[1] = None if seq[1] is None or width is None else seq[1] + width
+            seq[2] += expanded
+        out.append(tuple(seq))
+        return out
+
+    @staticmethod
+    def summary(alternatives):
+        least = min(a[0] for a in alternatives)
+        widths = {a[1] for a in alternatives}
+        width = widths.pop() if len(widths) == 1 else None
+        return least, width, sum(a[2] for a in alternatives)
+
+    def count(self):
+        self.parts += 1
+        if self.parts > _PATTERN_MAX_ITEMS:
+            raise _Refused(f"it has more than {_PATTERN_MAX_ITEMS} parts")
+
+    def assertion(self, name):
+        self.count()
+        if self.i < len(self.p) and self.p[self.i] in "*+?{":
+            raise _Refused(f"{name} can't be repeated")
+        return 0, 0, 1
+
+    def term(self, c):
+        p = self.p
+        if c == "\\" and self.i < len(p) and p[self.i] in "bBAZ":
+            self.i += 1
+            return self.assertion("\\" + p[self.i - 1])
+        if c in "^$":
+            return self.assertion(c)
+        if c == "(":
+            return self.group()
+        self.count()
+        self.atom(c)
+        low, high = self.quantifier()
+        return low, (low if low == high else None), 1
+
+    def group(self):
+        p = self.p
+        capture = look = behind = False
+        if self.i < len(p) and p[self.i] == "?":
+            self.i += 1
+            k = p[self.i] if self.i < len(p) else ""
+            if k == ":":
+                self.i += 1
+            elif k in ("=", "!") and k:
+                self.i += 1
+                look = True
+            elif k == "<" and self.i + 1 < len(p) and p[self.i + 1] in "=!":
+                look = behind = True
+                self.i += 2
+            elif k == "P" and self.i + 1 < len(p) and p[self.i + 1] == "<":
+                self.i += 2
+                start = self.i
+                while self.i < len(p) and p[self.i] != ">":
+                    ch = p[self.i]
+                    ok = ch == "_" or "a" <= ch <= "z" or "A" <= ch <= "Z" or (self.i > start and "0" <= ch <= "9")
+                    if not ok:
+                        raise _Refused("a group name must be ASCII letters, digits and _, not starting with a digit")
+                    self.i += 1
+                if self.i >= len(p) or self.i == start:
+                    raise _Refused("a named group needs a name and a >")
+                self.i += 1
+                capture = True
+            else:
+                raise _Refused("inline flags, backreferences, comments, atomic and conditional groups aren't "
+                               "supported (only (?:...), (?P<name>...), lookarounds and a leading (?u))")
+        else:
+            capture = True
+        if capture:
+            if self.looks:
+                raise _Refused("a capturing group inside a lookaround isn't supported")
+            self.captures += 1
+            if self.captures > 1:
+                raise _Refused("it has more than one capturing group, which scikit-learn refuses", "invalid")
+        if look:
+            self.looks += 1
+        least, width, expanded = self.summary(self.alternation(True))
+        if look:
+            self.looks -= 1
+        if self.i >= len(p):
+            raise _Refused("a group has no closing )")
+        self.i += 1
+        if look:
+            if self.i < len(p) and p[self.i] in "*+?{":
+                raise _Refused("a lookaround can't be repeated")
+            if behind and width is None:
+                raise _Refused("a lookbehind must match a fixed number of characters (as Python requires)", "invalid")
+            return 0, 0, expanded
+        if self.i < len(p) and p[self.i] in "*+?{" and least == 0:
+            raise _Refused("a repeated group can match an empty string")
+        low, high = self.quantifier()
+        fixed = None if width is None or low != high else width * low
+        return least * low, fixed, expanded * (low + 1 if high is _NONE else high)
+
+    def escape(self, in_set):
+        """True for a literal escape, False for a class."""
+        p = self.p
+        if self.i >= len(p):
             raise _Refused("it ends with a backslash")
-        e = p[i]
+        e = p[self.i]
+        self.i += 1
         if e in "wWdDsS":
-            return i + 1, False
+            return False
         if e in "tnrfv" or e == " " or (" " < e < "\x7f" and not e.isalnum()):
-            return i + 1, True
+            return True
         raise _Refused(f"the escape \\{e}{' in a set' if in_set else ''} isn't supported")
 
-    def charset(i):
+    def atom(self, c):
+        if c == ".":
+            return
+        if c == "[":
+            return self.charset()
+        if c == "\\":
+            self.escape(False)
+            return
+        if c in "*+?{":
+            raise _Refused(f"a repeat ({c}) must follow something to repeat")
+        if c in "}]":
+            raise _Refused(f"a lone {c} must be escaped")
+
+    def charset(self):
+        p, i = self.p, self.i
         if i < len(p) and p[i] == "^":
             i += 1
         if i < len(p) and p[i] == "]":
@@ -60,7 +227,8 @@ def token_pattern_problem(pattern):
             c = p[i]
             i += 1
             if c == "]":
-                return i
+                self.i = i
+                return
             if c == "[":
                 raise _Refused("a [ inside a set must be escaped")
             if c in "-&~|" and i < len(p) and p[i] == c:
@@ -73,7 +241,9 @@ def token_pattern_problem(pattern):
                 if i < len(p) and p[i] == "b":
                     raise _Refused("\\b in a set isn't supported")
                 low = p[i] if i < len(p) else ""
-                i, literal = escape(i, True)
+                self.i = i
+                literal = self.escape(True)
+                i = self.i
                 if not literal:
                     if i + 1 < len(p) and p[i] == "-" and p[i + 1] != "]":
                         raise _Refused("a range can't start at a class")
@@ -90,89 +260,55 @@ def token_pattern_problem(pattern):
                     if i < len(p) and p[i] == "b":
                         raise _Refused("\\b in a set isn't supported")
                     high = p[i] if i < len(p) else ""
-                    i, literal = escape(i, True)
-                    if not literal:
+                    self.i = i
+                    if not self.escape(True):
                         raise _Refused("a range can't end at a class")
+                    i = self.i
                     high = {"t": "\t", "n": "\n", "r": "\r", "f": "\f", "v": "\v"}.get(high, high)
                 if high < low:
                     raise _Refused(f"the range {low}-{high} is backwards")
                 if i + 1 < len(p) and p[i] == "-" and p[i + 1] != "]":
                     raise _Refused("a - after a range must be escaped")
 
-    def number(i):
-        start = i
-        while i < len(p) and "0" <= p[i] <= "9":
-            i += 1
-            if i - start > 4 or int(p[start:i]) > _PATTERN_MAX_COUNT:
+    def number(self):
+        p, start = self.p, self.i
+        while self.i < len(p) and "0" <= p[self.i] <= "9":
+            self.i += 1
+            if self.i - start > 4 or int(p[start:self.i]) > _PATTERN_MAX_COUNT:
                 raise _Refused(f"a repeat count is over {_PATTERN_MAX_COUNT}")
-        return i, (int(p[start:i]) if i > start else None)
+        return int(p[start:self.i]) if self.i > start else None
 
-    def quantifier(i):
-        """(index after it, the repeat's least count)."""
-        if i >= len(p) or p[i] not in quantifiers:
-            return i, 1
-        q = p[i]
+    def quantifier(self):
+        """(low, high), high None when unbounded."""
+        p = self.p
+        if self.i >= len(p) or p[self.i] not in "*+?{":
+            return 1, 1
+        q = p[self.i]
         if q == "{":
-            i, low = number(i + 1)
+            self.i += 1
+            low = self.number()
             high = low
-            if i < len(p) and p[i] == ",":
-                i, high = number(i + 1)
+            if self.i < len(p) and p[self.i] == ",":
+                self.i += 1
+                high = self.number()
                 if low is None and high is None:
                     raise _Refused("a repeat needs a bound: {m,}, {,n} or {m,n}")
             elif low is None:
                 raise _Refused("a { must be escaped unless it starts a repeat")
-            if i >= len(p) or p[i] != "}":
+            if self.i >= len(p) or p[self.i] != "}":
                 raise _Refused("a { must be escaped unless it starts a repeat")
-            least = low or 0
-            if high is not None and high < least:
+            low = low or 0
+            if high is not None and high < low:
                 raise _Refused("a repeat's bounds are backwards")
         else:
-            least = 1 if q == "+" else 0
-        i += 1
-        if i < len(p) and p[i] in quantifiers:
-            raise _Refused("lazy, possessive or repeated repeats aren't supported")
-        return i, least
-
-    try:
-        while i < len(p):
-            c = p[i]
-            i += 1
-            if c == "|":
-                if least == 0:
-                    raise _Refused("an alternative can match an empty string")
-                least = 0
-                continue
-            if c == "\\" and i < len(p) and p[i] == "b":
-                i += 1
-                if i < len(p) and p[i] in quantifiers:
-                    raise _Refused("\\b can't be repeated")
-            else:
-                if c == "[":
-                    i = charset(i)
-                elif c == "\\":
-                    i, _ = escape(i, False)
-                elif c == "(":
-                    raise _Refused("groups and inline flags aren't supported (only a leading (?u))")
-                elif c in "^$":
-                    raise _Refused("anchors (^, $) aren't supported")
-                elif c in quantifiers:
-                    raise _Refused(f"a repeat ({c}) must follow something to repeat")
-                elif c in ")}]":
-                    raise _Refused(f"a lone {c} must be escaped")
-                i, n = quantifier(i)
-                least += n
-            items += 1
-            if items > _PATTERN_MAX_ITEMS:
-                raise _Refused(f"it has more than {_PATTERN_MAX_ITEMS} parts")
-        if least == 0:
-            raise _Refused("an alternative can match an empty string")
-    except _Refused as e:
-        return str(e)
-    return None
-
-
-class _Refused(Exception):
-    pass
+            low, high = {"*": (0, None), "+": (1, None), "?": (0, 1)}[q]
+        self.i += 1
+        lazy = self.i < len(p) and p[self.i] == "?"
+        if lazy:
+            self.i += 1
+        if self.i < len(p) and p[self.i] in "*+?{":
+            raise _Refused("possessive or repeated repeats aren't supported")
+        return low, high
 
 
 def _unicode_version():
@@ -230,12 +366,14 @@ def _word_analyzer(step):
             f"{name}(input={step.input!r}) is not supported: the app passes the text itself",
             reason="limit",
         )
-    problem = token_pattern_problem(step.token_pattern) if words else None
-    if problem:
+    refusal = token_pattern_refusal(step.token_pattern) if words else None
+    if refusal:
+        problem, reason = refusal
         raise ExportError(
             f"{name}(token_pattern={step.token_pattern!r}) is not supported: {problem}. The runtime runs a subset "
-            "of re: \\b, literals, ., \\w \\d \\s and their negations, sets [...] and greedy repeats, in "
-            "alternatives", reason="not_yet"
+            "of re: literals, ., \\w \\d \\s and their negations, sets [...], groups (one capturing), "
+            "lookarounds, \\b \\B ^ $ \\A \\Z, greedy and lazy repeats, in alternatives",
+            reason="invalid" if reason == "invalid" else "limit",
         )
     lo, hi = step.ngram_range
     if not 1 <= lo <= hi <= 32:
@@ -273,22 +411,14 @@ def _vocabulary(step):
     return terms
 
 
-def _vectorizer_dtype(step):
-    """Refuses a float dtype other than float64: the counts or weights would
-    be rounded to it, which the runtime (float64) doesn't do."""
-    dtype = np.dtype(step.dtype)
-    if np.issubdtype(dtype, np.floating) and dtype != np.float64:
-        raise ExportError(f"{type(step).__name__}(dtype={dtype.name}) is not supported: use float64", reason="not_yet")
-
-
 @register("CountVectorizer")
 def _count_vectorizer(step):
-    _vectorizer_dtype(step)
     return {
         "type": "CountVectorizer",
         **_word_analyzer(step),
         "binary": bool(step.binary),
         "vocabulary": _vocabulary(step),
+        **output_dtype(step, "CountVectorizer"),
     }
 
 
@@ -305,11 +435,6 @@ def _tfidf_weights(step, name):
 
 @register("HashingVectorizer")
 def _hashing_vectorizer(step):
-    if np.dtype(step.dtype) != np.float64:
-        raise ExportError(
-            f"HashingVectorizer(dtype={np.dtype(step.dtype).name}) is not supported: use float64",
-            reason="not_yet",
-        )
     if step.n_features > MAX_HASH_FEATURES:
         raise ExportError(
             f"HashingVectorizer(n_features={step.n_features}) is not supported: the runtime takes at most "
@@ -326,6 +451,7 @@ def _hashing_vectorizer(step):
         "alternate_sign": bool(step.alternate_sign),
         "binary": bool(step.binary),
         "norm": step.norm,
+        **output_dtype(step, "HashingVectorizer"),
     }
 
 
@@ -333,11 +459,6 @@ def _hashing_vectorizer(step):
 def _feature_hasher(step):
     # 0.20. Its input column is a "hashed" feature: what FeatureHasher takes
     # per row, which the runtime hashes as _hashing_fast does.
-    if np.dtype(step.dtype) != np.float64:
-        raise ExportError(
-            f"FeatureHasher(dtype={np.dtype(step.dtype).name}) is not supported: use float64",
-            reason="not_yet",
-        )
     if step.n_features > MAX_HASH_FEATURES:
         raise ExportError(
             f"FeatureHasher(n_features={step.n_features}) is not supported: the runtime takes at most "
@@ -350,21 +471,26 @@ def _feature_hasher(step):
         "n_features": int(step.n_features),
         "input_type": step.input_type,
         "alternate_sign": bool(step.alternate_sign),
+        **output_dtype(step, "FeatureHasher"),
     }
 
 
 @register("TfidfVectorizer")
 def _tfidf_vectorizer(step):
-    _vectorizer_dtype(step)
     return {
         "type": "TfidfVectorizer",
         **_word_analyzer(step),
         "binary": bool(step.binary),
         "vocabulary": _vocabulary(step),
         **_tfidf_weights(step, "TfidfVectorizer"),
+        **output_dtype(step, "TfidfVectorizer"),
     }
 
 
 @register("TfidfTransformer")
 def _tfidf_transformer(step):
-    return {"type": "TfidfTransformer", **_tfidf_weights(step, "TfidfTransformer")}
+    # 0.22: float32 counts (a CountVectorizer with dtype=np.float32) leave idf_
+    # in float32, and scikit-learn weighs them in float32.
+    idf = getattr(step, "idf_", None)
+    float32 = {"fit_dtype": "float32"} if getattr(idf, "dtype", None) == np.float32 else {}
+    return {"type": "TfidfTransformer", **_tfidf_weights(step, "TfidfTransformer"), **float32}

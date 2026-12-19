@@ -35,6 +35,7 @@ from ._steps import (
     CATBOOST,
     booster_encoder,
     catboost_categorical,
+    catboost_labels,
     catboost_feature_names,
     dict_keys,
     exporter_for,
@@ -328,6 +329,8 @@ def _booster_output(estimator, method, X):
                 return final.predict(Xt)  # its predict is RawFormulaVal, and takes no prediction_type
             return final.predict(Xt, prediction_type="RawFormulaVal")
         if method == "predict" and type(final).__name__ == "CatBoostClassifier":
+            if catboost_labels(final):
+                return np.asarray(final.predict(Xt))  # multilabel (0.22): a row of labels
             return np.asarray(final.predict(Xt)).reshape(-1)  # a column for several classes
         return None
     if method not in ("decision_function", "apply"):
@@ -755,6 +758,10 @@ def _new_options(node):
             return True  # an outlier_label outside an ensemble's classes
         if node.get("metric") == "minkowski" and "w" in node:
             return True  # a weighted Minkowski distance
+        if str(node.get("type", "")).startswith("XGB") and "missing" in node:
+            return True  # XGBoost's missing value
+        if node.get("type") == "TransformedTargetRegressor" and "transformer" in node:
+            return True  # a target transformer run as steps
         return any(_new_options(v) for v in node.values())
     if isinstance(node, list):
         return any(_new_options(v) for v in node)
@@ -790,6 +797,8 @@ def _multilabel(final):
     indicator per label (from 0.20, an XGBClassifier too)."""
     if type(final).__name__ in ("XGBClassifier", "XGBRFClassifier"):
         return _xgb_targets(final) > 1
+    if type(final).__name__ == "CatBoostClassifier":
+        return catboost_labels(final) > 0
     binarizer = getattr(final, "label_binarizer_", None) or getattr(final, "_label_binarizer", None)
     return type(final).__name__ in MULTILABEL and getattr(
         binarizer, "y_type_", None
@@ -799,7 +808,9 @@ def _multilabel(final):
 def _classes_per_output(final):
     """Each output's classes_ of a classifier with several outputs."""
     if _multilabel(final):  # an indicator per label
-        labels = _xgb_targets(final) if type(final).__name__.startswith("XGB") else len(final.classes_)
+        name = type(final).__name__
+        labels = (_xgb_targets(final) if name.startswith("XGB")
+                  else catboost_labels(final) if name == "CatBoostClassifier" else len(final.classes_))
         return [np.array([0, 1])] * labels
     if type(final).__name__ == "MultiOutputClassifier":
         return [_unfrozen(e).classes_ for e in final.estimators_]

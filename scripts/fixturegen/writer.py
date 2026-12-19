@@ -13,7 +13,7 @@ import scipy.sparse as sp
 from sklearn.ensemble import IsolationForest
 from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
 from sklearn.neighbors import LocalOutlierFactor
-from sklearn.metrics import r2_score
+from sklearn.metrics import accuracy_score, r2_score
 from sklearn.svm import OneClassSVM
 
 from learnkit_export import export, to_binary
@@ -226,7 +226,8 @@ def score_targets(model, rows, doc):
         return None
     pred = model.predict(rows)
     pred = pred.toarray() if hasattr(pred, "toarray") else np.asarray(pred)  # a sparse output's
-    if doc["steps"][-1]["type"] == "CatBoostClassifier":
+    multilabel = isinstance((doc["output"].get("classes") or [None])[0], list)
+    if doc["steps"][-1]["type"] == "CatBoostClassifier" and not multilabel:
         pred = pred.reshape(-1)  # CatBoost gives several classes' labels as a column
     if task == "anomaly_detection":
         return np.where(np.arange(len(pred)) % 3 == 0, -pred, pred)
@@ -235,7 +236,9 @@ def score_targets(model, rows, doc):
         y = pred.astype(object) if pred.dtype.kind in "US" else pred.copy()
         first = y if y.ndim == 1 else y[:, 0]
         classes = getattr(_final_and_input(model, rows)[0], "classes_", None)
-        if y.ndim > 1 and isinstance(classes, list):
+        if y.ndim > 1 and doc["steps"][-1]["type"] == "CatBoostClassifier":
+            options = [0, 1]  # multilabel (0.22): classes_ is CatBoost's label indices
+        elif y.ndim > 1 and isinstance(classes, list):
             options = list(classes[0])  # several outputs: each its own classes
         elif y.ndim > 1:
             options = [0, 1]  # multilabel: a 0/1 column per label
@@ -291,8 +294,16 @@ def score_output(model, rows, doc):
     # A CatBoost regressor with several targets: CatBoost's own score pools
     # them; the runtime gives scikit-learn's R^2, each target's, averaged.
     pooled = doc["steps"][-1]["type"] == "CatBoostRegressor" and doc["output"].get("targets", 1) > 1
+    # A multilabel CatBoost classifier (0.22): CatBoost's own score fails on
+    # its labels' shape; the runtime gives scikit-learn's subset accuracy.
+    subset = doc["steps"][-1]["type"] == "CatBoostClassifier" and np.ndim(y) > 1
     try:
-        value = float(r2_score(y, model.predict(rows)) if pooled else model.score(rows, y))
+        if pooled:
+            value = float(r2_score(y, model.predict(rows)))
+        elif subset:
+            value = float(accuracy_score(y, model.predict(rows)))
+        else:
+            value = float(model.score(rows, y))
     except (ValueError, TypeError) as e:  # what scikit-learn itself refuses
         print(f"  score skipped ({doc['steps'][-1]['type']}): {e}")
         return None

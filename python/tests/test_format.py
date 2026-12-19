@@ -271,16 +271,21 @@ def test_runtime_reads_packed_files(tmp_path):
 
 
 def test_float32_arithmetic():
-    # A vectorizer's float32 output is refused; a linear model fitted on
-    # float32 data (its coef_ stays float32 and it computes in float32) is
-    # marked, and held to float32's precision.
+    # A vectorizer's float32 output (0.22) and a linear model fitted on
+    # float32 data (its coef_ stays float32 and it computes in float32) are
+    # marked, and held to float32's precision; float16 is refused.
     from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
 
     texts = ["a cat", "a dog", "the cat sat", "dogs and cats"] * 5
     labels = [0, 1, 0, 1] * 5
     for vec in (TfidfVectorizer(dtype=np.float32), CountVectorizer(dtype=np.float32)):
-        with pytest.raises(ExportError, match=r"\(dtype=float32\) is not supported: use float64"):
-            build_document(vec.fit(texts))
+        doc = build_document(vec.fit(texts))
+        assert doc["steps"][0]["fit_dtype"] == "float32" and doc["schema_version"] == 5
+    assert "fit_dtype" not in build_document(CountVectorizer().fit(texts))["steps"][0]
+    # scipy can't fit float16, so change it after fitting.
+    with pytest.raises(ExportError, match=r"\(dtype=float16\) is not supported: float16 rounds more") as e:
+        build_document(TfidfVectorizer().fit(texts).set_params(dtype=np.float16))
+    assert e.value.reason == "unmatchable"
     # A linear model fitted on float32 data is marked (0.22).
     X, y = load_iris(return_X_y=True)
     logistic = LogisticRegression(max_iter=500).fit(X.astype(np.float32), y)
