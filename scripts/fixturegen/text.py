@@ -18,7 +18,7 @@ from sklearn.tree import DecisionTreeClassifier
 
 from .data import (
     dicts, messages, messages_frame, pair_rows, sparse_counts, tags_frame, token_lists, unseen_dicts,
-    unseen_dicts_with_nan, unseen_pairs, unseen_text, unseen_tokens,
+    spaced_text, unseen_dicts_with_nan, unseen_pairs, unseen_text, unseen_tokens,
 )
 
 
@@ -62,6 +62,23 @@ def add_fixtures(add):
                                                                                random_state=0)),
         messages(), extra=unseen_text)
     add("count_transform", CountVectorizer(ngram_range=(1, 2)), messages(), extra=unseen_text)
+    # 0.22: character n-grams, of the whole text (char) or of each word padded
+    # with spaces (char_wb), after lowercasing; runs of whitespace collapse.
+    add("count_char_transform", CountVectorizer(analyzer="char", ngram_range=(1, 3)), messages(), extra=spaced_text)
+    add("count_char_wb_transform", CountVectorizer(analyzer="char_wb", ngram_range=(2, 4)), messages(),
+        extra=spaced_text)
+    add("tfidf_char_wb_logistic",
+        make_pipeline(TfidfVectorizer(analyzer="char_wb", ngram_range=(2, 5), sublinear_tf=True),
+                      LogisticRegression(max_iter=2000)),
+        messages(), extra=spaced_text)
+    add("tfidf_char_cased_nb",
+        make_pipeline(TfidfVectorizer(analyzer="char", ngram_range=(3, 3), lowercase=False, min_df=2),
+                      MultinomialNB()),
+        messages(), extra=spaced_text)
+    add("hashing_char_wb_svc",
+        make_pipeline(HashingVectorizer(analyzer="char_wb", ngram_range=(1, 3), n_features=2**10),
+                      LinearSVC(random_state=0)),
+        messages(), extra=spaced_text)
     add("tfidf_logistic", make_pipeline(TfidfVectorizer(), LogisticRegression(max_iter=1000)), messages(),
         extra=unseen_text)
     add("tfidf_l1_sublinear_svc",

@@ -4,7 +4,8 @@
 
 namespace lktest {
 
-// Python's lower() and re word splitting, against test/text/cases.json
+// Python's lower(), re word splitting and the character analyzers' n-grams,
+// against test/text/cases.json
 // (written by Python: scripts/generate_text_cases.py).
 // FeatureHasher (0.20): a hashed column's JSON, hashed as scikit-learn's
 // _hashing_fast.transform does; the load-time checks.
@@ -107,7 +108,9 @@ void testText(const std::string& formatDir) {
       const std::u32string low = text::lower(input, u);
       const bool ok = text::encodeUtf8(input) == c["text"].string() &&
                       text::encodeUtf8(low) == want("lower").string() && same(text::words(low, 2, u), want("words2")) &&
-                      same(text::words(low, 1, u), want("words1"));
+                      same(text::words(low, 1, u), want("words1")) &&
+                      same(text::charNgrams(low, 1, 3, u), want("char13")) &&
+                      same(text::charWbNgrams(low, 2, 4, u), want("charwb24"));
       if (!ok && bad++ < 5) {
         std::printf("  text case %zu, Unicode %s: lower '%s' (want '%s')\n", i, versions[u].c_str(),
                     text::encodeUtf8(low).c_str(), want("lower").string().c_str());
@@ -190,6 +193,19 @@ void testVectorizer() {
   check(sameValues(counts(vocab + ", \"ngram_range\": [1, 1], \"binary\": true", text), {1, 1, 1, 0, 0}), "binary");
   check(sameValues(counts(vocab + ", \"ngram_range\": [1, 3]", ""), {0, 0, 0, 0, 0}), "an empty text");
 
+  // 0.22: character n-grams. "a  b" collapses to "a b": char 1-2 gives a, " ", b, "a ", " b". char_wb 2-3
+  // pads each word: " a ", then its 2-grams " a", "a " and its one 3-gram " a ", the same for b.
+  const std::string chars = "\"vocabulary\": [\"a\", \" \", \"a \", \" b\", \" a \", \"  \"]";
+  check(sameValues(counts(chars + ", \"analyzer\": \"char\", \"ngram_range\": [1, 2]", "A  b"), {1, 1, 1, 1, 0, 0}),
+        "char: lowercased, a run of spaces is one, unigrams then bigrams");
+  check(sameValues(counts(chars + ", \"analyzer\": \"char_wb\", \"ngram_range\": [2, 3]", "a  b"), {0, 0, 1, 1, 1, 0}),
+        "char_wb: each word padded with spaces");
+  check(sameValues(counts(chars + ", \"analyzer\": \"char\", \"ngram_range\": [1, 1], \"token_pattern\": \"\\\\w+\"",
+                          "a\tb"), {1, 0, 0, 0, 0, 0}),
+        "char: a lone tab stays a tab; the token pattern isn't read");
+  check(sameValues(counts(vocab + ", \"analyzer\": \"word\", \"ngram_range\": [1, 1]", text), {3, 2, 1, 0, 0}),
+        "analyzer \"word\" is the default");
+
   const auto refused = [&](const std::string& fields, const std::string& message, const std::string& what) {
     throwsWith([&] { withFeatures({{"message", "text"}}, step(fields), kTransform); }, message, what);
   };
@@ -207,6 +223,11 @@ void testVectorizer() {
   refused("\"vocabulary\": [\"a\", 1]" + ngrams, "'steps[0].vocabulary' must be an array of strings", "a number term");
   refused(vocab + ngrams + ", \"stop_words\": \"english\"", "'steps[0].stop_words' must be an array of strings",
           "stop words by name");
+  refused(vocab + ngrams + ", \"analyzer\": \"chars\"",
+          "'steps[0].analyzer' is 'chars'; this runtime knows \"word\", \"char\" and \"char_wb\"", "an unknown analyzer");
+  refused(vocab + ngrams + ", \"analyzer\": 1", "'steps[0].analyzer' must be", "a number analyzer");
+  refused(vocab + ngrams + ", \"analyzer\": \"char\", \"stop_words\": [\"the\"]",
+          "'steps[0].stop_words' must be null for a character analyzer", "stop words with characters");
   throwsWith([&] { withFeatures({{"message", "number"}}, step(vocab + ngrams), kTransform); },
              "reads one text column, but it receives 'message', which isn't text", "a number column");
   throwsWith([&] { withFeatures({{"a", "text"}, {"b", "text"}}, step(vocab + ngrams), kTransform); },

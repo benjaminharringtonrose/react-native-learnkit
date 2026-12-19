@@ -85,7 +85,7 @@ function matrixOf(rows, names) {
   var lk = globalThis.__learnkit;
   check(typeof lk === 'object', '__learnkit installed');
   check(/^\d+\.\d+\.\d+/.test(lk.version), 'version');
-  check(lk.schemaVersion === 4, 'schemaVersion: the newest file version this runtime reads');
+  check(lk.schemaVersion === 5, 'schemaVersion: the newest file version this runtime reads');
   check(Array.isArray(lk.supportedSteps), 'supportedSteps');
 
   var m = lk.loadModel(classifierText);

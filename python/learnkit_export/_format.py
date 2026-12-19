@@ -4,7 +4,7 @@ FORMAT = "learnkit"
 
 # The newest schema_version the exporter writes. Bump together with
 # kSchemaVersion in cpp/Model.h and docs/model-format.md.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # A file is written with the oldest version that can hold it, so it loads in
 # as many runtimes as possible: 1, or 2 when it has packed arrays
@@ -17,6 +17,10 @@ MULTI_OUTPUT_SCHEMA_VERSION = 3
 # A ColumnTransformer with transformer_weights (a branch's "weight";
 # kWeightsSchemaVersion, 0.16 and later): older runtimes would ignore it.
 WEIGHTS_SCHEMA_VERSION = 4
+# Options from 0.22 that change a step's arithmetic through a field older
+# runtimes would ignore (a text vectorizer's "analyzer" other than "word";
+# kOptionsSchemaVersion, 0.22 and later).
+OPTIONS_SCHEMA_VERSION = 5
 
 # scikit-learn method names a model file can declare, in this order.
 # kneighbors only for NearestNeighbors (task "neighbors"): runtimes from

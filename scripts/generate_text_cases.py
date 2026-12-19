@@ -1,7 +1,10 @@
 """Writes test/text/cases.json: strings with what each Python makes of them,
 for the C++ text tests (cpp/Text.cpp): str.lower(), and re.findall with
 scikit-learn's default token_pattern `(?u)\\b\\w\\w+\\b` and with
-`(?u)\\b\\w+\\b`, both on the lowered text.
+`(?u)\\b\\w+\\b`, both on the lowered text; and the character analyzers'
+n-grams of the lowered text (scikit-learn's `_char_ngrams` with n from 1 to 3
+and `_char_wb_ngrams` with n from 2 to 4, copied here: the Pythons uv runs
+have no scikit-learn, and the parity fixtures check them against it).
 
 Hand-picked strings cover the known traps; random ones draw from many
 scripts and from every plane. Each case holds the newest Python's answers,
@@ -24,12 +27,46 @@ PYTHONS = ["3.10", "3.11", "3.12", "3.13", "3.14"]  # as in generate_unicode_tab
 # Run inside each Python: reads the strings from stdin, writes its answers.
 ANSWER = r'''
 import json, re, sys, unicodedata
+_white_spaces = re.compile(r"\s\s+")
+
+def char_ngrams(text_document, ngram_range):  # scikit-learn's _char_ngrams
+    text_document = _white_spaces.sub(" ", text_document)
+    text_len = len(text_document)
+    min_n, max_n = ngram_range
+    if min_n == 1:
+        ngrams = list(text_document)
+        min_n += 1
+    else:
+        ngrams = []
+    for n in range(min_n, min(max_n + 1, text_len + 1)):
+        for i in range(text_len - n + 1):
+            ngrams.append(text_document[i : i + n])
+    return ngrams
+
+def char_wb_ngrams(text_document, ngram_range):  # scikit-learn's _char_wb_ngrams
+    text_document = _white_spaces.sub(" ", text_document)
+    min_n, max_n = ngram_range
+    ngrams = []
+    for w in text_document.split():
+        w = " " + w + " "
+        w_len = len(w)
+        for n in range(min_n, max_n + 1):
+            offset = 0
+            ngrams.append(w[offset : offset + n])
+            while offset + n < w_len:
+                offset += 1
+                ngrams.append(w[offset : offset + n])
+            if offset == 0:
+                break
+    return ngrams
+
 texts = json.load(sys.stdin)
 out = []
 for t in texts:
     low = t.lower()
     out.append({"lower": low, "words2": re.findall(r"(?u)\b\w\w+\b", low),
-                "words1": re.findall(r"(?u)\b\w+\b", low)})
+                "words1": re.findall(r"(?u)\b\w+\b", low),
+                "char13": char_ngrams(low, (1, 3)), "charwb24": char_wb_ngrams(low, (2, 4))})
 json.dump({"unicode": unicodedata.unidata_version, "answers": out}, sys.stdout)
 '''
 
@@ -42,6 +79,10 @@ CRAFTED = [
     "Ⅷ Ⅻ ² ³ ½ ①", "ＡＢＣ ｆｕｌｌ", "𝐀𝐁𝐂 𝒳𝒴", "𐐀𐐁 Deseret", "😀 smile 😀😀 👍🏽 👨‍👩‍👧",
     "zero​width", "zw‌nj", "nb sp", "ideo　space", "tab\tnew\nline", "a_b __ _",
     "ﾊﾝｶｸ", "ⓐⓑⓒ", "ᎠᎡᎢ cherokee ꭰꭱ", "Ꙁ ꙁ", "ⰀⰁ glagolitic",
+    # Whitespace for the character analyzers: a run of two or more becomes
+    # one space, a lone tab or newline stays; leading, trailing, only spaces.
+    "a  b\t\tc\n d", " lead", "trail ", "   ", "\n", "x\u3000\u3000y", "p\u2028q\u2029\u2029r",
+    "\x1c\x1d\x1e\x1f", "abc", "a b c",
     # Changed between Unicode versions: U+1734 stopped being case-ignorable
     # in 14.0; Vithkuqi letters (14.0) are new word characters with case;
     # CJK Extension H (15.0) and Garay (16.0) are new word characters.

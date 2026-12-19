@@ -38,5 +38,20 @@ std::u32string lower(std::u32string_view s, int unicode);
 // maximal runs of word characters at least that long.
 std::vector<std::u32string> words(std::u32string_view s, size_t minLength, int unicode);
 
+// What Python's re matches with \s; also str.isspace() and what str.split()
+// splits at.
+bool isSpace(char32_t c, int unicode);
+
+// scikit-learn's character analyzers, on text already preprocessed (lowered):
+// first each run of two or more whitespace characters becomes one space (a
+// lone one stays as it is), as `_white_spaces.sub(" ", text)` does.
+// `charNgrams` is `_char_ngrams`: every n-gram of n code points for n in
+// [minN, maxN], shortest first, each n left to right. `charWbNgrams` is
+// `_char_wb_ngrams`: per word of `str.split()`, padded with a space on each
+// side, its n-grams for each n in turn; a padded word shorter than n gives
+// itself once and ends that word's n-grams.
+std::vector<std::u32string> charNgrams(std::u32string_view s, size_t minN, size_t maxN, int unicode);
+std::vector<std::u32string> charWbNgrams(std::u32string_view s, size_t minN, size_t maxN, int unicode);
+
 }  // namespace text
 }  // namespace learnkit

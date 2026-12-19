@@ -1,11 +1,12 @@
-// The text vectorizers: CountVectorizer with scikit-learn's word analyzer.
+// The text vectorizers: CountVectorizer with scikit-learn's analyzers.
 //
 // A text column holds string ids (Steps.h); the vectorizer reads the text
 // back with textOf() and repeats sklearn's analyzer (_VectorizerMixin.
-// build_analyzer, analyzer="word"): lowercase (str.lower()), the words of the
+// build_analyzer). analyzer="word": lowercase (str.lower()), the words of the
 // token pattern (re.findall), stop words dropped, then n-grams joined by a
-// space. Each one in the vocabulary is counted. Counts are whole numbers, so
-// the output is exact.
+// space. "char" and "char_wb" (0.22): lowercase, then n-grams of code points
+// (text::charNgrams, text::charWbNgrams). Each term in the vocabulary is
+// counted. Counts are whole numbers, so the output is exact.
 //
 // Core file: C++17.
 #include <algorithm>
@@ -48,13 +49,17 @@ size_t minWordLength(const std::string& pattern, const std::string& path) {
 // n-gram length means another pass over the words.
 constexpr int64_t kMaxNgram = 32;
 
-// sklearn's word analyzer: "lowercase", "token_pattern", "ngram_range"
-// [min_n, max_n], "stop_words" (a list or null), and "unicode_version", the
-// Unicode version of the Python that fitted it (str.lower() and \w follow
-// it). Reads one text column.
-class WordAnalyzer {
+// sklearn's analyzers: "analyzer" ("word", "char" or "char_wb"; optional,
+// "word" when absent, 0.22), "lowercase", "ngram_range" [min_n, max_n],
+// "unicode_version", the Unicode version of the Python that fitted it
+// (str.lower(), \w and \s follow it), and for "word" also "token_pattern" and
+// "stop_words" (a list or null; scikit-learn ignores both for characters).
+// Reads one text column.
+class Analyzer {
  public:
-  WordAnalyzer(const StepInput& in, const StringTable& strings) : strings_(strings) {
+  enum class Kind { Word, Char, CharWb };
+
+  Analyzer(const StepInput& in, const StringTable& strings) : strings_(strings) {
     if (in.width() != 1 || in.kinds[0] != ColumnKind::Text) {
       fail(in.label + " reads one text column, but it receives " +
            (in.width() == 1 ? "'" + in.names[0] + "', which isn't text" : std::to_string(in.width()) + " columns"));
@@ -69,7 +74,18 @@ class WordAnalyzer {
            " to " + known.back() + "; upgrade react-native-learnkit");
     }
     lowercase_ = boolean(in.json, "lowercase", in.path);
-    minWord_ = minWordLength(string(in.json, "token_pattern", in.path), in.path);
+    if (const Value* kind = in.json.find("analyzer")) {
+      if (!kind->isString()) fail("'" + in.path + "analyzer' must be \"word\", \"char\" or \"char_wb\"");
+      const std::string& k = kind->string();
+      if (k == "char") {
+        kind_ = Kind::Char;
+      } else if (k == "char_wb") {
+        kind_ = Kind::CharWb;
+      } else if (k != "word") {
+        fail("'" + in.path + "analyzer' is '" + k + "'; this runtime knows \"word\", \"char\" and \"char_wb\"");
+      }
+    }
+    if (kind_ == Kind::Word) minWord_ = minWordLength(string(in.json, "token_pattern", in.path), in.path);
 
     const std::vector<int64_t> range = integers(in.json, "ngram_range", in.path, 2, 1, kMaxNgram);
     if (range[0] > range[1]) fail("'" + in.path + "ngram_range' must be [min_n, max_n] with min_n <= max_n");
@@ -77,6 +93,9 @@ class WordAnalyzer {
     maxN_ = static_cast<size_t>(range[1]);
 
     const Value* stop = in.json.find("stop_words");
+    if (stop && !stop->isNull() && kind_ != Kind::Word) {
+      fail("'" + in.path + "stop_words' must be null for a character analyzer: scikit-learn doesn't use them");
+    }
     if (stop && !stop->isNull()) {
       if (!stop->isArray()) fail("'" + in.path + "stop_words' must be an array of strings or null");
       for (size_t k = 0; k < stop->size(); ++k) {
@@ -89,14 +108,21 @@ class WordAnalyzer {
   }
 
   // Calls `term(const std::string&)` for each term of the text with id
-  // `id`, in sklearn's order: the words (for min_n = 1), then each longer
-  // n-gram, its words joined by a space (_VectorizerMixin._word_ngrams).
+  // `id`, in sklearn's order. Words: the words (for min_n = 1), then each
+  // longer n-gram, its words joined by a space (_VectorizerMixin._word_ngrams).
+  // Characters: as text::charNgrams and text::charWbNgrams.
   template <typename F>
   void terms(double id, F&& term) const {
     const std::string* doc = textOf(strings_, id);
     if (!doc) throw ValueError("'" + column_ + "' holds no text " + label_);
     std::u32string chars = text::decodeUtf8(*doc);
     if (lowercase_) chars = text::lower(chars, unicode_);
+    if (kind_ != Kind::Word) {
+      const auto grams = kind_ == Kind::Char ? text::charNgrams(chars, minN_, maxN_, unicode_)
+                                             : text::charWbNgrams(chars, minN_, maxN_, unicode_);
+      for (const auto& g : grams) term(text::encodeUtf8(g));
+      return;
+    }
 
     std::vector<std::string> tokens;
     for (const auto& w : text::words(chars, minWord_, unicode_)) {
@@ -124,6 +150,7 @@ class WordAnalyzer {
   const StringTable& strings_;
   std::string label_, column_;
   int unicode_ = 0;
+  Kind kind_ = Kind::Word;
   bool lowercase_ = true;
   size_t minWord_ = 2;
   size_t minN_ = 1;
@@ -195,7 +222,7 @@ class CountVectorizer : public Transformer {
   }
 
  private:
-  WordAnalyzer analyzer_;
+  Analyzer analyzer_;
   bool binary_ = false;
   std::unordered_map<std::string, size_t> index_;
 };
@@ -325,7 +352,7 @@ class HashingVectorizer : public Transformer {
   }
 
  private:
-  WordAnalyzer analyzer_;
+  Analyzer analyzer_;
   size_t nFeatures_ = 0;
   bool alternateSign_ = true;
   bool binary_ = false;

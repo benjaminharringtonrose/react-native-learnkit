@@ -218,6 +218,14 @@ constexpr uint32_t kWord[][4] = {
     {0x30000, 0x3134A, 0, 5}, {0x31350, 0x323AF, 2, 5},
 };
 
+// What \s matches in Python's re (also str.isspace() and str.split()).
+// 10 ranges: {first, last, since, until} (version indexes; until 5 means current), sorted.
+constexpr uint32_t kSpace[][4] = {
+    {0x9, 0xD, 0, 5}, {0x1C, 0x20, 0, 5}, {0x85, 0x85, 0, 5}, {0xA0, 0xA0, 0, 5},
+    {0x1680, 0x1680, 0, 5}, {0x2000, 0x200A, 0, 5}, {0x2028, 0x2029, 0, 5}, {0x202F, 0x202F, 0, 5},
+    {0x205F, 0x205F, 0, 5}, {0x3000, 0x3000, 0, 5},
+};
+
 // Case-ignorable (skipped by the final sigma rule).
 // 464 ranges: {first, last, since, until} (version indexes; until 5 means current), sorted.
 constexpr uint32_t kCaseIgnorable[][4] = {

@@ -3,7 +3,7 @@ title: Model file format
 group: Reference
 ---
 
-# Model file format (`.lk.json`, schema version 2)
+# Model file format (`.lk.json`, schema version 5)
 
 A `.lk.json` file is a fitted scikit-learn model or `Pipeline`, written by
 `learnkit-export` and read by the C++ runtime (`cpp/Model.cpp`). It is
@@ -55,7 +55,7 @@ each other, and both check `schema_version`.
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `format` | `"learnkit"` | yes | Identifies the file |
-| `schema_version` | integer | yes | Version of this spec: 1, 2 for a file with [packed arrays](#packed-arrays), 3 for a classifier with several outputs, or 4 for a `ColumnTransformer` with weights. The runtime refuses a file newer than it reads |
+| `schema_version` | integer | yes | Version of this spec: 1, 2 for a file with [packed arrays](#packed-arrays), 3 for a classifier with several outputs, 4 for a `ColumnTransformer` with weights, or 5 for a text vectorizer with a character analyzer. The runtime refuses a file newer than it reads |
 | `exporter_version` | string | yes | `learnkit-export` version that wrote the file |
 | `sklearn_version` | string | yes | scikit-learn version the model was fitted with |
 | `metadata` | object | no | The app's own fields, written at export and read as `model.metadata`. Any JSON object; the runtime only checks that it is one |
@@ -376,6 +376,9 @@ scikit-learn has more (`PCA.score_samples`). Every other transform listed on thi
 - Version 4 adds a `ColumnTransformer` transformer's `weight`
   (react-native-learnkit 0.16): an older runtime would ignore the field and
   give unweighted outputs. The exporter writes 4 only for such a file.
+- Version 5 adds a text vectorizer's `analyzer`, `"char"` or `"char_wb"`
+  (react-native-learnkit 0.22): an older runtime would ignore the field and
+  split the text into words. The exporter writes 5 only for such a file.
 - Adding an optional field doesn't change the version. Changing the meaning of
   a field, or adding a required one, does. A new step kind doesn't: an older
   runtime refuses a file with a step it doesn't know and names the step.
