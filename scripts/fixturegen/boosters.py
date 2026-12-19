@@ -1,6 +1,7 @@
 """XGBoost and LightGBM, from the libraries' own models."""
 
 from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OrdinalEncoder, StandardScaler
 try:
@@ -22,6 +23,18 @@ def add_fixtures(add):
     """XGBoost and LightGBM, from the libraries' own models."""
     # XGBoost and LightGBM, from the library's own model: exact, XGBoost in
     # float32 as it computes.
+    def after_numbers(estimator, remainder):
+        """0.22: pandas categories after other steps. A pandas-output
+        ColumnTransformer scales the numbers and passes the category columns
+        through (by name, or as its remainder), keeping their dtype; the
+        booster's category coding goes right before it."""
+        numbers = make_pipeline(SimpleImputer(), StandardScaler())
+        branches = [("num", numbers, ["age", "spend", "visits"])]
+        if not remainder:
+            branches.append(("cat", "passthrough", ["plan", "region", "device", "tier"]))
+        columns = ColumnTransformer(branches, remainder="passthrough" if remainder else "drop")
+        return make_pipeline(columns.set_output(transform="pandas"), estimator)
+
     def ordinal_churn(estimator):
         return make_pipeline(
             ColumnTransformer(
@@ -83,6 +96,12 @@ def add_fixtures(add):
             pandas_categories((churn()[0], (churn()[1] == "churn").astype(int))), extra=missing_categories)
         add("xgb_pandas_categories_onehot", xgboost.XGBRegressor(enable_categorical=True, **xgb),
             pandas_categories(churn_regression()), extra=missing_categories)
+        add("xgb_pandas_categories_after_columns",
+            after_numbers(xgboost.XGBClassifier(enable_categorical=True, max_cat_to_onehot=1, **xgb), remainder=False),
+            pandas_categories((churn()[0], (churn()[1] == "churn").astype(int))), extra=missing_categories)
+        add("xgb_pandas_categories_after_remainder",
+            after_numbers(xgboost.XGBRegressor(enable_categorical=True, **xgb), remainder=True),
+            pandas_categories(churn_regression()), extra=missing_categories)
         add("xgb_two_targets", xgboost.XGBRegressor(**xgb), two_targets(), extra=with_nan)
         add("xgb_multi_output_tree", xgboost.XGBRegressor(multi_strategy="multi_output_tree", tree_method="hist",
                                                            **xgb), two_targets(), extra=with_nan, native="json")
@@ -121,6 +140,12 @@ def add_fixtures(add):
         add("lgbm_pandas_categories", lightgbm.LGBMClassifier(min_data_per_group=10, cat_smooth=1, **lgb),
             pandas_categories(churn()), extra=unseen_categories)
         add("lgbm_pandas_categories_regressor", lightgbm.LGBMRegressor(min_data_per_group=10, cat_smooth=1, **lgb),
+            pandas_categories(churn_regression()), extra=unseen_categories)
+        add("lgbm_pandas_categories_after_columns",
+            after_numbers(lightgbm.LGBMClassifier(min_data_per_group=10, cat_smooth=1, **lgb), remainder=False),
+            pandas_categories(churn()), extra=unseen_categories)
+        add("lgbm_pandas_categories_after_remainder",
+            after_numbers(lightgbm.LGBMRegressor(min_data_per_group=10, cat_smooth=1, **lgb), remainder=True),
             pandas_categories(churn_regression()), extra=unseen_categories)
         add("lgbm_linear_tree", lightgbm.LGBMRegressor(linear_tree=True, **lgb), diabetes(), extra=with_nan,
             native="txt")

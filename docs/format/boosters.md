@@ -119,7 +119,11 @@ columns through, in order. The features are then `category` features with
 those categories. An unseen category is an error for XGBoost
 (`unknown_error`), as XGBoost's `predict` refuses it, and missing for
 LightGBM (`unknown_value: null`), as LightGBM reads it. XGBoost keeps the
-categories in the model from 3.1; LightGBM in `pandas_categorical`.
+categories in the model from 3.1; LightGBM in `pandas_categorical`. From
+0.22 the booster may come after other steps, such as a `ColumnTransformer`
+with pandas output that scales the numbers and passes the category columns
+through (by name or as its remainder): the coding `ColumnTransformer` goes
+right before the booster, on the columns the booster was fitted on.
 
 ## CatBoost
 

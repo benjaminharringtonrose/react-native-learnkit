@@ -169,9 +169,7 @@ Not supported yet: a `DictVectorizer` value that is a list of strings.
 `FunctionTransformer` with any other function, or with
 `kw_args` (never: it is arbitrary Python), and `MissingIndicator` on string
 columns (`SimpleImputer(add_indicator=True)` flags them). From XGBoost and
-LightGBM: custom objectives, and a booster on pandas categorical columns
-after other steps (it must be first, or alone, so its rows hold the
-categories).
+LightGBM: custom objectives.
 To use fewer boosting rounds than `predict` does, load with the
 `iterationRange` option ([API reference](api-reference.md#loadmodel-source-options)).
 

@@ -92,23 +92,12 @@ def _steps_of(estimator):
         for _, step in estimator.steps:
             if is_identity(step):
                 continue
-            inner = _steps_of(step)
-            if steps and len(inner) > 1 and type(inner[0]).__name__ == "ColumnTransformer" and _booster_encoded(step):
-                raise ExportError(
-                    f"{type(inner[-1]).__name__} with pandas categorical columns must be the first step: the "
-                    "steps before it give it numbers, not categories"
-                )
-            steps.extend(inner)
+            steps.extend(_steps_of(step))
         return steps
     # A booster fitted on pandas categories (0.20): the step that codes them
     # comes first.
     encoder = booster_encoder(estimator) if type(estimator).__name__.startswith(("XGB", "LGBM")) else None
     return [estimator] if encoder is None else [encoder, estimator]
-
-
-def _booster_encoded(step):
-    step = unwrapped(step)
-    return type(step).__name__.startswith(("XGB", "LGBM")) and booster_encoder(step) is not None
 
 
 def _feature_names_in(estimator):

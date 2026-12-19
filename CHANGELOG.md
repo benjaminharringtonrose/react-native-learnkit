@@ -30,6 +30,11 @@
   `CatBoostRegressor` with `RMSEWithUncertainty` (`predict` gives the mean and
   the variance; no `score`). Text and embedding features stay refused: CatBoost
   saves those models only in its binary format, and the message now says so.
+- XGBoost and LightGBM models fitted on pandas categorical columns may come
+  after other steps, such as a `ColumnTransformer` with pandas output that
+  scales the numbers and passes the category columns through: the step that
+  codes the categories goes right before the booster. The files use no new
+  fields, so runtimes from 0.20 on run them too.
 
 ## 0.21.0
 
