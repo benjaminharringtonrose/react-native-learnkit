@@ -377,8 +377,9 @@ scikit-learn has more (`PCA.score_samples`). Every other transform listed on thi
   (react-native-learnkit 0.16): an older runtime would ignore the field and
   give unweighted outputs. The exporter writes 4 only for such a file.
 - Version 5 adds a text vectorizer's `analyzer`, `"char"` or `"char_wb"`, and
-  its `strip_accents` (react-native-learnkit 0.22): an older runtime would
-  ignore the fields, split the text into words and keep its accents. The
+  its `strip_accents`, and a CatBoost classifier's `probability_threshold`
+  (react-native-learnkit 0.22): an older runtime would ignore the fields,
+  split the text into words, keep its accents and predict at 0.5. The
   exporter writes 5 only for such a file.
 - Adding an optional field doesn't change the version. Changing the meaning of
   a field, or adding a required one, does. A new step kind doesn't: an older

@@ -127,7 +127,11 @@ categories in the model from 3.1; LightGBM in `pandas_categorical`.
 
 - `loss`: the model's loss function (`Logloss`, `CrossEntropy`, `MultiClass`, `MultiClassOneVsAll`
   for a classifier; `RMSE`, `MAE`, `Quantile`, `LogLinQuantile`, `MAPE`, `Lq`, `Huber`, `Expectile`,
-  `LogCosh`, `Poisson`, `Tweedie`, `MultiRMSE`, `MultiQuantile` for a regressor)
+  `LogCosh`, `Poisson`, `Tweedie`, `MultiRMSE`, `MultiQuantile` and from 0.22 `RMSEWithUncertainty`
+  for a regressor)
+- `probability_threshold` (optional, 0.22): a binary classifier's `set_probability_threshold`,
+  between 0 and 1. A file with it is `schema_version` 5, since an older runtime would ignore it.
+  CatBoost's own JSON keeps it as text in `model_info.binclass_probability_threshold`
 - `model`: CatBoost's own model, the object `save_model(path, format="json")` writes, of which the
   exporter keeps what is read: `features_info.float_features` (`feature_index`,
   `flat_feature_index`, `borders`, `has_nans`, `nan_value_treatment`)
@@ -151,7 +155,10 @@ over the float features' borders, then the one-hot values, then the CTRs' border
 tree split `i` is bit `i` of the leaf's index; in the others a row goes right when the split passes.
 The raw score is `scale * (the leaves, added in tree order in double) + bias`, per output. `predict`
 is the raw score, its `exp` for `Poisson` and `Tweedie`, and for a classifier the class with the
-largest raw score (class 1 when a binary model's is above 0). `predict_proba`: `1 / (1 + exp(-raw))`
+largest raw score (class 1 when a binary model's is above 0, or from 0.22 above
+`log(t / (1 - t))` for a `probability_threshold` `t`; `predict_proba` doesn't change). For
+`RMSEWithUncertainty` (0.22) `predict` is `[raw mean, exp(2 * raw spread)]`, the mean and the
+variance, as `CatBoostRegressor.predict` gives them, and there's no `score`. `predict_proba`: `1 / (1 + exp(-raw))`
 for `Logloss`, `CrossEntropy` and each class of `MultiClassOneVsAll` (not normalised, as CatBoost),
 the softmax for `MultiClass`. `decision_function`: the raw scores
 (`prediction_type="RawFormulaVal"`). `apply` (symmetric trees only): each tree's leaf index,
@@ -194,9 +201,9 @@ Raw scores match CatBoost bit for bit, and so do the outputs computed from
 them on the builds tested (macOS arm64). CatBoost's x86 builds use a
 vectorised `exp` for probabilities, so those are held to the parity
 tolerance, not to the bit. `scale` is `|bias| + |scale| * sum |leaf|` over
-the leaves a row reaches. The exporter refuses text and embedding features,
-other loss functions (ranking, `RMSEWithUncertainty`, the survival losses),
-and a classifier whose probability threshold isn't 0.5. `score` is accuracy
+the leaves a row reaches. The exporter refuses text and embedding features
+(CatBoost saves such a model only in its binary `.cbm` format, not JSON) and
+the loss functions not listed (the survival losses among them). `score` is accuracy
 for a classifier and scikit-learn's R² for a regressor; with several
 targets that is the mean of each target's R², where CatBoost's own `score`
 pools the targets.

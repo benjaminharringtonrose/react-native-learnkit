@@ -255,6 +255,45 @@ void testCatBoost() {
                      {-std::log(1. + std::exp(-1.25)), -std::log(1. + std::exp(1.25))}),
       "CatBoost Logloss: probabilities, labels and CatBoost's own log probabilities");
 
+  // set_probability_threshold (0.22): CatBoost's own file keeps it in
+  // model_info as text; predict compares the score with its logit. Rows
+  // score -1.25 and 1.75; logit(0.2) is -1.39 and logit(0.9) is 2.20.
+  std::string lowText = catboostJson("\"scale_and_bias\": [1, [10]]", "\"scale_and_bias\": [1, [-2.5]]", "Logloss");
+  lowText.replace(lowText.find("\"catboost_version_info\""), 0, "\"binclass_probability_threshold\": \"0.2\", ");
+  std::string highText = lowText;
+  highText.replace(highText.find("\"0.2\""), 5, "\"0.9\"");
+  auto low = load(lowText);
+  auto high = load(highText);
+  const double xs = low->strings.intern("x");
+  check(sameValues(runRows(*low, Method::Predict, {0.25, kUnknownString, 0.75, xs}), {1, 1}) &&
+            sameValues(runRows(*high, Method::Predict, {0.25, kUnknownString, 0.75, high->strings.intern("x")}),
+                       {0, 0}) &&
+            sameValues(runRows(*low, Method::PredictProba, {0.25, kUnknownString}),
+                       runRows(*cls, Method::PredictProba, {0.25, kUnknownString})),
+        "CatBoost: predict compares the score with the threshold's logit; probabilities don't change");
+  const std::string thresholdStep = "[{\"type\": \"CatBoostClassifier\", \"loss\": \"Logloss\", "
+                                    "\"probability_threshold\": 1, \"model\": " +
+                                    catboostJson("", "", "Logloss") + "}]";
+  const std::string predictOut = R"({"task": "classification", "classes": [0, 1], "methods": ["predict"]})";
+  throwsWith([&] { pipeline(2, thresholdStep, predictOut); },
+             "'steps[0].probability_threshold' must be between 0 and 1", "CatBoost: a threshold of 1");
+  std::string badText = lowText;
+  badText.replace(badText.find("\"0.2\""), 5, "\"most\"");
+  throwsWith([&] { load(badText); }, "binclass_probability_threshold must be a number",
+             "CatBoost: a threshold that isn't a number");
+
+  // RMSEWithUncertainty (0.22): [mean, exp(2 * raw)], and no score.
+  std::string twoText = catboostJson("[1, 2, 3, 4]", "[1, 0.5, 2, 0.5, 3, 0.5, 4, 0.5]", "RMSEWithUncertainty");
+  twoText.replace(twoText.find("[0.25]"), 6, "[0.25, 0.25]");
+  twoText.replace(twoText.find("[1, [10]]"), 9, "[1, [10, 0.5]]");
+  auto two = load(twoText);
+  check(two->methods == std::vector<std::string>{"predict", "decision_function", "apply"} &&
+            sameValues(runRows(*two, Method::Predict, {0.25, kUnknownString}), {11.25, std::exp(2 * 1.25)}) &&
+            sameValues(runRows(*two, Method::DecisionFunction, {0.25, kUnknownString}), {11.25, 1.25}),
+        "CatBoost RMSEWithUncertainty: the mean and the variance, exp(2 * raw); no score");
+  throwsWith([] { load(catboostJson("", "", "RMSEWithUncertainty")); },
+             "has 1 output with loss 'RMSEWithUncertainty', which has 2", "CatBoost: RMSEWithUncertainty, one output");
+
   // A whole number in a categorical column is hashed as its digits.
   const std::string numberStep = "[{\"type\": \"CatBoostRegressor\", \"loss\": \"RMSE\", \"model\": " +
                                  catboostJson("-784473192]", std::to_string(-784473192) + "]") + "}]";

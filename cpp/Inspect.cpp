@@ -28,6 +28,9 @@ class Scanner {
   // "power" (a GLM's), when not null: score depends on them (0.20).
   bool lastHasScoring = false;
   bool lastHasPower = false;
+  // The last top-level step is a CatBoost model with loss RMSEWithUncertainty
+  // (0.22): no score, as its second output is a variance.
+  bool lastUncertain = false;
   Scanner(const char* data, size_t size) : start_(data), p_(data), end_(data + size) {}
 
   std::string error;
@@ -158,6 +161,7 @@ class Scanner {
           lastHasStd = sawStd_;
           lastHasScoring = sawScoring_;
           lastHasPower = sawPower_;
+          lastUncertain = sawUncertain_;
         }
         all.insert(all.end(), nested.begin(), nested.end());
       } else if (!value(depth + 1)) {
@@ -179,7 +183,8 @@ class Scanner {
     sawStd_ = false;
     sawScoring_ = false;
     sawPower_ = false;
-    bool std = false, scoring = false, power = false;
+    sawUncertain_ = false;
+    bool std = false, scoring = false, power = false, uncertain = false;
     if (!peek('}')) {
       do {
         std::string key;
@@ -205,6 +210,12 @@ class Scanner {
         if (first && key == "std" && !peek('n')) std = true;
         if (first && key == "scoring" && !peek('n')) scoring = true;
         if (first && key == "power" && !peek('n')) power = true;
+        if (first && key == "loss" && peek('"')) {
+          std::string loss;
+          if (!string(&loss)) return false;
+          uncertain = loss == "RMSEWithUncertainty";
+          continue;
+        }
         if (!value(depth + 1)) return false;
       } while (comma());
     }
@@ -212,6 +223,7 @@ class Scanner {
     sawStd_ = std;
     sawScoring_ = scoring;
     sawPower_ = power;
+    sawUncertain_ = uncertain;
     if (!typed) type->clear();
     for (auto& [key, found] : candidates) {
       if (readsNested(*type, key)) nested.insert(nested.end(), found.begin(), found.end());
@@ -285,6 +297,7 @@ class Scanner {
   bool sawStd_ = false;
   bool sawScoring_ = false;
   bool sawPower_ = false;
+  bool sawUncertain_ = false;
   bool bad(const std::string& what) {
     if (error.empty()) error = what + " at byte " + std::to_string(p_ - start_);
     return false;
@@ -379,7 +392,7 @@ ModelInfo inspectModel(const char* data, size_t size) {
   const auto* bytes = reinterpret_cast<const unsigned char*>(data);
   const size_t bom = size >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
   Scanner scan(data + bom, size - bom);
-  bool scanStd = false, scanScoring = false, scanPower = false;
+  bool scanStd = false, scanScoring = false, scanPower = false, scanUncertain = false;
   bool sawFormat = false, sawSteps = false, sawOutput = false;
   std::set<std::string> keys;  // a repeated key is skipped: the loader reads the first
   std::vector<std::string> allTypes;
@@ -427,6 +440,7 @@ ModelInfo inspectModel(const char* data, size_t size) {
         scanStd = scan.lastHasStd;
         scanScoring = scan.lastHasScoring;
         scanPower = scan.lastHasPower;
+        scanUncertain = scan.lastUncertain;
       } else if (!first) {
         ok = scan.value(1);  // the loader reads the first
       } else {
@@ -512,7 +526,7 @@ ModelInfo inspectModel(const char* data, size_t size) {
     // A ranker's score is the library's ranking metric over query groups, which a file can't hold.
     const bool ranker = last == "XGBRanker" || last == "LGBMRanker" || last == "CatBoostRanker";
     const bool scored = info.task == "classification" ? !scanScoring
-                        : info.task == "regression"   ? !ranker && (!glm || scanPower)
+                        : info.task == "regression"   ? !ranker && !scanUncertain && (!glm || scanPower)
                         : info.task == "clustering"
                             ? last == "KMeans" || last == "MiniBatchKMeans" || last == "BisectingKMeans" ||
                                   last == "GaussianMixture" || last == "BayesianGaussianMixture"

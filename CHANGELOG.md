@@ -24,6 +24,12 @@
   (their `predict_proba` as the wrapper gives it, behind a new optional `probabilities` field
   for the last two), and `XGBRegressor` with several quantiles (`reg:quantileerror`) and
   `survival:cox`. XGBoost's own `gblinear` files load too.
+- CatBoost: a classifier's probability threshold (`set_probability_threshold`, a
+  new optional `probability_threshold` field; such a file is `schema_version` 5,
+  as an older runtime would predict at 0.5), also from CatBoost's own JSON, and
+  `CatBoostRegressor` with `RMSEWithUncertainty` (`predict` gives the mean and
+  the variance; no `score`). Text and embedding features stay refused: CatBoost
+  saves those models only in its binary format, and the message now says so.
 
 ## 0.21.0
 

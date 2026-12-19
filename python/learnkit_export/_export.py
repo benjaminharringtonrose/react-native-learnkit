@@ -663,10 +663,12 @@ def _each_row(estimator, method, X):
 
 def _new_options(node):
     """Whether a step uses a 0.22 option that older runtimes would ignore
-    (OPTIONS_SCHEMA_VERSION): a text analyzer other than "word", or
-    strip_accents."""
+    (OPTIONS_SCHEMA_VERSION): a text analyzer other than "word",
+    strip_accents, or a CatBoost classifier's probability_threshold."""
     if isinstance(node, dict):
         if "ngram_range" in node and (node.get("analyzer") in ("char", "char_wb") or node.get("strip_accents")):
+            return True
+        if node.get("type") == "CatBoostClassifier" and "probability_threshold" in node:
             return True
         return any(_new_options(v) for v in node.values())
     if isinstance(node, list):

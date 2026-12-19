@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -202,6 +203,7 @@ enum class Transform : uint8_t {
   Sigmoid,      // Logloss, CrossEntropy: one score, the second class's probability
   Softmax,      // MultiClass
   SigmoidEach,  // MultiClassOneVsAll: each class's own sigmoid
+  Uncertainty,  // RMSEWithUncertainty (0.22): [raw mean, exp(2 * raw)], the mean and the variance
 };
 
 enum class CtrType : uint8_t { Borders, Buckets, BinarizedTargetMeanValue, FloatTargetMeanValue, Counter, FeatureFreq };
@@ -390,8 +392,11 @@ bool rankingLoss(const std::string& loss) {
 
 class CatBoost : public Estimator {
  public:
-  // A ranker has no score: CatBoostRanker.score is NDCG over query groups.
-  ScoreKind scoreKind() const override { return ranker_ ? ScoreKind::None : ScoreKind::Default; }
+  // A ranker has no score: CatBoostRanker.score is NDCG over query groups;
+  // nor has RMSEWithUncertainty, whose second output isn't a target.
+  ScoreKind scoreKind() const override {
+    return ranker_ || transform_ == Transform::Uncertainty ? ScoreKind::None : ScoreKind::Default;
+  }
   CatBoost(const StepInput& in, bool classifier, bool ranker = false)
       : Estimator(in), strings_(in.strings), numClasses_(classifier ? in.numClasses : 0), ranker_(ranker) {
     loss_ = params::string(in.json, "loss", in.path);
@@ -399,6 +404,10 @@ class CatBoost : public Estimator {
     const Value& model = params::member(in.json, "model", in.path);
     if (!model.isObject()) fail("'" + in.path + "model' must be the CatBoost model, an object");
     load(model, in.path + "model.", in);
+    if (transform_ == Transform::Uncertainty && dim_ != 2) {
+      fail("the CatBoost model has " + std::to_string(dim_) + " output" + (dim_ == 1 ? "" : "s") +
+           " with loss 'RMSEWithUncertainty', which has 2 (the mean and the log of the spread)");
+    }
 
     if (classifier) {
       if (!in.outputClasses.empty()) fail(in.label + ": a CatBoost classifier has one output");
@@ -406,6 +415,15 @@ class CatBoost : public Estimator {
       if (single ? (dim_ != 1 || numClasses_ != 2) : dim_ != numClasses_) {
         fail("the CatBoost model has " + std::to_string(dim_) + " output" + (dim_ == 1 ? "" : "s") + " with loss '" +
              loss_ + "', but the file lists " + std::to_string(numClasses_) + " classes");
+      }
+      // "probability_threshold" (optional, 0.22): set_probability_threshold.
+      // CatBoost's predict compares the raw score with its logit.
+      if (in.json.find("probability_threshold")) {
+        const double t = params::number(in.json, "probability_threshold", in.path);
+        if (!single || !(t > 0 && t < 1)) {
+          fail("'" + in.path + "probability_threshold' must be between 0 and 1, for a model with one score");
+        }
+        threshold_ = std::log(t / (1 - t));
       }
     }
     // The hashes of the strings known so far, so that a row with one of
@@ -475,7 +493,7 @@ class CatBoost : public Estimator {
     raw(bins.data(), s);
     if (method == Method::Predict && numClasses_ > 0) {
       if (transform_ == Transform::Sigmoid) {
-        out[0] = s[0] > 0 ? 1 : 0;  // a probability above 0.5
+        out[0] = s[0] > threshold_ ? 1 : 0;  // a probability above the threshold (0.5: a score above 0)
         return;
       }
       size_t best = 0;  // the largest score, the first on a tie
@@ -506,6 +524,10 @@ class CatBoost : public Estimator {
     switch (transform_) {
       case Transform::Exp:
         for (size_t k = 0; k < dim_; ++k) out[k] = std::exp(s[k]);
+        break;
+      case Transform::Uncertainty:
+        out[0] = s[0];
+        out[1] = std::exp(2 * s[1]);
         break;
       case Transform::Sigmoid: {
         const double p = 1. / (1. + std::exp(-s[0]));
@@ -570,6 +592,7 @@ class CatBoost : public Estimator {
            std::string(kRankingLosses) + ")");
     }
     if (loss_ == "Poisson" || loss_ == "Tweedie") return Transform::Exp;
+    if (loss_ == "RMSEWithUncertainty") return Transform::Uncertainty;
     for (const char* name : kPlain) {
       if (loss_ == name) return Transform::Identity;
     }
@@ -1143,6 +1166,7 @@ class CatBoost : public Estimator {
   std::string loss_;
   bool ranker_ = false;
   Transform transform_ = Transform::Identity;
+  double threshold_ = 0;  // the logit of a binary classifier's probability threshold
 
   std::vector<FloatFeature> floats_;
   std::vector<CatFeature> cats_;
@@ -1297,6 +1321,18 @@ Value catboostDocument(Value model) {
   const char* type = classifier ? "CatBoostClassifier" : rankingLoss(loss) ? "CatBoostRanker" : "CatBoostRegressor";
   put(step, "type", Value(std::string(type)));
   put(step, "loss", Value(loss));
+  // set_probability_threshold, kept in model_info as text.
+  if (const Value* t = modelInfo->find("binclass_probability_threshold"); classifier && t) {
+    double v = 0.5;
+    if (t->isString()) {
+      char* end = nullptr;
+      v = std::strtod(t->string().c_str(), &end);
+      if (end == t->string().c_str() || *end) fail("model_info.binclass_probability_threshold must be a number");
+    } else if (t->type() == Value::Type::Number) {
+      v = t->number();
+    }
+    if (v != 0.5) put(step, "probability_threshold", Value(v));
+  }
   put(step, "model", std::move(model));
   Value steps = Value::makeArray();
   steps.mutableArray().push_back(std::move(step));
