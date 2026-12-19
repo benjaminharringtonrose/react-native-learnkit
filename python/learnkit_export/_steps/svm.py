@@ -1,6 +1,8 @@
 """Kernel SVMs (cpp/Svm.cpp)."""
 
 import numpy as np
+import scipy.sparse as sp
+
 from ..errors import ExportError
 from ._base import _float, _floats, register
 
@@ -11,6 +13,10 @@ from ._base import _float, _floats, register
 # ---------------------------------------------------------------------------
 
 
+def _dense(values):
+    return values.toarray() if sp.issparse(values) else np.asarray(values)
+
+
 def _svm_base(step):
     name = type(step).__name__
     kernel = step.kernel
@@ -18,9 +24,8 @@ def _svm_base(step):
         raise ExportError(
             f"{name}(kernel={kernel!r}) is not supported: use 'linear', 'poly', 'rbf' or 'sigmoid'"
         )
-    if step._sparse:
-        raise ExportError(f"{name} fitted on a sparse matrix is not supported: fit it on a dense array")
-    sv = np.asarray(step.support_vectors_)
+    # Fitted on a sparse matrix (0.22): the support vectors written densely.
+    sv = _dense(step.support_vectors_)
     if len(sv) == 0:
         raise ExportError(f"{name} has no support vectors")
     return {
@@ -38,7 +43,7 @@ def _svm_classifier(step):
     name = type(step).__name__
     doc = _svm_base(step)
     doc["n_support"] = [int(n) for n in step._n_support]
-    doc["dual_coef"] = [_floats(r, f"{name} dual coefficients") for r in np.asarray(step._dual_coef_)]
+    doc["dual_coef"] = [_floats(r, f"{name} dual coefficients") for r in _dense(step._dual_coef_)]
     doc["rho"] = _floats(-np.asarray(step._intercept_), f"{name} intercepts")
     doc["decision_function_shape"] = step.decision_function_shape
     doc["break_ties"] = bool(step.break_ties)
@@ -53,7 +58,7 @@ def _svm_classifier(step):
 def _svm_one_output(step):
     name = type(step).__name__
     doc = _svm_base(step)
-    doc["dual_coef"] = _floats(np.asarray(step._dual_coef_).reshape(-1), f"{name} dual coefficients")
+    doc["dual_coef"] = _floats(_dense(step._dual_coef_).reshape(-1), f"{name} dual coefficients")
     doc["rho"] = _float(-np.asarray(step._intercept_).reshape(-1)[0], f"{name} intercept")
     if name == "OneClassSVM":
         doc["offset"] = _float(step.offset_, f"{name}.offset_")

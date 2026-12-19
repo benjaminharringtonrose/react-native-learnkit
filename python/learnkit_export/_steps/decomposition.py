@@ -3,7 +3,6 @@ cpp/Projections.cpp, cpp/Solvers.cpp)."""
 
 import numbers
 import numpy as np
-import scipy.sparse as sp
 from ..errors import ExportError
 from ._base import _float, _floats, _matrix, _optional_floats, register
 from .linear import _classifier
@@ -165,8 +164,7 @@ def _kernel(name, kernel, gamma, degree, coef0, points):
             f"{name}(kernel={kernel!r}) is not supported; use one of {', '.join(KERNELS)} (callable and precomputed "
             "kernels can't be written to a file)"
         )
-    if sp.issparse(points):
-        raise ExportError(f"{name} was fitted on sparse data; the runtime takes dense rows")
+    # Fitted on sparse data (0.22): _matrix writes the points densely.
     return {
         "kernel": kernel,
         "gamma": _float(gamma, f"{name} gamma"),

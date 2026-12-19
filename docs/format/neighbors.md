@@ -13,7 +13,10 @@ then what the runtime computes from them; the rules every step follows are under
 
 The step holds the training points, and the runtime searches all of them
 for each row (brute force), whatever `algorithm` scikit-learn used: its
-trees find the same neighbours.
+trees find the same neighbours. From 0.22 a model fitted on a sparse matrix
+(scikit-learn then always uses brute force) is written the same way, its
+points in full; the neighbour-based transformers, `Isomap`, `KernelPCA` and
+`Nystroem` too.
 
 ### `KNeighborsClassifier`, `RadiusNeighborsClassifier`
 

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import scipy.sparse as sp
 from sklearn.ensemble import IsolationForest
 from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
 from sklearn.neighbors import LocalOutlierFactor
@@ -334,13 +335,16 @@ def generate(out_dir):
         # Convergence warnings from the small max_iter defaults, and the
         # imputer's warning about the empty column, are expected here.
         warnings.simplefilter("ignore")
-        for name, model, (X, y), extra, packed, native, target, fit, after in fixtures():
+        for name, model, (X, y), extra, packed, native, target, fit, after, sparse in fixtures():
             final = model.steps[-1][1] if hasattr(model, "steps") else model
             if isinstance(target, list):  # an encoder (or None) per output
                 y = np.column_stack([y[:, k] if t is None else t.fit_transform(y[:, k]) for k, t in enumerate(target)])
             elif target is not None:
                 y = target.fit_transform(y)
-            model.fit(X, None if isinstance(final, (IsolationForest, LocalOutlierFactor, OneClassSVM)) else y, **fit)
+            if sparse:  # fitted on a CSR matrix, scored on dense rows
+                X = np.asarray(X, dtype=np.float64)
+            fit_X = sp.csr_matrix(X) if sparse else X
+            model.fit(fit_X, None if isinstance(final, (IsolationForest, LocalOutlierFactor, OneClassSVM)) else y, **fit)
             if after:
                 after(model)
             rows = sample_rows(model, X, extra(X) if extra else None,
