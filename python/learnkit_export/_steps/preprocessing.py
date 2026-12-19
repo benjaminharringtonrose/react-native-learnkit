@@ -213,18 +213,33 @@ NUMPY_FUNCTIONS = {
     np.negative: "negative", np.sign: "sign", np.floor: "floor", np.ceil: "ceil", np.trunc: "trunc",
     np.rint: "rint", np.sinh: "sinh", np.cosh: "cosh", np.tanh: "tanh", np.sin: "sin", np.cos: "cos",
     np.tan: "tan", np.arcsinh: "arcsinh", np.arctan: "arctan",
+    # 0.22. np.degrees and np.radians are rad2deg and deg2rad by other names.
+    np.arcsin: "arcsin", np.arccos: "arccos", np.arccosh: "arccosh", np.arctanh: "arctanh",
+    np.reciprocal: "reciprocal", np.positive: "positive", np.fabs: "fabs", np.deg2rad: "deg2rad",
+    np.radians: "deg2rad", np.rad2deg: "rad2deg", np.degrees: "rad2deg",
 }
+
+
+def _scipy_functions():
+    """scipy.special's expit and logit (0.22), when scipy is installed (it
+    is, with scikit-learn)."""
+    try:
+        from scipy import special
+    except ImportError:
+        return {}
+    return {special.expit: "expit", special.logit: "logit"}
 
 
 def _numpy_function(fn, what):
     if fn is None:
         return None
-    for f, name in NUMPY_FUNCTIONS.items():
+    for f, name in (*NUMPY_FUNCTIONS.items(), *_scipy_functions().items()):
         if fn is f:
             return name
     raise ExportError(
-        f"{what} {getattr(fn, '__name__', fn)!r} is Python code the runtime can't run; supported: None or an "
-        "element-wise numpy function: " + ", ".join(f"np.{v}" for v in NUMPY_FUNCTIONS.values())
+        f"{what} {getattr(fn, '__name__', fn)!r} is Python code the runtime can't run; supported: None, an "
+        "element-wise numpy function (" + ", ".join(f"np.{v}" for v in dict.fromkeys(NUMPY_FUNCTIONS.values()))
+        + ") or scipy.special.expit or logit"
     )
 
 

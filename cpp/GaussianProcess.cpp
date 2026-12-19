@@ -43,6 +43,38 @@ double finiteNumber(const Value& obj, const char* key, const std::string& path) 
   return v;
 }
 
+// K_nu(x), the modified Bessel function of the second kind, for x > 0:
+// the trapezoidal rule on K_nu(x) = integral over t >= 0 of
+// exp(-x cosh t) cosh(nu t), whose error falls exponentially with the
+// step for an integrand this smooth. The step keeps the strip where the
+// integrand stays small wide enough (h < pi / sqrt(20 X), X = hypot(x, nu)
+// the size of x cosh t where the integrand peaks). Within 1e-11 of scipy's
+// kv for nu up to 35 and x from 1e-10 to 600.
+double besselK(double nu, double x) {
+  if (!(x > 0)) return x == 0 ? INFINITY : NAN;
+  if (std::isinf(x)) return 0;
+  nu = std::fabs(nu);
+  const double h = std::fmin(0.25, 0.8 * kPi / std::sqrt(20 * std::hypot(x, nu)));
+  // log of exp(-x cosh t) cosh(nu t); scaled by exp(x) to keep large x in range.
+  const auto logTerm = [&](double t) {
+    const double z = nu * t;
+    const double logCosh = z + std::log1p(std::exp(-2 * z)) - 0.69314718055994530942;
+    // -x (cosh t - 1) = -2 x sinh(t / 2)^2, without cancellation.
+    const double s = std::sinh(t / 2);
+    return -2 * x * s * s + logCosh;
+  };
+  double sum = 0.5 * std::exp(logTerm(0));
+  double previous = logTerm(0);
+  for (int i = 1; i < 200000; ++i) {
+    const double lt = logTerm(i * h);
+    const double term = std::exp(lt);
+    sum += term;
+    if (lt < previous && term < 1e-18 * sum) break;
+    previous = lt;
+  }
+  return sum * h * std::exp(-x);
+}
+
 double positiveNumber(const Value& obj, const char* key, const std::string& path) {
   const double v = number(obj, key, path);
   if (!(v > 0) || !std::isfinite(v)) fail("'" + path + key + "' must be a positive number");
@@ -111,8 +143,13 @@ class Stationary : public GpKernel {
     if (kind == Kind::Matern) {
       const Value& nu = member(json, "nu", path);
       nu_ = nu.isNull() ? INFINITY : number(json, "nu", path);
-      if (!(nu_ == 0.5 || nu_ == 1.5 || nu_ == 2.5 || nu_ == INFINITY)) {
-        fail("'" + path + "nu' must be 0.5, 1.5, 2.5 or null (infinity)");
+      // Other values (0.22) through the Bessel function, up to 100 (it
+      // bounds the integral's steps; gamma overflows past 171).
+      if (!(nu_ == INFINITY || (nu_ > 0 && nu_ <= 100))) {
+        fail("'" + path + "nu' must be a positive number up to 100, or null (infinity)");
+      }
+      if (nu_ != 0.5 && nu_ != 1.5 && nu_ != 2.5 && nu_ != INFINITY) {
+        general_ = (std::pow(2.0, 1.0 - nu_)) / std::tgamma(nu_);  // (2 ** (1.0 - nu)) / gamma(nu)
       }
     } else if (kind == Kind::RationalQuadratic) {
       alpha_ = positiveNumber(json, "alpha", path);
@@ -121,7 +158,7 @@ class Stationary : public GpKernel {
     }
   }
 
-  double value(const double* x, const double* y, bool, double* size) const override {
+  double value(const double* x, const double* y, bool same, double* size) const override {
     // cdist(X / l, Y / l, "sqeuclidean"): columns in order.
     double sq = 0;
     for (size_t j = 0; j < width_; ++j) {
@@ -146,6 +183,18 @@ class Stationary : public GpKernel {
         } else if (nu_ == 2.5) {
           double t = dist * std::sqrt(5.0);
           k = (1. + t + t * t / 3.0) * std::exp(-t);
+        } else if (nu_ != INFINITY) {
+          // K[K == 0] += eps; tmp = sqrt(2 nu) K; K = c; K *= tmp ** nu;
+          // K *= kv(nu, tmp). kernel(X) sets its diagonal to 1.
+          if (same) {
+            k = 1;
+          } else {
+            const double d = dist == 0.0 ? dist + DBL_EPSILON : dist;
+            const double tmp = std::sqrt(2 * nu_) * d;
+            k = general_;
+            k *= std::pow(tmp, nu_);
+            k *= besselK(nu_, tmp);
+          }
         } else {
           k = std::exp(-(dist * dist) / 2.0);
         }
@@ -178,6 +227,7 @@ class Stationary : public GpKernel {
   size_t width_;
   std::vector<double> scales_;
   double nu_ = 1.5, alpha_ = 1, period_ = 1;
+  double general_ = 0;  // Matern's 2 ** (1 - nu) / gamma(nu), for other nu
 };
 
 class DotProduct : public GpKernel {

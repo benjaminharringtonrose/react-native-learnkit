@@ -27,6 +27,7 @@ from ._format import (
 )
 from ._packed import pack_arrays, to_binary
 from ._targets import decode
+from ._steps.decomposition import score_samples_field
 from ._steps import (
     SELECTORS,
     TRANSFORMING_ESTIMATORS,
@@ -130,7 +131,26 @@ def _catboost_categories(estimator):
     return {names[j] for j in catboost_categorical(final)}
 
 
-def _input_schema(estimator, steps, text_feature, hashed_feature="features"):
+def _list_keys(sample):
+    """The keys a DictVectorizer's sample gives lists of strings (0.22): the
+    file makes them hashed features, which take a list. scikit-learn writes
+    a list's strings and a string the same way ("key=value"), so only the
+    sample can tell them apart."""
+    if not (isinstance(sample, (list, tuple, np.ndarray)) and np.ndim(sample) == 1):
+        return set()
+    keys = set()
+    for row in sample:
+        if isinstance(row, collections.abc.Mapping):
+            keys.update(str(k) for k, v in row.items() if _is_string_list(v))
+    return keys
+
+
+def _is_string_list(v):
+    # A non-Mapping iterable, as DictVectorizer reads one (not a string).
+    return isinstance(v, collections.abc.Iterable) and not isinstance(v, (str, bytes, collections.abc.Mapping))
+
+
+def _input_schema(estimator, steps, text_feature, hashed_feature="features", list_keys=frozenset()):
     """The input features, and the indices of input columns no step reads
     (columns a leading ColumnTransformer drops), which the file leaves out."""
     names = _feature_names_in(estimator)
@@ -155,6 +175,7 @@ def _input_schema(estimator, steps, text_feature, hashed_feature="features"):
     # encoder (or a string imputer) reads first, nothing for one a
     # ColumnTransformer drops, numbers otherwise.
     kinds = input_kinds(steps[0], steps[1:]) or ["number"] * len(names)
+    kinds = ["number" if k == "either" else k for k in kinds]  # read as numbers when nothing says strings
     if len(kinds) != len(names):
         raise ExportError(f"the model has {len(names)} input columns but its first step reads {len(kinds)}")
     categories = input_categories(steps) or [None] * len(names)
@@ -162,6 +183,8 @@ def _input_schema(estimator, steps, text_feature, hashed_feature="features"):
     for name, kind, cats in zip(names, kinds, categories):
         if kind == "unused":
             continue
+        if kind == "category" and optional and str(name) in list_keys:
+            kind, cats = "hashed", None  # a DictVectorizer key that holds lists
         feature = {"name": str(name), "type": kind}
         if kind == "category" and cats:
             feature["categories"] = list(cats)
@@ -507,7 +530,12 @@ def _sample(estimator, X, methods, feature_names, features, float32=False):
             if absent:
                 raise ExportError(f"sample has no column {absent[0]!r}, which the model takes")
             rows = X.to_dict(orient="records")
-    elif len(features) == 1 and features[0]["type"] == "hashed" and not _is_frame(X, pd):
+    elif (
+        len(features) == 1
+        and features[0]["type"] == "hashed"
+        and not features[0].get("optional")  # not a DictVectorizer's one list key
+        and not _is_frame(X, pd)
+    ):
         rows = [{features[0]["name"]: x} for x in X]  # FeatureHasher's samples, as it takes them
     elif (
         isinstance(X, (list, tuple, np.ndarray))
@@ -524,11 +552,18 @@ def _sample(estimator, X, methods, feature_names, features, float32=False):
                 if kind == "number" and not (v is None or isinstance(v, numbers.Number)):
                     raise ExportError(f"sample row {r}: key {k!r} holds numbers, but this row gives {v!r}")
                 if kind == "category" and not isinstance(v, str):
-                    raise ExportError(
-                        f"sample row {r}: key {k!r} holds strings, but this row gives {v!r} (a list of strings "
-                        "isn't supported)"
-                    )
-            rows.append({str(k): v for k, v in row.items()})
+                    raise ExportError(f"sample row {r}: key {k!r} holds strings, but this row gives {v!r}")
+            # A list key's string is a list of one (scikit-learn counts both
+            # the same); its strings must be strings, as DictVectorizer's.
+            out = {}
+            for k, v in row.items():
+                if kinds.get(str(k)) == "hashed":
+                    v = [v] if isinstance(v, str) else v
+                    if v is not None and (not _is_string_list(v) or not all(isinstance(s, str) for s in v)):
+                        raise ExportError(f"sample row {r}: key {k!r} holds lists of strings, but this row gives {v!r}")
+                    v = None if v is None else list(v)
+                out[str(k)] = v
+            rows.append(out)
     elif len(features) == 1 and features[0]["type"] == "text" and np.asarray(X, dtype=object).ndim == 1:
         rows = [{features[0]["name"]: text} for text in X]  # a list of texts, as the vectorizer takes
     else:
@@ -850,7 +885,8 @@ def build_document(
                 "pipeline; the runtime runs only transformers before the final step"
             )
 
-    input_schema, dropped = _input_schema(estimator, steps, text_feature, hashed_feature)
+    lists = _list_keys(sample) if type(steps[0]).__name__ == "DictVectorizer" else set()
+    input_schema, dropped = _input_schema(estimator, steps, text_feature, hashed_feature, lists)
     if dropped:
         _renumber_columns(exported[0], dropped)
 
@@ -867,9 +903,13 @@ def build_document(
     if task == "neighbors":
         methods = ["kneighbors"]
     if task == "transform":
-        # A pipeline of transformers runs transform only (PCA's
-        # score_samples, a log-likelihood, isn't something the runtime computes).
+        # A pipeline of transformers runs transform, and from 0.22 a last
+        # PCA's or FactorAnalysis's score_samples and score, which the
+        # runtime derives from the step's field (so the file can't list them).
         methods = ["transform"]
+        gaussian = score_samples_field(final)
+        if gaussian is not None:
+            exported[-1]["score_samples"] = gaussian
     if exported[-1]["type"] == "LinearDiscriminantAnalysis" and exported[-1]["transform"] is None:
         methods.remove("transform")  # solver="lsqr" has none
     if type(final).__name__ in _BOOSTER_METHODS:
@@ -897,6 +937,8 @@ def build_document(
         targets = len(exported[-1]["dual_coef"][0])
     elif exported[-1]["type"] == "GaussianProcessRegressor" and np.ndim(final.alpha_) == 2:
         targets = len(exported[-1]["alpha"][0])
+    elif exported[-1]["type"] == "TransformedTargetRegressor":
+        targets = exported[-1].get("targets", 1)  # 0.22: several target columns
     elif exported[-1]["type"] == "MLPRegressor":
         targets = len(exported[-1]["layers"][-1]["intercept"])  # one output unit per target
     elif exported[-1]["type"] in ("XGBRegressor", "XGBRFRegressor"):
@@ -930,6 +972,16 @@ def build_document(
                 f"{type(final).__name__} was fitted on one class ({classes[0]!r}); the runtime needs a classifier "
                 "with at least two"
             )
+        if "outlier_label" in exported[-1]:
+            # A RadiusNeighborsClassifier's outlier_label that isn't a class
+            # (0.22): predict gives it, after the classes.
+            label = exported[-1]["outlier_label"]
+            if isinstance(label, str) != isinstance(classes[0], str):
+                raise ExportError(
+                    f"{type(final).__name__}(outlier_label={label!r}) must be of the classes' type (strings or numbers)"
+                )
+            classes = classes + [label]
+            methods[:] = [m for m in methods if m not in ("predict_proba", "predict_log_proba")]
         output["classes"] = classes
 
     packed_count = 0

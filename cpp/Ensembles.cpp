@@ -1539,23 +1539,34 @@ class ThresholdClassifier : public Estimator {
 
 // TransformedTargetRegressor: the regressor's prediction, then "inverse",
 // operations in order: the inverse of the target's transformation (a numpy
-// function, or a fitted scaler's inverse_transform).
+// function, or a fitted scaler's inverse_transform). With several "targets"
+// (0.22), the regressor predicts one per target and a scaler's operation
+// has a value per target.
 class TransformedTarget : public Estimator {
  public:
   explicit TransformedTarget(const StepInput& in) : Estimator(in) {
+    if (const Value* t = in.json.find("targets"); t && !t->isNull()) {
+      targets_ = static_cast<size_t>(wholeNumber(number(in.json, "targets", in.path), in.path + "targets", 1,
+                                                 int64_t{1} << 20));
+    }
     const Value& reg = member(in.json, "regressor", in.path);
     if (!reg.isObject()) fail("'" + in.path + "regressor' must be an object");
     regressor_ = readNestedPipeline(reg, in.path + "regressor.", in.label + ", regressor", in, Task::Regression,
-                                    "TransformedTargetRegressor");
+                                    "TransformedTargetRegressor", targets_);
     const Value& ops = array(in.json, "inverse", in.path);
     for (size_t i = 0; i < ops.size(); ++i) {
       const std::string path = in.path + "inverse[" + std::to_string(i) + "].";
       const std::string& name = string(ops.at(i), "op", path);
       Op op;
       if (name == "add" || name == "subtract" || name == "multiply" || name == "divide") {
-        op.value = number(ops.at(i), "value", path);
-        if (!std::isfinite(op.value)) fail("'" + path + "value' must be a finite number");
-        if (name == "divide" && op.value == 0) fail("'" + path + "value' must not be 0");
+        // A number, or (several targets) one per target.
+        const Value& v = member(ops.at(i), "value", path);
+        op.values = v.isArray() ? numbers(ops.at(i), "value", path, targets_)
+                                : std::vector<double>(targets_, number(ops.at(i), "value", path));
+        for (double value : op.values) {
+          if (!std::isfinite(value)) fail("'" + path + "value' must be finite");
+          if (name == "divide" && value == 0) fail("'" + path + "value' must not be 0");
+        }
       } else if (name != "exp" && name != "expm1" && name != "exp2" && name != "square" && name != "sqrt" &&
                  name != "log" && name != "log1p") {
         fail("'" + path + "op' must be add, subtract, multiply, divide, exp, expm1, exp2, square, sqrt, log or log1p");
@@ -1571,27 +1582,40 @@ class TransformedTarget : public Estimator {
   bool acceptsText() const override { return true; }
   bool isClassifier() const override { return false; }
   bool supports(Method m) const override { return m == Method::Predict; }
-  size_t width(Method) const override { return 1; }
+  size_t width(Method) const override { return targets_; }
 
   void compute(Method, const double* x, double* out) const override {
-    double y = 0;
-    regressor_->compute(Method::Predict, x, &y);
-    for (const Op& op : ops_) y = apply(op, y);
-    out[0] = y;
+    regressor_->compute(Method::Predict, x, out);
+    for (size_t t = 0; t < targets_; ++t) {
+      for (const Op& op : ops_) out[t] = apply(op, out[t], t);
+    }
   }
 
   bool unsettled(const double* x) const override { return regressor_->unsettled(x); }
 
-  // The regressor's scale, carried through each operation by its slope.
+  // The regressor's scale, carried through each operation by its slope (the
+  // largest over the targets).
   double magnitude(const double* x) const override {
-    double y = 0;
-    regressor_->compute(Method::Predict, x, &y);
-    double scale = regressor_->magnitude(x);
+    std::vector<double> ys(targets_);
+    regressor_->compute(Method::Predict, x, ys.data());
+    const double base = regressor_->magnitude(x);
+    double most = 1;
+    for (size_t t = 0; t < targets_; ++t) most = std::fmax(most, magnitudeOf(ys[t], base, t));
+    return most;
+  }
+
+ private:
+  struct Op {
+    std::string name;
+    std::vector<double> values;  // one per target, for the arithmetic ops
+  };
+
+  double magnitudeOf(double y, double scale, size_t t) const {
     for (const Op& op : ops_) {
-      const double next = apply(op, y);
+      const double next = apply(op, y, t);
       double slope = 1;
-      if (op.name == "multiply") slope = std::fabs(op.value);
-      if (op.name == "divide") slope = 1 / std::fabs(op.value);
+      if (op.name == "multiply") slope = std::fabs(op.values[t]);
+      if (op.name == "divide") slope = 1 / std::fabs(op.values[t]);
       if (op.name == "exp" || op.name == "expm1") slope = std::fabs(op.name == "exp" ? next : next + 1);
       if (op.name == "exp2") slope = std::fabs(next) * M_LN2;
       if (op.name == "square") slope = 2 * std::fabs(y);
@@ -1605,17 +1629,11 @@ class TransformedTarget : public Estimator {
     return std::fmax(scale, 1.0);
   }
 
- private:
-  struct Op {
-    std::string name;
-    double value = 0;
-  };
-
-  static double apply(const Op& op, double y) {
-    if (op.name == "add") return y + op.value;
-    if (op.name == "subtract") return y - op.value;
-    if (op.name == "multiply") return y * op.value;
-    if (op.name == "divide") return y / op.value;
+  static double apply(const Op& op, double y, size_t t) {
+    if (op.name == "add") return y + op.values[t];
+    if (op.name == "subtract") return y - op.values[t];
+    if (op.name == "multiply") return y * op.values[t];
+    if (op.name == "divide") return y / op.values[t];
     if (op.name == "exp") return std::exp(y);
     if (op.name == "expm1") return std::expm1(y);
     if (op.name == "exp2") return std::exp2(y);
@@ -1625,6 +1643,7 @@ class TransformedTarget : public Estimator {
     return std::log1p(y);
   }
 
+  size_t targets_ = 1;
   std::unique_ptr<Estimator> regressor_;
   std::vector<Op> ops_;
 };

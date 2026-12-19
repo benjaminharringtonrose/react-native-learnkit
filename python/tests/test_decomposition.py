@@ -100,7 +100,7 @@ def test_sparse_coding_refuses_lasso_cd():
     from sklearn.decomposition import SparseCoder
 
     coder = SparseCoder(dictionary=np.eye(3), transform_algorithm="lasso_cd")
-    with pytest.raises(ExportError, match="'lasso_lars', which finds the same lasso solution exactly"):
+    with pytest.raises(ExportError, match="depend on the version and can't be matched. Use 'lasso_lars'"):
         build_document(coder.fit(np.ones((2, 3))))
 
 
@@ -135,8 +135,11 @@ def test_gaussian_processes_refuse_what_the_runtime_cannot_repeat():
     one_vs_one = GaussianProcessClassifier(multi_class="one_vs_one", random_state=0).fit(X, y)
     with pytest.raises(ExportError, match="one_vs_one has no predict_proba"):
         build_document(one_vs_one)
+    # Any nu from 0.22 (the Bessel function), up to 100.
+    assert build_document(GaussianProcessRegressor(Matern(nu=0.7), optimizer=None).fit(X, y))
     bessel = GaussianProcessRegressor(Matern(nu=0.7), optimizer=None).fit(X, y)
-    with pytest.raises(ExportError, match=r"Matern\(nu=0.7\) is not supported"):
+    bessel.kernel_ = Matern(nu=101.0)  # scikit-learn's own fit overflows past about 100
+    with pytest.raises(ExportError, match=r"Matern\(nu=101.0\) is not supported"):
         build_document(bessel)
     pairwise = GaussianProcessRegressor(PairwiseKernel(metric="laplacian"), optimizer=None).fit(X, y)
     with pytest.raises(ExportError, match="kernel PairwiseKernel is not supported"):

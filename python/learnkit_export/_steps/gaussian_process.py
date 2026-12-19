@@ -32,11 +32,9 @@ def _gp_kernel(kernel, name):
     # Matern is a subclass of RBF: test it first.
     if isinstance(kernel, k.Matern):
         nu = float(kernel.nu)
-        if nu not in (0.5, 1.5, 2.5) and not math.isinf(nu):
-            raise ExportError(
-                f"{name}: Matern(nu={kernel.nu!r}) is not supported: use 0.5, 1.5, 2.5 or inf (other values need "
-                "a Bessel function)"
-            )
+        # Other values (0.22): through the Bessel function, up to 100.
+        if not math.isinf(nu) and not 0 < nu <= 100:
+            raise ExportError(f"{name}: Matern(nu={kernel.nu!r}) is not supported: use a nu up to 100, or inf")
         return {"kind": "matern", "length_scale": scales, "nu": None if math.isinf(nu) else nu}
     if isinstance(kernel, k.RBF):
         return {"kind": "rbf", "length_scale": scales}

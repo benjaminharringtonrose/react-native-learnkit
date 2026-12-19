@@ -254,7 +254,7 @@ class ProjectionTransformer : public Transformer {
   // The projection's fields are in `json` (the step's own entry, or its
   // "transform" for a classifier or regressor run as a transformer).
   ProjectionTransformer(const StepInput& in, const Value& json, const std::string& path)
-      : Transformer(in), p_(json, path, in.width()) {
+      : Transformer(in), p_(json, path, in.width()), score_(json, path, in.width()) {
     for (const std::string& name : prefixedNames(stepType(in), p_.outputs())) {
       outputNames_.push_back(name);
       outputKinds_.push_back(ColumnKind::Number);
@@ -271,8 +271,14 @@ class ProjectionTransformer : public Transformer {
   void inverseTransform(const double* in, double* out) const override { p_.backward(in, out); }
   double inverseMagnitude(const double* in) const override { return p_.backwardMagnitude(in); }
 
+  // FactorAnalysis's (0.22).
+  bool hasScoreSamples() const override { return score_.present(); }
+  double scoreSample(const double* in) const override { return score_.score(in); }
+  double scoreSampleMagnitude(const double* in) const override { return score_.magnitude(in); }
+
  private:
   Projection p_;
+  GaussianScore score_;
 };
 
 // "transform": the projection a classifier or regressor's transform is.

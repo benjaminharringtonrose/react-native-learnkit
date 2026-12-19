@@ -36,7 +36,7 @@ plus `abs(offset[i])`. They refuse NaN and infinities, as scikit-learn does.
 | `type` | `mean` | `scale` | `maps` | `inverse` |
 | --- | --- | --- | --- | --- |
 | `FastICA` | `mean_` when whitened, else `null` | `null` | `components_` | `mixing_` |
-| `FactorAnalysis` | `mean_` | `null` | `components_ / noise_variance_`, then `cov_z.T` as `transform` computes it (`inv(I + Wpsi @ components_.T)`) | none |
+| `FactorAnalysis` | `mean_` | `null` | `components_ / noise_variance_`, then `cov_z.T` as `transform` computes it (`inv(I + Wpsi @ components_.T)`); from 0.22 also `score_samples`, as [PCA's](preprocessing.md#pca-incrementalpca) | none |
 | `GaussianRandomProjection`, `SparseRandomProjection` | `null` | `null` | `components_` (written out in full) | `inverse_components_`, or the pseudo-inverse scikit-learn computes when it wasn't kept |
 | `NeighborhoodComponentsAnalysis` | `null` | `null` | `components_` | none |
 | `PLSSVD` | `_x_mean` | `_x_std` | `x_weights_.T` | none |
@@ -212,8 +212,10 @@ clipped at 0 when `positive`. `"omp"`: `orthogonal_mp_gram` (`_gram_omp`) on the
 scikit-learn's `_lars_path_solver` on the Gram matrix (`Lars(n_nonzero_coefs)`, or `LassoLars(alpha
 / n_features)`), its Cholesky updates, `np.around(corr, 15)`, drops and `cholesky_delete` included.
 With `split_sign`, the code's positive part, then its negative part's absolute value. `"lasso_cd"`
-isn't supported: scikit-learn's coordinate descent stops early on a duality gap, by rules that
-change between its versions; `"lasso_lars"` finds the same lasso solution exactly.
+isn't supported: scikit-learn's coordinate descent stops on a duality gap, often well short of the
+lasso solution (by a fifth of a row's largest code on some data), and its screening and stopping
+rules changed in each of 1.8, 1.9 and 1.10, so its codes depend on the version. `"lasso_lars"`
+finds the lasso solution exactly.
 
 ### `LatentDirichletAllocation`
 

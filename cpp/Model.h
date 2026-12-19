@@ -224,8 +224,11 @@ void keepIterations(Model& m, double begin, double end);
 // takes the columns `in` describes and ends in an estimator for `task`, and
 // returns it as one estimator. `label` names it in messages; `owner` says who
 // needs `task` ("VotingClassifier"). Classifiers inside take in.numClasses.
+// A regressor must predict `outputs` values per row (one, but for a
+// TransformedTargetRegressor of several targets).
 std::unique_ptr<Estimator> readNestedPipeline(const Value& json, const std::string& path, const std::string& label,
-                                              const StepInput& in, Task task, const std::string& owner);
+                                              const StepInput& in, Task task, const std::string& owner,
+                                              size_t outputs = 1);
 
 // The step kinds this runtime can run (sklearn class names).
 const std::vector<std::string>& supportedSteps();

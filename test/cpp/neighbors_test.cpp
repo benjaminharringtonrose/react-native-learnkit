@@ -198,9 +198,21 @@ void testNeighbors() {
   bad("\"points\": [[0], [1]], \"labels\": [0], \"metric\": \"euclidean\", \"weights\": \"uniform\","
       " \"n_neighbors\": 1",
       "steps[0].labels", "too few labels");
-  bad("\"points\": [[0]], \"labels\": [0], \"metric\": \"haversine\", \"weights\": \"uniform\", \"n_neighbors\": 1",
-      "'steps[0].metric' must be 'euclidean', 'manhattan', 'chebyshev', 'minkowski' or 'cosine' (got 'haversine')",
+  bad("\"points\": [[0]], \"labels\": [0], \"metric\": \"jaccard\", \"weights\": \"uniform\", \"n_neighbors\": 1",
+      "'steps[0].metric' must be 'euclidean', 'manhattan', 'chebyshev', 'minkowski', 'cosine', 'seuclidean', "
+      "'mahalanobis' or 'haversine' (got 'jaccard')",
       "an unknown metric");
+  // 0.22's metrics: their parameters and shapes.
+  bad("\"points\": [[0]], \"labels\": [0], \"metric\": \"haversine\", \"weights\": \"uniform\", \"n_neighbors\": 1",
+      "'steps[0].metric' haversine needs 2 columns", "haversine on one column");
+  bad("\"points\": [[0]], \"labels\": [0], \"metric\": \"seuclidean\", \"V\": [0], \"weights\": \"uniform\", "
+      "\"n_neighbors\": 1",
+      "'steps[0].V' must hold positive finite numbers", "seuclidean with a zero variance");
+  bad("\"points\": [[0]], \"labels\": [0], \"metric\": \"seuclidean\", \"weights\": \"uniform\", \"n_neighbors\": 1",
+      "'steps[0].V'", "seuclidean without V");
+  bad("\"points\": [[0]], \"labels\": [0], \"metric\": \"mahalanobis\", \"VI\": [[1, 0]], \"weights\": \"uniform\", "
+      "\"n_neighbors\": 1",
+      "'steps[0].VI[0]' has 2 values", "mahalanobis with a VI of the wrong shape");
   bad("\"points\": [[0]], \"labels\": [0], \"metric\": \"minkowski\", \"p\": 0.5, \"weights\": \"uniform\","
       " \"n_neighbors\": 1",
       "'steps[0].p' must be a finite number of at least 1", "p below 1");

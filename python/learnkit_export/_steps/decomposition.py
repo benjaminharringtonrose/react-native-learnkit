@@ -13,6 +13,29 @@ def _components(step, name):
     return [_floats(row, f"{name}.components_") for row in comps]
 
 
+def score_samples_field(step):
+    """score_samples's Gaussian (0.22: PCA, FactorAnalysis), for the last
+    step of a model of transformers only (its precision is a matrix a column
+    squared): mean_, get_precision() and fast_logdet() of it, as
+    scikit-learn computes them on every call. None where the log-determinant
+    isn't finite (scikit-learn's scores are then infinite, which the file
+    can't hold). Runtimes before 0.22 ignore the field."""
+    from sklearn.utils.extmath import fast_logdet
+
+    name = type(step).__name__
+    if name not in ("PCA", "FactorAnalysis"):
+        return None  # IncrementalPCA has no score_samples
+    precision = np.asarray(step.get_precision(), dtype=np.float64)
+    log_det = float(fast_logdet(precision))
+    if not np.isfinite(log_det) or not np.all(np.isfinite(precision)):
+        return None
+    return {
+        "mean": _floats(step.mean_, f"{name}.mean_"),
+        "precision": _matrix(precision, f"{name}.get_precision()", name),
+        "log_det": log_det,
+    }
+
+
 @register("PCA", "IncrementalPCA")
 def _pca(step):
     # transform: x @ components_.T - mean_ @ components_.T, then / scale when
@@ -261,9 +284,10 @@ def _sparse_coder(step):
     algorithm = step.transform_algorithm
     if algorithm == "lasso_cd":
         raise ExportError(
-            f"{name}(transform_algorithm='lasso_cd') is not supported: its coordinate descent stops early on a "
-            "duality gap, by rules that differ between scikit-learn versions, so its codes can't be matched. Use "
-            "'lasso_lars', which finds the same lasso solution exactly"
+            f"{name}(transform_algorithm='lasso_cd') is not supported: its coordinate descent stops on a duality "
+            "gap, often well short of the lasso solution, by screening and stopping rules that changed in each of "
+            "scikit-learn 1.8, 1.9 and 1.10, so its codes depend on the version and can't be matched. Use "
+            "'lasso_lars', which finds the lasso solution exactly"
         )
     alpha = step.transform_alpha
     if alpha is None and hasattr(step, "alpha"):

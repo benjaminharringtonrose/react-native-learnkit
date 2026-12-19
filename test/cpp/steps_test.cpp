@@ -941,9 +941,25 @@ void testPreprocessing16() {
   dictFails("[{\"feature\": 1, \"value\": \"a\"}]", "holds numbers", "a string column on a number key");
   dictFails("[{\"feature\": 0, \"value\": \"a\"}, {\"feature\": 0, \"value\": \"a\"}]", "twice", "a repeated column");
   dictFails("[{\"feature\": 0, \"value\": 3}]", "must be a string or null", "a number value");
+  // A key that holds lists of strings (0.22): an optional hashed feature,
+  // each string counted; absent or missing, nothing.
+  auto tags = load(doc(kHeader, "[{\"name\": \"tags\", \"type\": \"hashed\", \"optional\": true}]",
+                       "[{\"type\": \"DictVectorizer\", \"separator\": \"=\", \"columns\": [{\"feature\": 0, "
+                       "\"value\": \"new\"}, {\"feature\": 0, \"value\": \"sale\"}]}]",
+                       kTransform));
+  const double sales = tags->strings.intern("[\"sale\",\"x\",\"sale\"]");
+  check(sameValues(runRows(*tags, Method::Transform, {sales, kUnknownString, nan}), {0, 2, 0, 0, 0, 0}),
+        "DictVectorizer: a list's strings counted, absent and missing lists");
+  check(transformNames(*tags) == std::vector<std::string>{"tags=new", "tags=sale"}, "DictVectorizer list names");
+  const double object = tags->strings.intern("{\"sale\":1}");
+  throwsWith([&] { runRows(*tags, Method::Transform, {object}); }, "must be a list of strings",
+             "DictVectorizer: an object for a list key");
+  const double mixed = tags->strings.intern("[\"sale\",3]");
+  throwsWith([&] { runRows(*tags, Method::Transform, {mixed}); }, "item 1 isn't one",
+             "DictVectorizer: a number in a list");
   throwsWith(
       [&] { load(doc(kHeader, "[{\"name\": \"t\", \"type\": \"text\", \"optional\": true}]", dictSteps, kTransform)); },
-      "only for a number or category feature", "an optional text feature");
+      "only for a number, category or hashed feature", "an optional text feature");
   throwsWith(
       [&] { load(doc(kHeader, "[{\"name\": \"t\", \"type\": \"number\", \"optional\": 1}]", dictSteps, kTransform)); },
       "must be true or false", "optional must be a boolean");

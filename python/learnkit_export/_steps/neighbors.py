@@ -22,7 +22,35 @@ _METRICS = {
     "chebyshev": "chebyshev", "infinity": "chebyshev",
     "minkowski": "minkowski",
     "cosine": "cosine",
+    "seuclidean": "seuclidean", "mahalanobis": "mahalanobis", "haversine": "haversine",
 }
+
+
+def _metric_params(name, metric, params, width):
+    """seuclidean's "V" and mahalanobis's "VI" (0.22) from metric_params, as
+    scikit-learn's DistanceMetric takes them (VI = inv(V)); pops them."""
+    if metric == "seuclidean":
+        v = params.pop("V", None)
+        if v is None:
+            raise ExportError(
+                f"{name}(metric='seuclidean') needs metric_params={{'V': ...}}: without it scikit-learn takes the "
+                "variances of each call's rows, which depend on the batch"
+            )
+        return {"V": _floats(np.asarray(v, dtype=np.float64).ravel(), f"{name} V")}
+    if metric == "mahalanobis":
+        vi, v = params.pop("VI", None), params.pop("V", None)
+        if vi is None and v is None:
+            raise ExportError(
+                f"{name}(metric='mahalanobis') needs metric_params with 'V' or 'VI': without them scikit-learn "
+                "takes the covariance of each call's rows, which depends on the batch"
+            )
+        vi = np.linalg.inv(v) if vi is None else np.asarray(vi, dtype=np.float64)
+        if vi.shape != (width, width):
+            raise ExportError(f"{name}: VI must be {width} x {width}")
+        return {"VI": [_floats(r, f"{name} VI") for r in vi]}
+    if metric == "haversine" and width != 2:
+        raise ExportError(f"{name}(metric='haversine') needs 2 columns (latitude, longitude in radians)")
+    return {}
 
 
 def _neighbors_base(step):
@@ -35,9 +63,10 @@ def _neighbors_base(step):
     if callable(metric) or metric not in _METRICS:
         raise ExportError(
             f"{name}(metric={step.metric!r}) is not supported: use 'euclidean', 'manhattan', 'chebyshev', "
-            "'minkowski' or 'cosine'"
+            "'minkowski', 'cosine', 'seuclidean', 'mahalanobis' or 'haversine'"
         )
     metric = _METRICS[metric]
+    extra = _metric_params(name, metric, params, step._fit_X.shape[1])
     p = params.pop("p", None)
     if metric == "minkowski":
         if p is None:
@@ -60,6 +89,7 @@ def _neighbors_base(step):
         "type": name,
         "points": [_floats(r, f"{name} training points") for r in points],
         "metric": metric,
+        **extra,
     }
     if name not in ("LocalOutlierFactor", "NearestNeighbors"):
         doc["weights"] = weights
@@ -163,6 +193,16 @@ def _nearest_centroid(step):
     }
 
 
+def _plain_label(value):
+    if isinstance(value, (bool, np.bool_)):
+        raise ExportError(f"outlier_label {value!r}: boolean labels aren't supported")
+    if isinstance(value, (np.integer, int)):
+        return int(value)
+    if isinstance(value, (np.floating, float)):
+        return float(value)
+    return str(value)
+
+
 @register("KNeighborsClassifier", "RadiusNeighborsClassifier")
 def _neighbors_classifier(step, output=None):
     name = type(step).__name__
@@ -179,12 +219,19 @@ def _neighbors_classifier(step, output=None):
             doc["outlier_class"] = None
         else:
             matches = np.flatnonzero(classes == outlier)
-            if matches.size != 1:
+            if matches.size == 1:
+                doc["outlier_class"] = int(matches[0])
+            elif output is not None:
                 raise ExportError(
-                    f"{name}(outlier_label={step.outlier_label!r}) is not one of the classes: the runtime "
-                    "predicts classes only"
+                    f"{name}(outlier_label={step.outlier_label!r}) with several outputs must be one of each "
+                    "output's classes"
                 )
-            doc["outlier_class"] = int(matches[0])
+            else:
+                # Not a class (0.22): predict gives it, so output.classes ends
+                # with it (the export adds it) and outlier_class points there;
+                # predict_proba (zeros for such a row) isn't offered.
+                doc["outlier_class"] = len(classes)
+                doc["outlier_label"] = _plain_label(outlier)
     return doc
 
 

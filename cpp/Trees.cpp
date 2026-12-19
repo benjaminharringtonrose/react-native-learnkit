@@ -10,6 +10,7 @@
 // Core file: C++17.
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
@@ -17,6 +18,7 @@
 #include <vector>
 
 #include "JsonValue.h"
+#include "Model.h"
 #include "Params.h"
 #include "Steps.h"
 
@@ -503,6 +505,10 @@ class ForestRegressor : public TreeModel {
 
 enum class BoostProba { None, Logistic, Exponential, Softmax };
 enum class Link { Identity, Log };
+// How GradientBoosting turns its init estimator's prediction into raw values
+// (the loss's link): identity (regression), logit (binomial), half_logit
+// (exponential), multinomial (log of p over its geometric mean).
+enum class InitLink { Identity, Logit, HalfLogit, Multinomial };
 
 // raw_k = start_k, then raw_k += scale * leaf value for each stage in order
 // (GradientBoosting: start = the init estimator's raw prediction, scale =
@@ -515,7 +521,34 @@ class Boosting : public TreeModel {
     const Value& json = in.json;
     const size_t width = in.width();
     const std::string& path = in.path;
-    start_ = numbers(json, hist ? "baseline" : "init", path, k_);
+    const Value* initEstimator = hist ? nullptr : json.find("init_estimator");
+    if (initEstimator && !initEstimator->isNull()) {
+      // init an estimator (0.22): its predict (regressor) or predict_proba
+      // (classifier), through the loss's link, on the row as the trees see
+      // it (float32). No "init", so older runtimes refuse the file.
+      if (!initEstimator->isObject()) fail("'" + path + "init_estimator' must be an object");
+      const std::string& link = string(json, "init_link", path);
+      if (numClasses == 0 && link == "identity") {
+        initLink_ = InitLink::Identity;
+      } else if (k_ == 1 && numClasses > 0 && link == "logit") {
+        initLink_ = InitLink::Logit;
+      } else if (k_ == 1 && numClasses > 0 && link == "half_logit") {
+        initLink_ = InitLink::HalfLogit;
+      } else if (k_ > 1 && link == "multinomial") {
+        initLink_ = InitLink::Multinomial;
+      } else {
+        fail("'" + path + "init_link' must be identity for a regressor, logit or half_logit for two classes, " +
+             "multinomial for more (got '" + link + "')");
+      }
+      init_ = readNestedPipeline(*initEstimator, path + "init_estimator.", in.label + ", init",
+                                 in, numClasses > 0 ? Task::Classification : Task::Regression, in.label);
+      if (numClasses > 0 && !init_->supports(Method::PredictProba)) {
+        fail(in.label + ", init: needs predict_proba");
+      }
+      start_.assign(k_, 0.0);
+    } else {
+      start_ = numbers(json, hist ? "baseline" : "init", path, k_);
+    }
     if (hist) {
       for (double& s : start_) s = 0.0 + s;  // np.zeros(...) += baseline
     } else {
@@ -577,7 +610,7 @@ class Boosting : public TreeModel {
       const Method base = stagedBase(m);
       const size_t w = width(base);
       std::vector<double> stage(raw.size());
-      for (size_t k = 0; k < k_; ++k) raw[k] = start_[k];
+      start(x, raw.data());
       for (size_t st = 0; st < stages_; ++st) {
         addStage(x, st, raw.data());
         std::copy(raw.begin(), raw.end(), stage.begin());
@@ -589,10 +622,27 @@ class Boosting : public TreeModel {
     finish(m, raw.data(), out);
   }
 
+  bool unsettled(const double* x) const override { return init_ && init_->unsettled(x); }
+
   double magnitude(const double* x) const override {
+    std::vector<double> begin(numClasses_ > k_ ? numClasses_ : k_);
+    start(x, begin.data());
+    // An init estimator's scale, through the link's slope (1 / p for a
+    // probability's logit).
+    double initScale = 0;
+    if (init_) {
+      initScale = init_->magnitude(x);
+      if (initLink_ != InitLink::Identity) {
+        std::vector<double> p(numClasses_);
+        init_->compute(Method::PredictProba, x, p.data());
+        double least = 1;
+        for (double v : p) least = std::fmin(least, std::fmax(std::fmin(v, 1 - v), DBL_EPSILON));
+        initScale = std::fmax(initScale, 1.0) / least;
+      }
+    }
     double best = 0;
     for (size_t k = 0; k < k_; ++k) {
-      double s = std::fabs(start_[k]);
+      double s = std::fabs(begin[k]) + initScale;
       for (size_t st = 0; st < stages_; ++st) {
         const size_t t = st * k_ + k;
         double v = trees_.value(t, trees_.leaf(t, x))[0];
@@ -639,8 +689,37 @@ class Boosting : public TreeModel {
     fail(std::string("this model has no ") + methodName(m));
   }
 
+  // The raw values before the first stage: "init", or the init estimator's
+  // as sklearn's _init_raw_predictions computes them. `out` holds at least
+  // max(k, classes) values.
+  void start(const double* x, double* out) const {
+    if (!init_) {
+      for (size_t k = 0; k < k_; ++k) out[k] = start_[k];
+      return;
+    }
+    if (initLink_ == InitLink::Identity) {
+      init_->compute(Method::Predict, x, out);
+      return;
+    }
+    std::vector<double> p(numClasses_);
+    init_->compute(Method::PredictProba, x, p.data());
+    // np.clip(p, eps, 1 - eps)
+    for (double& v : p) v = std::fmin(std::fmax(v, DBL_EPSILON), 1 - DBL_EPSILON);
+    if (initLink_ == InitLink::Logit) {
+      out[0] = logit(p[1]);
+    } else if (initLink_ == InitLink::HalfLogit) {
+      out[0] = 0.5 * logit(p[1]);
+    } else {
+      // scipy's gmean: exp(mean(log p)); then log(p / gm).
+      std::vector<double> logs(numClasses_);
+      for (size_t k = 0; k < numClasses_; ++k) logs[k] = std::log(p[k]);
+      const double gm = std::exp(numpySum(logs.data(), numClasses_) / static_cast<double>(numClasses_));
+      for (size_t k = 0; k < numClasses_; ++k) out[k] = std::log(p[k] / gm);
+    }
+  }
+
   void raw(const double* x, double* out) const {
-    for (size_t k = 0; k < k_; ++k) out[k] = start_[k];
+    start(x, out);
     // Every stage's trees in order, as addStage() adds them.
     trees_.forEachLeaf(x, [&](size_t t, size_t leaf) {
       const double v = trees_.value(t, leaf)[0];
@@ -671,6 +750,8 @@ class Boosting : public TreeModel {
   size_t numClasses_;  // 0 for a regressor
   size_t k_;           // trees per stage: 1, or one per class beyond two
   std::vector<double> start_;
+  std::unique_ptr<Estimator> init_;  // GradientBoosting's init estimator, if any
+  InitLink initLink_ = InitLink::Identity;
   double scale_ = 1;
   size_t stages_ = 0;
   BoostProba proba_ = BoostProba::None;

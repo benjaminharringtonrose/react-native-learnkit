@@ -54,6 +54,11 @@ def add_fixtures(add):
     add("fast_ica_logistic", make_pipeline(StandardScaler(), FastICA(n_components=5, random_state=0),
                                            LogisticRegression(max_iter=1000)), cancer())
     add("factor_analysis", FactorAnalysis(n_components=3, random_state=0), diabetes())
+    # score_samples and score (0.22): every component (no noise variance,
+    # so scikit-learn inverts the covariance), and after a scaler.
+    add("pca_all_components_scaled", make_pipeline(StandardScaler(), PCA()), diabetes())
+    add("factor_analysis_scaled", make_pipeline(StandardScaler(), FactorAnalysis(n_components=2, random_state=0)),
+        cancer())
     add("factor_analysis_varimax_ridge", make_pipeline(FactorAnalysis(n_components=4, rotation="varimax",
                                                                       random_state=0), Ridge()), diabetes())
     add("gaussian_random_projection", GaussianRandomProjection(n_components=5, random_state=0), diabetes())

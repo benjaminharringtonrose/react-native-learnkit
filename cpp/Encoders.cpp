@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -606,8 +607,9 @@ class ColumnTransformer : public Transformer {
 // string; a string the vectorizer didn't see sets nothing, as in scikit-learn.
 class DictVectorizer : public Transformer {
  public:
-  explicit DictVectorizer(const StepInput& in) : Transformer(in) {
+  explicit DictVectorizer(const StepInput& in) : Transformer(in), strings_(in.strings) {
     const std::string& path = in.path;
+    label_ = in.label;
     const std::string& separator = string(in.json, "separator", path);
     const Value& list = array(in.json, "columns", path);
     if (list.size() == 0) fail("'" + path + "columns' must not be empty");
@@ -629,7 +631,14 @@ class DictVectorizer : public Transformer {
         }
         outputNames_.push_back(in.names[j]);
       } else if (value.isString()) {
-        if (in.kinds[j] != ColumnKind::String) {
+        if (in.kinds[j] == ColumnKind::Hashed) {
+          // A key that holds lists of strings (0.22): a hashed feature, a
+          // JSON array, each string counted in its column.
+          auto list = std::find_if(lists_.begin(), lists_.end(), [&](const auto& l) { return l.first == j; });
+          if (list == lists_.end()) list = lists_.insert(lists_.end(), {j, {}});
+          list->second.emplace(value.string(), columns_.size());
+          col.list = true;
+        } else if (in.kinds[j] != ColumnKind::String) {
           fail("'" + item + "value' is a string but '" + in.names[j] + "' holds numbers");
         }
         col.value = in.strings.intern(value.string());
@@ -657,14 +666,28 @@ class DictVectorizer : public Transformer {
   bool acceptsMissing() const override { return true; }
   bool acceptsInfinite() const override { return true; }
   bool acceptsStrings() const override { return true; }
+  bool acceptsText() const override { return !lists_.empty(); }  // hashed columns: lists
 
   void transform(const double* in, double* out) const override {
     for (size_t k = 0; k < columns_.size(); ++k) out[k] = valueOf(columns_[k], in);
+    countLists(in, out);
   }
 
   // The columns that aren't 0 (a NaN is stored).
   bool sparseOutput() const override { return sparse_; }
   void transformToSparse(const double* in, SparseRow& out) const override {
+    if (!lists_.empty()) {
+      std::vector<double> dense(columns_.size());
+      transform(in, dense.data());
+      out.reset(columns_.size());
+      for (size_t k = 0; k < dense.size(); ++k) {
+        if (dense[k] != 0) {
+          out.index.push_back(k);
+          out.value.push_back(dense[k]);
+        }
+      }
+      return;
+    }
     out.reset(columns_.size());
     for (size_t k = 0; k < columns_.size(); ++k) {
       const double v = valueOf(columns_[k], in);
@@ -679,11 +702,45 @@ class DictVectorizer : public Transformer {
   struct Column {
     size_t feature;
     double value;  // the string's id, or NaN for the key's number
+    bool list = false;  // a list key's string: countLists() fills it
   };
   static double valueOf(const Column& c, const double* in) {
+    if (c.list) return 0;
     return std::isnan(c.value) ? in[c.feature] : (in[c.feature] == c.value ? 1.0 : 0.0);
   }
+
+  // Each list key's strings, as _add_iterable_element counts them: 1 per
+  // string the vocabulary has (a repeated one adds up), others ignored. A
+  // missing or absent list adds nothing.
+  void countLists(const double* in, double* out) const {
+    for (const auto& [j, columns] : lists_) {
+      const double id = in[j];
+      if (std::isnan(id) || id == kUnknownString) continue;
+      const std::string* json = textOf(strings_, id);
+      if (!json) continue;
+      Value v;
+      try {
+        v = parseJson(json->data(), json->size());
+      } catch (const std::exception& e) {
+        throw ValueError("'" + inputNames()[j] + "' doesn't hold a list " + label_ + ": " + e.what());
+      }
+      if (!v.isArray()) throw ValueError("'" + inputNames()[j] + "' must be a list of strings " + label_);
+      for (size_t i = 0; i < v.size(); ++i) {
+        if (!v.at(i).isString()) {
+          throw ValueError("'" + inputNames()[j] + "' must be a list of strings " + label_ + " (item " +
+                           std::to_string(i) + " isn't one)");
+        }
+        const auto hit = columns.find(v.at(i).string());
+        if (hit != columns.end()) out[hit->second] += 1;
+      }
+    }
+  }
+
   std::vector<Column> columns_;
+  // The list keys: feature, and its strings' columns.
+  std::vector<std::pair<size_t, std::unordered_map<std::string, size_t>>> lists_;
+  const StringTable& strings_;
+  std::string label_;
   bool sparse_ = false;
 };
 

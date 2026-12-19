@@ -59,7 +59,7 @@ each other, and both check `schema_version`.
 | `exporter_version` | string | yes | `learnkit-export` version that wrote the file |
 | `sklearn_version` | string | yes | scikit-learn version the model was fitted with |
 | `metadata` | object | no | The app's own fields, written at export and read as `model.metadata`. Any JSON object; the runtime only checks that it is one |
-| `input.features` | array | yes | One entry per input column, in order: `name` (unique, from `feature_names_in_`, or `x0`, `x1`, ... for array input) and `type`: `"number"` (a number or `null`), `"category"` (a string or `null`), `"text"` (a string, read by a text vectorizer) or, from 0.20, `"hashed"` (an object or array, read by a `FeatureHasher`). The first step that reads a column decides its type ([Categories](#categories), [Text](#text), [Hashed features](#hashed-features)). A pipeline fitted on a list of strings, with a vectorizer first, has one text feature named by the exporter's `text_feature` (`"text"` by default); one with a `FeatureHasher` first has one hashed feature named by `hashed_feature` (`"features"` by default). A category feature may list `categories`: the strings its encoder was fitted with (`categories_`, through any steps before the encoder), for apps to offer; the runtime doesn't read them. A feature may be `optional` (`true`): a row may leave it out, which reads as 0 for a number and as a string the model doesn't know for a category ([Dicts](#dicts)). Columns a leading `ColumnTransformer` drops are left out, and its column indices count only the columns kept |
+| `input.features` | array | yes | One entry per input column, in order: `name` (unique, from `feature_names_in_`, or `x0`, `x1`, ... for array input) and `type`: `"number"` (a number or `null`), `"category"` (a string or `null`), `"text"` (a string, read by a text vectorizer) or, from 0.20, `"hashed"` (an object or array, read by a `FeatureHasher`). The first step that reads a column decides its type ([Categories](#categories), [Text](#text), [Hashed features](#hashed-features)). A pipeline fitted on a list of strings, with a vectorizer first, has one text feature named by the exporter's `text_feature` (`"text"` by default); one with a `FeatureHasher` first has one hashed feature named by `hashed_feature` (`"features"` by default). A category feature may list `categories`: the strings its encoder was fitted with (`categories_`, through any steps before the encoder), for apps to offer; the runtime doesn't read them. A feature may be `optional` (`true`): a row may leave it out, which reads as 0 for a number, as a string the model doesn't know for a category, and (from 0.22) as an empty list for a hashed feature ([Dicts](#dicts)). Columns a leading `ColumnTransformer` drops are left out, and its column indices count only the columns kept |
 | `steps` | array | yes | Pipeline steps in order, at least one: any number of transformers, then at most one final estimator. Each is `{ "type": <sklearn class name>, ...fitted parameters }` ([Steps](#steps)). A nested `Pipeline` is flattened |
 | `output.task` | string | yes | `classification`, `regression`, `anomaly_detection`, `transform`, `clustering`, `neighbors` (0.11), `density` (0.19) or `covariance` (0.19). It must agree with the final step: a classifier, a regressor, an anomaly detector (`IsolationForest`), a clusterer (`KMeans`, `GaussianMixture`), `NearestNeighbors`, `KernelDensity`, a covariance estimator (`EmpiricalCovariance`), or none (`transform`) |
 | `output.classes` | array | classifiers only | `classes_` of the final estimator, strings or numbers. For a classifier with several outputs (`schema_version` 3; a final `MultiOutputClassifier` or `ClassifierChain` step, or a multilabel `OneVsRestClassifier`, `MLPClassifier` or (from 0.16) `RidgeClassifier`, each label `[0, 1]`), a list per output: `[["no", "yes"], [1, 2, 3]]`. `predict` then gives a label per output, and the sample's `predict` an array per row; `predict_proba` gives each output's probabilities one after another (a `ClassifierChain` and a multilabel model, as scikit-learn does, give each output's positive-class probability) |
@@ -101,6 +101,7 @@ Some of scikit-learn's methods are computed from what a file already holds, so f
 | `KMeans`, `MiniBatchKMeans`, `BisectingKMeans` | minus the inertia: the (weighted) sum of each row's squared distance to its nearest centre | none | yes |
 | `GaussianMixture`, `BayesianGaussianMixture` | the mean of `score_samples` | none | no |
 | `KernelDensity` | the sum of `score_samples` | none | no |
+| `PCA`, `FactorAnalysis` ending a model of transformers, whose step has `score_samples` (0.22) | the mean of `score_samples`, the Gaussian log-likelihood ([PCA](format/preprocessing.md#pca-incrementalpca)) | none | no |
 | `EllipticEnvelope` | accuracy against `y`'s `1` and `-1`, as a classifier's | `1` (inlier) or `-1` per row | yes |
 | the covariance estimators (task `covariance`) | the Gaussian log-likelihood of the rows' own covariance (`X - location`, divided by the rows) under the model: `(-sum(test_cov * precision) + logdet(precision) - p log(2π)) / 2` | none | no |
 
@@ -252,7 +253,16 @@ in the sample, may leave any of them out, as a dict may: a left-out number
 reads as 0 and a left-out category as an unknown string, which is what
 scikit-learn's `transform` makes of an absent key. Keys the model doesn't
 know are ignored. The exporter refuses a key that held both numbers and
-strings, keys that aren't strings, and list values (one string per key).
+strings, and keys that aren't strings.
+
+From 0.22 a key may hold lists of strings (`{"tags": ["sale", "gift"]}`),
+each string counted in its `key=value` column as scikit-learn counts them.
+scikit-learn names a list's strings and a single string the same way, so
+the exporter goes by the sample: a key that holds a list in any sample row
+is a `"hashed"` feature (optional), which takes a list in the app (a JSON
+array, as a `FeatureHasher`'s value travels; a string there becomes a list
+of one in the sample). Left out or `null`, the list is empty. Runtimes
+before 0.22 refuse such a file (an optional hashed feature).
 
 ## Text
 
@@ -372,8 +382,10 @@ float32. A log-probability is held to its probability's tolerance (`scale`
 divided by the probability): scikit-learn forms a small probability as
 `1 - p` in float32, and its log magnifies that rounding.
 
-A pipeline of transformers is exported with `transform` only, even where
-scikit-learn has more (`PCA.score_samples`). Every other transform listed on this page is exact.
+A pipeline of transformers is exported with `transform` (and `inverse_transform` and `apply`
+where the runtime derives them), plus from 0.22 a last `PCA`'s or `FactorAnalysis`'s
+`score_samples` and `score`, which the runtime derives from the step's `score_samples` field.
+Every other transform listed on this page is exact.
 
 ## Compatibility
 

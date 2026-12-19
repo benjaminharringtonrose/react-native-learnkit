@@ -183,18 +183,21 @@ def _gradient_boosting(step):
     from sklearn.dummy import DummyClassifier, DummyRegressor
 
     name = type(step).__name__
-    if not (isinstance(step.init_, str) and step.init_ == "zero") and type(step.init_) not in (
+    constant = (isinstance(step.init_, str) and step.init_ == "zero") or type(step.init_) in (
         DummyClassifier,
         DummyRegressor,
-    ):
-        raise ExportError(f"{name} with init={type(step.init_).__name__} isn't supported: use the default or 'zero'")
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        init = step._raw_predict_init(np.zeros((1, step.n_features_in_), dtype=np.float32))[0]
+    )
+    if constant:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            init = step._raw_predict_init(np.zeros((1, step.n_features_in_), dtype=np.float32))[0]
+        start = {"init": _floats(init, f"{name} init")}
+    else:
+        start = _init_estimator(step, name)
     doc = {
         "type": name,
         **_input_flags(step),
-        "init": _floats(init, f"{name} init"),
+        **start,
         "learning_rate": _float(step.learning_rate, f"{name}.learning_rate"),
         # The stages traverse with `x <= threshold` only (NaN goes right).
         "trees": [
@@ -205,6 +208,40 @@ def _gradient_boosting(step):
     if hasattr(step, "classes_"):
         doc["proba"] = _boost_proba(step)
     return doc
+
+
+# The loss's link (sklearn's _init_raw_predictions) by loss class.
+_INIT_LINKS = {"HalfBinomialLoss": "logit", "ExponentialLoss": "half_logit", "HalfMultinomialLoss": "multinomial"}
+
+
+def _init_estimator(step, name):
+    """An estimator as `init` (0.22): fitted and run on the rows as float32
+    (scikit-learn validates them for the trees first), its predict or
+    predict_proba through the loss's link. Written without "init", which
+    older runtimes require."""
+    from sklearn.base import is_classifier
+    from sklearn.pipeline import Pipeline
+
+    from .ensembles import _nested_pipeline
+
+    if isinstance(step.init_, Pipeline):
+        raise ExportError(
+            f"{name} with a Pipeline as init isn't supported: scikit-learn runs it on float32 rows, so its "
+            "transformers compute in float32; use a single estimator"
+        )
+    if is_classifier(step):
+        loss = type(step._loss).__name__
+        if loss not in _INIT_LINKS:
+            raise ExportError(f"{name} with loss {loss} and an init estimator isn't supported")
+        nested = _nested_pipeline(name, "init", step.init_, "classification", len(step.classes_))
+        link = _INIT_LINKS[loss]
+    else:
+        nested = _nested_pipeline(name, "init", step.init_, "regression")
+        link = "identity"  # the regression losses' identity link
+    del nested["name"]
+    # scikit-learn fits and runs the init estimator on the rows as float32,
+    # and some compute in float32 then (GaussianNB): float32's tolerance.
+    return {"init_estimator": nested, "init_link": link, "fit_dtype": "float32"}
 
 
 def _hist_tree(predictor, name):

@@ -82,7 +82,8 @@ void backProject(const std::vector<std::vector<double>>& c, const double* x, con
 // DBL_EPSILON.
 class PCA : public Transformer {
  public:
-  explicit PCA(const StepInput& in) : Transformer(in), components_(readComponents(in)) {
+  explicit PCA(const StepInput& in)
+      : Transformer(in), components_(readComponents(in)), score_(in.json, in.path, in.width()) {
     const size_t k = components_.size();
     offset_ = numbersOf(member(in.json, "offset", in.path), in.path + "offset", k, "'components' has");
     if (offset_.size() != k) fail("'" + in.path + "offset' must have " + std::to_string(k) + " values");
@@ -144,6 +145,10 @@ class PCA : public Transformer {
   void inverseTransform(const double* in, double* out) const override {
     backProject(scale_.empty() ? components_ : inverse_, in, mean_.data(), out, nullptr);
   }
+
+  bool hasScoreSamples() const override { return score_.present(); }
+  double scoreSample(const double* in) const override { return score_.score(in); }
+  double scoreSampleMagnitude(const double* in) const override { return score_.magnitude(in); }
   double inverseMagnitude(const double* in) const override {
     std::vector<double> out(inputWidth());
     double m = 1.0;
@@ -157,6 +162,7 @@ class PCA : public Transformer {
   std::vector<double> scale_;
   std::vector<double> mean_;
   std::vector<std::vector<double>> inverse_;  // whitened: the components scaled back
+  GaussianScore score_;
 };
 
 // TruncatedSVD: y = x . components[i].
@@ -204,6 +210,46 @@ class TruncatedSVD : public Transformer {
 };
 
 }  // namespace
+
+GaussianScore::GaussianScore(const Value& step, const std::string& path, size_t width) {
+  const Value* s = step.find("score_samples");
+  if (!s || s->isNull()) return;
+  if (!s->isObject()) fail("'" + path + "score_samples' must be an object or null");
+  const std::string p = path + "score_samples.";
+  mean_ = columns(*s, "mean", p, width);
+  precision_ = matrix(*s, "precision", p, width, width);
+  logDet_ = number(*s, "log_det", p);
+  if (!std::isfinite(logDet_)) fail("'" + p + "log_det' must be a finite number");
+  for (double v : precision_) {
+    if (!std::isfinite(v)) fail("'" + p + "precision' must hold finite numbers");
+  }
+}
+
+double GaussianScore::score(const double* x) const {
+  const size_t n = mean_.size();
+  std::vector<double> xr(n);
+  for (size_t j = 0; j < n; ++j) xr[j] = x[j] - mean_[j];
+  double s = 0;
+  for (size_t j = 0; j < n; ++j) {
+    double t = 0;  // (xr @ precision)[j]
+    for (size_t i = 0; i < n; ++i) t += xr[i] * precision_[i * n + j];
+    s += xr[j] * t;
+  }
+  double ll = -0.5 * s;
+  ll -= 0.5 * (static_cast<double>(n) * std::log(2.0 * M_PI) - logDet_);
+  return ll;
+}
+
+double GaussianScore::magnitude(const double* x) const {
+  const size_t n = mean_.size();
+  double s = 0;
+  for (size_t j = 0; j < n; ++j) {
+    double t = 0;
+    for (size_t i = 0; i < n; ++i) t += std::fabs(x[i] - mean_[i]) * std::fabs(precision_[i * n + j]);
+    s += std::fabs(x[j] - mean_[j]) * t;
+  }
+  return std::fmax(1.0, 0.5 * s + 0.5 * (static_cast<double>(n) * std::log(2.0 * M_PI) + std::fabs(logDet_)));
+}
 
 std::unique_ptr<Transformer> makePCA(const StepInput& in) {
   return std::make_unique<PCA>(in);

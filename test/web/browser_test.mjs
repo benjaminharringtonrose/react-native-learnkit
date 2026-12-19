@@ -94,14 +94,22 @@ try {
     'library/xgb_iteration_limit.json',
     'library/xgb_iteration_limit.expected.json',
   ];
+  // A few at a time: Chrome refuses a page with too many requests
+  // outstanding (net::ERR_INSUFFICIENT_RESOURCES, "Failed to fetch"), and
+  // there are over a thousand files.
   await page.evaluate(async (paths) => {
     window.__files = {};
-    await Promise.all(
-      paths.map(async (p) => {
-        const buf = await (await fetch('/test/' + p)).arrayBuffer();
+    let next = 0;
+    const worker = async () => {
+      while (next < paths.length) {
+        const p = paths[next++];
+        const response = await fetch('/test/' + p);
+        if (!response.ok) throw new Error(`fetching ${p}: ${response.status}`);
+        const buf = await response.arrayBuffer();
         window.__files[p] = { bytes: buf, text: new TextDecoder().decode(buf) };
-      }),
-    );
+      }
+    };
+    await Promise.all(Array.from({ length: 16 }, worker));
   }, wanted);
   await page.addScriptTag({ url: '/bundle.js' });
   const { checks, failures } = await page.evaluate((list) => window.__run(list), names);

@@ -6,8 +6,8 @@ from sklearn.ensemble import (
     GradientBoostingRegressor, HistGradientBoostingClassifier, HistGradientBoostingRegressor, IsolationForest,
     RandomForestClassifier, RandomForestRegressor,
 )
-from sklearn.linear_model import LogisticRegression
-from sklearn.naive_bayes import BernoulliNB
+from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.naive_bayes import BernoulliNB, GaussianNB
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.tree import ExtraTreeClassifier, ExtraTreeRegressor
@@ -64,6 +64,20 @@ def add_fixtures(add):
         GradientBoostingRegressor(loss="huber", init="zero", n_estimators=30, subsample=0.8, random_state=0),
         diabetes(),
     )
+    # 0.22: an estimator as init, through the loss's link.
+    add("gradient_boosting_init_ridge",
+        GradientBoostingRegressor(init=Ridge(alpha=0.5), n_estimators=20, random_state=0), diabetes())
+    add("gradient_boosting_init_tree_absolute",
+        GradientBoostingRegressor(loss="absolute_error", init=DecisionTreeRegressor(max_depth=3, random_state=0),
+                                  n_estimators=20, random_state=0), diabetes())
+    add("gradient_boosting_init_logistic",
+        GradientBoostingClassifier(init=LogisticRegression(max_iter=2000), n_estimators=20, random_state=0),
+        cancer())
+    add("gradient_boosting_init_nb_exponential",
+        GradientBoostingClassifier(loss="exponential", init=GaussianNB(), n_estimators=20, random_state=0), cancer())
+    add("gradient_boosting_init_multiclass_forest",
+        GradientBoostingClassifier(init=RandomForestClassifier(n_estimators=5, max_depth=3, random_state=0),
+                                   n_estimators=15, random_state=0), iris_named())
 
     # Histogram gradient boosting.
     add("hist_gradient_boosting_binary", HistGradientBoostingClassifier(max_iter=20, random_state=0), with_missing())

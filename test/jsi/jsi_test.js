@@ -897,7 +897,7 @@ function matrixOf(rows, names) {
     var doc = fixtureDoc(name);
     var m = api.loadModel(doc);
     var want = JSON.parse(readText(FIXTURES + '/../fixtures/' + name + '.expected.json')).inverse_transform;
-    check(m.methods[m.methods.length - 1] === 'inverse_transform' &&
+    check(m.methods.indexOf('inverse_transform') >= 0 &&
       sameInverse(m, want, m.inverseTransform(doc.sample.outputs.transform)),
       name + ': inverseTransform matches scikit-learn');
   });

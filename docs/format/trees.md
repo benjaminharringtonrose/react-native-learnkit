@@ -65,6 +65,13 @@ above.
 ### `GradientBoostingClassifier`, `GradientBoostingRegressor`
 
 - `init` (the init estimator's raw prediction, one per output), `learning_rate`
+- or, from 0.22, for an `init` estimator: `init_estimator` (`{"steps"}`, a single supported
+  estimator, fitted and run by scikit-learn on float32 rows, so the step has `"fit_dtype":
+  "float32"`) and `init_link` (instead of `init`): `"identity"` (a regressor: its `predict`),
+  `"logit"` (two classes: `logit(p1)` of its `predict_proba`, clipped to `[eps, 1 - eps]` with
+  float32's `eps`), `"half_logit"` (`loss="exponential"`: half that) or `"multinomial"` (more
+  classes: `log(p_k / gmean(p))`, `p` clipped the same way). `logit` is scipy's, with its `log1p`
+  form between 0.3 and 0.65
 - `trees` (one array per stage, of `K` trees: `K` = number of classes for more than two, else 1),
   `proba` for classifiers
 
@@ -119,7 +126,13 @@ with the largest score. `proba` is `"logistic"` (`[1 - p, p]` with
 `p = 1 / (1 + exp(-r))`), `"exponential"` (the same with `exp(-2r)`, for
 `loss="exponential"`) or `"softmax"` (as for the linear models).
 
-The exporter refuses a `GradientBoosting*` with a custom `init` estimator.
+The exporter refuses a `GradientBoosting*` whose `init` estimator is a
+`Pipeline` (scikit-learn runs its transformers on float32 rows too), and one
+with `loss="huber"` or `"quantile"` and an init estimator. A file with
+`init_estimator` has no `init`, so runtimes before 0.22 refuse it. The
+tolerance's scale adds the init's size, times `1 / (p (1 - p))` through a
+logit; a row whose probability float32 rounds to 0 or 1 (clipped) isn't
+compared.
 
 The staged methods (`staged_predict`, `staged_predict_proba`,
 `staged_decision_function`) give the method's values after each stage, as

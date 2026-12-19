@@ -6,7 +6,7 @@ import numpy as np
 from ..errors import ExportError
 from ._base import _float, _floats, _matrix, register
 from .decomposition import _kernel
-from .neighbors import _neighbors_base
+from .neighbors import _metric_params, _neighbors_base
 
 
 # --- 0.19: probabilistic models ---------------------------------------------
@@ -98,7 +98,8 @@ def _kernel_ridge(step):
 
 _DENSITY_METRICS = {"euclidean": "euclidean", "l2": "euclidean", "manhattan": "manhattan",
                     "cityblock": "manhattan", "l1": "manhattan", "chebyshev": "chebyshev",
-                    "infinity": "chebyshev", "minkowski": "minkowski"}
+                    "infinity": "chebyshev", "minkowski": "minkowski",
+                    "seuclidean": "seuclidean", "mahalanobis": "mahalanobis", "haversine": "haversine"}
 
 
 @register("KernelDensity")
@@ -115,9 +116,11 @@ def _kernel_density(step):
     metric = step.metric
     if callable(metric) or metric not in _DENSITY_METRICS:
         raise ExportError(
-            f"{name}(metric={metric!r}) is not supported: use 'euclidean', 'manhattan', 'chebyshev' or 'minkowski'"
+            f"{name}(metric={metric!r}) is not supported: use 'euclidean', 'manhattan', 'chebyshev', 'minkowski', "
+            "'seuclidean', 'mahalanobis' or 'haversine'"
         )
     metric = _DENSITY_METRICS[metric]
+    extra = _metric_params(name, metric, params, step.n_features_in_)
     p = params.pop("p", 2)
     if params:
         raise ExportError(f"{name}(metric_params={step.metric_params!r}) is not supported")
@@ -138,6 +141,7 @@ def _kernel_density(step):
         # precision, and the runtime's selfTest() leaves those rows out.
         "tree": "ball_tree" if type(tree).__name__ == "BallTree" else "kd_tree",
         "metric": metric,
+        **extra,
         "points": _matrix(np.asarray(tree.data), f"{name} training points", name),
         "weights": None if weights is None else _floats(np.asarray(weights), f"{name} sample weights"),
     })

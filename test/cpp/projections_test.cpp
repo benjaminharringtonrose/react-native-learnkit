@@ -105,8 +105,15 @@ void testGaussianProcess19() {
              "run() refuses predict_cov, which pairs rows");
   throwsWith([&] { gpr("{\"kind\": \"laplacian\"}", "[[2]]", "[[1]]"); }, "kind' must be sum, product",
              "an unknown kernel kind");
-  throwsWith([&] { gpr("{\"kind\": \"matern\", \"length_scale\": [1], \"nu\": 1}", "[[2]]", "[[1]]"); },
-             "must be 0.5, 1.5, 2.5 or null", "Matern's nu without a closed form");
+  // Matern with other nu (0.22): the Bessel function, against scikit-learn's
+  // kernel (scipy's kv); at distance 0, the eps scikit-learn adds.
+  auto matern = gpr("{\"kind\": \"matern\", \"length_scale\": [1], \"nu\": 1}", "[[2]]", "[[1]]");
+  check(nearValues(runRows(*matern, Method::Predict, {0, 1}), {10 + 2 * 1.0, 10 + 2 * 0.4443425236322361}),
+        "Matern nu=1 through the Bessel function");
+  throwsWith([&] { gpr("{\"kind\": \"matern\", \"length_scale\": [1], \"nu\": 101}", "[[2]]", "[[1]]"); },
+             "must be a positive number up to 100", "Matern's nu above 100");
+  throwsWith([&] { gpr("{\"kind\": \"matern\", \"length_scale\": [1], \"nu\": 0}", "[[2]]", "[[1]]"); },
+             "must be a positive number up to 100", "Matern's nu of 0");
   throwsWith([&] { gpr("{\"kind\": \"rbf\", \"length_scale\": [1, 1]}", "[[2]]", "[[1]]"); },
              "1 value or 1 (one per column)", "RBF's length scales per column");
   throwsWith([&] { gpr(kernel, "[[2, 0]]", "[[1]]"); }, "must have 1 values (row i: i + 1)",

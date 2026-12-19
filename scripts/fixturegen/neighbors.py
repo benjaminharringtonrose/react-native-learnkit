@@ -1,5 +1,7 @@
 """Nearest neighbours, NearestCentroid and LocalOutlierFactor."""
 
+import numpy as np
+
 from sklearn.ensemble import VotingClassifier
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
@@ -12,8 +14,8 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.multiclass import OneVsRestClassifier
 
 from .data import (
-    cancer, cancer_named, diabetes, grid_classes, halves, held_out, iris, messages, sparse_classes, sparse_counts, stack,
-    unseen_text,
+    cancer, cancer_named, diabetes, grid_classes, halves, held_out, iris, messages, places, sparse_classes,
+    sparse_counts, stack, unseen_text,
 )
 
 
@@ -41,6 +43,21 @@ def add_fixtures(add):
     neighbours("knn_classifier_cosine", KNeighborsClassifier(n_neighbors=6, metric="cosine", weights="distance"), cancer())
     neighbours("knn_classifier_minkowski_p3", KNeighborsClassifier(n_neighbors=4, p=3, weights="distance"), iris())
     neighbours("knn_classifier_chebyshev", KNeighborsClassifier(n_neighbors=8, metric="chebyshev"), iris())
+    # 0.22: haversine (latitude and longitude), seuclidean (V) and
+    # mahalanobis (V or VI) through metric_params.
+    neighbours("knn_classifier_haversine", KNeighborsClassifier(n_neighbors=5, metric="haversine"), places())
+    neighbours("radius_regressor_haversine", RadiusNeighborsRegressor(radius=0.1, metric="haversine",
+                                                                      weights="distance"), (places()[0], places()[0]["lat"]))
+    Xd = diabetes()[0].to_numpy()
+    neighbours("knn_regressor_seuclidean", KNeighborsRegressor(
+        n_neighbors=6, metric="seuclidean", metric_params={"V": Xd.var(axis=0)}), diabetes())
+    neighbours("knn_classifier_mahalanobis", KNeighborsClassifier(
+        n_neighbors=5, metric="mahalanobis", metric_params={"V": np.cov(iris()[0].to_numpy().T)}), iris())
+    neighbours("nearest_neighbors_mahalanobis_vi", NearestNeighbors(
+        n_neighbors=4, radius=1.5, metric="mahalanobis",
+        metric_params={"VI": np.linalg.inv(np.cov(Xd.T))}), diabetes())
+    neighbours("local_outlier_factor_seuclidean", LocalOutlierFactor(
+        n_neighbors=12, metric="seuclidean", metric_params={"V": Xd.var(axis=0)}, novelty=True), diabetes())
     # Ensembles pass their members' unsettled rows on.
     neighbours("voting_knn",
                VotingClassifier([("knn", KNeighborsClassifier()), ("lr", LogisticRegression(max_iter=1000))],
@@ -57,6 +74,11 @@ def add_fixtures(add):
                cancer(), far=1e4)
     neighbours("radius_classifier_distance", RadiusNeighborsClassifier(radius=0.8, weights="distance", outlier_label=2),
                iris(), far=50.0)
+    # 0.22: an outlier_label that isn't a class: predict gives it.
+    neighbours("radius_classifier_outlier_label", RadiusNeighborsClassifier(radius=0.8, outlier_label=-1),
+               iris(), far=50.0)
+    neighbours("radius_classifier_outlier_string", make_pipeline(StandardScaler(), RadiusNeighborsClassifier(
+        radius=3.0, outlier_label="unknown")), cancer_named(), far=1e4)
     neighbours("radius_regressor", RadiusNeighborsRegressor(radius=0.1), diabetes(), far=5.0)
     neighbours("radius_regressor_distance_manhattan",
                RadiusNeighborsRegressor(radius=0.25, weights="distance", metric="manhattan"), diabetes())

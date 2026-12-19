@@ -25,11 +25,22 @@ points in full; the neighbour-based transformers, `Isomap`, `KernelPCA` and
 - `p` (`minkowski` only)
 - `weights` (`"uniform"` or `"distance"`), `n_neighbors` or `radius`, `RadiusNeighborsClassifier`
   also `outlier_class` (the class index of `outlier_label_`, or `null`)
+- from 0.22, a `RadiusNeighborsClassifier` whose `outlier_label` isn't one of its classes: its
+  `outlier_class` is the number of classes, and `output.classes` ends with the label (of the
+  classes' type). The file then has no `predict_proba`, as scikit-learn's gives that row zeros
+- the metric's fields (0.22): `V` for `"seuclidean"` (one variance per column, above 0), `VI`
+  for `"mahalanobis"` (the inverse covariance, a row per column); `"haversine"` takes two columns,
+  latitude and longitude in radians
 
 **Output:** `predict_proba`: each neighbour adds its weight to its class, nearest first, then the
 row is divided by its sum (numpy's). `predict`: the class with the largest total, the first on a
 tie. A radius row with no neighbours is `outlier_class` (probability 1), or a `ValueError` when it
 is `null`, as in scikit-learn.
+
+The distances, as scikit-learn's `DistanceMetric`: `"seuclidean"` `sqrt(sum((x - y)^2 / V))`,
+`"mahalanobis"` `sqrt(d @ VI @ d)` with `d = x - y`, `"haversine"` `2 asin(sqrt(sin^2((x0 - y0) /
+2) + cos(x0) cos(y0) sin^2((x1 - y1) / 2)))`. The exporter writes `VI` as `inv(V)` where only
+`V` was given.
 
 ### `KNeighborsRegressor`, `RadiusNeighborsRegressor`
 

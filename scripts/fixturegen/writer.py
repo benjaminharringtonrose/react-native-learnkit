@@ -123,6 +123,10 @@ def expected_outputs(model, rows, doc):
         # the steps before it.
         final, Xt = _final_and_input(model, rows)
         out["apply"] = np.asarray(final.apply(Xt), dtype=float).tolist()
+    if doc["output"]["task"] == "transform" and doc["steps"][-1].get("score_samples"):
+        # PCA's and FactorAnalysis's score_samples (0.22), a value a row.
+        values = np.asarray(model.score_samples(rows), dtype=float)
+        out["score_samples"] = [[float(v)] for v in values]
     if doc["steps"][-1]["type"] in NAIVE_BAYES:
         # Pipelines don't pass predict_joint_log_proba on; the runtime does.
         final, Xt = _final_and_input(model, rows)
@@ -205,6 +209,8 @@ def scored(doc):
         return last["type"] in SCORED_CLUSTERERS
     if task == "anomaly_detection":
         return last["type"] == "EllipticEnvelope"
+    if task == "transform":
+        return bool(last.get("score_samples"))  # PCA, FactorAnalysis (0.22)
     return task in ("density", "covariance")
 
 
