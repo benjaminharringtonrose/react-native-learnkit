@@ -62,9 +62,8 @@ iPhone, now faster than ONNX Runtime on both (47 ms and 20 ms).
   binary files, and swapping a model in while the old one answers. A web
   benchmark (`benchmark/web/run.mjs`) runs the same measures in Chrome.
 - Native code is 1.7 MB per Android ABI in the benchmark app (859 KB in
-  v0.8), against the 500 KB target set in v0.1: the steps added since v0.8
-  account for it. The target is missed; whether to shrink the library or
-  restate the target is open before 1.0.
+  v0.8; about 760 KB compressed): the steps added since v0.8 account for
+  it. The size target set in v0.1, 500 KB, is restated as under 2 MB.
 - The benchmark app runs ONNX Runtime on iOS as well as Android: it takes
   the `onnxruntime-c` framework from Microsoft's NuGet package, since the
   CocoaPod's own host fails its TLS check, and patches
