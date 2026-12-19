@@ -178,6 +178,8 @@ void readRowObject(jsi::Runtime& rt, const jsi::Object& row, size_t r, const Mod
     if (v.isNull()) continue;
     if (type == FeatureType::Number && v.isNumber()) {
       out[j] = v.getNumber();
+    } else if (type == FeatureType::Number && v.isBool()) {
+      out[j] = v.getBool() ? 1 : 0;  // as numpy reads a boolean (0.22)
     } else if (type == FeatureType::Hashed && v.isObject()) {
       std::string json;
       writeHashed(rt, v, json, 0, r, m.features[j].name);
@@ -318,6 +320,7 @@ jsi::Object makeFloat64Array(jsi::Runtime& rt, size_t n, double*& data, const Ca
 }
 
 jsi::Value labelValue(jsi::Runtime& rt, const Label& c) {
+  if (c.isBool) return jsi::Value(c.number != 0);
   if (c.isNumber) return jsi::Value(c.number);
   return jsi::String::createFromUtf8(rt, c.text);
 }

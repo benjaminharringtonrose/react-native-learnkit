@@ -694,7 +694,7 @@ double score(const Model& m, const double* X, size_t rows, const double* y, cons
             const auto& classes = m.outputClasses[i % k];
             const bool binary =
                 index >= 0 && index < static_cast<double>(classes.size()) &&
-                classes[static_cast<size_t>(index)].isNumber &&
+                (classes[static_cast<size_t>(index)].isNumber || classes[static_cast<size_t>(index)].isBool) &&
                 (classes[static_cast<size_t>(index)].number == 0 || classes[static_cast<size_t>(index)].number == 1);
             if (!binary) {
               fail(

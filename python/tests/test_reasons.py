@@ -13,8 +13,6 @@ PACKAGE = pathlib.Path(__file__).resolve().parents[1] / "learnkit_export"
 # yet" list. Supporting one means taking it off; a new "not_yet" means
 # adding it, which a review should question. When the list is empty, every
 # refusal has a lasting reason.
-BOOLEANS = "Boolean class labels and boolean feature values (encode them as 0/1 or strings)"
-ONE_CLASS = "Classifiers fitted on one class, and one-vs-rest or output-code members that were constant in training"
 XGB_MISSING = "XGBoost with a `missing` value other than NaN"
 CATBOOST_LOSSES = "CatBoost losses beyond those listed above"
 KERNELS = (
@@ -38,18 +36,11 @@ TOKEN_PATTERNS = "Token patterns outside the runtime's subset of `re` (groups, a
 PIPELINE_INIT = "A `Pipeline` as gradient boosting's `init`"
 
 NOT_YET = {
-    ("_export.py", "f\"{type(final).__name__}: output {k}'s classes must be strings or numbers"): BOOLEANS,
-    ("_export.py", 'f"{type(final).__name__}.classes_ must be strings or numbers'): BOOLEANS,
-    ("_export.py", 'f"{type(final).__name__} was fitted on one class'): ONE_CLASS,
-    ("_base.py", 'f"{what} is a boolean'): BOOLEANS,
     ("boosters.py", 'f"{name} with missing={missing!r}'): XGB_MISSING,
     ("catboost.py", 'f"{name} with loss_function {loss!r}'): CATBOOST_LOSSES,
     ("decomposition.py", '"Nystroem(kernel_params=...)'): KERNELS,
     ("ensembles.py", 'f"TransformedTargetRegressor: a {name} on the target'): TARGET_TRANSFORMERS,
     ("ensembles.py", "f\"{owner} estimator {name!r}: a RadiusNeighborsClassifier's outlier_label"): OUTLIER_LABEL,
-    ("ensembles.py", '"AdaBoostClassifier was fitted on one class'): ONE_CLASS,
-    ("ensembles.py", 'f"OneVsRestClassifier: class {name!r} was constant'): ONE_CLASS,
-    ("ensembles.py", 'f"OutputCodeClassifier: code-book column {i} was constant'): ONE_CLASS,
     ("ensembles.py", '"BaggingRegressor fitted on several target columns'): MULTI_OUTPUT,
     ("ensembles.py", '"CalibratedClassifierCV: a fold was fitted without every class'): CALIBRATION_FOLDS,
     ("gaussian_process.py", 'f"{name}: kernel {type(kernel).__name__} is not supported'): KERNELS,
@@ -61,7 +52,6 @@ NOT_YET = {
     ("neighbors.py", 'f"{name}(metric={step.metric!r}) is not supported'): METRICS,
     ("neighbors.py", 'f"{name}(p={p!r})'): METRICS,
     ("neighbors.py", 'f"{name}(metric_params={step.metric_params!r})'): METRICS,
-    ("neighbors.py", 'f"outlier_label {value!r}: boolean labels'): BOOLEANS,
     ("neighbors.py", 'f"{name} fitted on several targets'): MULTI_OUTPUT,
     ("neighbors.py", 'f"{name}(outlier_label={step.outlier_label!r}) with several outputs'): OUTLIER_LABEL,
     ("probabilistic.py", 'f"{name}(kernel_params={step.kernel_params!r})'): KERNELS,

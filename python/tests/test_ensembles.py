@@ -80,9 +80,11 @@ def test_output_code_writes_its_code_book():
     assert len(doc["estimators"]) == 6 and {v for row in doc["code_book"] for v in row} == {-1.0, 1.0}
     nb = build_document(OutputCodeClassifier(GaussianNB(), code_size=2, random_state=3).fit(X, y))["steps"][0]
     assert nb["response"] == "predict_proba" and {v for row in nb["code_book"] for v in row} == {0.0, 1.0}
+    # A column constant in training (0.22): a DummyClassifier with "decision".
     constant = OutputCodeClassifier(GaussianNB(), code_size=2, random_state=0).fit(X, y)
-    with pytest.raises(ExportError, match="was constant in training"):
-        build_document(constant)
+    doc = build_document(constant)
+    dummies = [m["steps"] for m in doc["steps"][0]["estimators"] if m["steps"][0]["type"] == "DummyClassifier"]
+    assert dummies and doc["schema_version"] == 5 and doc["steps"][0]["response"] == "predict_proba"
 
 
 def test_voting_leaves_out_dropped_members_and_their_weights():
@@ -145,7 +147,7 @@ def test_temperature_calibration_document():
         assert "calibrators" not in fold and fold["classes"] == [0, 1, 2]
 
 
-def test_multilabel_one_vs_rest_refuses_a_constant_label():
+def test_multilabel_one_vs_rest_writes_a_constant_label():
     from sklearn.multiclass import OneVsRestClassifier
 
     X, _ = iris_frame()
@@ -153,8 +155,8 @@ def test_multilabel_one_vs_rest_refuses_a_constant_label():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # "Label 1 is present in all training examples"
         model = OneVsRestClassifier(LogisticRegression(max_iter=1000)).fit(X, Y)
-    with pytest.raises(ExportError, match="class '1' was constant in training"):
-        build_document(model)
+    member = build_document(model)["steps"][0]["estimators"][1]  # 0.22
+    assert member["steps"] == [{"type": "DummyClassifier", "proba": [0.0, 1.0], "predict": 1, "decision": 1.0}]
 
 
 def test_transformed_target_writes_numpy_inverses_and_refuses_python_ones():

@@ -82,6 +82,15 @@ def multilabel(n=300, labels=4, seed=3):
     return pd.DataFrame(X, columns=[f"f{i}" for i in range(8)]), Y
 
 
+def multilabel_constant():
+    """multilabel() with a label no row has and one every row has: one-vs-rest
+    fits each such column a _ConstantPredictor."""
+    X, Y = multilabel()
+    Y = Y.copy()
+    Y[:, 1] = 0
+    return X, np.column_stack([Y, np.ones(len(Y), dtype=int)])
+
+
 def tagged():
     """multilabel() with each row's labels as a set of tag names, as a
     MultiLabelBinarizer takes them."""
@@ -249,6 +258,29 @@ def churn(n=400, seed=5):
     )
     y = pd.Series(np.where(score > 0.9, "churn", "stay"), name="label")
     return X, y
+
+
+def flagged():
+    """churn() with boolean columns (on iOS, on a trial) and a boolean target
+    (whether they left): numpy compares booleans as 0 and 1."""
+    X, y = churn()
+    X = X.drop(columns=["user_id"]).assign(
+        ios=X["device"] == "ios", trial=X["plan"].isin(["free"]) & (X["visits"] < 4), spend=X["spend"].fillna(0)
+    )
+    return X, (y == "churn").to_numpy()
+
+
+def one_class():
+    """flagged()'s numbers, every row labelled "stay": a classifier fitted on
+    one class predicts it for every row."""
+    X, y = flagged()
+    return X[["tier", "age", "spend", "visits"]], np.full(len(y), "stay", dtype=object)
+
+
+def flagged_two():
+    """flagged() with a second boolean target: whether they visit often."""
+    X, y = flagged()
+    return X, np.column_stack([y, (X["visits"] > 4).to_numpy()])
 
 
 def churn_three():
@@ -592,6 +624,8 @@ def sample_rows(model, X, extra=None, spread=True):
         scores = model.decision_function
     elif hasattr(model, "predict_joint_log_proba"):
         scores = model.predict_joint_log_proba
+    if scores is not None and len(getattr(model, "classes_", ())) == 1:
+        scores = None  # fitted on one class: predict gives it whatever the scores
     if scores is not None:
         d = np.asarray(scores(rows))
         if d.ndim == 1:

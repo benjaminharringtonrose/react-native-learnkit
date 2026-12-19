@@ -229,6 +229,26 @@ def _stacking_regressor(step):
     return _stacking(step, "regression")
 
 
+def _constant_member(name, est):
+    """scikit-learn's _ConstantPredictor (0.22), a member whose column was
+    constant in training: y_ from decision_function (and predict),
+    [1 - y_, y_] from predict_proba, whatever the row. Written as a
+    DummyClassifier with "decision"."""
+    y = _float(np.asarray(est.y_).reshape(-1)[0], f"estimator {name!r} y_")
+    return {
+        "name": name,
+        "steps": [{"type": "DummyClassifier", "proba": [1 - y, y], "predict": int(y > 0), "decision": y}],
+    }
+
+
+def _binary_response(members):
+    """The score multiclass._predict_binary takes: decision_function when the
+    members have it, else predict_proba's second column. A constant member
+    has both, so the others decide."""
+    fitted = [e for e in members if type(e).__name__ != "_ConstantPredictor"] or members
+    return "decision_function" if hasattr(fitted[0], "decision_function") else "predict_proba"
+
+
 @register("OneVsRestClassifier")
 def _one_vs_rest(step):
     # One binary member per class (one for two classes), each fitted on 0/1.
@@ -239,12 +259,10 @@ def _one_vs_rest(step):
     members = []
     for name, est in zip([str(c) for c in step.classes_], step.estimators_):
         if type(est).__name__ == "_ConstantPredictor":
-            raise ExportError(
-                f"OneVsRestClassifier: class {name!r} was constant in training; it has no model to export",
-                reason="not_yet",
-            )
-        members.append(_nested_pipeline("OneVsRestClassifier", name, est, "classification", 2))
-    response = "decision_function" if hasattr(step.estimators_[0], "decision_function") else "predict_proba"
+            members.append(_constant_member(name, est))
+        else:
+            members.append(_nested_pipeline("OneVsRestClassifier", name, est, "classification", 2))
+    response = _binary_response(step.estimators_)
     doc = {"type": "OneVsRestClassifier", "response": response, "estimators": members}
     # Before 1.8, predict took the last of tied classes (the first since);
     # before 1.7, predict_proba divided a row summing to 0 by 0 (NaN).
@@ -263,13 +281,11 @@ def _output_code(step):
     members = []
     for i, est in enumerate(step.estimators_):
         if type(est).__name__ == "_ConstantPredictor":
-            raise ExportError(
-                f"OutputCodeClassifier: code-book column {i} was constant in training; it has no model to export",
-                reason="not_yet",
-            )
+            members.append(_constant_member(str(i), est))
+            continue
         labels = np.asarray(_unfrozen(est).classes_)
         members.append(_nested_pipeline("OutputCodeClassifier", str(i), est, "classification", 2, labels=labels))
-    response = "decision_function" if hasattr(step.estimators_[0], "decision_function") else "predict_proba"
+    response = _binary_response(step.estimators_)
     code_book = [_floats(row, "OutputCodeClassifier.code_book_") for row in step.code_book_]
     return {"type": "OutputCodeClassifier", "response": response, "code_book": code_book, "estimators": members}
 
@@ -416,7 +432,9 @@ def _adaboost_classifier(step):
     # as "norm" (numpy's own sum).
     classes = np.asarray(step.classes_)
     if len(classes) < 2:
-        raise ExportError("AdaBoostClassifier was fitted on one class; the runtime needs two", reason="not_yet")
+        # As a model's last step, one class is written as a DummyClassifier
+        # (_export.py); an ensemble's member has the ensemble's classes.
+        raise ExportError("AdaBoostClassifier was fitted on one class inside an ensemble", reason="invalid")
     n = len(step.estimators_)
     members = [
         _nested_pipeline("AdaBoostClassifier", str(i), est, "classification", len(classes), labels=classes)

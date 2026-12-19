@@ -72,12 +72,19 @@ def test_ordinal_encoder_codes():
     assert step["unknown_value"] == -1.0 and step["unknown_error"] is False
 
 
-def test_refuses_boolean_categories():
+def test_boolean_categories_are_0_and_1():
+    # 0.22: the app passes true or false (or 1 and 0), which scikit-learn's
+    # encoder also takes as True and False.
     from sklearn.preprocessing import OneHotEncoder
 
-    X = pd.DataFrame({"flag": np.array([True, False, True], dtype=object)})
-    with pytest.raises(ExportError, match="boolean"):
-        build_document(OneHotEncoder().fit(X))
+    for dtype in (object, bool):
+        X = pd.DataFrame({"flag": np.array([True, False, True], dtype=dtype)})
+        enc = OneHotEncoder().fit(X)
+        doc = build_document(enc)
+        assert doc["input"]["features"] == [{"name": "flag", "type": "number"}]
+        assert doc["steps"][0]["categories"] == [[0.0, 1.0]]
+        as_numbers = pd.DataFrame({"flag": np.array([1, 0], dtype=object)})
+        np.testing.assert_array_equal(enc.transform(as_numbers).toarray(), enc.transform(X.iloc[:2]).toarray())
 
 
 def test_unsupported_step_inside_column_transformer():

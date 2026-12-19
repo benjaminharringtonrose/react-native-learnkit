@@ -643,7 +643,9 @@ def _sample(estimator, X, methods, feature_names, features, float32=False):
             out = out.toarray()
         if isinstance(out, list):  # predict_proba of several outputs: each output's, side by side
             out = np.hstack([np.asarray(o, dtype=float) for o in out])
-        if np.asarray(out).dtype == bool:  # MissingIndicator's mask: 0 and 1 in the file
+        # MissingIndicator's mask: 0 and 1 in the file. predict's booleans
+        # are class labels (0.22), kept as they are.
+        if np.asarray(out).dtype == bool and m != "predict":
             out = np.asarray(out, dtype=float)
         outputs[m] = _plain(np.asarray(out))
     return {"inputs": inputs, "outputs": outputs}
@@ -734,8 +736,9 @@ def _each_row(estimator, method, X):
 def _new_options(node):
     """Whether a step uses a 0.22 option that older runtimes would ignore
     (OPTIONS_SCHEMA_VERSION): a text analyzer other than "word",
-    strip_accents, a CatBoost classifier's probability_threshold, or a step
-    fitted on float32 data ("fit_dtype": its sample's tolerance)."""
+    strip_accents, a CatBoost classifier's probability_threshold, a step
+    fitted on float32 data ("fit_dtype": its sample's tolerance), or a
+    DummyClassifier's "decision" (a constant member)."""
     if isinstance(node, dict):
         if node.get("fit_dtype") == "float32" and "type" in node:
             return True
@@ -743,6 +746,8 @@ def _new_options(node):
             return True
         if node.get("type") == "CatBoostClassifier" and "probability_threshold" in node:
             return True
+        if node.get("type") == "DummyClassifier" and "decision" in node:
+            return True  # a constant one-vs-rest or output-code member
         return any(_new_options(v) for v in node.values())
     if isinstance(node, list):
         return any(_new_options(v) for v in node)
@@ -799,14 +804,54 @@ def _classes_per_output(final):
     return list(final.classes_)
 
 
-def _output_classes(final, k, classes):
+# Classifiers whose predict_proba, fitted on one class, isn't one column of 1:
+# two columns (HistGradientBoosting's sigmoid, MLP's logistic output), or an
+# error (LinearDiscriminantAnalysis).
+_ONE_CLASS_NO_PROBA = ("HistGradientBoostingClassifier", "MLPClassifier", "LinearDiscriminantAnalysis")
+
+
+def _one_class(final):
+    """Whether the model's last step is a classifier fitted on one class
+    (with one output), which predicts that class for every row."""
+    classes = getattr(final, "classes_", None)
+    if not is_classifier(final) or classes is None or isinstance(classes, list):
+        return False
+    classes = np.asarray(classes)
+    return classes.ndim == 1 and len(classes) == 1
+
+
+def _constant_classifier(step):
+    """A classifier fitted on one class (0.22), written as the
+    DummyClassifier it amounts to: every runtime runs that step, and its
+    predict and predict_proba are scikit-learn's (the class, and 1)."""
+    return {"type": "DummyClassifier", "proba": [1.0], "predict": 0}
+
+
+def _class_labels(classes, what):
+    """Class labels as the file holds them: strings, numbers, or booleans
+    (0.22, schema_version 5: the app gets true and false), never mixed with
+    the others."""
     classes = _plain(np.asarray(classes))
-    if any(isinstance(c, bool) or not isinstance(c, (str, numbers.Number)) for c in classes):
+    if not all(isinstance(c, (str, numbers.Number)) for c in classes):
+        raise ExportError(f"{what} must be strings, numbers or booleans (got {classes!r})", reason="invalid")
+    booleans = sum(isinstance(c, bool) for c in classes)
+    if booleans not in (0, len(classes)):
         raise ExportError(
-            f"{type(final).__name__}: output {k}'s classes must be strings or numbers (got {classes!r}); "
-            "encode boolean labels as 0/1 or strings", reason="not_yet"
+            f"{what} mixes booleans with other labels (got {classes!r}); the app couldn't tell True from 1",
+            reason="invalid",
         )
     return classes
+
+
+def _output_classes(final, k, classes):
+    return _class_labels(classes, f"{type(final).__name__}: output {k}'s classes")
+
+
+def _boolean_labels(output):
+    """Whether the output's classes are booleans (OPTIONS_SCHEMA_VERSION)."""
+    classes = output.get("classes") or []
+    flat = [c for per in classes for c in per] if classes and isinstance(classes[0], list) else classes
+    return any(isinstance(c, bool) for c in flat)
 
 
 def _metadata(metadata):
@@ -885,11 +930,12 @@ def build_document(
     if not steps:
         raise ExportError("the pipeline has no steps", reason="invalid")
     exported = []
+    one_class = _one_class(steps[-1])
     for index, step in enumerate(steps):
         fn = exporter_for(step)
         if fn is None:
             raise UnsupportedStepError(index, step)
-        exported.append(fn(step))
+        exported.append(_constant_classifier(step) if one_class and index == len(steps) - 1 else fn(step))
     for index, step in enumerate(steps[:-1]):
         # The runtime runs every step but the last as a transformer (a
         # selector such as RFE has its estimator's predict too, but is
@@ -948,6 +994,12 @@ def build_document(
             # XGBClassifier's predict_proba is [1 - margin, margin] here,
             # which XGBoost itself calls unsupported: not offered.
             methods.remove("predict_proba")
+    if one_class:
+        # Written as the constant classifier it is: predict, and predict_proba
+        # where scikit-learn gives one column of 1 and has predict_log_proba
+        # too (the runtime derives it from the DummyClassifier: 0).
+        proba = type(final).__name__ not in _ONE_CLASS_NO_PROBA and hasattr(final, "predict_log_proba")
+        methods = [m for m in methods if m in ("predict", "score") or (proba and m in ("predict_proba",))]
     if type(final).__name__ == "VotingClassifier" and final.voting == "soft" and not final.flatten_transform:
         methods.remove("transform")  # one 2-D array per member, not rows
     targets = 1
@@ -983,25 +1035,19 @@ def build_document(
     if multi_output:
         output["classes"] = [_output_classes(final, k, c) for k, c in enumerate(_classes_per_output(final))]
     elif task == "classification":
-        classes = _plain(final.classes_)
-        if any(isinstance(c, bool) or not isinstance(c, (str, numbers.Number)) for c in classes):
-            raise ExportError(
-                f"{type(final).__name__}.classes_ must be strings or numbers (got {classes!r}); "
-                "boolean labels aren't supported: encode them as 0/1 or strings", reason="not_yet"
-            )
-        if len(classes) < 2:
-            raise ExportError(
-                f"{type(final).__name__} was fitted on one class ({classes[0]!r}); the runtime needs a classifier "
-                "with at least two", reason="not_yet"
-            )
+        classes = _class_labels(final.classes_, f"{type(final).__name__}.classes_")
         if "outlier_label" in exported[-1]:
             # A RadiusNeighborsClassifier's outlier_label that isn't a class
             # (0.22): predict gives it, after the classes.
             label = exported[-1]["outlier_label"]
-            if isinstance(label, str) != isinstance(classes[0], str):
+
+            def kind(c):
+                return bool if isinstance(c, bool) else str if isinstance(c, str) else float
+
+            if kind(label) != kind(classes[0]):
                 raise ExportError(
-                    f"{type(final).__name__}(outlier_label={label!r}) must be of the classes' type (strings or "
-                    "numbers)",
+                    f"{type(final).__name__}(outlier_label={label!r}) must be of the classes' type (strings, "
+                    "numbers or booleans)",
                     reason="invalid",
                 )
             classes = classes + [label]
@@ -1015,7 +1061,7 @@ def build_document(
     doc = {
         "format": FORMAT,
         "schema_version": OPTIONS_SCHEMA_VERSION
-        if _new_options(exported)
+        if _new_options(exported) or _boolean_labels(output)
         else WEIGHTS_SCHEMA_VERSION
         if _weighted_columns(exported)
         else MULTI_OUTPUT_SCHEMA_VERSION

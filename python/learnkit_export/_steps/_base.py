@@ -108,13 +108,14 @@ def _float(value, what):
 
 def _category_value(value, what):
     """A category as the file holds it: a string, a number, or None for a
-    missing value (NaN or None)."""
+    missing value (NaN or None). A boolean is 0 or 1 (0.22), as numpy
+    compares it, and the app passes true, false, 0 or 1."""
     if value is None or _is_nan(value):
         return None
     if isinstance(value, (str, np.str_)):
         return str(value)
     if isinstance(value, (bool, np.bool_)):
-        raise ExportError(f"{what} is a boolean ({value!r}); encode booleans as strings or 0/1", reason="not_yet")
+        return 1.0 if value else 0.0
     if isinstance(value, (numbers.Real, np.number)):
         return _float(value, what)
     raise ExportError(f"{what} must be a string or a number (got {type(value).__name__})", reason="invalid")

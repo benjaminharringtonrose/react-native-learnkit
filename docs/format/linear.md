@@ -121,8 +121,23 @@ in them.
 | --- | --- |
 | `proba` | One per class |
 | `predict` | The index in `classes` of the class `predict` gives |
+| `decision` | Optional (0.22, `schema_version` 5): `decision_function`'s value |
 
-**Methods:** `predict`, `predict_proba` = `proba`.
+**Methods:** `predict`, `predict_proba` = `proba`, and with `decision`,
+`decision_function` = `decision`.
+
+The exporter also writes two things scikit-learn fits as this step (0.22):
+
+- A classifier fitted on one class, as a pipeline's last step: `proba` is
+  `[1]` and `predict` 0. The file offers `predict`, and `predict_proba` where
+  scikit-learn's is one column of 1 and the model has `predict_log_proba`
+  (not for `HistGradientBoostingClassifier`, `MLPClassifier`,
+  `LinearDiscriminantAnalysis` or the neighbour classifiers). Its
+  `decision_function` isn't offered.
+- A `OneVsRestClassifier` or `OutputCodeClassifier` member whose column was
+  constant in training (scikit-learn's `_ConstantPredictor`, value `y`):
+  `proba` `[1 - y, y]`, `predict` 1 where `y > 0`, else 0, and `decision`
+  `y`.
 
 ### `DummyRegressor`
 

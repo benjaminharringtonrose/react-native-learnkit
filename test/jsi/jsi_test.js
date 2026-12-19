@@ -901,6 +901,28 @@ function matrixOf(rows, names) {
       sameInverse(m, want, m.inverseTransform(doc.sample.outputs.transform)),
       name + ': inverseTransform matches scikit-learn');
   });
+  // Booleans (0.22): true and false in a row read as 1 and 0, as numpy reads
+  // them, and boolean class labels come back as true and false.
+  var flagsDoc = fixtureDoc('boolean_labels_logistic');
+  var flags = api.loadModel(flagsDoc);
+  var asBooleans = flagsDoc.sample.inputs.map(function (row) {
+    var out = {};
+    Object.keys(row).forEach(function (k) { out[k] = row[k]; });
+    out.ios = row.ios === 1;
+    out.trial = row.trial === 1;
+    return out;
+  });
+  var flagLabels = flags.predict(asBooleans);
+  check(JSON.stringify(flags.classes) === '[false,true]' && typeof flagLabels[0] === 'boolean',
+    'boolean classes come back as true and false');
+  check(JSON.stringify(flagLabels) === JSON.stringify(flagsDoc.sample.outputs.predict) &&
+    JSON.stringify(flags.predict(flagsDoc.sample.inputs)) === JSON.stringify(flagLabels),
+    'true and false in a row read as 1 and 0');
+  check(flags.selfTest().passed, 'boolean labels: selfTest passes');
+  var oneClass = api.loadModel(fixtureDoc('one_class_tree'));
+  check(JSON.stringify(oneClass.classes) === '["stay"]' &&
+    JSON.stringify(oneClass.predictProba(fixtureDoc('one_class_tree').sample.inputs.slice(0, 2))) === '[[1],[1]]',
+    'a classifier fitted on one class predicts it, with probability 1');
   var scalerDoc = fixtureDoc('standard_scaler');
   var scalerModel = api.loadModel(scalerDoc);
   var scaled = scalerModel.transform(scalerDoc.sample.inputs);

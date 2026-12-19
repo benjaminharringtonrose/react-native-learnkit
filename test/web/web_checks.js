@@ -361,6 +361,30 @@ async function runChecks(api, files, cold) {
   check(churn.predictOne(rows[0]) === churn.predict([rows[0]])[0], 'predictOne');
   var asyncP = await churn.predictProbaAsync(rows);
   check(JSON.stringify(asyncP) === JSON.stringify(p), 'predictProbaAsync gives the sync bits');
+  // Booleans (0.22): true and false in a row read as 1 and 0, and boolean
+  // class labels come back as true and false, sync and async.
+  var flagsDoc = JSON.parse(files.text('fixtures/boolean_labels_logistic.lk.json'));
+  var flags = api.loadModel(files.text('fixtures/boolean_labels_logistic.lk.json'));
+  var asBooleans = flagsDoc.sample.inputs.map(function (row) {
+    var out = {};
+    Object.keys(row).forEach(function (k) { out[k] = row[k]; });
+    out.ios = row.ios === 1;
+    out.trial = row.trial === 1;
+    return out;
+  });
+  var flagLabels = flags.predict(asBooleans);
+  check(JSON.stringify(flags.classes) === '[false,true]' && typeof flagLabels[0] === 'boolean',
+    'boolean classes come back as true and false');
+  check(JSON.stringify(flagLabels) === JSON.stringify(flagsDoc.sample.outputs.predict) &&
+    JSON.stringify(flags.predict(flagsDoc.sample.inputs)) === JSON.stringify(flagLabels),
+    'true and false in a row read as 1 and 0');
+  check(JSON.stringify(await flags.predictAsync(asBooleans)) === JSON.stringify(flagLabels),
+    'predictAsync reads booleans as the sync call does');
+  var oneClass = api.loadModel(files.text('fixtures/one_class_tree.lk.json'));
+  check(JSON.stringify(oneClass.classes) === '["stay"]' &&
+    JSON.stringify(oneClass.predictProba(
+      JSON.parse(files.text('fixtures/one_class_tree.lk.json')).sample.inputs.slice(0, 2))) === '[[1],[1]]',
+    'a classifier fitted on one class predicts it, with probability 1');
   // FeatureHasher (0.20): hashed features read by the web's reader (and the
   // worker's) give scikit-learn's bits; what isn't an object or array is
   // refused, as the bindings refuse it.

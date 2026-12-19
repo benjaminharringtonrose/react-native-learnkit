@@ -858,33 +858,47 @@ class LinearClassifier : public LinearModel {
 
 // The Dummy models' deterministic strategies: the same answer for every row,
 // whatever its values (scikit-learn doesn't check them). DummyClassifier:
-// "proba": [n_classes], "predict": the index of the class predict gives.
-// DummyRegressor: "constant": number.
+// "proba": [n_classes], "predict": the index of the class predict gives, and
+// optionally (0.22) "decision": decision_function's value, for scikit-learn's
+// _ConstantPredictor (a one-vs-rest or output-code member whose column was
+// constant in training: y_ for decision_function, [1 - y_, y_] for
+// predict_proba). DummyRegressor: "constant": number.
 class DummyClassifier : public Estimator {
  public:
   explicit DummyClassifier(const StepInput& in) : Estimator(in) {
     proba_ = numbersOf(member(in.json, "proba", in.path), in.path + "proba", in.numClasses, "classes has");
     predict_ = static_cast<size_t>(wholeNumber(number(in.json, "predict", in.path), in.path + "predict", 0,
                                                static_cast<int64_t>(in.numClasses) - 1));
+    if (in.json.find("decision")) {
+      decision_ = number(in.json, "decision", in.path);
+      if (!std::isfinite(decision_)) fail("'" + in.path + "decision' must be a finite number");
+      hasDecision_ = true;
+    }
   }
 
   bool acceptsMissing() const override { return true; }
   bool acceptsInfinite() const override { return true; }
   bool isClassifier() const override { return true; }
-  bool supports(Method m) const override { return m == Method::Predict || m == Method::PredictProba; }
+  bool supports(Method m) const override {
+    return m == Method::Predict || m == Method::PredictProba || (m == Method::DecisionFunction && hasDecision_);
+  }
   size_t width(Method m) const override { return m == Method::PredictProba ? proba_.size() : 1; }
   void compute(Method m, const double*, double* out) const override {
     if (m == Method::PredictProba) {
       std::copy(proba_.begin(), proba_.end(), out);
+    } else if (m == Method::DecisionFunction) {
+      out[0] = decision_;
     } else {
       out[0] = static_cast<double>(predict_);
     }
   }
-  double magnitude(const double*) const override { return 1; }
+  double magnitude(const double*) const override { return std::fmax(1, std::fabs(decision_)); }
 
  private:
   std::vector<double> proba_;
   size_t predict_ = 0;
+  double decision_ = 0;
+  bool hasDecision_ = false;
 };
 
 class DummyRegressor : public Estimator {
