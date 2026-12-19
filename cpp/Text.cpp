@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
+#include <stdexcept>
+#include <string>
 
 #include "UnicodeTables.h"
 
@@ -193,6 +195,306 @@ std::u32string stripAccents(std::u32string_view s, Accents mode, int u) {
     } else {
       keep(c);
     }
+  }
+  return out;
+}
+
+bool isDigit(char32_t c, int u) {
+  return inRanges(unicode::kDigit, c, u);
+}
+
+namespace {
+
+constexpr unsigned kCatWord = 1, kCatNotWord = 2, kCatDigit = 4, kCatNotDigit = 8, kCatSpace = 16, kCatNotSpace = 32;
+constexpr size_t kNone = static_cast<size_t>(-1);
+
+[[noreturn]] void refuse(const std::string& why) { throw std::runtime_error(why); }
+
+std::string shown(char32_t c) { return encodeUtf8(std::u32string(1, c)); }
+
+// Reads a token pattern (TokenPattern in Text.h). Anything outside the
+// subset is refused, including what Python reads in a way that is easy to
+// get wrong (a `]` or `{` as a literal, `--` in a set).
+class PatternParser {
+ public:
+  explicit PatternParser(std::u32string p) : p_(std::move(p)) {}
+
+  void parse(std::vector<TokenPattern::Item>& items, std::vector<std::pair<size_t, size_t>>& alternatives) {
+    if (p_.compare(0, 4, U"(?u)") == 0) i_ = 4;
+    size_t begin = items.size();
+    size_t least = 0;  // the shortest match of the alternative so far
+    const auto close = [&] {
+      if (least == 0) refuse("an alternative can match an empty string");
+      alternatives.emplace_back(begin, items.size());
+      begin = items.size();
+      least = 0;
+    };
+    while (i_ < p_.size()) {
+      const char32_t c = p_[i_++];
+      if (c == U'|') {
+        close();
+        continue;
+      }
+      TokenPattern::Item item;
+      if (c == U'\\' && i_ < p_.size() && p_[i_] == U'b') {
+        ++i_;
+        item.boundary = true;
+        item.min = item.max = 0;
+        if (i_ < p_.size() && isQuantifier(p_[i_])) refuse("\\b can't be repeated");
+      } else {
+        atom(c, item);
+        quantifier(item);
+        least += item.min;
+      }
+      items.push_back(std::move(item));
+      if (items.size() > TokenPattern::kMaxItems) {
+        refuse("it has more than " + std::to_string(TokenPattern::kMaxItems) + " parts");
+      }
+    }
+    close();
+  }
+
+ private:
+  static bool isQuantifier(char32_t c) { return c == U'*' || c == U'+' || c == U'?' || c == U'{'; }
+
+  // An escape after `\`: a category (into `categories`) or a literal.
+  // Returns true for a literal, written to `literal`.
+  bool escape(bool inSet, unsigned& categories, char32_t& literal) {
+    if (i_ >= p_.size()) refuse("it ends with a backslash");
+    const char32_t e = p_[i_++];
+    switch (e) {
+      case U'w': categories |= kCatWord; return false;
+      case U'W': categories |= kCatNotWord; return false;
+      case U'd': categories |= kCatDigit; return false;
+      case U'D': categories |= kCatNotDigit; return false;
+      case U's': categories |= kCatSpace; return false;
+      case U'S': categories |= kCatNotSpace; return false;
+      case U't': literal = U'\t'; return true;
+      case U'n': literal = U'\n'; return true;
+      case U'r': literal = U'\r'; return true;
+      case U'f': literal = U'\f'; return true;
+      case U'v': literal = U'\v'; return true;
+      default: break;
+    }
+    const bool asciiPunct = e > 0x20 && e < 0x7F && !(e >= U'0' && e <= U'9') && !(e >= U'a' && e <= U'z') &&
+                            !(e >= U'A' && e <= U'Z');
+    if (!asciiPunct && e != U' ') {
+      refuse("the escape \\" + shown(e) + (inSet ? " in a set" : "") + " isn't supported");
+    }
+    literal = e;
+    return true;
+  }
+
+  void atom(char32_t c, TokenPattern::Item& item) {
+    switch (c) {
+      case U'.': item.any = true; return;
+      case U'[': set(item); return;
+      case U'\\': {
+        char32_t literal = 0;
+        if (escape(false, item.categories, literal)) item.ranges.emplace_back(literal, literal);
+        return;
+      }
+      case U'(': refuse("groups and inline flags aren't supported (only a leading (?u))");
+      case U'^':
+      case U'$': refuse("anchors (^, $) aren't supported");
+      case U'*':
+      case U'+':
+      case U'?':
+      case U'{': refuse("a repeat (" + shown(c) + ") must follow something to repeat");
+      case U')':
+      case U'}':
+      case U']': refuse("a lone " + shown(c) + " must be escaped");
+      default: item.ranges.emplace_back(c, c); return;
+    }
+  }
+
+  // A set, after its `[`.
+  void set(TokenPattern::Item& item) {
+    if (i_ < p_.size() && p_[i_] == U'^') {
+      item.negate = true;
+      ++i_;
+    }
+    if (i_ < p_.size() && p_[i_] == U']') refuse("a set can't start with ]; escape it");
+    bool first = true;
+    for (;;) {
+      if (i_ >= p_.size()) refuse("a set has no closing ]");
+      char32_t c = p_[i_++];
+      if (c == U']') break;
+      if (c == U'[') refuse("a [ inside a set must be escaped");
+      if ((c == U'-' || c == U'&' || c == U'~' || c == U'|') && i_ < p_.size() && p_[i_] == c) {
+        refuse("a set can't hold " + shown(c) + shown(c));
+      }
+      const bool lastBeforeClose = i_ < p_.size() && p_[i_] == U']';
+      if (c == U'-' && !first && !lastBeforeClose) refuse("a - inside a set must be first, last or a range");
+      first = false;
+      char32_t low = c;
+      if (c == U'\\') {
+        unsigned categories = 0;
+        if (i_ < p_.size() && p_[i_] == U'b') refuse("\\b in a set isn't supported");
+        if (!escape(true, categories, low)) {
+          item.categories |= categories;
+          if (i_ + 1 < p_.size() && p_[i_] == U'-' && p_[i_ + 1] != U']') refuse("a range can't start at a class");
+          continue;
+        }
+      }
+      if (i_ + 1 < p_.size() && p_[i_] == U'-' && p_[i_ + 1] != U']') {
+        i_ += 1;
+        char32_t high = p_[i_++];
+        if (high == U'[') refuse("a [ inside a set must be escaped");
+        if (high == U'-') refuse("a set can't hold --");  // a future Python may read it as set difference
+        if (high == U'\\') {
+          unsigned categories = 0;
+          if (i_ < p_.size() && p_[i_] == U'b') refuse("\\b in a set isn't supported");
+          if (!escape(true, categories, high)) refuse("a range can't end at a class");
+        }
+        if (high < low) refuse("the range " + shown(low) + "-" + shown(high) + " is backwards");
+        if (i_ + 1 < p_.size() && p_[i_] == U'-' && p_[i_ + 1] != U']') refuse("a - after a range must be escaped");
+        item.ranges.emplace_back(low, high);
+      } else {
+        item.ranges.emplace_back(low, low);
+      }
+    }
+  }
+
+  size_t number() {
+    size_t n = 0;
+    size_t digits = 0;
+    while (i_ < p_.size() && p_[i_] >= U'0' && p_[i_] <= U'9') {
+      n = n * 10 + (p_[i_++] - U'0');
+      if (++digits > 4 || n > TokenPattern::kMaxCount) {
+        refuse("a repeat count is over " + std::to_string(TokenPattern::kMaxCount));
+      }
+    }
+    return digits ? n : kNone;
+  }
+
+  void quantifier(TokenPattern::Item& item) {
+    if (i_ >= p_.size()) return;
+    const char32_t q = p_[i_];
+    if (q == U'*') {
+      item.min = 0, item.max = kNone;
+    } else if (q == U'+') {
+      item.min = 1, item.max = kNone;
+    } else if (q == U'?') {
+      item.min = 0, item.max = 1;
+    } else if (q == U'{') {
+      ++i_;
+      const size_t low = number();
+      size_t high = low;
+      if (i_ < p_.size() && p_[i_] == U',') {
+        ++i_;
+        high = number();
+        if (low == kNone && high == kNone) refuse("a repeat needs a bound: {m,}, {,n} or {m,n}");
+      } else if (low == kNone) {
+        refuse("a { must be escaped unless it starts a repeat");
+      }
+      if (i_ >= p_.size() || p_[i_] != U'}') refuse("a { must be escaped unless it starts a repeat");
+      item.min = low == kNone ? 0 : low;
+      item.max = high;
+      if (high != kNone && high < item.min) refuse("a repeat's bounds are backwards");
+    } else {
+      return;
+    }
+    ++i_;
+    if (i_ < p_.size() && isQuantifier(p_[i_])) refuse("lazy, possessive or repeated repeats aren't supported");
+  }
+
+  std::u32string p_;
+  size_t i_ = 0;
+};
+
+bool inSet(const TokenPattern::Item& it, char32_t c, int u) {
+  if (it.any) return c != U'\n';
+  bool m = false;
+  for (const auto& r : it.ranges) {
+    if (c >= r.first && c <= r.second) {
+      m = true;
+      break;
+    }
+  }
+  if (!m && it.categories) {
+    const unsigned k = it.categories;
+    if (k & (kCatWord | kCatNotWord)) {
+      const bool w = isWord(c, u);
+      m = ((k & kCatWord) && w) || ((k & kCatNotWord) && !w);
+    }
+    if (!m && (k & (kCatDigit | kCatNotDigit))) {
+      const bool d = isDigit(c, u);
+      m = ((k & kCatDigit) && d) || ((k & kCatNotDigit) && !d);
+    }
+    if (!m && (k & (kCatSpace | kCatNotSpace))) {
+      const bool sp = isSpace(c, u);
+      m = ((k & kCatSpace) && sp) || ((k & kCatNotSpace) && !sp);
+    }
+  }
+  return it.negate ? !m : m;
+}
+
+// re's backtracking for one text: the end of the first match of items
+// [k, end) from p, trying the longest repeat first, or kNone. A state that
+// failed fails again (a match depends on nothing but k and p), so it is
+// remembered and each fails once.
+struct Matcher {
+  const std::vector<TokenPattern::Item>& items;
+  std::u32string_view s;
+  int u;
+  std::vector<char> word;
+  std::vector<bool> failed;
+
+  bool boundary(size_t p) const {
+    const bool before = p > 0 && word[p - 1];
+    const bool after = p < s.size() && word[p];
+    return before != after;
+  }
+
+  size_t run(size_t k, size_t end, size_t p) {
+    if (k == end) return p;
+    const size_t key = k * (s.size() + 1) + p;
+    if (failed[key]) return kNone;
+    const TokenPattern::Item& it = items[k];
+    size_t r = kNone;
+    if (it.boundary) {
+      if (boundary(p)) r = run(k + 1, end, p);
+    } else {
+      size_t count = 0;
+      while (count < it.max && p + count < s.size() && inSet(it, s[p + count], u)) ++count;
+      if (count >= it.min) {
+        for (size_t j = count + 1; j-- > it.min;) {
+          r = run(k + 1, end, p + j);
+          if (r != kNone) break;
+        }
+      }
+    }
+    if (r == kNone) failed[key] = true;
+    return r;
+  }
+};
+
+}  // namespace
+
+TokenPattern::TokenPattern(std::string_view pattern) {
+  std::u32string p = decodeUtf8(pattern);
+  if (p.size() > kMaxLength) refuse("it is longer than " + std::to_string(kMaxLength) + " characters");
+  PatternParser(std::move(p)).parse(items_, alternatives_);
+}
+
+std::vector<std::u32string> TokenPattern::findall(std::u32string_view s, int u) const {
+  Matcher m{items_, s, u, std::vector<char>(s.size()), std::vector<bool>(items_.size() * (s.size() + 1))};
+  for (size_t i = 0; i < s.size(); ++i) m.word[i] = isWord(s[i], u);
+  std::vector<std::u32string> out;
+  size_t p = 0;
+  while (p < s.size()) {
+    size_t e = kNone;
+    for (const auto& [begin, end] : alternatives_) {
+      e = m.run(begin, end, p);
+      if (e != kNone) break;
+    }
+    if (e == kNone) {
+      ++p;
+      continue;
+    }
+    out.emplace_back(s.substr(p, e - p));  // every alternative takes a character at least
+    p = e;
   }
   return out;
 }

@@ -10,6 +10,11 @@
 - Text vectorizers with `strip_accents="unicode"` or `"ascii"`, with either analyzer, from
   Unicode decomposition tables per Unicode version (as for lowercasing). Also
   `schema_version` 5.
+- Other `token_pattern`s: any in a subset of Python's `re` (`\b`, literals, `.`, `\w`
+  `\d` `\s` and their negations, sets with ranges, greedy repeats, alternatives), matched
+  as `re.findall` does, by the Unicode version of the exporting Python (`\d` has a table of
+  its own now). Groups, anchors and lazy repeats are refused by name, on both sides. Older
+  runtimes refuse these patterns by name, so the file keeps its `schema_version`.
 
 ## 0.21.0
 

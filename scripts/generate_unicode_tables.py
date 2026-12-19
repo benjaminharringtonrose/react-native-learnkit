@@ -3,6 +3,7 @@ vectorizers depend on, as each Python that can run them applies them.
 
 - Word characters: what `\\w` matches in Python's `re` (the default
   token_pattern is `(?u)\\b\\w\\w+\\b`).
+- Digits: what `\\d` matches in Python's `re` (token patterns, 0.22).
 - Whitespace: what `\\s` matches in Python's `re`, which is also what
   `str.isspace()` and `str.split()` take (the probe checks they agree): the
   character analyzers collapse runs of it (`\\s\\s+`) and `char_wb` splits
@@ -45,17 +46,19 @@ PROBE = r'''
 import json, re, sys, unicodedata
 W = re.compile(r"\w")
 S = re.compile(r"\s")
+D = re.compile(r"\d")
 def cased(c):
     return (c + "Σ").lower()[-1] == "ς"
 def ignorable(c):
     return not cased(c) and ("A" + c + "Σ").lower()[-1] == "ς"
-out = {"unicode": unicodedata.unidata_version, "word": [], "space": [], "cased": [], "ignorable": [], "lower": {},
+out = {"unicode": unicodedata.unidata_version, "word": [], "digit": [], "space": [], "cased": [], "ignorable": [], "lower": {},
        "combining": [], "strip": {}}
 for cp in range(sys.maxunicode + 1):
     if 0xD800 <= cp <= 0xDFFF:
         continue
     c = chr(cp)
     if W.match(c): out["word"].append(cp)
+    if D.match(c): out["digit"].append(cp)
     if bool(S.match(c)) != c.isspace() or c.isspace() != (len(("a" + c + "b").split()) == 2):
         raise SystemExit(f"U+{cp:04X}: re's \\s, str.isspace() and str.split() disagree")
     if S.match(c): out["space"].append(cp)
@@ -130,6 +133,7 @@ def main():
 
     word = ranges(spans([set(f["word"]) for f in found], "word"))
     space = ranges(spans([set(f["space"]) for f in found], "space"))
+    digit = ranges(spans([set(f["digit"]) for f in found], "digit"))
     cased = ranges(spans([set(f["cased"]) for f in found], "cased"))
     ignorable = ranges(spans([set(f["ignorable"]) for f in found], "case-ignorable"))
 
@@ -174,6 +178,8 @@ def main():
     print()
     print("// What \\w matches in Python's re.")
     emit_ranges("kWord", word, len(versions))
+    print("// What \\d matches in Python's re.")
+    emit_ranges("kDigit", digit, len(versions))
     print("// What \\s matches in Python's re (also str.isspace() and str.split()).")
     emit_ranges("kSpace", space, len(versions))
     print("// Case-ignorable (skipped by the final sigma rule).")

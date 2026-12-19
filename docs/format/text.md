@@ -19,7 +19,7 @@ are under [Steps](../model-format.md#steps).
 | `analyzer` | Optional (0.22, `schema_version` 5): `"word"` (when absent), `"char"` or `"char_wb"` |
 | `lowercase` | — |
 | `strip_accents` | Optional (0.22, `schema_version` 5): `null` (when absent), `"unicode"` or `"ascii"` |
-| `token_pattern` | `"(?u)\\b\\w\\w+\\b"`, the default, or `"(?u)\\b\\w+\\b"`, with or without `(?u)`; words only |
+| `token_pattern` | The pattern as scikit-learn has it, from the subset under [Token patterns](#token-patterns); words only |
 | `ngram_range` | `[min_n, max_n]`, 1 to 32 |
 | `stop_words` | The list `get_stop_words()` gives, or `null`; words only (absent or `null` for characters) |
 | `binary` | — |
@@ -34,6 +34,27 @@ the vocabulary adds 1 to its column; `binary` sets every count above 0 to 1. Cou
 `unicode_version`: `"unicode"` keeps the characters of the text's NFKD that aren't combining
 (`unicodedata.combining`), `"ascii"` keeps its ASCII characters, as `strip_accents_unicode` and
 `strip_accents_ascii` do.
+
+#### Token patterns
+
+The default `"(?u)\\b\\w\\w+\\b"` and `"(?u)\\b\\w+\\b"` (with or without `(?u)`) run in every
+version. From 0.22 a pattern may be anything in this subset of Python's `re`, matched as
+`re.findall` does (alternatives in order at each position, each repeat longest first and
+backtracking), by the file's `unicode_version`:
+
+- an optional leading `(?u)` (Python 3's default for a text pattern);
+- alternatives separated by `|`, each a sequence of `\b` and atoms;
+- an atom: a literal character, `.` (anything but a newline), `\w`, `\W`, `\d`, `\D`, `\s`, `\S`,
+  an escaped ASCII punctuation character or space, `\t`, `\n`, `\r`, `\f`, `\v`, or a set `[...]` or
+  `[^...]` of those (but `.`) and ranges `a-z`;
+- each atom optionally repeated, greedily: `*`, `+`, `?`, `{m}`, `{m,}`, `{,n}`, `{m,n}`, with
+  counts up to 1000.
+
+Anything else is refused: groups, inline flags but a leading `(?u)`, anchors, lazy or possessive
+repeats, other escapes, an alternative that can match the empty string, a set that starts with
+`]`, holds `[` or a doubled `-`, `&`, `~` or `|`, or has a `-` that is neither first, last nor a
+range. A pattern is at most 512 characters and 32 atoms and `\b`s. A runtime before 0.22 refuses
+such a pattern by name, so the file keeps its `schema_version`.
 
 With `"char"` or `"char_wb"` the text is lowercased (if `lowercase`), then each run of two or more
 whitespace characters (`\s`, by the file's `unicode_version`) becomes one space; a lone tab or
@@ -90,6 +111,6 @@ it is. Exact without `sublinear_tf` and with `"l1"` or `null`.
 
 
 The exporter refuses what the runtime can't repeat: a custom `analyzer`,
-`preprocessor`, `tokenizer` or `strip_accents` function, and other
-token patterns. `max_df`, `min_df` and `max_features` only shape the
+`preprocessor`, `tokenizer` or `strip_accents` function, and token
+patterns outside the subset above. `max_df`, `min_df` and `max_features` only shape the
 vocabulary at fit time, so they need nothing at run time.

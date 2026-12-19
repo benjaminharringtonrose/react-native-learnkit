@@ -90,6 +90,20 @@ def add_fixtures(add):
         make_pipeline(HashingVectorizer(strip_accents="ascii", alternate_sign=False, n_features=2**10),
                       MultinomialNB()),
         messages(), extra=accented_text)
+    # 0.22: other token patterns, a subset of re (TokenPattern in cpp/Text.h):
+    # whitespace-separated tokens, letters only, words with punctuation as
+    # tokens of their own, hashtags.
+    add("count_pattern_nonspace_transform", CountVectorizer(token_pattern=r"\S+", lowercase=False), messages(),
+        extra=spaced_text)
+    add("tfidf_pattern_letters_logistic",
+        make_pipeline(TfidfVectorizer(token_pattern=r"(?u)\b[^\d\W]{2,}\b", ngram_range=(1, 2)),
+                      LogisticRegression(max_iter=1000)),
+        messages(), extra=accented_text)
+    add("count_pattern_punctuation_nb",
+        make_pipeline(CountVectorizer(token_pattern=r"\w+|[^\w\s]"), MultinomialNB()), messages(), extra=spaced_text)
+    add("hashing_pattern_tags_transform",
+        HashingVectorizer(token_pattern=r"[#@]?\w+'?\w*", n_features=2**8, strip_accents="ascii"), messages(),
+        extra=spaced_text)
     add("hashing_char_wb_svc",
         make_pipeline(HashingVectorizer(analyzer="char_wb", ngram_range=(1, 3), n_features=2**10),
                       LinearSVC(random_state=0)),

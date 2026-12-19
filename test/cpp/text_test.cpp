@@ -123,6 +123,49 @@ void testText(const std::string& formatDir) {
   check(bad == 0, std::to_string(bad) + " text cases differ from Python");
   check(cases.size() > 3000 && olderChecked > 20, "text cases found, older versions included");
 
+  // Token patterns (0.22): re.findall of each on the first cases' text, as it is.
+  std::vector<text::TokenPattern> patterns;
+  for (size_t k = 0; k < doc["patterns"].size(); ++k) {
+    try {
+      patterns.emplace_back(doc["patterns"].at(k).string());
+    } catch (const std::exception& e) {
+      check(false, "token pattern '" + doc["patterns"].at(k).string() + "' refused: " + e.what());
+      return;
+    }
+  }
+  size_t tokenBad = 0, tokenChecked = 0;
+  for (int u = 0; u < static_cast<int>(versions.size()); ++u) {
+    for (size_t i = 0; i < cases.size(); ++i) {
+      const Value& c = cases.at(i);
+      if (!c.find("tokens")) continue;
+      const Value* older = c.find("older") ? c["older"].find(versions[u]) : nullptr;
+      const Value& tokens = older && older->find("tokens") ? (*older)["tokens"] : c["tokens"];
+      const std::u32string input = text::decodeUtf8(c["text"].string());
+      for (size_t k = 0; k < patterns.size(); ++k) {
+        ++tokenChecked;
+        if (!same(patterns[k].findall(input, u), tokens.at(k)) && tokenBad++ < 5) {
+          std::printf("  text case %zu, Unicode %s: pattern '%s' differs\n", i, versions[u].c_str(),
+                      doc["patterns"].at(k).string().c_str());
+        }
+      }
+    }
+  }
+  check(tokenBad == 0 && tokenChecked > 100000,
+        std::to_string(tokenBad) + " of " + std::to_string(tokenChecked) + " token pattern matches differ from Python");
+  for (size_t k = 0; k < doc["refused"].size(); ++k) {
+    const std::string p = doc["refused"].at(k).string();
+    bool threw = false;
+    try {
+      text::TokenPattern{p};
+    } catch (const std::runtime_error&) {
+      threw = true;
+    }
+    check(threw, "token pattern '" + p + "' refused");
+  }
+  // A pattern that backtracks a lot in re stays polynomial here.
+  const text::TokenPattern slow("\\w*\\w*\\w*\\w*\\w*\\w*\\w*\\w*x");
+  check(slow.findall(std::u32string(3000, U'a'), 4).empty(), "a backtracking pattern on a long word");
+
   // Bytes that aren't UTF-8 become U+FFFD, which splits words.
   const std::u32string broken =
       text::decodeUtf8(std::string("ab\xff"
@@ -208,6 +251,12 @@ void testVectorizer() {
         "char: a lone tab stays a tab; the token pattern isn't read");
   check(sameValues(counts(vocab + ", \"analyzer\": \"word\", \"ngram_range\": [1, 1]", text), {3, 2, 1, 0, 0}),
         "analyzer \"word\" is the default");
+  // Other token patterns (0.22): \S+ keeps the punctuation, so "cat," isn't "cat".
+  check(sameValues(counts(vocab + ", \"ngram_range\": [1, 2], \"token_pattern\": \"\\\\S+\"", text), {3, 0, 0, 0, 0}),
+        "token pattern \\S+: punctuation stays on the words");
+  check(sameValues(counts(vocab + ", \"ngram_range\": [1, 1], \"token_pattern\": \"[a-z]{3}|\\\\w\"", "the cat's"),
+                   {1, 1, 0, 0, 0}),
+        "token pattern with alternatives");
   // strip_accents (0.22), after lowercasing: "Café" lowers to "café", then "unicode" gives "cafe";
   // "ascii" also drops what has no ASCII form ("Σ" lowers to "σ", which goes).
   const std::string accented = "\"vocabulary\": [\"cafe\", \"café\", \"a\"]";
@@ -228,8 +277,8 @@ void testVectorizer() {
   refused(vocab + ngrams + ", \"unicode_version\": \"17.0.0\"",
           "'steps[0].unicode_version' is '17.0.0', but this runtime knows Unicode 13.0.0 to 16.0.0",
           "an unknown Unicode version");
-  refused(vocab + ngrams + ", \"token_pattern\": \"\\\\w+\"", "'steps[0].token_pattern' is '\\w+'",
-          "another token pattern");
+  refused(vocab + ngrams + ", \"token_pattern\": \"(\\\\w+)\"",
+          "'steps[0].token_pattern' is '(\\w+)', which this runtime can't run: groups", "a token pattern with a group");
   refused(vocab + ", \"ngram_range\": [2, 1]", "min_n <= max_n", "ngram_range backwards");
   refused(vocab + ", \"ngram_range\": [0, 1]", "ngram_range", "ngram_range from 0");
   refused(vocab + ", \"ngram_range\": [1, 33]", "ngram_range", "ngram_range past 32");
