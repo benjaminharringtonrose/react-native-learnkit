@@ -4,7 +4,7 @@ categories, text, dicts or hashed samples, read from the first steps."""
 import numpy as np
 from ..errors import ExportError
 from ._base import _category_value, _column_kind, _is_nan
-from .catboost import catboost_categorical
+from .catboost import CATBOOST, catboost_categorical
 from .ensembles import ENSEMBLES, ensemble_members
 from .pipelines import _column_transformer_branches, _feature_union_branches, flatten
 from .preprocessing import SELECTORS, selector_support
@@ -70,7 +70,7 @@ def input_kinds(step, after=()):
         return ["hashed"]
     if name == "DictVectorizer":
         return dict_keys(step)[1]
-    if name in ("CatBoostClassifier", "CatBoostRegressor"):
+    if name in CATBOOST:
         # A categorical feature is a string in the app: CatBoost hashes its
         # text (a whole number as its digits).
         categorical = set(catboost_categorical(step))

@@ -277,8 +277,17 @@ void testCatBoost() {
              "names column 0 a second time", "CatBoost: two features on one column");
   throwsWith([] { load(catboostJson("\"flat_feature_index\": 1", "\"flat_feature_index\": 5")); },
              "flat_feature_index' must be a whole number from 0 to 1", "CatBoost: a column past the features");
-  throwsWith([] { load(catboostJson("", "", "YetiRank")); },
-             "loss' is 'YetiRank', which isn't a regressor's loss this runtime knows", "CatBoost: a ranking loss");
+  // A ranking loss (0.22) loads as CatBoostRanker: the raw score, and no score method.
+  auto ranker = load(catboostJson("", "", "YetiRank"));
+  check(ranker->methods == std::vector<std::string>{"predict", "decision_function", "apply"} &&
+            sameValues(runRows(*ranker, Method::Predict, {0.25, y}), {11.25}),
+        "CatBoost: a ranking loss loads as a ranker, without score");
+  throwsWith([] { load(catboostJson("", "", "YetiRankish")); },
+             "loss' is 'YetiRankish', which isn't a regressor's loss this runtime knows", "CatBoost: an unknown loss");
+  throwsWith([] { pipeline(1, "[{\"type\": \"CatBoostRanker\", \"loss\": \"RMSE\", \"model\": {}}]",
+                        "{\"task\": \"regression\", \"methods\": [\"predict\"]}"); },
+             "'steps[0].loss' is 'RMSE', which isn't a ranking loss this runtime knows (YetiRank,",
+             "CatBoostRanker with a regressor's loss");
   throwsWith([] { load(catboostJson("\"params\"", "\"other\"")); }, "CatBoost model: can't tell its loss function",
              "CatBoost JSON without its parameters");
   throwsWith([] { load(catboostJson("\"scale_and_bias\": [1, [10]]", "\"scale_and_bias\": [1, 10]")); },

@@ -63,6 +63,16 @@ softmax (`multiclass`), `exp(s)` (`poisson`, `gamma`, `tweedie`), `sign(s) * s^2
 (`raw_score=True`), one per output. `apply`: per tree, the number of the leaf it reaches, as
 LightGBM numbers leaves (`pred_leaf=True`).
 
+### `XGBRanker`, `LGBMRanker`
+
+- the fields of `XGBRegressor` and `LGBMRegressor`, with a ranking objective: `rank:ndcg`,
+  `rank:pairwise` or `rank:map` for XGBoost, `lambdarank` or `rank_xendcg` for LightGBM
+
+**Output:** as the regressor's, from 0.22: no transform follows the trees, so `predict` and
+`decision_function` are both the raw score, one per row; `apply` as the regressor's. The file's task
+is `regression`, without `score`: a ranker's own `score` is a ranking metric over query groups,
+which the rows of a call don't carry.
+
 
 Both match scikit-learn's wrappers exactly. Both take missing values (NaN)
 and infinities, as the libraries do. `scale` is `|base margin| + sum |leaf|`
@@ -132,6 +142,16 @@ for `Logloss`, `CrossEntropy` and each class of `MultiClassOneVsAll` (not normal
 the softmax for `MultiClass`. `decision_function`: the raw scores
 (`prediction_type="RawFormulaVal"`). `apply` (symmetric trees only): each tree's leaf index,
 `calc_leaf_indexes`.
+
+### `CatBoostRanker`
+
+- the fields of `CatBoostRegressor`, with a ranking `loss`: `YetiRank`, `YetiRankPairwise`,
+  `PairLogit`, `PairLogitPairwise`, `QueryRMSE`, `QuerySoftMax`, `LambdaMart` or `StochasticRank`
+
+**Output:** from 0.22, the raw score for every loss: `predict` and `decision_function` are both
+`CatBoostRanker.predict` (`RawFormulaVal`), `apply` as the regressor's. The task is `regression`,
+without `score` (`CatBoostRanker.score` is NDCG over query groups). CatBoost's own JSON with a
+ranking loss loads as a `CatBoostRanker`.
 
 
 A categorical feature's value is text. Its hash is the low 32 bits of

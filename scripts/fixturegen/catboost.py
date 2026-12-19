@@ -1,5 +1,6 @@
 """CatBoost, from its own JSON model."""
 
+import numpy as np
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 try:
@@ -9,7 +10,7 @@ except Exception:
 
 from .data import (
     cancer_named, catboost_churn, catboost_unseen, churn, churn_regression, churn_three, diabetes,
-    diabetes_missing, iris, iris_named, shop_sales, shop_unseen, two_targets, with_missing, with_nan,
+    diabetes_missing, iris, iris_named, ranking, shop_sales, shop_unseen, two_targets, with_missing, with_nan,
 )
 
 
@@ -35,6 +36,19 @@ def add_fixtures(add):
             diabetes())
         add("catboost_two_targets", catboost.CatBoostRegressor(loss_function="MultiRMSE", **cb), two_targets(),
             extra=with_nan)
+        # CatBoostRanker (0.22): predict is the raw score for every loss.
+        graded, query = ranking()
+        add("catboost_ranker_yetirank", catboost.CatBoostRanker(**cb), graded, extra=with_nan,
+            fit={"group_id": query}, native="json")
+        for loss in ("PairLogit", "QueryRMSE", "LambdaMart", "StochasticRank:metric=NDCG"):
+            add(f"catboost_ranker_{loss.split(':')[0].lower()}", catboost.CatBoostRanker(loss_function=loss, **cb),
+                graded, fit={"group_id": query})
+        add("catboost_ranker_querysoftmax", catboost.CatBoostRanker(loss_function="QuerySoftMax", **cb),
+            ranking(binary=True)[0], fit={"group_id": query})
+        shops, sales = shop_sales()
+        add("catboost_ranker_categories", catboost.CatBoostRanker(cat_features=["shop", "item", "day"], **cb),
+            (shops, np.searchsorted(np.quantile(sales, [0.25, 0.5, 0.75]), sales)), extra=shop_unseen,
+            fit={"group_id": np.arange(len(sales)) // 10})
         add("catboost_classifier_binary", catboost.CatBoostClassifier(**cb), cancer_named(), extra=with_nan,
             native="json")
         add("catboost_classifier_missing", catboost.CatBoostClassifier(**cb), with_missing())

@@ -8,13 +8,18 @@ from ._base import register
 # CatBoost: the step carries the library's own JSON model, trimmed to what the
 # runtime reads (cpp/CatBoost.cpp).
 
-CATBOOST = ("CatBoostClassifier", "CatBoostRegressor")
+CATBOOST = ("CatBoostClassifier", "CatBoostRegressor", "CatBoostRanker")
 
 _CATBOOST_LOSSES = {
     "CatBoostClassifier": {"Logloss", "CrossEntropy", "MultiClass", "MultiClassOneVsAll"},
     "CatBoostRegressor": {
         "RMSE", "MAE", "Quantile", "LogLinQuantile", "MAPE", "Lq", "Huber", "Expectile", "LogCosh", "Poisson",
         "Tweedie", "MultiRMSE", "MultiQuantile",
+    },
+    # 0.22: predict is the raw score for every ranking loss.
+    "CatBoostRanker": {
+        "YetiRank", "YetiRankPairwise", "PairLogit", "PairLogitPairwise", "QueryRMSE", "QuerySoftMax", "LambdaMart",
+        "StochasticRank",
     },
 }
 _CATBOOST_FLOAT_KEYS = ("feature_index", "flat_feature_index", "borders", "has_nans", "nan_value_treatment")

@@ -1,4 +1,5 @@
-// CatBoost: CatBoostClassifier and CatBoostRegressor, from the library's own
+// CatBoost: CatBoostClassifier, CatBoostRegressor and (0.22) CatBoostRanker,
+// whose predict is the raw score, from the library's own
 // JSON model (save_model(format="json")), trimmed by the exporter to the
 // fields read here.
 //
@@ -375,12 +376,26 @@ constexpr int64_t kInt32Min = std::numeric_limits<int32_t>::min();
 constexpr int64_t kInt32Max = std::numeric_limits<int32_t>::max();
 constexpr size_t kMaxDepth = 24;  // of an oblivious tree: CatBoost's own limit is 16
 
+// CatBoostRanker's losses (0.22). Its predict is the raw score for each.
+constexpr const char* kRankingLosses =
+    "YetiRank, YetiRankPairwise, PairLogit, PairLogitPairwise, QueryRMSE, QuerySoftMax, LambdaMart, StochasticRank";
+
+bool rankingLoss(const std::string& loss) {
+  for (const char* name : {"YetiRank", "YetiRankPairwise", "PairLogit", "PairLogitPairwise", "QueryRMSE",
+                           "QuerySoftMax", "LambdaMart", "StochasticRank"}) {
+    if (loss == name) return true;
+  }
+  return false;
+}
+
 class CatBoost : public Estimator {
  public:
-  CatBoost(const StepInput& in, bool classifier)
-      : Estimator(in), strings_(in.strings), numClasses_(classifier ? in.numClasses : 0) {
+  // A ranker has no score: CatBoostRanker.score is NDCG over query groups.
+  ScoreKind scoreKind() const override { return ranker_ ? ScoreKind::None : ScoreKind::Default; }
+  CatBoost(const StepInput& in, bool classifier, bool ranker = false)
+      : Estimator(in), strings_(in.strings), numClasses_(classifier ? in.numClasses : 0), ranker_(ranker) {
     loss_ = params::string(in.json, "loss", in.path);
-    transform_ = transformOf(classifier, in.path);
+    transform_ = transformOf(classifier, ranker, in.path);
     const Value& model = params::member(in.json, "model", in.path);
     if (!model.isObject()) fail("'" + in.path + "model' must be the CatBoost model, an object");
     load(model, in.path + "model.", in);
@@ -538,7 +553,7 @@ class CatBoost : public Estimator {
   }
 
  private:
-  Transform transformOf(bool classifier, const std::string& path) const {
+  Transform transformOf(bool classifier, bool ranker, const std::string& path) const {
     static const char* const kPlain[] = {"RMSE",  "MAE",       "Quantile", "LogLinQuantile", "MAPE",         "Lq",
                                          "Huber", "Expectile", "LogCosh",  "MultiRMSE",      "MultiQuantile"};
     if (classifier) {
@@ -548,6 +563,11 @@ class CatBoost : public Estimator {
       fail("'" + path + "loss' is '" + loss_ +
            "', which isn't a classifier's loss this runtime knows (Logloss, CrossEntropy, MultiClass, "
            "MultiClassOneVsAll)");
+    }
+    if (ranker) {
+      if (rankingLoss(loss_)) return Transform::Identity;  // CatBoostRanker.predict: RawFormulaVal
+      fail("'" + path + "loss' is '" + loss_ + "', which isn't a ranking loss this runtime knows (" +
+           std::string(kRankingLosses) + ")");
     }
     if (loss_ == "Poisson" || loss_ == "Tweedie") return Transform::Exp;
     for (const char* name : kPlain) {
@@ -1121,6 +1141,7 @@ class CatBoost : public Estimator {
   const StringTable& strings_;
   size_t numClasses_ = 0;
   std::string loss_;
+  bool ranker_ = false;
   Transform transform_ = Transform::Identity;
 
   std::vector<FloatFeature> floats_;
@@ -1273,7 +1294,8 @@ Value catboostDocument(Value model) {
   put(output, "methods", std::move(methods));
 
   Value step = Value::makeObject();
-  put(step, "type", Value(std::string(classifier ? "CatBoostClassifier" : "CatBoostRegressor")));
+  const char* type = classifier ? "CatBoostClassifier" : rankingLoss(loss) ? "CatBoostRanker" : "CatBoostRegressor";
+  put(step, "type", Value(std::string(type)));
   put(step, "loss", Value(loss));
   put(step, "model", std::move(model));
   Value steps = Value::makeArray();
@@ -1289,6 +1311,10 @@ std::unique_ptr<Estimator> makeCatBoostClassifier(const StepInput& in) {
 
 std::unique_ptr<Estimator> makeCatBoostRegressor(const StepInput& in) {
   return std::make_unique<CatBoost>(in, false);
+}
+
+std::unique_ptr<Estimator> makeCatBoostRanker(const StepInput& in) {
+  return std::make_unique<CatBoost>(in, false, true);
 }
 
 }  // namespace learnkit

@@ -211,6 +211,8 @@ def _task(final):
     if type(final).__name__ in ("EmpiricalCovariance", "ShrunkCovariance", "LedoitWolf", "OAS", "MinCovDet",
                                 "GraphicalLasso", "GraphicalLassoCV"):
         return "covariance"
+    if type(final).__name__ in ("XGBRanker", "LGBMRanker", "CatBoostRanker"):
+        return "regression"  # predict: a score per row (0.22)
     if is_classifier(final):
         return "classification"
     if is_regressor(final):
@@ -288,6 +290,10 @@ _BOOSTER_METHODS = {
     # CatBoost: prediction_type="RawFormulaVal" and calc_leaf_indexes.
     "CatBoostClassifier": ("predict", "predict_proba", "decision_function", "apply"),
     "CatBoostRegressor": ("predict", "decision_function", "apply"),
+    # Rankers (0.22): predict is already the raw score.
+    "XGBRanker": ("predict", "decision_function", "apply"),
+    "LGBMRanker": ("predict", "decision_function", "apply"),
+    "CatBoostRanker": ("predict", "decision_function", "apply"),
 }
 
 
@@ -299,6 +305,8 @@ def _booster_output(estimator, method, X):
         if method == "apply":
             return np.asarray(final.calc_leaf_indexes(Xt), dtype=np.float64)
         if method == "decision_function":
+            if type(final).__name__ == "CatBoostRanker":
+                return final.predict(Xt)  # its predict is RawFormulaVal, and takes no prediction_type
             return final.predict(Xt, prediction_type="RawFormulaVal")
         if method == "predict" and type(final).__name__ == "CatBoostClassifier":
             return np.asarray(final.predict(Xt)).reshape(-1)  # a column for several classes
@@ -463,7 +471,7 @@ def _sample(estimator, X, methods, feature_names, features):
     if pd is not None and isinstance(X, pd.DataFrame):
         names = _feature_names_in(estimator)
         if (
-            type(estimator).__name__ in ("LGBMClassifier", "LGBMRegressor")
+            type(estimator).__name__ in ("LGBMClassifier", "LGBMRegressor", "LGBMRanker")
             and names is not None
             and len(names) == X.shape[1]
             and [_lightgbm_name(c) for c in X.columns] == [str(n) for n in names]

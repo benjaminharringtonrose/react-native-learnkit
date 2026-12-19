@@ -14,7 +14,7 @@ except Exception:  # ImportError, or OSError without OpenMP
 
 from .data import (
     cancer, churn, churn_columns, churn_regression, diabetes, iris, missing_categories, multilabel,
-    pandas_categories, two_targets, unseen, unseen_categories, with_missing, with_nan,
+    pandas_categories, query_sizes, ranking, two_targets, unseen, unseen_categories, with_missing, with_nan,
 )
 
 
@@ -38,6 +38,12 @@ def add_fixtures(add):
         add("xgb_classifier_multiclass", xgboost.XGBClassifier(**xgb), iris(), native="ubj")
         add("xgb_classifier_missing", xgboost.XGBClassifier(**xgb), with_missing())
         add("xgb_regressor", xgboost.XGBRegressor(**xgb), diabetes(), extra=with_nan, native="ubj")
+        # Rankers (0.22): predict is the objective's raw score.
+        graded, query = ranking()
+        add("xgb_ranker_ndcg", xgboost.XGBRanker(**xgb), graded, extra=with_nan, fit={"qid": query})
+        add("xgb_ranker_pairwise", xgboost.XGBRanker(objective="rank:pairwise", **xgb), graded, fit={"qid": query})
+        add("xgb_ranker_map", xgboost.XGBRanker(objective="rank:map", **xgb), ranking(binary=True)[0],
+            fit={"qid": query})
         add("xgb_regressor_poisson", xgboost.XGBRegressor(objective="count:poisson", **xgb), diabetes())
         add("xgb_regressor_gamma", xgboost.XGBRegressor(objective="reg:gamma", **xgb), diabetes())
         add("xgb_regressor_logistic", xgboost.XGBRegressor(objective="reg:logistic", **xgb),
@@ -75,6 +81,11 @@ def add_fixtures(add):
             extra=lambda X: X.iloc[:5].fillna(0.0) * 0)
         add("lgbm_classifier_no_missing", lightgbm.LGBMClassifier(use_missing=False, **lgb), cancer(), extra=with_nan)
         add("lgbm_regressor", lightgbm.LGBMRegressor(**lgb), diabetes(), extra=with_nan, native="txt")
+        graded, query = ranking()
+        add("lgbm_ranker_lambdarank", lightgbm.LGBMRanker(**lgb), graded, extra=with_nan,
+            fit={"group": query_sizes(query)})
+        add("lgbm_ranker_xendcg", lightgbm.LGBMRanker(objective="rank_xendcg", **lgb), graded,
+            fit={"group": query_sizes(query)})
         add("lgbm_regressor_poisson", lightgbm.LGBMRegressor(objective="poisson", **lgb), diabetes())
         add("lgbm_regressor_sqrt", lightgbm.LGBMRegressor(reg_sqrt=True, **lgb), diabetes())
         add("lgbm_regressor_dart", lightgbm.LGBMRegressor(boosting_type="dart", **lgb), diabetes())

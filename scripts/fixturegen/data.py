@@ -33,6 +33,22 @@ def diabetes():
     return frame(load_diabetes)
 
 
+def ranking(binary=False):
+    """diabetes as a ranking task: each row's relevance is its target's
+    quintile (0 to 4; 0 or 1 when binary, above the median), in queries of
+    consecutive rows. (X, relevance) and the query of each row, for the
+    rankers' fit (qid, group or group_id)."""
+    X, y = diabetes()
+    relevance = (y > np.median(y)).astype(int) if binary else np.searchsorted(np.quantile(y, [0.2, 0.4, 0.6, 0.8]), y)
+    query = np.arange(len(y)) // 14
+    return (X, relevance), query
+
+
+def query_sizes(query):
+    """The size of each query, in order, as LightGBM's group takes them."""
+    return np.bincount(query).tolist()
+
+
 def two_targets():
     """diabetes with a second target: progression and a blood-serum mix."""
     X, y = diabetes()
