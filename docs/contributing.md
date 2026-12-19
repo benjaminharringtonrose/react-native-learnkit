@@ -14,7 +14,7 @@ group: Internals
 | `ios/` | the iOS module provider |
 | `python/` | `learnkit-export` |
 | `docs/` | these pages; `scripts/build-docs.mjs` builds the site |
-| `test/cpp/` | C++ core tests |
+| `test/cpp/` | C++ core tests: `main()` in `learnkit_test.cpp`, a file per area (`steps_test.cpp`, `trees_test.cpp`, ...), shared helpers in `TestSupport.h` |
 | `test/jsi/` | a Hermes host that runs `jsi_test.js` against the bindings and the built TypeScript |
 | `test/format/` | hand-written model files for format tests |
 | `test/fixtures/` | parity fixtures from `scripts/generate_fixtures.py` |
