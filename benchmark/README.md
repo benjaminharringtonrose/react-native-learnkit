@@ -74,13 +74,16 @@ pipeline through both runtimes side by side, for recording a video to share:
 
 - **A subscriber.** Change the plan, device, months, spend (or mark it
   missing) and tickets; both runtimes score the row at once and show the
-  churn probability and the time of one call (the mean of 200 learnkit calls
-  and 100 ONNX Runtime calls).
+  churn probability and the time of one call: the median of five batches,
+  each as many calls of the same row as fit in 10 ms. (A shorter run, such
+  as 200 learnkit calls, is under half a millisecond, and one garbage
+  collection inside it can double the figure.)
 - **The race.** 10,000 one-row calls each, over the 1,000 held-out rows:
   learnkit's synchronous calls first, then ONNX Runtime's, the bar filling
   as it goes. Only the calls are timed, not the screen updates between them.
-  learnkit's figure per row is higher here than for one repeated row,
-  because every call reads a different row.
+  learnkit's figure per row is higher here than for one repeated
+  row (about 4 µs against 1.9 µs on the iOS simulator), because every call
+  reads a different row; ONNX Runtime's per-call overhead hides that.
 - **Parity.** The 1,000 held-out rows against scikit-learn's probabilities:
   how many match within 1e-9, and the largest difference.
 
@@ -94,7 +97,7 @@ adb shell am start -a android.intent.action.VIEW -d 'learnkitbench://demo?race=1
 adb shell screenrecord --time-limit 30 /sdcard/demo.mp4 && adb pull /sdcard/demo.mp4
 
 # iOS: a launch argument (a link from the command line asks to be confirmed)
-xcrun devicectl device process launch --terminate-existing --device <CoreDevice id> dev.learnkit.benchmark -LearnkitDemo race
+xcrun devicectl device process launch --terminate-existing --device <CoreDevice id> dev.learnkit.benchmark -- -LearnkitDemo race
 ```
 
 On an iPhone, record with Control Center's screen recording. The screen

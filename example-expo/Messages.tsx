@@ -5,7 +5,8 @@
  * the model's parity sample, and the time to score one message.
  */
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Text, colors } from './theme';
 import { loadModelAsync, type LearnkitModel } from 'react-native-learnkit';
 
 import messagesFile from './models/messages.lk.json';
@@ -100,6 +101,8 @@ export function Messages({ model, error }: { model: LearnkitModel | null; error:
         onChangeText={setText}
         multiline
         placeholder="Type a message to support…"
+        placeholderTextColor={colors.muted}
+        selectionColor={colors.accent}
         autoCorrect={false}
       />
       <View style={styles.examples}>
@@ -138,26 +141,28 @@ export function Messages({ model, error }: { model: LearnkitModel | null; error:
 const styles = StyleSheet.create({
   content: { padding: 20, paddingTop: 14, gap: 12 },
   title: { fontSize: 22, fontWeight: '800' },
-  meta: { color: '#6B7280', fontSize: 12 },
+  meta: { color: colors.muted, fontSize: 12 },
   input: {
     minHeight: 80,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#D1D5DB',
+    borderColor: colors.border,
     padding: 12,
     fontSize: 16,
+    color: colors.text,
+    backgroundColor: colors.card,
     textAlignVertical: 'top',
   },
   examples: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  example: { backgroundColor: '#E5E7EB', borderRadius: 14, paddingVertical: 5, paddingHorizontal: 10, maxWidth: '100%' },
+  example: { backgroundColor: colors.raised, borderRadius: 14, paddingVertical: 5, paddingHorizontal: 10, maxWidth: '100%' },
   exampleText: { fontSize: 12 },
-  card: { backgroundColor: '#F3F4F6', borderRadius: 12, padding: 14, gap: 8 },
+  card: { backgroundColor: colors.card, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: 12, padding: 14, gap: 8 },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   label: { width: 70, fontSize: 13 },
   top: { fontWeight: '700' },
-  track: { flex: 1, height: 10, borderRadius: 5, backgroundColor: '#E5E7EB', overflow: 'hidden' },
-  fill: { height: 10, backgroundColor: '#9CA3AF' },
-  fillTop: { backgroundColor: '#111827' },
+  track: { flex: 1, height: 10, borderRadius: 5, backgroundColor: colors.raised, overflow: 'hidden' },
+  fill: { height: 10, backgroundColor: colors.muted },
+  fillTop: { backgroundColor: colors.accent },
   percent: { width: 52, textAlign: 'right', fontSize: 13, fontVariant: ['tabular-nums'] },
-  bad: { color: '#DC2626' },
+  bad: { color: colors.bad },
 });

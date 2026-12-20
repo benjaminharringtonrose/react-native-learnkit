@@ -9,7 +9,8 @@
 import { File, Paths } from 'expo-file-system';
 import type { InferenceSession } from 'onnxruntime-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, colors } from './theme';
 import { loadModel, type LearnkitModel, type Row } from 'react-native-learnkit';
 
 import { base64ToBytes, FETCH, onnx, onnxFeeds } from './bench';
@@ -23,6 +24,10 @@ const now = () => performance.now();
 const PLANS = ['free', 'pro', 'team', 'enterprise'];
 const DEVICES = ['ios', 'android', 'web'];
 const RACE_ROWS = 10_000;
+// The single-call timing: BATCHES runs of BATCH_MS each, the median shown.
+const BATCHES = 5;
+const BATCH_MS = 10;
+const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 /** Rows within this of scikit-learn's probability count as matching (as docs/compared-with-onnx.md). */
 const MATCH = 1e-9;
 
@@ -38,8 +43,8 @@ type Scored = { lk: number; lkUs: number; ort: number | null; ortUs: number | nu
 type Lane = { done: number; ms: number };
 type Parity = { lkMatch: number; lkMax: number; ortMatch: number; ortMax: number } | null;
 
-const LK = '#0F9D58';
-const ORT = '#6B7280';
+const LK = colors.accent;
+const ORT = colors.muted;
 
 const fmtTime = (us: number) => (us < 1000 ? `${us.toFixed(us < 10 ? 1 : 0)} µs` : `${(us / 1000).toFixed(us < 10_000 ? 2 : 1)} ms`);
 const fmtMs = (ms: number) => (ms < 1000 ? `${ms.toFixed(ms < 10 ? 1 : 0)} ms` : `${(ms / 1000).toFixed(2)} s`);
@@ -89,29 +94,50 @@ export default function Demo({ benchmarkRunning, autoRace }: { benchmarkRunning:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Score the subscriber on both whenever it changes: the mean of several calls
-  // each, once the parity check (which also uses the session) is done.
+  // Score the subscriber on both whenever it changes, once the parity check
+  // (which also uses the session) is done. One call's time is the median of
+  // five batches, each as many calls as fit in BATCH_MS: a short run (200
+  // learnkit calls are under half a millisecond) moves with any garbage
+  // collection or render that lands in it.
   useEffect(() => {
     if (!ready || !parity) return;
     let live = true;
     (async () => {
       const row = who as unknown as Row;
       const model = lk.current!;
-      const N = 200;
-      let t = now();
       let p: number[] = [];
-      for (let i = 0; i < N; i++) p = model.predictProbaOne(row) as number[];
-      const lkUs = ((now() - t) * 1000) / N;
+      const lkBatches: number[] = [];
+      for (let i = 0; i < 20; i++) p = model.predictProbaOne(row) as number[];
+      for (let b = 0; b < BATCHES; b++) {
+        let n = 0;
+        const t = now();
+        while (now() - t < BATCH_MS) {
+          for (let i = 0; i < 50; i++) p = model.predictProbaOne(row) as number[];
+          n += 50;
+        }
+        lkBatches.push(((now() - t) * 1000) / n);
+      }
+      const lkUs = median(lkBatches);
       let ortP: number | null = null;
       let ortUs: number | null = null;
       if (ort.current) {
-        const M = 100;
-        for (let i = 0; i < 5; i++) await ort.current.run(onnxFeeds([row]), FETCH);
-        t = now();
+        const session = ort.current;
+        for (let i = 0; i < 5; i++) await session.run(onnxFeeds([row]), FETCH);
         let out: Float32Array | null = null;
-        for (let i = 0; i < M; i++) out = (await ort.current.run(onnxFeeds([row]), FETCH)).probabilities!.data as Float32Array;
-        ortUs = ((now() - t) * 1000) / M;
-        ortP = out![churn.current] as number;
+        const ortBatches: number[] = [];
+        for (let b = 0; b < BATCHES && live; b++) {
+          let n = 0;
+          const t = now();
+          while (now() - t < BATCH_MS) {
+            out = (await session.run(onnxFeeds([row]), FETCH)).probabilities!.data as Float32Array;
+            n++;
+          }
+          ortBatches.push(((now() - t) * 1000) / n);
+        }
+        if (out) {
+          ortUs = median(ortBatches);
+          ortP = out[churn.current] as number;
+        }
       }
       if (live) setScored({ lk: p[churn.current] as number, lkUs, ort: ortP, ortUs });
     })();
@@ -337,35 +363,35 @@ function Match({ name, color, n, max }: { name: string; color: string; n?: numbe
 const styles = StyleSheet.create({
   content: { padding: 16, paddingTop: 12, gap: 12, paddingBottom: 48 },
   title: { fontSize: 28, fontWeight: '800' },
-  lede: { fontSize: 14, color: '#374151' },
-  card: { backgroundColor: '#F3F4F6', borderRadius: 12, padding: 12, gap: 10 },
+  lede: { fontSize: 14, color: colors.muted },
+  card: { backgroundColor: colors.card, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: 12, padding: 12, gap: 10 },
   cardTitle: { fontSize: 15, fontWeight: '700' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: '#E5E7EB' },
-  chipOn: { backgroundColor: '#111827' },
-  chipText: { fontSize: 13, color: '#111827' },
-  chipTextOn: { color: '#FFFFFF' },
+  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: colors.raised },
+  chipOn: { backgroundColor: colors.accent },
+  chipText: { fontSize: 13, color: colors.text },
+  chipTextOn: { color: colors.onAccent },
   stepper: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   stepLabel: { flex: 1, fontSize: 14 },
-  stepButton: { width: 36, height: 32, borderRadius: 8, backgroundColor: '#E5E7EB', alignItems: 'center', justifyContent: 'center' },
+  stepButton: { width: 36, height: 32, borderRadius: 8, backgroundColor: colors.raised, alignItems: 'center', justifyContent: 'center' },
   stepButtonText: { fontSize: 18, fontWeight: '700' },
   stepValue: { width: 44, textAlign: 'center', fontSize: 15, fontWeight: '700', fontVariant: ['tabular-nums'] },
   pair: { flexDirection: 'row', gap: 10 },
   side: { flex: 1, borderWidth: 2, borderRadius: 12, padding: 12, gap: 2 },
   sideName: { fontSize: 15, fontWeight: '800' },
   big: { fontSize: 30, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  digits: { fontSize: 13, color: '#374151', fontVariant: ['tabular-nums'] },
+  digits: { fontSize: 13, color: colors.muted, fontVariant: ['tabular-nums'] },
   time: { fontSize: 20, fontWeight: '800', marginTop: 6, fontVariant: ['tabular-nums'] },
-  caption: { fontSize: 12, color: '#6B7280', marginTop: -4 },
+  caption: { fontSize: 12, color: colors.muted, marginTop: -4 },
   bar: { gap: 4 },
   barHead: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
   barName: { fontSize: 14, fontWeight: '800' },
   barValue: { fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  track: { height: 14, borderRadius: 7, backgroundColor: '#E5E7EB', overflow: 'hidden' },
+  track: { height: 14, borderRadius: 7, backgroundColor: colors.raised, overflow: 'hidden' },
   fill: { height: 14, borderRadius: 7 },
   verdict: { fontSize: 18, fontWeight: '800', color: LK },
-  button: { backgroundColor: '#111827', borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
+  button: { backgroundColor: colors.accent, borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
   buttonOff: { opacity: 0.4 },
-  buttonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
-  note: { fontSize: 11, color: '#6B7280' },
+  buttonText: { color: colors.onAccent, fontSize: 16, fontWeight: '700' },
+  note: { fontSize: 11, color: colors.muted },
 });

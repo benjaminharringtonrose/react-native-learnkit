@@ -7,7 +7,8 @@
 import { File, Paths } from 'expo-file-system';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Settings, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Settings, StyleSheet, View } from 'react-native';
+import { Text, colors } from './src/theme';
 import { nativeVersion } from 'react-native-learnkit';
 
 import { runBenchmark, type Section } from './src/bench';
@@ -30,7 +31,7 @@ export default function App() {
     // On iOS the launch argument `-LearnkitDemo YES` (or `race`) does the same.
     const launchArg = Platform.OS === 'ios' ? String(Settings.get('LearnkitDemo') ?? '') : '';
     Linking.getInitialURL().then((link) => {
-      const url = launchArg ? `demo${launchArg === 'race' ? '?race=1' : ''}` : link;
+      const url = launchArg === 'YES' || launchArg === 'race' ? `demo${launchArg === 'race' ? '?race=1' : ''}` : link;
       if (url?.includes('demo')) {
         setTab('Live demo');
         setAutoRace(url.includes('race=1'));
@@ -54,7 +55,7 @@ export default function App() {
 
   return (
     <View style={styles.screen}>
-      <StatusBar style="dark" />
+      <StatusBar style="light" />
       <View style={styles.tabs}>
         {TABS.map((t) => (
           <Pressable key={t} onPress={() => setTab(t)} style={[styles.tab, tab === t && styles.tabOn]}>
@@ -82,7 +83,7 @@ export default function App() {
           ))}
         </View>
       ))}
-      {error ? <Text style={styles.error}>{error}</Text> : done ? <Text style={styles.meta}>done</Text> : <ActivityIndicator />}
+      {error ? <Text style={styles.error}>{error}</Text> : done ? <Text style={styles.meta}>done</Text> : <ActivityIndicator color={colors.accent} />}
     </ScrollView>
       )}
     </View>
@@ -90,21 +91,21 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, paddingTop: 56, backgroundColor: '#FFFFFF' },
+  screen: { flex: 1, paddingTop: 56, backgroundColor: colors.background },
   tabs: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingBottom: 8 },
-  tab: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, backgroundColor: '#F3F4F6' },
-  tabOn: { backgroundColor: '#111827' },
-  tabText: { fontSize: 13, fontWeight: '600', color: '#111827' },
-  tabTextOn: { color: '#FFFFFF' },
+  tab: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, backgroundColor: colors.card, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+  tabOn: { backgroundColor: colors.accent },
+  tabText: { fontSize: 13, fontWeight: '600', color: colors.text },
+  tabTextOn: { color: colors.onAccent },
   content: { padding: 16, paddingTop: 4, gap: 10 },
   title: { fontSize: 22, fontWeight: '800' },
-  meta: { color: '#6B7280', fontSize: 12 },
-  card: { backgroundColor: '#F3F4F6', borderRadius: 10, padding: 12, gap: 4 },
+  meta: { color: colors.muted, fontSize: 12 },
+  card: { backgroundColor: colors.card, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: 10, padding: 12, gap: 4 },
   cardTitle: { fontSize: 14, fontWeight: '700', marginBottom: 2 },
   measure: { paddingVertical: 2 },
   row: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
   name: { fontSize: 13, flexShrink: 1 },
   value: { fontSize: 13, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  note: { fontSize: 11, color: '#6B7280' },
-  error: { color: '#DC2626', fontSize: 12 },
+  note: { fontSize: 11, color: colors.muted },
+  error: { color: colors.bad, fontSize: 12 },
 });

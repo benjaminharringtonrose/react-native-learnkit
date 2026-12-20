@@ -24,6 +24,7 @@ import {
   Stat,
   Stepper,
   colors,
+  mono,
 } from './src/components/ui';
 import {
   checkParity,
@@ -44,7 +45,7 @@ import {
 export default function App() {
   return (
     <SafeAreaProvider>
-      <StatusBar barStyle="dark-content" />
+      <StatusBar barStyle="light-content" />
       <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
         <Demo />
       </SafeAreaView>
@@ -89,7 +90,9 @@ function Demo() {
 
   return (
     <ScrollView contentContainerStyle={styles.content}>
-      <Text style={styles.title}>react-native-learnkit</Text>
+      <Text style={styles.title}>
+        react-native-<Text style={styles.titleAccent}>learnkit</Text>
+      </Text>
       <Text style={styles.subtitle}>scikit-learn pipelines on device, over JSI</Text>
 
       {error ? (
@@ -97,7 +100,7 @@ function Demo() {
           <Text style={styles.error}>{error}</Text>
         </Card>
       ) : !models ? (
-        <ActivityIndicator style={styles.loading} />
+        <ActivityIndicator style={styles.loading} color={colors.accent} />
       ) : (
         <>
           <Text style={styles.meta}>
@@ -442,7 +445,8 @@ function BenchmarkCard({ models }: { models: Models }) {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
   content: { padding: 16, paddingBottom: 48 },
-  title: { fontSize: 28, fontWeight: '800', color: colors.text },
+  title: { fontSize: 28, fontWeight: '800', color: colors.text, letterSpacing: -0.5 },
+  titleAccent: { color: colors.accent },
   subtitle: { fontSize: 15, color: colors.muted, marginBottom: 6 },
   meta: { fontSize: 12, color: colors.muted, marginBottom: 14 },
   loading: { marginTop: 40 },
@@ -459,8 +463,8 @@ const styles = StyleSheet.create({
   stats: { marginBottom: 14 },
   features: { marginTop: 12, borderTopWidth: 1, borderColor: colors.border, paddingTop: 4 },
   featureRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 2 },
-  featureName: { fontSize: 12, color: colors.muted, fontFamily: 'Menlo' },
-  featureValue: { fontSize: 12, color: colors.text, fontFamily: 'Menlo' },
+  featureName: { fontSize: 12, color: colors.muted, fontFamily: mono },
+  featureValue: { fontSize: 12, color: colors.text, fontFamily: mono },
   parityRow: { flexDirection: 'row', alignItems: 'center', marginVertical: 4 },
   parityMark: { fontSize: 18, fontWeight: '700', width: 26 },
   parityText: { flex: 1, color: colors.text },
