@@ -16,7 +16,8 @@
 import Constants from 'expo-constants';
 import { Directory, File, Paths } from 'expo-file-system';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, colors, mono } from './theme';
 import {
   inspectModelFileAsync,
   loadModelFromFileAsync,
@@ -284,13 +285,13 @@ export function Updates() {
 const styles = StyleSheet.create({
   body: { padding: 20, gap: 12 },
   title: { fontSize: 22, fontWeight: '700' },
-  card: { padding: 14, borderRadius: 12, backgroundColor: '#F3F4F6', gap: 4 },
-  label: { color: '#6B7280' },
+  card: { padding: 14, borderRadius: 12, backgroundColor: colors.card, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, gap: 4 },
+  label: { color: colors.muted },
   big: { fontSize: 17, fontWeight: '600' },
-  bad: { color: '#B91C1C' },
+  bad: { color: colors.bad },
   buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  button: { paddingVertical: 10, paddingHorizontal: 14, borderRadius: 8, backgroundColor: '#111827' },
-  measure: { backgroundColor: '#2563EB' },
-  buttonText: { color: 'white', fontWeight: '600' },
-  log: { fontFamily: 'Courier', fontSize: 12, color: '#374151' },
+  button: { paddingVertical: 10, paddingHorizontal: 14, borderRadius: 8, backgroundColor: colors.accent },
+  measure: { backgroundColor: colors.blue },
+  buttonText: { color: colors.onAccent, fontWeight: '600' },
+  log: { fontFamily: mono, fontSize: 12, color: colors.muted },
 });

@@ -11,7 +11,8 @@
  */
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, colors } from './theme';
 import { loadModel, loadModelAsync, loadModelFromFile, nativeVersion, ready, useModel } from 'react-native-learnkit';
 
 import churnFile from '../test/fixtures/column_transformer_logistic.lk.json';
@@ -81,7 +82,7 @@ export default function App() {
   const messages = useModel(messagesFile);
   return (
     <View style={styles.app}>
-      <StatusBar style="dark" />
+      <StatusBar style="light" />
       <View style={styles.tabs}>
         {(['checks', 'messages'] as const).map(t => (
           <Pressable key={t} onPress={() => setTab(t)} style={[styles.tab, tab === t && styles.tabOn]}>
@@ -195,18 +196,18 @@ function ChecksScreen() {
 }
 
 const styles = StyleSheet.create({
-  app: { flex: 1, backgroundColor: 'white' },
+  app: { flex: 1, backgroundColor: colors.background },
   root: { flex: 1 },
   hidden: { display: 'none' },
   tabs: { flexDirection: 'row', gap: 6, paddingTop: 20, paddingHorizontal: 20 },
-  tab: { paddingVertical: 8, paddingHorizontal: 10, borderRadius: 8, backgroundColor: '#E5E7EB' },
-  tabOn: { backgroundColor: '#111827' },
-  tabTextOn: { color: 'white', fontWeight: '700' },
+  tab: { paddingVertical: 8, paddingHorizontal: 10, borderRadius: 8, backgroundColor: colors.raised },
+  tabOn: { backgroundColor: colors.accent },
+  tabTextOn: { color: colors.onAccent, fontWeight: '700' },
   content: { padding: 20, paddingTop: 14, gap: 14 },
   title: { fontSize: 24, fontWeight: '800' },
-  meta: { color: '#6B7280' },
-  card: { backgroundColor: '#F3F4F6', borderRadius: 12, padding: 14, gap: 6 },
+  meta: { color: colors.muted },
+  card: { backgroundColor: colors.card, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: 12, padding: 14, gap: 6 },
   cardTitle: { fontSize: 17, fontWeight: '700' },
-  good: { color: '#16A34A', fontWeight: '600' },
-  bad: { color: '#DC2626' },
+  good: { color: colors.good, fontWeight: '600' },
+  bad: { color: colors.bad },
 });

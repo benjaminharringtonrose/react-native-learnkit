@@ -1,17 +1,23 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
+// The documentation site's dark theme (docs/site/style.css), shared by the
+// example apps and the benchmark.
 export const colors = {
-  background: '#F3F4F6',
-  card: '#FFFFFF',
-  text: '#111827',
-  muted: '#6B7280',
-  border: '#E5E7EB',
-  accent: '#2563EB',
-  good: '#16A34A',
-  warn: '#D97706',
-  bad: '#DC2626',
+  background: '#09130F',
+  card: '#0F1F1B',
+  raised: '#162B25',
+  text: '#E6F1ED',
+  muted: '#93AEA6',
+  border: '#1F3832',
+  accent: '#5FD0B5',
+  onAccent: '#062019',
+  good: '#5FD0B5',
+  warn: '#FFAD7A',
+  bad: '#FF7B7B',
 };
+
+export const mono = Platform.select({ ios: 'Menlo', default: 'monospace' });
 
 export function Card({
   title,
@@ -199,7 +205,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
   },
-  cardTitle: { fontSize: 18, fontWeight: '700', color: colors.text },
+  cardTitle: { fontSize: 18, fontWeight: '700', color: colors.text, letterSpacing: -0.2 },
   cardSubtitle: { fontSize: 13, color: colors.muted, marginTop: 2 },
   cardBody: { marginTop: 12 },
   stepperRow: {
@@ -221,7 +227,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: '#EFF6FF',
+    backgroundColor: colors.raised,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -232,7 +238,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     alignItems: 'center',
   },
-  buttonText: { color: '#FFFFFF', fontWeight: '600', fontSize: 15 },
+  buttonText: { color: colors.onAccent, fontWeight: '600', fontSize: 15 },
   pressed: { opacity: 0.6 },
   disabled: { opacity: 0.35 },
   chip: {
@@ -246,7 +252,7 @@ const styles = StyleSheet.create({
   },
   chipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
   chipText: { color: colors.text, fontSize: 13 },
-  chipTextActive: { color: '#FFFFFF' },
+  chipTextActive: { color: colors.onAccent, fontWeight: '600' },
   barRow: { marginVertical: 5 },
   barHeader: {
     flexDirection: 'row',
@@ -263,7 +269,7 @@ const styles = StyleSheet.create({
   barTrack: {
     height: 10,
     borderRadius: 5,
-    backgroundColor: colors.border,
+    backgroundColor: colors.raised,
     overflow: 'hidden',
   },
   barFill: { height: 10, borderRadius: 5 },

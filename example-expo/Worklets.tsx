@@ -5,7 +5,8 @@
  * light-direction classifier in a VisionCamera frame processor.
  */
 import { useCallback, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Text, colors } from './theme';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import {
   loadModel,
@@ -234,12 +235,12 @@ export function LightDemo({ model }: { model: LearnkitModel | null }) {
 }
 
 const styles = StyleSheet.create({
-  card: { backgroundColor: '#F3F4F6', borderRadius: 12, padding: 14, gap: 8 },
+  card: { backgroundColor: colors.card, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: 12, padding: 14, gap: 8 },
   cardTitle: { fontSize: 17, fontWeight: '700' },
-  pad: { height: 180, borderRadius: 10, backgroundColor: '#E0E7FF', alignItems: 'center', justifyContent: 'center' },
+  pad: { height: 180, borderRadius: 10, backgroundColor: colors.raised, alignItems: 'center', justifyContent: 'center' },
   padText: { fontSize: 16, fontWeight: '600', textAlign: 'center' },
   camera: { height: 260, borderRadius: 10, overflow: 'hidden' },
   fill: { flex: 1 },
-  button: { backgroundColor: '#4F46E5', borderRadius: 8, padding: 10, alignItems: 'center' },
-  buttonText: { color: 'white', fontWeight: '700' },
+  button: { backgroundColor: colors.accent, borderRadius: 8, padding: 10, alignItems: 'center' },
+  buttonText: { color: colors.onAccent, fontWeight: '700' },
 });
