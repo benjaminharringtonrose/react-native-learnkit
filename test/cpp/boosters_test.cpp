@@ -447,6 +447,7 @@ void testBoosters20() {
 // classifiers that predict classes.
 void testXGBoostLinear() {
   std::printf("xgboost gblinear\n");
+  const std::string kHeader6 = "\"format\": \"learnkit\", \"schema_version\": 6";
   const double nan = std::nan("");
   const auto linear = [](const std::string& weights, const std::string& numClass = "0",
                          const std::string& objective = "reg:squarederror") {
@@ -466,6 +467,34 @@ void testXGBoostLinear() {
   skip += static_cast<float>(0.7) * 0.2f;
   check(sameValues(runRows(*m, Method::Predict, {nan, 0.7}), {static_cast<double>(skip)}),
         "gblinear: a missing feature adds nothing");
+  // Several quantiles: XGBoost puts them in rising order from 3.4, and gives
+  // them as the model does before. The file's version decides, or a step's
+  // "sorted_quantiles" in an exported document.
+  const auto quantiles = [](const std::string& version) {
+    return R"({"learner": {"learner_model_param": {"num_feature": "2", "num_class": "0", "num_target": "2",)"
+           R"( "base_score": "[5E-1]"}, "objective": {"name": "reg:quantileerror"}, "gradient_booster":)"
+           R"( {"name": "gblinear", "model": {"weights": [0, 0, 0, 0, 1, 0]}}})" +
+           version + "}";
+  };
+  check(
+      sameValues(runRows(*load(quantiles("")), Method::Predict, {2.0, 0.7}), {0.5, 1.5}) &&
+          sameValues(runRows(*load(quantiles(R"(, "version": [3, 4, 0])")), Method::Predict, {2.0, 0.7}), {0.5, 1.5}) &&
+          sameValues(runRows(*load(quantiles(R"(, "version": [4, 0, 0])")), Method::Predict, {2.0, 0.7}), {0.5, 1.5}),
+      "quantiles: in rising order, as XGBoost 3.4 and later give them");
+  check(sameValues(runRows(*load(quantiles(R"(, "version": [3, 3, 2])")), Method::Predict, {2.0, 0.7}), {1.5, 0.5}) &&
+            sameValues(runRows(*load(quantiles(R"(, "version": [2, 1, 0])")), Method::Predict, {2.0, 0.7}), {1.5, 0.5}),
+        "quantiles: as the model gives them for a file saved by XGBoost before 3.4");
+  const auto exported = [&](const std::string& field) {
+    return load(doc(kHeader6, R"([{"name": "a", "type": "number"}, {"name": "b", "type": "number"}])",
+                    R"([{"type": "XGBRegressor", )" + field + R"("booster": )" + quantiles("") + "}]",
+                    R"({"task": "regression", "methods": ["predict"], "targets": 2})"));
+  };
+  check(sameValues(runRows(*exported(R"("sorted_quantiles": false, )"), Method::Predict, {2.0, 0.7}), {1.5, 0.5}) &&
+            sameValues(runRows(*exported(R"("sorted_quantiles": true, )"), Method::Predict, {2.0, 0.7}), {0.5, 1.5}) &&
+            sameValues(runRows(*exported(""), Method::Predict, {2.0, 0.7}), {0.5, 1.5}),
+        "quantiles: an exported model's sorted_quantiles");
+  throwsWith([&] { exported(R"("sorted_quantiles": "no", )"); }, "sorted_quantiles' must be",
+             "sorted_quantiles: not a boolean");
   throwsWith([&] { load(linear("[0.1, 0.2]")); }, "weights' must have (num_feature + 1) * 1 values; it has 2",
              "gblinear: too few weights");
   throwsWith([&] { load(linear("[0.1, 0.2, 0.3, 0.4, 0.5, 0.6]", "3", "multi:softprob")); },

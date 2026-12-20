@@ -65,7 +65,7 @@ def test_one_hot_drop_and_infrequent_come_from_transform():
 def test_ordinal_encoder_codes():
     from sklearn.preprocessing import OrdinalEncoder
 
-    X = pd.DataFrame({"c": ["b", "a", None, "a"]})
+    X = pd.DataFrame({"c": ["b", "a", np.nan, "a"]})  # NaN, not None: see churn_frame
     enc = OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1, encoded_missing_value=-2).fit(X)
     step = build_document(enc)["steps"][0]
     assert step["categories"] == [["a", "b", None]] and step["codes"] == [[0.0, 1.0, -2.0]]

@@ -23,6 +23,28 @@ def test_booster_refusals():
     doc = build_document(xgboost.XGBClassifier(missing=0.0, **small).fit(X, y))
     assert doc["steps"][-1]["missing"] == 0.0 and doc["schema_version"] == 5
     assert "missing" not in build_document(xgboost.XGBClassifier(**small).fit(X, y))["steps"][-1]
+    # 0.23: XGBoost before 3.4 doesn't put several quantiles in order, and the
+    # file says so (schema_version 6: an older runtime would sort them).
+    from sklearn.datasets import load_diabetes
+
+    from learnkit_export._steps import boosters
+
+    Xd, yd = load_diabetes(return_X_y=True)
+    several = xgboost.XGBRegressor(objective="reg:quantileerror", quantile_alpha=[0.1, 0.5, 0.9], **small).fit(Xd, yd)
+    one = xgboost.XGBRegressor(objective="reg:quantileerror", quantile_alpha=0.5, **small).fit(Xd, yd)
+    sorts = boosters._xgboost_version() >= (3, 4)
+    doc = build_document(several)
+    assert ("sorted_quantiles" not in doc["steps"][-1]) == sorts and doc["schema_version"] == (1 if sorts else 6)
+    real = boosters._xgboost_version
+    try:
+        boosters._xgboost_version = lambda: (3, 3)
+        old = build_document(several)
+        assert old["steps"][-1]["sorted_quantiles"] is False and old["schema_version"] == 6
+        assert "sorted_quantiles" not in build_document(one)["steps"][-1]  # one quantile: nothing to order
+        boosters._xgboost_version = lambda: (3, 4)
+        assert "sorted_quantiles" not in build_document(several)["steps"][-1]
+    finally:
+        boosters._xgboost_version = real
     with pytest.raises(ExportError, match="no infinities"):
         build_document(xgboost.XGBClassifier(missing=np.inf, **small).fit(X, y))
     with pytest.raises(ExportError, match="objective 'reg:squarederror' isn't supported"):

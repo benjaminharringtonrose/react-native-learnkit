@@ -595,6 +595,18 @@ void testLibrary(const std::string& dir, bool otherPlatform) {
     if (nf != m->numFeatures()) continue;
 
     const bool xgboost = expected["format"].string() == "xgboost";
+    // A file saved by XGBoost before 3.4 (the CI job on the oldest supported
+    // versions): its float32 transforms round a few inputs one step from
+    // 3.4's, which the runtime repeats. The same allowance as another
+    // platform's libm.
+    bool olderXgboost = false;
+    const std::string key = "\"library_version\":\"";
+    if (const size_t at = m->metadata.find(key); xgboost && at != std::string::npos) {
+      const char* version = m->metadata.c_str() + at + key.size();
+      const int major = std::atoi(version);
+      const char* dot = std::strchr(version, '.');
+      olderXgboost = major < 3 || (major == 3 && dot && std::atoi(dot + 1) < 4);
+    }
     const auto within = [&](const std::vector<double>& got, const std::vector<double>& want, size_t width,
                             const char* what) {
       const bool raw = std::strcmp(what, "raw scores") == 0;
@@ -602,7 +614,7 @@ void testLibrary(const std::string& dir, bool otherPlatform) {
       for (size_t i = 0; ok && i < got.size(); ++i) {
         const double scale = m->estimator->magnitude(&X[(i / width) * nf]);
         const double step = float32Ulp(raw ? std::max(std::fabs(want[i]), scale) : want[i]);
-        const bool libm = otherPlatform && xgboost && std::fabs(want[i] - got[i]) <= 2 * step;
+        const bool libm = (otherPlatform || olderXgboost) && xgboost && std::fabs(want[i] - got[i]) <= 2 * step;
         if (!closeEnough(want[i], got[i], scale) && !libm) {
           std::printf("    %s row %zu: expected %.17g, got %.17g\n", what, i / width, want[i], got[i]);
           ok = false;

@@ -25,7 +25,7 @@ namespace learnkit {
 
 // The schema_version this runtime reads. Bump together with the exporter's
 // SCHEMA_VERSION (python/learnkit_export/_format.py) and docs/model-format.md.
-constexpr int kSchemaVersion = 5;
+constexpr int kSchemaVersion = 6;
 // The first schema_version whose files may hold packed arrays (Packed.h).
 constexpr int kPackedSchemaVersion = 2;
 // The first schema_version whose classifiers may have several outputs

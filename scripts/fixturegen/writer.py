@@ -19,7 +19,7 @@ from sklearn.svm import OneClassSVM
 from learnkit_export import export, to_binary
 from learnkit_export._export import (
     STAGED_METHODS, _catboost_categories, _clean_gpc, _final_and_input, _gpc_factor_needs_cleaning,
-    _scored_sample, kneighbors_output, radius_neighbors_output, staged_output,
+    _none_as_nan, _scored_sample, kneighbors_output, radius_neighbors_output, staged_output,
 )
 
 from . import fixtures
@@ -381,6 +381,9 @@ def generate(out_dir):
             doc = export(model, out_dir / f"{name}.lk.json", sample=rows, packed=packed, target_encoder=target)
             if name in BINARY:
                 (out_dir / f"{name}.lkb").write_bytes(to_binary(doc))
+            # The rest is scored as the exporter scored the sample: None in a text
+            # column as NaN, the app's one missing value (pandas 2 keeps None).
+            rows = _none_as_nan(rows, pd)
             expected = expected_outputs(model, rows, doc)
             if expected:
                 (out_dir / f"{name}.expected.json").write_text(json.dumps(expected, separators=(",", ":")) + "\n")

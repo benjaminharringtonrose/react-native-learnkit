@@ -139,7 +139,7 @@ def legacy_variant(src, dst):
     lmp = m["learner"]["learner_model_param"]
     lmp["base_score"] = lmp["base_score"].strip("[]")
     gb = m["learner"]["gradient_booster"]
-    if "weight_drop" in gb["model"]:
+    if "weight_drop" in gb.get("model", {}):  # XGBoost before 3.3 writes the older layout itself
         weights = gb["model"].pop("weight_drop")
         m["learner"]["gradient_booster"] = {
             "name": "dart",

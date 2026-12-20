@@ -967,6 +967,19 @@ class Booster : public Estimator {
     }
     const Value& booster = params::member(in.json, "booster", in.path);
     const std::string path = in.path + "booster";
+    // "sorted_quantiles" (optional, 0.23): whether reg:quantileerror's
+    // several quantiles come out in rising order. XGBoost sorts them from
+    // 3.4; a model from an older XGBoost predicts them as the trees give
+    // them, and may cross. The exporter writes false for those; XGBoost's
+    // own file says which version saved it.
+    if (in.json.find("sorted_quantiles")) {
+      if (!xgboost) fail("'" + in.path + "sorted_quantiles' is for XGBoost models");
+      sortQuantiles_ = params::boolean(in.json, "sorted_quantiles", in.path);
+    } else if (const Value* version = xgboost ? booster.find("version") : nullptr;
+               version && version->isArray() && version->size() == 3) {
+      const double major = version->numberAt(0), minor = version->numberAt(1);
+      sortQuantiles_ = major > 3 || (major == 3 && minor >= 4);
+    }
     if (xgboost) {
       m_ = loadXGBoost(booster, path);
     } else {
@@ -1261,7 +1274,7 @@ class Booster : public Estimator {
       } else {
         transformXGBoost(acc, out);
         // Several quantiles are predicted in order, so they can't cross.
-        if (groups > 1 && m_.objective == "reg:quantileerror") std::sort(out, out + groups);
+        if (groups > 1 && sortQuantiles_ && m_.objective == "reg:quantileerror") std::sort(out, out + groups);
       }
       return;
     }
@@ -1360,6 +1373,7 @@ class Booster : public Estimator {
   bool probabilities_ = false;
   bool hasMissing_ = false;
   float missing_ = 0;  // "missing"
+  bool sortQuantiles_ = true;  // "sorted_quantiles"
   size_t labels_ = 0;  // a multilabel classifier's labels
   Ensemble m_;
   bool together_ = false;  // numericOnly(m_)

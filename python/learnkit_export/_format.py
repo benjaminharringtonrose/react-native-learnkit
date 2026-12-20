@@ -4,7 +4,7 @@ FORMAT = "learnkit"
 
 # The newest schema_version the exporter writes. Bump together with
 # kSchemaVersion in cpp/Model.h and docs/model-format.md.
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 # A file is written with the oldest version that can hold it, so it loads in
 # as many runtimes as possible: 1, or 2 when it has packed arrays
@@ -22,6 +22,10 @@ WEIGHTS_SCHEMA_VERSION = 4
 # its "strip_accents"; a CatBoost classifier's "probability_threshold"; a step's
 # "fit_dtype"; kOptionsSchemaVersion, 0.22 and later).
 OPTIONS_SCHEMA_VERSION = 5
+# An XGBoost model's "sorted_quantiles" (0.23): a model from XGBoost before
+# 3.4, whose several quantiles aren't put in order. Older runtimes would
+# ignore the field and sort them.
+QUANTILES_SCHEMA_VERSION = 6
 
 # scikit-learn method names a model file can declare, in this order.
 # kneighbors only for NearestNeighbors (task "neighbors"): runtimes from

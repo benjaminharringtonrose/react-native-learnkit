@@ -29,6 +29,10 @@ then what the runtime computes from them; the rules every step follows are under
 - `probabilities` (optional, 0.22): `true` for an `XGBClassifier` with `binary:hinge` or
   `multi:softmax`, whose `predict_proba` is then the wrapper's (below); without it such a model
   predicts classes only, as XGBoost's own file does
+- `sorted_quantiles` (optional, 0.23, `schema_version` 6): `false` for a model with several
+  `quantile_alpha` from XGBoost before 3.4, whose outputs stay as the trees give them; absent
+  (or `true`), they are put in rising order, as XGBoost does from 3.4. For XGBoost's own model
+  file, its `version` decides
 - `missing` (optional, 0.22, `schema_version` 5): the wrapper's `missing` when it isn't NaN. A
   value equal to it once both are rounded to float32 is missing, as NaN still is (XGBoost's
   `DMatrix(missing=...)`)
@@ -55,7 +59,8 @@ the wrapper fits beyond those above: `binary:logitraw` (`predict` class 1 when t
 margin is above 0; `predict_proba` `[1 - c, c]` of that class), `multi:softmax` (`predict` the
 largest margin, the first on a tie; `predict_proba` scipy's `softmax` of the float32 margins:
 `exp(m - max)` in float32, their float32 sum, each divided by it), `reg:quantileerror` with several
-`quantile_alpha` (an output each, sorted ascending), and `survival:cox` (`exp(m)`).
+`quantile_alpha` (an output each, sorted ascending unless `sorted_quantiles` is `false`), and
+`survival:cox` (`exp(m)`).
 
 ### `LGBMClassifier`, `LGBMRegressor`
 
