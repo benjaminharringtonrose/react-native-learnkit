@@ -64,8 +64,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   for (Method method :
        {Method::Predict, Method::PredictProba, Method::DecisionFunction, Method::Transform, Method::ScoreSamples,
         Method::Apply, Method::PredictLogProba, Method::DecisionPath, Method::KNeighbors, Method::RadiusNeighbors,
-        Method::StagedPredict, Method::StagedPredictProba, Method::StagedDecisionFunction,
-        Method::PredictJointLogProba, Method::PredictStd, Method::PredictCov, Method::Mahalanobis}) {
+        Method::StagedPredict, Method::StagedPredictProba, Method::StagedDecisionFunction, Method::PredictJointLogProba,
+        Method::PredictStd, Method::PredictCov, Method::Mahalanobis}) {
     if (!learnkit::supports(*m, method)) continue;
     if (method == Method::PredictCov) {
       // Every pair of the rows, at once (run() refuses it).
@@ -84,14 +84,59 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         }
       }
     }
-    std::vector<double> out(rows * learnkit::outputWidth(*m, method));
+    // A buffer of exactly one row, so that a step writing past its width is
+    // caught on the first row (in a batch's buffer it lands in the next row).
+    std::vector<double> out(learnkit::outputWidth(*m, method));
     for (size_t r = 0; r < rows; ++r) {
       try {
-        learnkit::run(*m, method, X.data() + r * m->numFeatures(), 1,
-                      out.data() + r * learnkit::outputWidth(*m, method));
+        learnkit::run(*m, method, X.data() + r * m->numFeatures(), 1, out.data());
       } catch (const std::exception&) {
         // A value the model refuses (an infinity, a missing value a step
         // can't take): an error for that row, which is fine.
+      }
+    }
+  }
+  // Text and hashed-feature columns hold the call's own strings, which a
+  // vectorizer splits into tokens and a hasher parses as JSON: text no file
+  // can vouch for. Each row gets a different one: damaged UTF-8, the
+  // repeats a token pattern backtracks over, deep or broken JSON, and a
+  // piece of the input itself, so the fuzzer can shape it.
+  bool hasText = false;
+  for (const auto& f : m->features) {
+    hasText = hasText || f.type == learnkit::FeatureType::Text || f.type == learnkit::FeatureType::Hashed;
+  }
+  if (hasText) {
+    const std::string tail(reinterpret_cast<const char*>(data) + (size > 96 ? size - 96 : 0), size > 96 ? 96 : size);
+    const std::string texts[] = {
+        "",
+        std::string("caf\xc3\xa9 \xff\xfe \xed\xa0\x80 \xf4\x90\x80\x80 \xc3") + std::string(1, '\0') + "end",
+        std::string(3000, 'a') + " " + std::string(3000, '\'') + "b",
+        "{\"a\": 1, \"b\": \"x\", \"c\": [\"u\", \"v\"], \"d\": {\"e\": null}, \"a\": 1e999}",
+        std::string(300, '[') + std::string(300, '{'),
+        "\xe1\xba\x9e\xc4\xb0\xef\xac\x83 I\xcc\x87 \xf0\x9f\x98\x80\xe2\x80\x8d\xf0\x9f\x92\xbb\t\r\n\x0b\x1c",
+        tail,
+    };
+    const size_t count = sizeof texts / sizeof texts[0];
+    learnkit::RowStrings strings(m->strings);
+    const size_t n = m->numFeatures();
+    std::vector<double> T(count * n);
+    for (size_t r = 0; r < count; ++r) {
+      for (size_t j = 0; j < n; ++j) {
+        const learnkit::FeatureType type = m->features[j].type;
+        T[r * n + j] =
+            type == learnkit::FeatureType::Number ? static_cast<double>(r) : strings.id(texts[(r + j) % count]);
+      }
+    }
+    for (Method method : {Method::Predict, Method::PredictProba, Method::DecisionFunction, Method::Transform,
+                          Method::PredictLogProba, Method::ScoreSamples}) {
+      if (!learnkit::supports(*m, method) || learnkit::isRagged(method)) continue;
+      const size_t width = learnkit::outputWidth(*m, method);
+      std::vector<double> out(width);
+      for (size_t r = 0; r < count; ++r) {
+        try {
+          learnkit::run(*m, method, T.data() + r * n, 1, out.data(), &strings);
+        } catch (const std::exception&) {
+        }
       }
     }
   }

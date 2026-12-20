@@ -497,6 +497,56 @@ function matrixOf(rows, names) {
   }
   var api = req('./index');
   LearnkitErrorClass = api.LearnkitError;
+  var hostileText = readText(FIXTURES + '/../fixtures/column_transformer_logistic.lk.json');
+  var hostileRows = JSON.parse(hostileText).sample.inputs;
+  // Hostile inputs: the native model's and the wrapper's sync methods with values no app should
+  // pass. Each call returns or throws the library's own error (prefixed, with
+  // a code); only an input's own getter may throw anything else.
+  [globalThis.__learnkit.loadModel(hostileText), api.loadModel(hostileText)].forEach(function (target, which) {
+    var wanted = JSON.stringify(target.predict(hostileRows));
+    var own = new Error('from the input');
+    var throwing = {};
+    Object.defineProperty(throwing, 'length', { get: function () { throw own; } });
+    var sparse = []; sparse[3] = {};
+    var cyclic = {}; cyclic.self = cyclic;
+    var hostile = [
+      undefined, null, 0, -1, NaN, Infinity, true, '', 'rows', {}, [], [null], [undefined], [[]], [[[]]], [{}], [1], ['x'],
+      [[1, 'x']], [[NaN]], [cyclic], cyclic, sparse, throwing, [throwing], function () {}, new Date(0), /x/,
+      new Float64Array(0), new Float64Array(1), new Float64Array(7), new Float32Array(8), new Uint8Array(8), new ArrayBuffer(16),
+      new DataView(new ArrayBuffer(16)), { length: 1 }, { length: 4294967295 }, { length: -1 }, { length: 1e300 }, { length: '2', 0: {}, 1: {} },
+      [{ toString: function () { throw own; } }], [Object.create(null)], [new Array(100000)], new Array(100000),
+      [{ __proto__: null, a: 1 }], [{ a: { valueOf: function () { throw own; } } }], [[1e308, -1e308, 5e-324]],
+      [{ a: 'x'.repeat(100000) }], [{ a: '\ud800' }], [{ a: '\u0000' }], [{ a: [] }], [{ a: {} }], [{ a: function () {} }],
+    ];
+    if (typeof Symbol === 'function') hostile.push(Symbol('s'), [Symbol('s')]);
+    if (typeof BigInt === 'function') hostile.push(BigInt(1), [BigInt(1)], [{ a: BigInt(1) }]);
+    if (typeof Proxy === 'function') {
+      hostile.push(new Proxy([], { get: function () { throw own; } }), [new Proxy({}, { ownKeys: function () { throw own; } })]);
+    }
+    var names = [];
+    ['predict', 'predictOne', 'predictProba', 'predictProbaOne', 'predictLogProba', 'predictLogProbaOne', 'decisionFunction',
+      'decisionFunctionOne', 'transform', 'transformOne', 'inverseTransform', 'inverseTransformOne', 'score', 'apply',
+      'kneighbors', 'scoreSamples', 'stagedPredict', 'predictLabels', 'radiusNeighbors', 'predictCov'].forEach(function (n) {
+      if (typeof target[n] === 'function') names.push(n);
+    });
+    var calls = 0, bad = [];
+    names.forEach(function (name) {
+      hostile.forEach(function (value, i) {
+        calls++;
+        try {
+          target[name](value);
+        } catch (e) {
+          if (e === own) return;
+          var message = String(e && e.message);
+          if (message.indexOf('[react-native-learnkit] ') !== 0 || typeof e.code !== 'string') {
+            if (bad.length < 8) bad.push(name + '(#' + i + '): ' + message + (e && e.code ? '' : ' (no code)'));
+          }
+        }
+      });
+    });
+    check(bad.length === 0 && calls > 200, (which ? 'wrapper' : 'native') + ' hostile inputs: every call returns or throws a LearnkitError (' + calls + ' calls): ' + bad.join('; '));
+    check(JSON.stringify(target.predict(hostileRows)) === wanted, (which ? 'wrapper' : 'native') + ' hostile inputs: the model still predicts the same afterwards');
+  });
 
   var rangeX = new Float64Array(6).fill(0.5);
   var rangePath = FIXTURES + '/../library/xgb_iteration_limit.json';

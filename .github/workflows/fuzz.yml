@@ -1,0 +1,68 @@
+name: Long fuzzing
+
+# An hour of coverage-guided fuzzing of the model loader, every week and on
+# demand. CI's own fuzz jobs run three minutes per change; this one goes
+# deeper and keeps what it learns: the corpus is cached from run to run, so
+# each run starts from every input that ever reached new code.
+on:
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Minutes to fuzz
+        default: "60"
+
+permissions:
+  contents: read
+
+jobs:
+  libfuzzer:
+    name: libFuzzer on the model loader
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      # A file that drives a huge allocation is a failure, not just slow.
+      ASAN_OPTIONS: max_allocation_size_mb=64:allocator_may_return_null=0
+      MINUTES: ${{ inputs.minutes || '60' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -S test/fuzz -B build/libfuzzer -DLEARNKIT_LIBFUZZER=ON -DCMAKE_CXX_COMPILER=clang++
+          cmake --build build/libfuzzer -j
+      # A cache entry can't be overwritten, so each run saves under its own
+      # key and restores the newest one.
+      - name: The corpus so far
+        uses: actions/cache@v4
+        with:
+          path: corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+      - name: Add the test models
+        run: |
+          mkdir -p corpus
+          cp -n test/format/*.lk.json test/fixtures/*.lk.json test/fixtures/*.lkb test/fixtures/*.model.* test/library/*.json test/library/*.ubj test/library/*.txt corpus/
+          echo "corpus: $(ls corpus | wc -l) files"
+      - name: Fuzz
+        run: |
+          ./build/libfuzzer/learnkit_fuzz -fork=4 -ignore_crashes=0 -ignore_ooms=0 -ignore_timeouts=0 \
+            -max_total_time=$((MINUTES * 60)) -rss_limit_mb=2048 -malloc_limit_mb=64 -timeout=10 corpus/
+      # Smaller, with the same coverage: what the next run starts from.
+      - name: Minimize the corpus
+        if: success()
+        run: |
+          mkdir merged
+          ./build/libfuzzer/learnkit_fuzz -merge=1 -rss_limit_mb=2048 -malloc_limit_mb=64 -timeout=10 merged corpus
+          rm -rf corpus && mv merged corpus
+          echo "corpus: $(ls corpus | wc -l) files, $(du -sh corpus | cut -f1)"
+      - name: Keep the input that failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: libfuzzer-crash
+          path: |
+            crash-*
+            timeout-*
+            oom-*
+          if-no-files-found: ignore

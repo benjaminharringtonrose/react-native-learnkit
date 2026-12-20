@@ -87,6 +87,17 @@ void testTrees() {
                    stump("0, 1, 0") + ", " + stump("0, 0, 1") + ", " + stump("0, 0, 0") + "]]}]",
                three);
   check(sameValues(runRows(*hgb, Method::DecisionFunction, {0, 1}), {1, 0, 0, 0, 1, 0}), "boosting raw scores");
+  // One class would load as a binary model and write two probabilities into
+  // a row of one (found by fuzzing, 0.23).
+  throwsWith(
+      [&] {
+        pipeline(1,
+                 "[{\"type\": \"HistGradientBoostingClassifier\", \"accepts_missing\": true, \"accepts_infinite\": "
+                 "true, \"baseline\": [0], \"proba\": \"logistic\", \"trees\": [[" +
+                     stump("0, 1, 0") + "]]}]",
+                 "{\"task\": \"classification\", \"classes\": [\"a\"], \"methods\": [\"predict\", \"predict_proba\"]}");
+      },
+      "needs at least two classes", "boosting with one class");
   check(sameValues(runRows(*hgb, Method::Predict, {0, 1}), {0, 1}), "boosting argmax");
   check(!supports(*hgb, Method::Apply), "HistGradientBoosting has no apply");
 

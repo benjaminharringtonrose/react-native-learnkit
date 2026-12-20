@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **A "Security" page**, and `SECURITY.md`: what a model file can and can't do (no code, no
+  paths, no network), what the loader checks, the limits in one table, what bounds memory
+  (the file's size) and what doesn't bound time (a model can be slow by size or on purpose:
+  load and call a downloaded model with the async methods and check its SHA-256), and how it
+  is tested. The fuzz target now also feeds text and hashed-feature models hostile strings
+  (damaged UTF-8, long repeats, deep JSON), and the JSI and web tests call every method with
+  values no app should pass. A weekly workflow fuzzes for an hour from a kept corpus.
+- **Fixed: two files that loaded and then wrote past a row.** A linear classifier or a
+  gradient boosting classifier whose file listed one class loaded as a binary model and wrote
+  two probabilities into a row of one. scikit-learn needs two classes to fit either, and the
+  exporter never wrote such a file, so it took a crafted or damaged one; both are now refused
+  (`needs at least two classes`). The fuzzer missed them because a file's sample refuses most
+  changes to a model's shape before they run: it now drops the sample half the time and
+  gives each row a buffer of exactly its width.
+- The web build's size is stated as measured: 885 KB in the bundle, about 350 KB gzipped.
 - **Error codes.** Every error the library throws or rejects with is a `LearnkitError`: an
   `Error` with the same prefixed message as before and a stable `code` to branch on
   (`bad_input`, `value_error`, `no_method`, `bad_file`, `unsupported`, `hash_mismatch`,
