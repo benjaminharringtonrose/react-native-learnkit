@@ -1,24 +1,44 @@
 /**
  * react-native-learnkit benchmark: runs once on launch and shows the results.
  * Build it in Release (`npm run ios`, `npm run android`): a Debug build runs
- * the C++ unoptimized and the JS without bytecode.
+ * the C++ unoptimized and the JS without bytecode. The Live demo tab
+ * (src/Demo.tsx) runs the same pipeline both ways side by side, for recording.
  */
 import { File, Paths } from 'expo-file-system';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Settings, StyleSheet, Text, View } from 'react-native';
 import { nativeVersion } from 'react-native-learnkit';
 
 import { runBenchmark, type Section } from './src/bench';
+import Demo from './src/Demo';
+
+const TABS = ['Benchmark', 'Live demo'] as const;
 
 export default function App() {
   const [sections, setSections] = useState<Section[]>([]);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<(typeof TABS)[number]>('Benchmark');
+
+  const [autoRace, setAutoRace] = useState(false);
 
   useEffect(() => {
-    // Give the first frame time to render before the work starts.
-    const id = setTimeout(() => {
+    let id: ReturnType<typeof setTimeout> | undefined;
+    // Opened as learnkitbench://demo (for recording): the demo alone, with no
+    // benchmark running behind it; learnkitbench://demo?race=1 also starts the race.
+    // On iOS the launch argument `-LearnkitDemo YES` (or `race`) does the same.
+    const launchArg = Platform.OS === 'ios' ? String(Settings.get('LearnkitDemo') ?? '') : '';
+    Linking.getInitialURL().then((link) => {
+      const url = launchArg ? `demo${launchArg === 'race' ? '?race=1' : ''}` : link;
+      if (url?.includes('demo')) {
+        setTab('Live demo');
+        setAutoRace(url.includes('race=1'));
+        setDone(true);
+        return;
+      }
+      // Give the first frame time to render before the work starts.
+      id = setTimeout(() => {
       runBenchmark((s) => setSections((prev) => [...prev, s]))
         .then(() => setDone(true))
         .catch((e) => {
@@ -27,13 +47,23 @@ export default function App() {
           new File(Paths.document, 'learnkit-bench-error.txt').write(text);
           setError(text);
         });
-    }, 500);
+      }, 500);
+    });
     return () => clearTimeout(id);
   }, []);
 
   return (
-    <ScrollView contentContainerStyle={styles.content}>
+    <View style={styles.screen}>
       <StatusBar style="dark" />
+      <View style={styles.tabs}>
+        {TABS.map((t) => (
+          <Pressable key={t} onPress={() => setTab(t)} style={[styles.tab, tab === t && styles.tabOn]}>
+            <Text style={[styles.tabText, tab === t && styles.tabTextOn]}>{t}</Text>
+          </Pressable>
+        ))}
+      </View>
+      {tab === 'Live demo' ? <Demo benchmarkRunning={!done && !error} autoRace={autoRace} /> : (
+    <ScrollView contentContainerStyle={styles.content}>
       <Text style={styles.title}>learnkit vs ONNX Runtime</Text>
       <Text style={styles.meta}>
         runtime {nativeVersion()} · {Platform.OS} {String(Platform.Version)} · {__DEV__ ? 'DEBUG build: numbers are not meaningful' : 'release build'}
@@ -54,11 +84,19 @@ export default function App() {
       ))}
       {error ? <Text style={styles.error}>{error}</Text> : done ? <Text style={styles.meta}>done</Text> : <ActivityIndicator />}
     </ScrollView>
+      )}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { padding: 16, paddingTop: 60, gap: 10 },
+  screen: { flex: 1, paddingTop: 56, backgroundColor: '#FFFFFF' },
+  tabs: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingBottom: 8 },
+  tab: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, backgroundColor: '#F3F4F6' },
+  tabOn: { backgroundColor: '#111827' },
+  tabText: { fontSize: 13, fontWeight: '600', color: '#111827' },
+  tabTextOn: { color: '#FFFFFF' },
+  content: { padding: 16, paddingTop: 4, gap: 10 },
   title: { fontSize: 22, fontWeight: '800' },
   meta: { color: '#6B7280', fontSize: 12 },
   card: { backgroundColor: '#F3F4F6', borderRadius: 10, padding: 12, gap: 4 },
