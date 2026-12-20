@@ -294,10 +294,13 @@ interface SelfTestFailure {
 | `export(estimator, path=None, *, sample=None, metadata=None, text_feature="text", packed=False, target_encoder=None, binary=None, hashed_feature="features")` | writes the file and returns the document as a dict; nothing is written with `path=None` |
 | `build_document(estimator, *, sample=None, metadata=None, text_feature="text", packed=False, target_encoder=None, hashed_feature="features")` | the document as a dict |
 | `file_sha256(path)` | a written file's SHA-256, for `loadModelFromFile(path, { sha256 })` |
-| `supported_steps()` | the scikit-learn classes the exporter can write |
+| `to_binary(document)` | the bytes of a binary `.lkb` file for a document from `build_document` (what `export(..., binary=True)` writes) |
+| `supported_steps()` | the class names the exporter can write, sorted |
 | `ExportError` | the model can't be exported; a `ValueError`, with `reason` (0.22): why, one of `REASONS`'s keys ([What it refuses](exporting-models.md#what-it-refuses)) |
-| `REASONS` | (in `learnkit_export.errors`) each reason and what it means |
+| `REASONS` | a dict: each reason and what it means |
 | `UnsupportedStepError` | a step has no exporter; has `index` and `step_type` |
 | `SCHEMA_VERSION`, `FORMAT`, `__version__` | |
+
+These names (`learnkit_export.__all__`) are the package's API, and the functions are type-annotated (`py.typed`). Everything else, the modules whose names start with an underscore included, may change in any release. The errors' messages may be reworded; `reason`, `index` and `step_type` are for code.
 
 See [Exporting models](exporting-models.md).

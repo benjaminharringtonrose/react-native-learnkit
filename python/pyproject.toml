@@ -21,5 +21,8 @@ Documentation = "https://benjaminharringtonrose.github.io/react-native-learnkit/
 [tool.setuptools]
 packages = ["learnkit_export", "learnkit_export._steps"]
 
+[tool.setuptools.package-data]
+learnkit_export = ["py.typed"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

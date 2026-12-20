@@ -4,7 +4,7 @@ from ._export import build_document, export, file_sha256
 from ._packed import to_binary
 from ._format import FORMAT, SCHEMA_VERSION
 from ._steps import supported_steps
-from .errors import ExportError, UnsupportedStepError
+from .errors import REASONS, ExportError, UnsupportedStepError
 
 __version__ = "0.22.0"
 
@@ -12,6 +12,7 @@ __all__ = [
     "FORMAT",
     "SCHEMA_VERSION",
     "ExportError",
+    "REASONS",
     "UnsupportedStepError",
     "build_document",
     "export",
