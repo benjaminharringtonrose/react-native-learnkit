@@ -31,6 +31,13 @@ npx tsc --noEmit
 A change under `../cpp` needs a native rebuild; a JS-only change still
 needs a new Release build because the bundle is embedded.
 
+In zsh `status` is read-only: a script that sets it stops there (use `rc`).
+A build that takes more than ten minutes is cut off as a foreground command:
+start it with `nohup ... > log 2>&1 &` and wait for the APK or "BUILD
+SUCCEEDED" in the log, not for the Gradle process (its daemon stays alive).
+For the example apps' parity check on devices, not timings, see "Checking the
+example apps on devices" in CLAUDE.md.
+
 The shell is zsh: a command or file list held in a variable is not split
 into words (`A="adb -s X"; $A devices` fails). Use `export ANDROID_SERIAL`
 instead of `-s`, and `$(...)` for lists.
