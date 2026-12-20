@@ -43,16 +43,17 @@ Copy `churn.lk.json` into your app's source, for example `src/models/`. Metro im
 import churnFile from './models/churn.lk.json';
 ```
 
-For models over about 1 MB, load the file as a string instead; see [Loading models](loading-models.md).
+That suits models up to about 1 MB. Ship a larger one as an asset and load it from a file, or export it as a binary `.lkb` file; see [Loading models](loading-models.md#bundling-a-model-with-the-app).
 
 ## 3. Load it once
 
 In a component, `useModel` loads the model off the JS thread and frees it on unmount:
 
 ```tsx
-import { useModel } from 'react-native-learnkit';
+import { ActivityIndicator, Text } from 'react-native';
+import { useModel, type Row } from 'react-native-learnkit';
 
-function ChurnBadge({ subscriber }: { subscriber: Subscriber }) {
+function ChurnBadge({ subscriber }: { subscriber: Row }) {
   const { model, error } = useModel(churnFile);
   if (error) return <Text>Couldn't load the model: {error.message}</Text>;
   if (!model) return <ActivityIndicator />;
@@ -69,12 +70,15 @@ Rows are plain objects keyed by the column names you trained on. Strings go to c
 
 ```ts
 const row = { plan: 'pro', device: 'ios', tenure_months: 14, monthly_spend: null, support_tickets: 2 };
+const row2 = { plan: 'enterprise', device: 'ios', tenure_months: 30, monthly_spend: 80, support_tickets: 0 };
 
 model.classes;               // ['churn', 'stay']
-model.predictOne(row);       // 'stay'
-model.predictProbaOne(row);  // [0.31, 0.69], in the order of model.classes
-model.predict([row, row2]);  // ['stay', 'churn']
+model.predictOne(row);       // 'churn'
+model.predictProbaOne(row);  // [0.66, 0.34], in the order of model.classes
+model.predict([row, row2]);  // ['churn', 'stay']
 ```
+
+The outputs are the example app's model's, rounded.
 
 Every scikit-learn method the model has is there, camel-cased, with an `*Async` form for large batches. See [Predicting](predicting.md).
 

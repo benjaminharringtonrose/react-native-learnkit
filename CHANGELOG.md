@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- The quick start page's example outputs are the example app's model's (they showed a
+  different prediction), its advice for large models matches "Loading models" (an asset or a
+  binary file, not a string), and its component imports what it uses. A test now checks the
+  page's numbers against the model.
+
 ## 1.0.0-rc.1
 
 The release candidate for 1.0: 0.23 with its one deprecated name removed and its promises
