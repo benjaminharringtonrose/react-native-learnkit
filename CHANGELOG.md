@@ -1,39 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.23.0
 
-- **A "Security" page**, and `SECURITY.md`: what a model file can and can't do (no code, no
-  paths, no network), what the loader checks, the limits in one table, what bounds memory
-  (the file's size) and what doesn't bound time (a model can be slow by size or on purpose:
-  load and call a downloaded model with the async methods and check its SHA-256), and how it
-  is tested. The fuzz target now also feeds text and hashed-feature models hostile strings
-  (damaged UTF-8, long repeats, deep JSON), and the JSI and web tests call every method with
-  values no app should pass. A weekly workflow fuzzes for an hour from a kept corpus.
-- **Fixed: two files that loaded and then wrote past a row.** A linear classifier or a
-  gradient boosting classifier whose file listed one class loaded as a binary model and wrote
-  two probabilities into a row of one. scikit-learn needs two classes to fit either, and the
-  exporter never wrote such a file, so it took a crafted or damaged one; both are now refused
-  (`needs at least two classes`). The fuzzer missed them because a file's sample refuses most
-  changes to a model's shape before they run: it now drops the sample half the time and
-  gives each row a buffer of exactly its width.
-- The web build's size is stated as measured: 885 KB in the bundle, about 350 KB gzipped.
-- **The support policy is tested.** CI now runs the exporter on the oldest of everything at
-  once (Python 3.10, scikit-learn 1.6, pandas 2, XGBoost 3.2, LightGBM 4.6, CatBoost 1.2.8)
-  and on Python 3.14, builds the Expo example natively on React Native 0.88, and runs the web
-  checks in Firefox and WebKit as well as Chrome. "Installation" states the minimums: Hermes,
-  the browsers, and the first XGBoost, LightGBM and CatBoost versions the exporter works with.
-  Two fixes came out of it:
-  - **`None` in a sample is a missing value on pandas 2 too.** In an object column pandas 2
-    keeps `None` as `None`, which scikit-learn doesn't treat as missing (an imputer leaves it,
-    an encoder calls it unknown), while the app's `null` always is. The exporter now scores
-    the sample with `None` as NaN, so the outputs in the file are the ones the runtime gives.
-    Before, such a file failed its own `selfTest()`; nothing changes on pandas 3.
-  - **Several quantiles from XGBoost before 3.4.** XGBoost puts `reg:quantileerror`'s outputs
-    in rising order only from 3.4; the runtime always did. A model exported with an older
-    XGBoost now carries `"sorted_quantiles": false` and keeps the order its XGBoost gives
-    (such a file is `schema_version` 6, which 0.22 and earlier refuse rather than sort), and
-    XGBoost's own model file is read by its `version`. Models with one quantile, and any from
-    XGBoost 3.4 or later, are unchanged.
+Ready for 1.0: the APIs and the file format reviewed and frozen, error codes, a tested
+support policy, and hardening. Nothing is removed; one name is deprecated and goes in 1.0
+(`workletKNeighbors`, renamed `workletKneighbors`).
+
 - **Error codes.** Every error the library throws or rejects with is a `LearnkitError`: an
   `Error` with the same prefixed message as before and a stable `code` to branch on
   (`bad_input`, `value_error`, `no_method`, `bad_file`, `unsupported`, `hash_mismatch`,
@@ -60,6 +32,37 @@
   ("Compatibility"). Every step kind has a section naming each of its fields, which a test
   now checks against the parity fixtures. The supported-models page describes the current
   release, without per-option version notes (the changelog has them).
+- **Fixed: two files that loaded and then wrote past a row.** A linear classifier or a
+  gradient boosting classifier whose file listed one class loaded as a binary model and wrote
+  two probabilities into a row of one. scikit-learn needs two classes to fit either, and the
+  exporter never wrote such a file, so it took a crafted or damaged one; both are now refused
+  (`needs at least two classes`). The fuzzer missed them because a file's sample refuses most
+  changes to a model's shape before they run: it now drops the sample half the time and
+  gives each row a buffer of exactly its width.
+- **A "Security" page**, and `SECURITY.md`: what a model file can and can't do (no code, no
+  paths, no network), what the loader checks, the limits in one table, what bounds memory
+  (the file's size) and what doesn't bound time (a model can be slow by size or on purpose:
+  load and call a downloaded model with the async methods and check its SHA-256), and how it
+  is tested. The fuzz target now also feeds text and hashed-feature models hostile strings
+  (damaged UTF-8, long repeats, deep JSON), and the JSI and web tests call every method with
+  values no app should pass. A weekly workflow fuzzes for an hour from a kept corpus.
+- **The support policy is tested.** CI now runs the exporter on the oldest of everything at
+  once (Python 3.10, scikit-learn 1.6, pandas 2, XGBoost 3.2, LightGBM 4.6, CatBoost 1.2.8)
+  and on Python 3.14, builds the Expo example natively on React Native 0.88, and runs the web
+  checks in Firefox and WebKit as well as Chrome. "Installation" states the minimums: Hermes,
+  the browsers, and the first XGBoost, LightGBM and CatBoost versions the exporter works with.
+  Two fixes came out of it:
+  - **`None` in a sample is a missing value on pandas 2 too.** In an object column pandas 2
+    keeps `None` as `None`, which scikit-learn doesn't treat as missing (an imputer leaves it,
+    an encoder calls it unknown), while the app's `null` always is. The exporter now scores
+    the sample with `None` as NaN, so the outputs in the file are the ones the runtime gives.
+    Before, such a file failed its own `selfTest()`; nothing changes on pandas 3.
+  - **Several quantiles from XGBoost before 3.4.** XGBoost puts `reg:quantileerror`'s outputs
+    in rising order only from 3.4; the runtime always did. A model exported with an older
+    XGBoost now carries `"sorted_quantiles": false` and keeps the order its XGBoost gives
+    (such a file is `schema_version` 6, which 0.22 and earlier refuse rather than sort), and
+    XGBoost's own model file is read by its `version`. Models with one quantile, and any from
+    XGBoost 3.4 or later, are unchanged.
 - Faster nearest neighbours: the Euclidean distance has a loop of its own in the search
   over the stored points. 0.22's shared metric code had made that search 5 to 8% slower
   (found by rerunning the phone benchmarks); it is now about a quarter faster than 0.21:
@@ -67,9 +70,16 @@
   iPhone 17 (24). For the k-neighbours and radius models, `LocalOutlierFactor`,
   `NearestNeighbors`, the neighbour transformers, `Isomap` and `LocallyLinearEmbedding`;
   the same bits.
+- The web build's size is stated as measured: 885 KB in the bundle, about 350 KB gzipped.
 - The phone benchmarks, measured again on 0.22 (Pixel 7, iPhone 17, ONNX Runtime on both):
   the rest is unchanged within the runs' spread. The native library is 1.99 MB per Android
   ABI (1.7 MB before 0.22), just inside the 2 MB target.
+
+Files written for 0.22 and earlier load in 0.23 unchanged. The format gains `schema_version`
+6, written only for an XGBoost model with several quantiles exported with XGBoost before 3.4
+(`sorted_quantiles`); every other file is written as before and loads in the runtimes it
+did. learnkit-export 0.23.0 has changes of its own: typed and annotated API, `None` as a
+missing value on pandas 2, and that field.
 
 ## 0.22.0
 

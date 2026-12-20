@@ -6,8 +6,8 @@ a thin TypeScript wrapper in `src/` sits on top. Models reach the app as
 `.lk.json` files written by the Python exporter in `python/`. The C++ core has
 no dependencies and must match scikit-learn's outputs.
 
-Status: released (npm and PyPI, 0.18.0), working through the roadmap toward
-"everything scikit-learn does" by 0.20: preprocessing, linear, tree,
+Status: released (npm and PyPI, 0.23.0), feature complete and heading for
+1.0 (APIs, format and error codes frozen): preprocessing, linear, tree,
 ensemble, neighbours, SVM, naive Bayes, MLP, clustering, decomposition,
 text, multi-output and XGBoost/LightGBM/CatBoost models run end to end (C++, JSI,
 TS, WebAssembly), sync and `*Async`, object rows and `Float64Array`. The
