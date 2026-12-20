@@ -47,7 +47,7 @@ const onnxAvailable = NativeModules.Onnxruntime != null;
 // install() at once, which throws where the module is missing.
 type Onnx = typeof import('onnxruntime-react-native');
 declare const require: (id: string) => unknown;
-const onnx: Onnx | null = onnxAvailable ? (require('onnxruntime-react-native') as Onnx) : null;
+export const onnx: Onnx | null = onnxAvailable ? (require('onnxruntime-react-native') as Onnx) : null;
 const skipped = (name: string): Measure => ({ name, value: 'skipped', note: `ONNX Runtime isn't linked on ${Platform.OS}` });
 
 export type Measure = { name: string; value: string; note?: string };
@@ -117,7 +117,7 @@ const NUMBERS = ['tenure_months', 'monthly_spend', 'support_tickets'] as const;
  * Fetch only the probabilities: the label output is a string tensor (the
  * classes are strings), and onnxruntime-react-native can't move strings.
  */
-const FETCH = ['probabilities'];
+export const FETCH = ['probabilities'];
 /** string → code maps for the category inputs (see scripts/build_models.py). */
 const CODES = Object.fromEntries(
   Object.entries(churnOnnx.categories).map(([c, values]) => [c, new Map(values.map((v, i) => [v, BigInt(i)]))]),
@@ -128,7 +128,7 @@ const CODES = Object.fromEntries(
  * int64 codes, since onnxruntime-react-native can't take string tensors;
  * null → NaN.
  */
-function onnxFeeds(rows: ReadonlyArray<Row>): Record<string, Tensor> {
+export function onnxFeeds(rows: ReadonlyArray<Row>): Record<string, Tensor> {
   const n = rows.length;
   const feeds: Record<string, Tensor> = {};
   for (const [c, codes] of Object.entries(CODES)) {
@@ -144,7 +144,7 @@ function onnxFeeds(rows: ReadonlyArray<Row>): Record<string, Tensor> {
   return feeds;
 }
 
-function base64ToBytes(b64: string): Uint8Array {
+export function base64ToBytes(b64: string): Uint8Array {
   const bin = atob(b64);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);

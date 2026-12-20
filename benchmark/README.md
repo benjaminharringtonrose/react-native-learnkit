@@ -67,6 +67,41 @@ The models (`src/models/`, about 18 MB) aren't committed: `npm run models`
 writes them, the same every run, and CI builds them before it typechecks
 and bundles the app.
 
+### The live demo
+
+The **Live demo** tab ([`src/Demo.tsx`](src/Demo.tsx)) runs the same churn
+pipeline through both runtimes side by side, for recording a video to share:
+
+- **A subscriber.** Change the plan, device, months, spend (or mark it
+  missing) and tickets; both runtimes score the row at once and show the
+  churn probability and the time of one call (the mean of 200 learnkit calls
+  and 100 ONNX Runtime calls).
+- **The race.** 10,000 one-row calls each, over the 1,000 held-out rows:
+  learnkit's synchronous calls first, then ONNX Runtime's, the bar filling
+  as it goes. Only the calls are timed, not the screen updates between them.
+  learnkit's figure per row is higher here than for one repeated row,
+  because every call reads a different row.
+- **Parity.** The 1,000 held-out rows against scikit-learn's probabilities:
+  how many match within 1e-9, and the largest difference.
+
+Opened from the tab, it waits for the benchmark to finish before it races.
+To record, open it alone, with nothing running behind it, and (with
+`race`) start the race on its own:
+
+```sh
+# Android
+adb shell am start -a android.intent.action.VIEW -d 'learnkitbench://demo?race=1' dev.learnkit.benchmark
+adb shell screenrecord --time-limit 30 /sdcard/demo.mp4 && adb pull /sdcard/demo.mp4
+
+# iOS: a launch argument (a link from the command line asks to be confirmed)
+xcrun devicectl device process launch --terminate-existing --device <CoreDevice id> dev.learnkit.benchmark -LearnkitDemo race
+```
+
+On an iPhone, record with Control Center's screen recording. The screen
+also writes what it shows to `Documents/learnkit-demo.json`. Record a
+Release build on a phone: on a simulator or emulator the numbers are the
+Mac's.
+
 ### What the ONNX side needed
 
 - **No string inputs.** onnxruntime-react-native 1.24.3 can't take string
