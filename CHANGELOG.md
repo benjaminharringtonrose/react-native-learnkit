@@ -1,12 +1,21 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-rc.1
+
+The release candidate for 1.0: 0.23 with its one deprecated name removed and its promises
+written down. On npm under the `next` tag (`npm install react-native-learnkit@next`); the
+exporter has no release candidate, since learnkit-export 0.23.0 writes the same files.
 
 - **Removed `workletKNeighbors`**, deprecated in 0.23: use `workletKneighbors`. This is the
   only breaking change on the way to 1.0.
 - Two new pages: "Versions and stability" (what 1.x promises: the API and error codes under
   semantic versioning, files that keep loading, parity, the support policy) and "Migrating
   to 1.0".
+- Checked on devices before this release: both example apps as Release builds on a Pixel 7
+  and the iOS simulator, and the web checks in Chrome, Firefox and WebKit, every parity
+  fixture matching.
+
+Files written for 0.23 and earlier load unchanged; the format is the same.
 
 ## 0.23.0
 

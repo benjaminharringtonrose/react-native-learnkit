@@ -96,6 +96,49 @@ LEARNKIT_TSAN=ON scripts/test-jsi.sh  # JSI tests under TSan (one model from two
 cmake -S test/fuzz -B build/fuzz && cmake --build build/fuzz -j && ASAN_OPTIONS=max_allocation_size_mb=64:allocator_may_return_null=0 ./build/fuzz/learnkit_fuzz_standalone --mutate 100000 test/format/*.lk.json test/fixtures/*.lk.json test/fixtures/*.lkb test/fixtures/*.model.* test/library/*.json test/library/*.ubj test/library/*.txt test/compat/*/*.lk.json
 ```
 
+## Checking the example apps on devices
+
+Before a major release or an RC: both apps as Release builds, which run
+`selfTest()` on every fixture. Debug builds need Metro and prove less.
+
+```sh
+# Android phone (export ANDROID_SERIAL=<serial from adb devices>)
+cd example-expo && CI=1 npx expo prebuild --platform android && (cd android && ./gradlew :app:assembleRelease -q)
+adb install -r android/app/build/outputs/apk/release/app-release.apk && adb logcat -c
+adb shell monkey -p dev.learnkit.expoexample -c android.intent.category.LAUNCHER 1
+adb logcat -d -s ReactNativeJS:V | grep -o '\[learnkit-expo\].*'     # parity: N/N passed, files, worklets, messages
+
+cd example/android && ./gradlew :app:assembleRelease -q -PreactNativeArchitectures=arm64-v8a
+adb install -r app/build/outputs/apk/release/app-release.apk
+adb shell am start -a android.intent.action.VIEW -d "learnkitexample://parity" com.learnkitexample
+adb logcat -d -s ReactNativeJS:V | grep -o '\[learnkit-example\].*'
+
+# iOS simulator (SIM=<id from xcrun simctl list devices available>)
+cd example/ios && xcodebuild -project LearnkitExample.xcodeproj -scheme LearnkitExample -configuration Release \
+  -sdk iphonesimulator -destination "id=$SIM" -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO build
+xcrun simctl install $SIM build/DerivedData/Build/Products/Release-iphonesimulator/LearnkitExample.app
+xcrun simctl launch $SIM org.reactjs.native.example.LearnkitExample -LearnkitParity YES
+xcrun simctl io $SIM screenshot shot.png      # a Release build logs nothing: read "N of N models match" off the screen
+
+cd example-expo/ios && xcodebuild -workspace LearnkitExpo.xcworkspace -scheme LearnkitExpo -configuration Release \
+  -sdk iphonesimulator -destination "id=$SIM" -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO build
+xcrun simctl install $SIM build/DerivedData/Build/Products/Release-iphonesimulator/LearnkitExpo.app
+xcrun simctl launch $SIM dev.learnkit.expoexample
+cat "$(xcrun simctl get_app_container $SIM dev.learnkit.expoexample data)/Documents/learnkit-expo.json"
+```
+
+- **`example/`'s iOS build hangs at "Resolve Package Graph"** (xcodebuild at full CPU, no compilers) when
+  `example-expo/node_modules/react-native-learnkit` or `benchmark/node_modules/react-native-learnkit`
+  exist: they link to the repository root, which is the Swift package, so the scan loops. Remove the
+  two links, build, then put them back (`ln -s ../.. <path>`).
+- **"Build input files cannot be found" in `example-expo/ios`**: the generated project is older than
+  `node_modules`. `CI=1 arch -arm64 npx expo prebuild --clean --platform ios` regenerates it (and drops
+  the signing team a phone build needs; the device-bench skill says how to add it).
+- A native build outlasts a foreground command's ten minutes: start it with `nohup ... > log 2>&1 &` and
+  wait for "BUILD SUCCEEDED" or the APK. Don't wait on the Gradle process: its daemon stays alive.
+- The installs touch the apps' `package-lock.json`: `git checkout` them afterwards.
+- A real iPhone: as the device-bench skill's iPhone section, with these apps' bundle ids.
+
 ## Rules that are easy to break
 
 - **React Native first.** New Architecture only. API choices start from the
