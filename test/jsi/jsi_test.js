@@ -497,6 +497,19 @@ function matrixOf(rows, names) {
   }
   var api = req('./index');
   LearnkitErrorClass = api.LearnkitError;
+  // docs/quick-start.md quotes these outputs of the example app's churn model:
+  // a retrained model fails here, so the page is updated with it.
+  (function () {
+    var quick = api.loadModel(readText(FIXTURES + '/../../example/src/models/churn.lk.json'));
+    var row = { plan: 'pro', device: 'ios', tenure_months: 14, monthly_spend: null, support_tickets: 2 };
+    var row2 = { plan: 'enterprise', device: 'ios', tenure_months: 30, monthly_spend: 80, support_tickets: 0 };
+    var p = quick.predictProbaOne(row);
+    check(same(quick.classes, ['churn', 'stay']) && quick.predictOne(row) === 'churn' &&
+          p[0].toFixed(2) === '0.66' && p[1].toFixed(2) === '0.34' && same(quick.predict([row, row2]), ['churn', 'stay']) &&
+          quick.selfTest().passed,
+          'the quick start page\'s outputs are the example model\'s (' + JSON.stringify(p) + ')');
+    quick.dispose();
+  })();
   var hostileText = readText(FIXTURES + '/../fixtures/column_transformer_logistic.lk.json');
   var hostileRows = JSON.parse(hostileText).sample.inputs;
   // Hostile inputs: the native model's and the wrapper's sync methods with values no app should
