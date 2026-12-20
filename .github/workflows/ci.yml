@@ -47,7 +47,7 @@ jobs:
         run: scripts/test-cpp-sharded.sh build/${{ matrix.dir }} 4
 
   web:
-    name: Web (WebAssembly in Node and headless Chrome)
+    name: Web (WebAssembly in Node, Chrome, Firefox and WebKit)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -67,6 +67,13 @@ jobs:
       # every parity fixture through the web entry in Node and in the
       # runner's Chrome.
       - run: npm run test:web
+      # The same checks in Firefox and in WebKit (Safari's engine), Playwright's
+      # builds of them: the browsers docs/installation.md says the web build runs in.
+      - name: Firefox and WebKit
+        run: |
+          npx playwright-core install --with-deps firefox webkit
+          BROWSER=firefox node test/web/browser_test.mjs
+          BROWSER=webkit node test/web/browser_test.mjs
       # The Expo example on react-native-web: exported, then run in Chrome
       # (parity on every fixture in the Web Worker, the web's own checks).
       - run: npm ci
@@ -155,23 +162,40 @@ jobs:
       - name: JSI tests (TSan; a model called from two runtimes on two threads)
         run: LEARNKIT_TSAN=ON scripts/test-jsi.sh
 
+  # The support policy (docs/installation.md): every scikit-learn release of
+  # the range on Python 3.12, and the two ends of the Python range. "oldest"
+  # is the minimum of everything at once: Python 3.10 (where pip finds
+  # pandas 2, not 3), scikit-learn 1.6 and the oldest XGBoost, LightGBM and
+  # CatBoost the exporter supports. The other jobs take the newest boosters.
   exporter:
-    name: Exporter (scikit-learn ${{ matrix.sklearn }})
+    name: Exporter (${{ matrix.name || format('scikit-learn {0}', matrix.sklearn) }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         sklearn: ["1.6", "1.7", "1.8", "1.9", "1.10"]
+        python: ["3.12"]
+        boosters: ["xgboost lightgbm catboost"]
+        include:
+          - name: oldest of everything (Python 3.10, scikit-learn 1.6)
+            sklearn: "1.6"
+            python: "3.10"
+            boosters: "xgboost==3.2.* lightgbm==4.6.* catboost==1.2.8"
+          - name: Python 3.14, scikit-learn 1.10
+            sklearn: "1.10"
+            python: "3.14"
+            boosters: "xgboost lightgbm catboost"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
       - name: Build the C++ tests (the exporter tests load files with them)
         run: |
           cmake -S test/cpp -B build/test -DCMAKE_BUILD_TYPE=Release
           cmake --build build/test -j
-      - run: pip install "scikit-learn~=${{ matrix.sklearn }}.0" -e "python[test]" xgboost lightgbm catboost
+      - run: pip install "scikit-learn~=${{ matrix.sklearn }}.0" -e "python[test]" ${{ matrix.boosters }}
+      - run: pip list | grep -i -E "^(scikit-learn|numpy|scipy|pandas|xgboost|lightgbm|catboost) "
       - run: python -m pytest -q
         working-directory: python
 
@@ -271,6 +295,44 @@ jobs:
           xcodebuild -project LearnkitExample.xcodeproj -scheme LearnkitExample
           -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
           -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO build
+
+  # React Native 0.88, the older of the two supported minors (the example
+  # app above builds 0.89): the Expo example's native Android build, from
+  # `expo prebuild`.
+  example-expo-android:
+    name: Expo example (Android native build, React Native 0.88)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            example-expo/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+      - run: npm ci
+        working-directory: example-expo
+      - name: React Native 0.88
+        working-directory: example-expo
+        run: node -e "const v = require('react-native/package.json').version; if (!v.startsWith('0.88.')) { console.error('expected React Native 0.88, found ' + v); process.exit(1) }"
+      - name: Generate the Android project
+        working-directory: example-expo
+        run: CI=1 npx expo prebuild --platform android
+      - name: Build debug APK (compiles the C++ module with the NDK)
+        working-directory: example-expo/android
+        run: ./gradlew -PreactNativeArchitectures=arm64-v8a :app:assembleDebug
+      - name: APK contains the module
+        working-directory: example-expo/android
+        run: |
+          unzip -o -q app/build/outputs/apk/debug/app-debug.apk 'lib/arm64-v8a/libappmodules.so' -d build/apk
+          strings build/apk/lib/arm64-v8a/libappmodules.so | grep -q __learnkit
 
   example-expo:
     name: Expo example (typecheck, bundle)

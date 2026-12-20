@@ -76,7 +76,12 @@ def add_fixtures(add):
         censored = np.arange(len(y)) % 4 == 0
         add("catboost_regressor_survival_aft", catboost.CatBoostRegressor(loss_function="SurvivalAft", **cb),
             (X, np.column_stack([y, np.where(censored, -1, y)])))
-        add("catboost_regressor_rmspe", catboost.CatBoostRegressor(loss_function="RMSPE", **cb), diabetes())
+        try:  # CatBoost 1.2.8 and earlier have no RMSPE
+            catboost.CatBoostRegressor(loss_function="RMSPE", iterations=1, verbose=0, allow_writing_files=False).fit([[0.0], [1.0]], [1.0, 2.0])
+        except catboost.CatBoostError:
+            pass
+        else:
+            add("catboost_regressor_rmspe", catboost.CatBoostRegressor(loss_function="RMSPE", **cb), diabetes())
         X2, Y2 = two_targets()
         Y2 = Y2.copy()
         Y2[::5, 1] = np.nan

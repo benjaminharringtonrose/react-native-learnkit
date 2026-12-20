@@ -3,13 +3,14 @@
 // first), served with the test files from a local server.
 //
 //   node test/web/browser_test.mjs            # the installed Chrome
+//   BROWSER=firefox node test/web/browser_test.mjs   # or webkit
 //   CHROME=/path/to/chrome node test/web/browser_test.mjs
 import { build } from 'esbuild';
 import { createServer } from 'node:http';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright-core';
+import { chromium, firefox, webkit } from 'playwright-core';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const testDir = join(root, 'test');
@@ -79,10 +80,17 @@ const server = createServer((req, res) => {
 await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
 const base = `http://127.0.0.1:${server.address().port}`;
 
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME || undefined,
-  channel: process.env.CHROME ? undefined : 'chrome',
-});
+// BROWSER=firefox or webkit (Safari's engine) runs Playwright's own build of
+// it (npx playwright-core install firefox webkit); the default is Chrome.
+const engine = process.env.BROWSER || 'chrome';
+if (!['chrome', 'firefox', 'webkit'].includes(engine)) throw new Error(`BROWSER must be chrome, firefox or webkit, not ${engine}`);
+const browser =
+  engine === 'chrome'
+    ? await chromium.launch({
+        executablePath: process.env.CHROME || undefined,
+        channel: process.env.CHROME ? undefined : 'chrome',
+      })
+    : await (engine === 'firefox' ? firefox : webkit).launch();
 let exitCode = 1;
 try {
   const page = await browser.newPage();
@@ -113,7 +121,7 @@ try {
   }, wanted);
   await page.addScriptTag({ url: '/bundle.js' });
   const { checks, failures } = await page.evaluate((list) => window.__run(list), names);
-  console.log(`browser: ${await browser.version()}`);
+  console.log(`browser: ${engine} ${await browser.version()}`);
   for (const f of failures) console.log('  FAIL: ' + f);
 
   const csp = await browser.newPage();
