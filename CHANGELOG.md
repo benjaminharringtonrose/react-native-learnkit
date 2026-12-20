@@ -1,11 +1,25 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
+
+react-native-learnkit 1.0: scikit-learn, XGBoost, LightGBM and CatBoost models run in React
+Native and on the web with scikit-learn's outputs, and the API, the file format and the
+error codes are now stable under semantic versioning ("Versions and stability" says what
+1.x promises). The same code as 1.0.0-rc.1; on npm under `latest`.
+
+Upgrading from 0.23: `workletKNeighbors`, deprecated in 0.23, is gone (use
+`workletKneighbors`); nothing else changes. "Migrating to 1.0" has the details.
 
 - The quick start page's example outputs are the example app's model's (they showed a
   different prediction), its advice for large models matches "Loading models" (an asset or a
   binary file, not a string), and its component imports what it uses. A test now checks the
   page's numbers against the model.
+- Checked on devices before this release: both example apps as Release builds on an iPhone
+  17, a Pixel 7 and the iOS simulator, and the web checks in Chrome, Firefox and WebKit,
+  every parity fixture matching; a fuzz run of 3.2 million inputs found nothing.
+
+Files written for 0.23 and earlier load unchanged; the format is the same. learnkit-export
+1.0.0 has no changes of its own: the two packages share a version.
 
 ## 1.0.0-rc.1
 
