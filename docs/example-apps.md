@@ -30,6 +30,8 @@ npm run ios       # or: npm run android
 
 On macOS, `npm install` generates the Swift packages for iOS. The first run downloads React Native's prebuilt XCFrameworks.
 
+If the iOS build stays at "Resolve Package Graph" with `xcodebuild` busy, the other apps are installed too: `example-expo/node_modules/react-native-learnkit` and `benchmark/node_modules/react-native-learnkit` are links back to the repository's root, which is the Swift package, so the package scan goes round in circles. Remove the two links for the build (`npm install` in those apps puts them back). An app that installs the package from npm has no such link.
+
 ### Running the parity check without tapping
 
 For CI, or to check a device quickly, the app can open on the parity check and run it:
