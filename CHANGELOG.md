@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Removed `workletKNeighbors`**, deprecated in 0.23: use `workletKneighbors`. This is the
+  only breaking change on the way to 1.0.
+- Two new pages: "Versions and stability" (what 1.x promises: the API and error codes under
+  semantic versioning, files that keep loading, parity, the support policy) and "Migrating
+  to 1.0".
+
 ## 0.23.0
 
 Ready for 1.0: the APIs and the file format reviewed and frozen, error codes, a tested

@@ -53,7 +53,7 @@ function SwipePad() {
 | `workletScore(native, rows, y?, options?)` | `model.score(rows, y, options)` |
 | `workletApply(native, rows)` | `model.apply(rows)` |
 | `workletDecisionPath(native, rows)` | `model.decisionPath(rows)` |
-| `workletKneighbors(native, rows)` | `model.kneighbors(rows)` (`workletKNeighbors` until 0.23: that name still works, and goes in 1.0) |
+| `workletKneighbors(native, rows)` | `model.kneighbors(rows)` (`workletKNeighbors` before 0.23) |
 | `workletRadiusNeighbors(native, rows)` | `model.radiusNeighbors(rows)` |
 | `workletStagedPredict(native, rows)` | `model.stagedPredict(rows)` |
 | `workletStagedPredictProba(native, rows)` | `model.stagedPredictProba(rows)` |

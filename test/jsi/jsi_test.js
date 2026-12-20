@@ -1656,7 +1656,7 @@ function matrixOf(rows, names) {
   var moduleSource = readText(LIB + '/../module/worklet.js');
   var declared = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{/g) || [];
   var marked = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{\s*'worklet';/g) || [];
-  check(declared.length === 33 && marked.length === declared.length,
+  check(declared.length === 32 && marked.length === declared.length,
     'every worklet.ts function is a worklet (' + marked.length + ' of ' + declared.length + ')');
   // The plugin turns each worklet into a const that captures the worklets
   // it calls as it is defined, so a worklet may only call ones above it.
@@ -1678,7 +1678,7 @@ function matrixOf(rows, names) {
   });
   check(late.length === 0, 'worklet.ts calls only worklets defined above the caller (' + late.join(', ') + ')');
   ['workletPredict', 'workletPredictProba', 'workletDecisionFunction', 'workletTransform', 'workletScoreSamples',
-    'workletApply', 'workletPredictLogProba', 'workletInverseTransform', 'workletDecisionPath', 'workletKneighbors', 'workletKNeighbors',
+    'workletApply', 'workletPredictLogProba', 'workletInverseTransform', 'workletDecisionPath', 'workletKneighbors',
     'workletRadiusNeighbors', 'workletStagedPredict', 'workletStagedPredictProba',
     'workletStagedDecisionFunction', 'workletPredictJointLogProba'].forEach(function (name) {
     check(typeof api[name] === 'function', name + ' is exported');
@@ -1808,8 +1808,6 @@ function matrixOf(rows, names) {
   var near = fixture('nearest_neighbors_manhattan');
   compare('workletKneighbors', near.model, 'W.workletKneighbors(model, ' + JSON.stringify(near.rows) + ')',
     near.model.kneighbors(near.rows));
-  compare('workletKNeighbors (the deprecated name)', near.model,
-    'W.workletKNeighbors(model, ' + JSON.stringify(near.rows) + ')', near.model.kneighbors(near.rows));
   var boosted = fixture('gradient_boosting_multiclass');
   compare('workletStagedPredict', boosted.model, 'W.workletStagedPredict(model, ' + JSON.stringify(boosted.rows) + ')',
     boosted.model.stagedPredict(boosted.rows));
