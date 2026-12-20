@@ -64,6 +64,13 @@ with the reason. See
 [Supported models](https://benjaminharringtonrose.github.io/react-native-learnkit/#supported-models)
 for every class and method.
 
+## Stability
+
+From 1.0 both packages follow semantic versioning: the API and the error
+codes don't break before 2.0, and every model file any release has written
+keeps loading and gives the same outputs. See
+[Versions and stability](https://benjaminharringtonrose.github.io/react-native-learnkit/#versions-and-stability).
+
 ## Contributing
 
 `example/`, `example-expo/` and `benchmark/` are apps that run the library

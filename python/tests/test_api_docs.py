@@ -41,7 +41,7 @@ def test_the_reference_names_every_export():
     exports = _exports()
     assert len(exports) > 50
     # The deprecated alias is documented where its replacement is (worklets.md).
-    missing = sorted(n for n in exports - {"workletKNeighbors"} if not _named(n, REFERENCE))
+    missing = sorted(n for n in exports if not _named(n, REFERENCE))
     assert not missing, f"docs/api-reference.md doesn't name {missing}"
 
 
@@ -69,7 +69,7 @@ def test_the_conventions_hold():
     for m in methods - {"selfTest"}:
         name = "worklet" + m[0].upper() + m[1:]
         assert name in worklets and name in exported, f"{name} is missing or not exported"
-    assert worklets - {"workletKNeighbors"} == {"worklet" + m[0].upper() + m[1:] for m in methods - {"selfTest"}}
+    assert worklets == {"worklet" + m[0].upper() + m[1:] for m in methods - {"selfTest"}}
 
 
 def test_every_error_code_is_documented_and_checked():

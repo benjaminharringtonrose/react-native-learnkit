@@ -19,7 +19,6 @@ export {
   workletDecisionPath,
   workletInverseTransform,
   workletKneighbors,
-  workletKNeighbors,
   workletMahalanobis,
   workletScore,
   workletPredict,

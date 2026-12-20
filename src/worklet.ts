@@ -585,15 +585,6 @@ export function workletKneighbors(model: WorkletModel, input: Rows): KNeighbors 
   return neighborsOf(model.kneighbors(input), rows);
 }
 
-/**
- * @deprecated Renamed `workletKneighbors`, after the method (`kneighbors`),
- * as every other worklet function is named. Removed in 1.0.
- */
-export function workletKNeighbors(model: WorkletModel, input: Rows): KNeighbors {
-  'worklet';
-  return workletKneighbors(model, input);
-}
-
 /** `scoreSamples` inside a worklet: one score per row. */
 export function workletScoreSamples(model: WorkletModel, rows: ReadonlyArray<Row>): number[];
 export function workletScoreSamples(model: WorkletModel, matrix: Float64Array): Float64Array;
