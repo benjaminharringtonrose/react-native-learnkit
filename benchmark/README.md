@@ -97,7 +97,7 @@ adb shell am start -a android.intent.action.VIEW -d 'learnkitbench://demo?race=1
 adb shell screenrecord --time-limit 30 /sdcard/demo.mp4 && adb pull /sdcard/demo.mp4
 
 # iOS: a launch argument (a link from the command line asks to be confirmed)
-xcrun devicectl device process launch --terminate-existing --device <CoreDevice id> dev.learnkit.benchmark -LearnkitDemo race
+xcrun devicectl device process launch --terminate-existing --device <CoreDevice id> dev.learnkit.benchmark -- -LearnkitDemo race
 ```
 
 On an iPhone, record with Control Center's screen recording. The screen
