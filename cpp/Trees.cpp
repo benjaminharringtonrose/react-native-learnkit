@@ -518,6 +518,8 @@ class Boosting : public TreeModel {
  public:
   Boosting(const StepInput& in, size_t numClasses, bool hist)
       : TreeModel(in, !hist), hist_(hist), numClasses_(numClasses), k_(numClasses > 2 ? numClasses : 1), trees_(1) {
+    // One raw score is a binary model: two probabilities.
+    if (numClasses == 1) fail(in.label + " needs at least two classes");
     const Value& json = in.json;
     const size_t width = in.width();
     const std::string& path = in.path;

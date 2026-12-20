@@ -694,6 +694,9 @@ class LinearClassifier : public LinearModel {
         }
       }
       nOut_ = in.outputClasses.size();
+    } else if (numClasses < 2) {
+      // One row of coefficients is a binary model: two probabilities.
+      fail(in.label + " needs at least two classes");
     }
     const Value& coef = member(json, "coef", path);
     if (!coef.isArray() || coef.type() != Value::Type::Array || coef.size() != nOut_) {

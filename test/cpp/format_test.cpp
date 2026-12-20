@@ -279,6 +279,14 @@ void testErrors() {
                  "{\"task\": \"classification\", \"classes\": [0, 1], \"methods\": [\"predict\"]}"));
       },
       "'steps[0].coef' must be an array of 1 rows for 2 classes", "binary coef rows");
+  // One class with one row of coefficients would load as a binary model and
+  // write two probabilities into a row of one (found by fuzzing, 0.23).
+  throwsWith(
+      [&] {
+        load(doc(kHeader, x, "[{\"type\": \"LogisticRegression\", \"coef\": [[1]], \"intercept\": [0]}]",
+                 "{\"task\": \"classification\", \"classes\": [0], \"methods\": [\"predict\", \"predict_proba\"]}"));
+      },
+      "needs at least two classes", "a linear classifier with one class");
   throwsWith(
       [&] {
         load(doc(kHeader, x,
@@ -357,9 +365,7 @@ void testErrors() {
   throwsWith([&] { load(doc(kHeader, x, lr, "{\"task\": \"regression\", \"methods\": [\"apply\"]}")); },
              "lists 'apply'", "method from a later milestone");
   throwsWith(
-      [&] {
-        load(doc(kHeader, x, lr, "{\"task\": \"classification\", \"classes\": [], \"methods\": [\"predict\"]}"));
-      },
+      [&] { load(doc(kHeader, x, lr, "{\"task\": \"classification\", \"classes\": [], \"methods\": [\"predict\"]}")); },
       "must list the classifier's classes", "no classes");
   {
     // A classifier fitted on one class (0.22), written as a DummyClassifier.
@@ -433,12 +439,12 @@ void testErrors() {
   check(!f64->float32 && !selfTest(*f64).passed, "fit_dtype float64: float64's tolerance");
   check(!selfTest(*load(withDtype("\"float32\"", "3.0001"))).passed, "fit_dtype float32: still a tolerance");
   // Nested: a step inside a ColumnTransformer counts too.
-  const auto nested = load(doc(
-      "\"format\": \"learnkit\", \"schema_version\": 5", "[{\"name\": \"x\", \"type\": \"number\"}]",
-      "[{\"type\": \"ColumnTransformer\", \"transformers\": [{\"name\": \"s\", \"columns\": [0], \"steps\": "
-      "[{\"type\": \"StandardScaler\", \"mean\": [0], \"scale\": [1], \"fit_dtype\": \"float32\"}]}]}, "
-      "{\"type\": \"LinearRegression\", \"coef\": [2], \"intercept\": 1}]",
-      "{\"task\": \"regression\", \"methods\": [\"predict\"]}"));
+  const auto nested =
+      load(doc("\"format\": \"learnkit\", \"schema_version\": 5", "[{\"name\": \"x\", \"type\": \"number\"}]",
+               "[{\"type\": \"ColumnTransformer\", \"transformers\": [{\"name\": \"s\", \"columns\": [0], \"steps\": "
+               "[{\"type\": \"StandardScaler\", \"mean\": [0], \"scale\": [1], \"fit_dtype\": \"float32\"}]}]}, "
+               "{\"type\": \"LinearRegression\", \"coef\": [2], \"intercept\": 1}]",
+               "{\"task\": \"regression\", \"methods\": [\"predict\"]}"));
   check(nested->float32, "fit_dtype float32 in a nested step");
   throwsWith([&] { load(withDtype("\"float16\"", "3")); }, "'steps[0].fit_dtype' must be \"float32\" or \"float64\"",
              "fit_dtype float16");

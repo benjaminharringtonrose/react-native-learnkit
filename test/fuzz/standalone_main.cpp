@@ -105,6 +105,19 @@ std::string mutateBinary(const std::string& s, std::mt19937_64& rng) {
   return out + buffer;
 }
 
+// A JSON model file without its "sample", the last key the exporter writes.
+std::string withoutSample(std::string s) {
+  if (s.empty() || s[0] != '{') return s;
+  const size_t key = s.rfind("\"sample\"");
+  if (key == std::string::npos) return s;
+  size_t comma = key;
+  while (comma > 0 && (s[comma - 1] == ' ' || s[comma - 1] == '\n')) --comma;
+  if (comma == 0 || s[comma - 1] != ',') return s;
+  s.erase(comma - 1);
+  s.push_back('}');
+  return s;
+}
+
 std::string mutate(std::string s, std::mt19937_64& rng) {
   if (s.size() >= 8 && s.compare(0, 4, "LKB1") == 0 && std::uniform_int_distribution<int>(0, 9)(rng) != 0) {
     return mutateBinary(s, rng);
@@ -203,6 +216,10 @@ int main(int argc, char** argv) {
   std::mt19937_64 rng(seed);
   for (long it = 0; it < iterations; ++it) {
     std::string input = corpus[std::uniform_int_distribution<size_t>(0, corpus.size() - 1)(rng)];
+    // Half the time without its sample: a file's sample refuses most changes
+    // to the model's shape (its outputs no longer fit), which would keep
+    // them from ever being run.
+    if (rng() % 2 == 0) input = withoutSample(std::move(input));
     const int count = 1 + static_cast<int>(rng() % 3);
     for (int k = 0; k < count; ++k) input = mutate(std::move(input), rng);
     // Written first so that a crash leaves the input behind.

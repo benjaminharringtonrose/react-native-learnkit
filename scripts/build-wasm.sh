@@ -36,8 +36,9 @@ for f in "$ROOT"/cpp/*.cpp; do
   esac
 done
 
-# -Oz: the smallest module (408 KB against 694 KB at -O3, at about the same
-# speed): on the web it is downloaded.
+# -Oz: the smallest module (in 0.7, 408 KB against 694 KB at -O3, at about
+# the same speed): on the web it is downloaded. In 0.23 the embedded module
+# is 885 KB, 351 KB gzipped, 267 KB with Brotli.
 # -ffp-contract=off: no fused multiply-add, as in every other build.
 # -fwasm-exceptions: the core throws std::runtime_error; the C functions catch.
 VERSION="$(node -p "require('$ROOT/package.json').version")"

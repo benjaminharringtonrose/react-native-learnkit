@@ -168,6 +168,8 @@ cmake -S test/fuzz -B build/fuzz && cmake --build build/fuzz -j && ASAN_OPTIONS=
   (`params::wholeNumber`), and anything that sizes an allocation must be
   backed by arrays present in the file. A file that loads must be safe to
   run: the fuzzer runs every method on every model it loads.
+  `docs/security.md` states the limits in one table: a new or changed limit
+  goes there too.
 - **Errors:** C++ throws `std::runtime_error`; the JSI layer prefixes messages
   with `[react-native-learnkit] `. Keep that prefix in user-facing TS errors.
   Every error carries a stable `code` (`LearnkitErrorCode`, `src/errors.ts`;

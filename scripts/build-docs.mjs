@@ -56,6 +56,7 @@ const ORDER = [
   'worklets',
   'checking-parity',
   'errors',
+  'security',
   'migrating-from-forest',
   'api-reference',
   'supported-models',

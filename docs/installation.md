@@ -50,7 +50,9 @@ The [Expo example](example-apps.md#example-expo) is a complete development build
 
 ## Web
 
-With react-native-web (an Expo app's web target, or your own bundler setup), the package runs the same C++ core built as WebAssembly. There is nothing to install or configure. The module (about 400 KB, embedded in JavaScript, so bundlers need no `.wasm` setup) comes from the package's `.web.js` files, which Metro and the usual react-native-web webpack setups pick for the web. Every method gives the same results as on iOS and Android, and CI runs every parity fixture in headless Chrome.
+With react-native-web (an Expo app's web target, or your own bundler setup), the package runs the same C++ core built as WebAssembly. There is nothing to install or configure. The module (about 890 KB of JavaScript in the bundle, 350 KB gzipped or 270 KB with Brotli; embedded in JavaScript, so bundlers need no `.wasm` setup) comes from the package's `.web.js` files, which Metro and the usual react-native-web webpack setups pick for the web. Every method gives the same results as on iOS and Android, and CI runs every parity fixture in headless Chrome.
+
+That is every model family in one module. If only part of a web app uses models, load that part with a dynamic `import()`, so the module isn't in the first bundle.
 
 Differences from iOS and Android:
 
