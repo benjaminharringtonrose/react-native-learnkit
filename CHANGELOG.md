@@ -16,6 +16,12 @@
   `workletKneighbors`, after the method as every other worklet function is; the old name
   still works, is marked deprecated, and goes in 1.0. Nothing else changes name or shape.
   A test now checks that the reference names every export and every model member.
+- The exporter's API, reviewed for 1.0: `learnkit_export.__all__` is the API (the reference
+  says so, and a test checks the reference against the code). `REASONS` is importable from
+  the package itself, the public functions are type-annotated and the package ships
+  `py.typed`. Every refusal is an `ExportError`: `export()` given a class instead of a fitted
+  instance, or an object that isn't an estimator, used to raise scikit-learn's own
+  `TypeError` or `AttributeError`.
 - The file format's spec, reviewed for 1.0: the header's rules that only the loader knew
   (a reader ignores unknown fields, the bounds on `output.targets`, what a sample may
   hold), what every step shares, and the rule for how the format may grow

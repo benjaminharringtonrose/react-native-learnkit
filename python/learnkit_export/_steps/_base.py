@@ -83,7 +83,9 @@ def exporter_for(step):
     return _EXPORTERS.get(type(step).__name__)
 
 
-def supported_steps():
+def supported_steps() -> list[str]:
+    """The class names the exporter can write, sorted: scikit-learn's, and
+    XGBoost's, LightGBM's and CatBoost's estimators."""
     return sorted(_EXPORTERS)
 
 

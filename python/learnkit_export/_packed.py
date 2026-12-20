@@ -119,7 +119,7 @@ def _raw_kind(values, kind):
     return "f64"
 
 
-def to_binary(document):
+def to_binary(document: dict) -> bytes:
     """The bytes of a binary model file (.lkb) for `document` (a dict from
     build_document): "LKB1", the JSON header's length (uint32, little-endian),
     the header, zeros to a multiple of 8 bytes, then a buffer that holds the

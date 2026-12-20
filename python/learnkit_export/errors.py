@@ -16,7 +16,9 @@ class ExportError(ValueError):
     keys (0.22): "invalid" for a bad model, sample or argument, the others
     for what the runtime doesn't run and why."""
 
-    def __init__(self, message, *, reason):
+    reason: str
+
+    def __init__(self, message: str, *, reason: str):
         if reason not in REASONS:
             raise ValueError(f"unknown ExportError reason {reason!r}")
         super().__init__(message)
@@ -26,7 +28,10 @@ class ExportError(ValueError):
 class UnsupportedStepError(ExportError):
     """A pipeline step has no exporter, so the app couldn't reproduce it."""
 
-    def __init__(self, index, step):
+    index: int
+    step_type: str
+
+    def __init__(self, index: int, step: object):
         self.index = index
         self.step_type = type(step).__name__
         from ._steps import WONT_SUPPORT, supported_steps

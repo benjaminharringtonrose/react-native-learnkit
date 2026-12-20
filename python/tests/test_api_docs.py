@@ -84,3 +84,41 @@ def test_every_error_code_is_documented_and_checked():
     native |= set(re.findall(r'throwJs\([^;]*, "(\w+)"\);', (ROOT / "cpp" / "LearnkitJsi.cpp").read_text()))
     native |= set(re.findall(r'setError\([^;]*, "(\w+)"\);', (ROOT / "wasm" / "LearnkitWasm.cpp").read_text()))
     assert len(native) >= 8 and native <= codes, f"native codes not in LearnkitErrorCode: {sorted(native - codes)}"
+
+
+def test_the_reference_names_the_exporter_api():
+    import inspect
+
+    import learnkit_export
+
+    table = REFERENCE[REFERENCE.index("## Python: `learnkit_export`") :]
+    for name in learnkit_export.__all__:
+        assert _named(name, table), f"docs/api-reference.md doesn't name learnkit_export.{name}"
+    assert (ROOT / "python" / "learnkit_export" / "py.typed").exists()
+    # The signatures the reference shows are the real ones.
+    for fn in (learnkit_export.export, learnkit_export.build_document):
+        shown = re.search(r"`" + fn.__name__ + r"\(([^`]*)\)`", table).group(1)
+        real = ", ".join(
+            ("*, " if p.kind is p.KEYWORD_ONLY and i == first_kw else "") + p.name + ("" if p.default is p.empty else f"={p.default!r}".replace("'", '"'))
+            for first_kw in [next(i for i, p in enumerate(inspect.signature(fn).parameters.values()) if p.kind is p.KEYWORD_ONLY)]
+            for i, p in enumerate(inspect.signature(fn).parameters.values())
+        )
+        assert shown == real, f"{fn.__name__}: the reference shows ({shown}), the function takes ({real})"
+        assert all(p.annotation is not p.empty for p in inspect.signature(fn).parameters.values())
+    # A reason is one of REASONS's keys, and the attributes are there to read.
+    try:
+        learnkit_export.export(object())
+    except learnkit_export.UnsupportedStepError as e:
+        assert e.reason in learnkit_export.REASONS and e.step_type == "object" and e.index == 0
+    else:
+        raise AssertionError("export(object()) did not raise")
+    # Every refusal is an ExportError, whatever is passed: never scikit-learn's own TypeError.
+    from sklearn.linear_model import LinearRegression
+
+    for wrong, reason in ((LinearRegression, "invalid"), (LinearRegression(), "invalid"), (None, "python_code")):
+        try:
+            learnkit_export.export(wrong)
+        except learnkit_export.ExportError as e:
+            assert e.reason == reason, (wrong, e.reason, str(e))
+        else:
+            raise AssertionError(f"export({wrong!r}) did not raise")

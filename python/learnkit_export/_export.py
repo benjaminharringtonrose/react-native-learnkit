@@ -5,8 +5,11 @@ import hashlib
 import json
 import math
 import numbers
+import os
 import re
 import warnings
+from collections.abc import Mapping
+from typing import Any
 
 import numpy as np
 import sklearn
@@ -849,7 +852,8 @@ def _one_class(final):
     """Whether the model's last step is a classifier fitted on one class
     (with one output), which predicts that class for every row."""
     classes = getattr(final, "classes_", None)
-    if not is_classifier(final) or classes is None or isinstance(classes, list):
+    # classes_ first: is_classifier() raises for an object that isn't an estimator.
+    if classes is None or isinstance(classes, list) or not is_classifier(final):
         return False
     classes = np.asarray(classes)
     return classes.ndim == 1 and len(classes) == 1
@@ -909,15 +913,15 @@ def _metadata(metadata):
 
 
 def build_document(
-    estimator,
+    estimator: Any,
     *,
-    sample=None,
-    metadata=None,
-    text_feature="text",
-    packed=False,
-    target_encoder=None,
-    hashed_feature="features",
-):
+    sample: Any = None,
+    metadata: Mapping[str, Any] | None = None,
+    text_feature: str = "text",
+    packed: bool = False,
+    target_encoder: Any = None,
+    hashed_feature: str = "features",
+) -> dict[str, Any]:
     """Returns the .lk.json document for a fitted estimator or Pipeline, as a dict.
 
     `metadata` is an optional dict of your own fields (a model version, the
@@ -954,11 +958,20 @@ def build_document(
     and ExportError for anything else that would stop the app from
     reproducing the model.
     """
+    if isinstance(estimator, type):
+        raise ExportError(
+            f"export() takes a fitted model, not the class {estimator.__name__}: fit an instance and pass that",
+            reason="invalid",
+        )
     if _requires_fit(estimator):
         try:
             check_is_fitted(estimator)
         except NotFittedError as e:
             raise ExportError(f"the model is not fitted: {e}", reason="invalid") from e
+        except TypeError:
+            # Not a scikit-learn estimator at all: refused by name below, as
+            # any step the exporter doesn't know (UnsupportedStepError).
+            pass
 
     _check_sklearn_version(sklearn.__version__)
     steps = with_final_estimator(_steps_of(estimator))
@@ -1124,17 +1137,17 @@ def build_document(
 
 
 def export(
-    estimator,
-    path=None,
+    estimator: Any,
+    path: str | os.PathLike[str] | None = None,
     *,
-    sample=None,
-    metadata=None,
-    text_feature="text",
-    packed=False,
-    target_encoder=None,
-    binary=None,
-    hashed_feature="features",
-):
+    sample: Any = None,
+    metadata: Mapping[str, Any] | None = None,
+    text_feature: str = "text",
+    packed: bool = False,
+    target_encoder: Any = None,
+    binary: bool | None = None,
+    hashed_feature: str = "features",
+) -> dict[str, Any]:
     """Writes a fitted estimator or Pipeline to `path` as .lk.json, or as a
     binary file (.lkb).
 
@@ -1191,7 +1204,7 @@ def export(
     return doc
 
 
-def file_sha256(path):
+def file_sha256(path: str | os.PathLike[str]) -> str:
     """The SHA-256 of the file at `path`, as 64 lowercase hex digits: what
     the app passes as `sha256` to check that it loads exactly this file."""
     digest = hashlib.sha256()
