@@ -11,13 +11,18 @@ There are two packages: **react-native-learnkit** runs models in the app, and **
 
 - React Native 0.88 or later, with the New Architecture (the default since 0.76). Expo SDK 58 (React Native 0.88) and later work in a development build.
 - iOS 15.1 or later, Android API 24 or later (React Native's own minimums).
+- Hermes, React Native's default JavaScript engine: the one the library is tested on.
+- On the web (react-native-web): a browser with WebAssembly. The checks run in current Chrome, Firefox and Safari (WebKit).
 - Expo: a [development build](https://docs.expo.dev/develop/development-builds/introduction/), not Expo Go.
-- For the exporter: Python 3.10 or later and scikit-learn 1.6 to 1.10.
+- For the exporter: Python 3.10 to 3.14 and scikit-learn 1.6 to 1.10. To export their models: XGBoost 3.2, LightGBM 4.6 or CatBoost 1.2.8, or later.
 
 ## Support policy
 
 - **React Native:** the two latest minor releases, New Architecture only (0.88 and 0.89 today). When React Native ships a new minor, the oldest one drops out of the range in a minor release of learnkit.
 - **scikit-learn:** every release of the last two years (1.6 to 1.10 today). A new scikit-learn release is added in a patch release, after the parity fixtures and the coverage test pass on it. Dropping an old one is a minor release.
+- **Python:** the versions scikit-learn's supported releases run on (3.10 to 3.14 today).
+- **XGBoost, LightGBM, CatBoost:** from the versions above to the newest. The floor moves up in a minor release.
+- **What CI runs.** Each claim here is a job: the exporter's tests on every scikit-learn release of the range, on the oldest of everything at once (Python 3.10, scikit-learn 1.6, XGBoost 3.2, LightGBM 4.6, CatBoost 1.2.8) and on the newest; native builds on React Native 0.88 and 0.89; the web checks in Chrome, Firefox and WebKit.
 - **Files keep loading.** Support is about what the exporter runs with. A file exported with a scikit-learn version that has dropped out of the range still loads in every later runtime.
 
 ## Add the package

@@ -70,6 +70,13 @@ def _xgb_model(model, name):
     return doc
 
 
+def _xgboost_version():
+    import xgboost
+
+    major, minor = xgboost.__version__.split(".")[:2]
+    return int(major), int(minor)
+
+
 @register("XGBClassifier", "XGBRegressor", "XGBRFClassifier", "XGBRFRegressor", "XGBRanker")
 def _xgboost(step):
     import json
@@ -122,6 +129,11 @@ def _xgboost(step):
     wrapped = {"probabilities": True} if objective in ("binary:hinge", "multi:softmax") else {}
     if missing is not None:
         wrapped["missing"] = missing
+    # sorted_quantiles (0.23): XGBoost puts several quantiles in rising order
+    # from 3.4; before that predict gives them as the trees do, and they may
+    # cross. Written only for those models: the file is then schema_version 5.
+    if objective == "reg:quantileerror" and int(lmp.get("num_target", "1")) > 1 and _xgboost_version() < (3, 4):
+        wrapped["sorted_quantiles"] = False
     return {
         "type": name,
         **wrapped,

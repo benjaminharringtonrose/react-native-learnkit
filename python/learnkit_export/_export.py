@@ -24,6 +24,7 @@ from ._format import (
     MULTI_OUTPUT_SCHEMA_VERSION,
     WEIGHTS_SCHEMA_VERSION,
     OPTIONS_SCHEMA_VERSION,
+    QUANTILES_SCHEMA_VERSION,
     PACKED_SCHEMA_VERSION,
     PLAIN_SCHEMA_VERSION,
     SKLEARN_TESTED,
@@ -417,6 +418,28 @@ def _float64_sample(X, pd):
     return X
 
 
+def _none_as_nan(X, pd):
+    """X with None as NaN in its text columns. The app has one missing value
+    (null), which the runtime reads as NaN, so the sample's outputs must be
+    scikit-learn's for NaN. To scikit-learn a None in an object column is a
+    value of its own: SimpleImputer leaves it, and an encoder calls it an
+    unknown category. pandas 3 reads None as NaN already; pandas 2 (all there
+    is on Python 3.10) and object arrays keep it."""
+    if pd is not None and isinstance(X, pd.DataFrame):
+        columns = [c for c in X.columns if X[c].dtype == object and any(v is None for v in X[c])]
+        if not columns:
+            return X
+        X = X.copy()
+        for c in columns:
+            X[c] = X[c].map(lambda v: np.nan if v is None else v).astype(object)
+        return X
+    if isinstance(X, np.ndarray) and X.dtype == object and X.ndim == 2 and any(v is None for v in X.flat):
+        X = X.copy()
+        X[np.frompyfunc(lambda v: v is None, 1, 1)(X).astype(bool)] = np.nan
+        return X
+    return X
+
+
 def _scored_sample(X, pd):
     """X as scikit-learn scores it for the sample's outputs: whole-number
     columns as float64. The app passes JavaScript numbers, which are
@@ -521,6 +544,7 @@ def _sample(estimator, X, methods, feature_names, features, float32=False):
     # and the ones scored (its owner scores float32 rows, and scikit-learn
     # computes in float32; KMeans refuses float64 rows).
     X = _as_float32(X, pd) if float32 else _float64_sample(X, pd)
+    X = _none_as_nan(X, pd)
     if pd is not None and isinstance(X, pd.DataFrame):
         names = _feature_names_in(estimator)
         if (
@@ -768,6 +792,19 @@ def _new_options(node):
         return any(_new_options(v) for v in node.values())
     if isinstance(node, list):
         return any(_new_options(v) for v in node)
+    return False
+
+
+def _unsorted_quantiles(node):
+    """Whether an XGBoost model anywhere in the steps carries
+    "sorted_quantiles" (QUANTILES_SCHEMA_VERSION): quantiles as an XGBoost
+    before 3.4 predicts them, which a runtime before 0.23 would sort."""
+    if isinstance(node, dict):
+        if str(node.get("type", "")).startswith("XGB") and "sorted_quantiles" in node:
+            return True
+        return any(_unsorted_quantiles(v) for v in node.values())
+    if isinstance(node, list):
+        return any(_unsorted_quantiles(v) for v in node)
     return False
 
 
@@ -1108,7 +1145,9 @@ def build_document(
 
     doc = {
         "format": FORMAT,
-        "schema_version": OPTIONS_SCHEMA_VERSION
+        "schema_version": QUANTILES_SCHEMA_VERSION
+        if _unsorted_quantiles(exported)
+        else OPTIONS_SCHEMA_VERSION
         if _new_options(exported) or _boolean_labels(output)
         else WEIGHTS_SCHEMA_VERSION
         if _weighted_columns(exported)

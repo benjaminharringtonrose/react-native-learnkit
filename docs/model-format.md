@@ -55,7 +55,7 @@ each other, and both check `schema_version`.
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `format` | `"learnkit"` | yes | Identifies the file |
-| `schema_version` | integer | yes | Version of this spec, a whole number from 1; the lowest one the file needs ([Compatibility](#compatibility)): 1, 2 for a file with [packed arrays](#packed-arrays), 3 for a classifier with several outputs, 4 for a `ColumnTransformer` with weights, or 5 for a text vectorizer with a character analyzer or `strip_accents`, a CatBoost classifier's `probability_threshold`, a step fitted on float32 data (`fit_dtype`), or the other 0.22 additions listed under [Compatibility](#compatibility). The runtime refuses a file newer than it reads |
+| `schema_version` | integer | yes | Version of this spec, a whole number from 1; the lowest one the file needs ([Compatibility](#compatibility)): 1, 2 for a file with [packed arrays](#packed-arrays), 3 for a classifier with several outputs, 4 for a `ColumnTransformer` with weights, or 5 for a text vectorizer with a character analyzer or `strip_accents`, a CatBoost classifier's `probability_threshold`, a step fitted on float32 data (`fit_dtype`), or the other 0.22 additions listed under [Compatibility](#compatibility), or 6 for an XGBoost model's `sorted_quantiles`. The runtime refuses a file newer than it reads |
 | `exporter_version` | string | yes | `learnkit-export` version that wrote the file |
 | `sklearn_version` | string | yes | scikit-learn version the model was fitted with |
 | `metadata` | object | no | From 0.6. The app's own fields, written at export and read as `model.metadata`. Any JSON object; the runtime only checks that it is one |
@@ -463,6 +463,10 @@ release), and a runtime never computes something else from a file than its expor
   a number, and refuse a target transformer's file for lacking `inverse`. (0.22's new metrics and
   kernels need no new version: an older runtime refuses them by name.) The exporter
   writes 5 only for such a file.
+- Version 6 adds an XGBoost model's `sorted_quantiles` (react-native-learnkit 0.23): a model
+  from XGBoost before 3.4, which predicts several quantiles as the trees give them. An older
+  runtime would ignore the field and put them in order, as XGBoost does from 3.4. The exporter
+  writes 6 only for such a file.
 
 To change the version, update `kSchemaVersion` in `cpp/Model.h`, `SCHEMA_VERSION` in
 `python/learnkit_export/_format.py`, and this page.

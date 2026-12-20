@@ -17,6 +17,23 @@
   changes to a model's shape before they run: it now drops the sample half the time and
   gives each row a buffer of exactly its width.
 - The web build's size is stated as measured: 885 KB in the bundle, about 350 KB gzipped.
+- **The support policy is tested.** CI now runs the exporter on the oldest of everything at
+  once (Python 3.10, scikit-learn 1.6, pandas 2, XGBoost 3.2, LightGBM 4.6, CatBoost 1.2.8)
+  and on Python 3.14, builds the Expo example natively on React Native 0.88, and runs the web
+  checks in Firefox and WebKit as well as Chrome. "Installation" states the minimums: Hermes,
+  the browsers, and the first XGBoost, LightGBM and CatBoost versions the exporter works with.
+  Two fixes came out of it:
+  - **`None` in a sample is a missing value on pandas 2 too.** In an object column pandas 2
+    keeps `None` as `None`, which scikit-learn doesn't treat as missing (an imputer leaves it,
+    an encoder calls it unknown), while the app's `null` always is. The exporter now scores
+    the sample with `None` as NaN, so the outputs in the file are the ones the runtime gives.
+    Before, such a file failed its own `selfTest()`; nothing changes on pandas 3.
+  - **Several quantiles from XGBoost before 3.4.** XGBoost puts `reg:quantileerror`'s outputs
+    in rising order only from 3.4; the runtime always did. A model exported with an older
+    XGBoost now carries `"sorted_quantiles": false` and keeps the order its XGBoost gives
+    (such a file is `schema_version` 6, which 0.22 and earlier refuse rather than sort), and
+    XGBoost's own model file is read by its `version`. Models with one quantile, and any from
+    XGBoost 3.4 or later, are unchanged.
 - **Error codes.** Every error the library throws or rejects with is a `LearnkitError`: an
   `Error` with the same prefixed message as before and a stable `code` to branch on
   (`bad_input`, `value_error`, `no_method`, `bad_file`, `unsupported`, `hash_mismatch`,

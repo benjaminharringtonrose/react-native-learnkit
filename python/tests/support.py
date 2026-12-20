@@ -32,7 +32,7 @@ def churn_frame():
     X = pd.DataFrame(
         {
             "id": range(12),
-            "plan": ["free", "pro", "team", None] * 3,
+            "plan": ["free", "pro", "team", np.nan] * 3,  # NaN: pandas 2 keeps a None as None, which scikit-learn does not call missing
             "tier": [1, 2, 3] * 4,
             "age": np.linspace(20, 60, 12),
         }
