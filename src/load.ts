@@ -1,3 +1,4 @@
+import { LearnkitError } from './errors';
 import { LearnkitModel } from './LearnkitModel';
 import { nativeRuntime, runtimeReady } from './runtime';
 import type { LoadOptions, ModelInfo, ModelSource, NativeLearnkit } from './types';
@@ -30,13 +31,17 @@ function toNativeSource(source: ModelSource, options?: LoadOptions): string | Ar
   }
   if (source !== null && typeof source === 'object') {
     if (options?.sha256 !== undefined) {
-      throw new Error(
-        "[react-native-learnkit] sha256 checks a file's bytes: pass the file's text or an ArrayBuffer, or use loadModelFromFile, not an imported object",
+      throw new LearnkitError(
+        'bad_input',
+        "sha256 checks a file's bytes: pass the file's text or an ArrayBuffer, or use loadModelFromFile, not an imported object",
       );
     }
     return JSON.stringify(source);
   }
-  throw new Error('[react-native-learnkit] model source must be an imported .lk.json file, a string, an ArrayBuffer or a Uint8Array');
+  throw new LearnkitError(
+    'bad_input',
+    'model source must be an imported .lk.json file, a string, an ArrayBuffer or a Uint8Array',
+  );
 }
 
 /**
@@ -66,7 +71,7 @@ export async function loadModelAsync(source: ModelSource, options?: LoadOptions)
 }
 
 function checkPath(path: unknown, fn: string): string {
-  if (typeof path !== 'string') throw new Error(`[react-native-learnkit] ${fn}() requires a file path`);
+  if (typeof path !== 'string') throw new LearnkitError('bad_input', `${fn}() requires a file path`);
   return path;
 }
 

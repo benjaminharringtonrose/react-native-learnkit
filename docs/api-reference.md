@@ -5,7 +5,19 @@ group: Reference
 
 # API reference
 
-Everything below is exported from `react-native-learnkit`. Errors are `Error`s whose message starts with `[react-native-learnkit] `.
+Everything below is exported from `react-native-learnkit`. Errors are [`LearnkitError`](#learnkiterror)s: `Error`s whose message starts with `[react-native-learnkit] `, with a `code`.
+
+## Conventions
+
+The API follows a few rules, so a method you haven't used behaves as the ones you have:
+
+- **Names are scikit-learn's, in camelCase**: `predict_proba` is `predictProba`, `kneighbors` is `kneighbors`. `model.methods` and `SklearnMethod` keep scikit-learn's own spelling (`'predict_proba'`).
+- **Row objects in, arrays out; a `Float64Array` in, a `Float64Array` out** (flat, row-major), for every method whose rows all have the same length. The methods with nested or ragged results (`decisionPath`, `kneighbors`, `radiusNeighbors`, the `staged*` methods, `predict` with `returnStd` or `returnCov`) give arrays for either input.
+- **`*One(row)`** takes one row object and gives what the batch gives for that row. Every method that takes rows has one except `score`.
+- **`*Async(...)`** takes the same arguments, returns a promise and computes off the JS thread. Every method has one except the `*One` forms and `dispose`.
+- **`workletX(model.worklet, ...)`** is method `x` for a worklet, with the same arguments after the model and the same result.
+- **A property a model doesn't have is `undefined`; one it has none of is empty.** `classes` is `undefined` for a regressor, `featureNamesOut` for a model without `transform`; `optionalFeatures` is `[]` and `featureCategories` is `{}` for most models.
+- **Missing values** are `null` in a row object and `NaN` in a `Float64Array`.
 
 ## Loaders
 
@@ -75,12 +87,14 @@ It throws only when the file can't be read.
 ```ts
 function useModel(
   source: ModelSource | null | undefined,
-  options?: { selfTest?: boolean; iterationRange?: readonly [number, number] }, // selfTest defaults to false
-): {
+  options?: UseModelOptions, // { selfTest?: boolean; iterationRange?: readonly [number, number] }; selfTest defaults to false
+): UseModelResult;
+
+interface UseModelResult {
   model: LearnkitModel | undefined; // the model in use
-  error: Error | undefined; // why the last load failed
-  loading: boolean;
-};
+  error: LearnkitError | undefined; // why the last load failed (error.code: 'bad_file', 'hash_mismatch', ...)
+  loading: boolean; // a load is in progress
+}
 ```
 
 A React hook that loads `source` with `loadModelAsync`. When `source` changes, the current model stays in use until the new one has loaded; then it is replaced, and disposed after the render that stopped using it. If the new one fails, `error` says why and the current model stays. With `selfTest: true`, a model with a sample must also pass [`selfTest()`](checking-parity.md) to be used. `null` or `undefined` drops the model. The model is disposed when the component unmounts. Pass a stable `source`: a new object on every render reloads the model every render.
@@ -90,8 +104,8 @@ A React hook that loads `source` with `loadModelAsync`. When `source` changes, t
 ```ts
 function useModelFromFile(
   path: string | null | undefined,
-  options?: { sha256?: string; selfTest?: boolean; iterationRange?: readonly [number, number] }, // selfTest defaults to true
-): { model: LearnkitModel | undefined; error: Error | undefined; loading: boolean };
+  options?: UseModelFromFileOptions, // UseModelOptions and { sha256?: string }; selfTest defaults to true
+): UseModelResult;
 ```
 
 `useModel` for a file, for models the app downloads. The new file replaces the current model only once it has loaded, matched `sha256` if given, and passed `selfTest()` if it has a sample. So a bad update never replaces a good model: the current one stays in use, and `error` says what was wrong. See [Updating a model](loading-models.md#updating-a-model).
@@ -110,6 +124,22 @@ Resolves when the runtime can take sync calls: at once on iOS and Android. On th
 function nativeVersion(): string;    // the native runtime's version
 function supportedSteps(): string[]; // the scikit-learn classes it can run
 ```
+
+## `LearnkitError`
+
+```ts
+class LearnkitError extends Error {
+  readonly code: LearnkitErrorCode;
+  constructor(code: LearnkitErrorCode, message: string);
+}
+
+type LearnkitErrorCode =
+  | 'bad_input' | 'value_error' | 'no_method'             // a call
+  | 'bad_file' | 'unsupported' | 'hash_mismatch' | 'io'   // a file
+  | 'disposed' | 'self_test_failed' | 'not_ready' | 'not_installed' | 'internal';
+```
+
+Every error the library throws or rejects with. `instanceof LearnkitError` holds for errors made in native code and in worklets too, which are plain `Error`s with a `code`. Branch on `code`; messages may be reworded. [Errors](errors.md) says what each code means.
 
 ## `LearnkitModel`
 
@@ -130,14 +160,17 @@ A loaded model. Rows are `Rows`: an array of row objects, or a `Float64Array` of
 | `predictJointLogProba(rows)` | `number[][]` | naive Bayes: each class's joint log likelihood, as scikit-learn's `predict_joint_log_proba`; see [Predicting](predicting.md#predictjointlogproba) |
 | `predictJointLogProbaOne(row)` | `number[]` | |
 | `decisionFunction(rows)` | `number[]` or `number[][]` | `number[]` for a binary classifier and `IsolationForest` |
+| `decisionFunctionOne(row)` | `number` or `number[]` | |
 | `transform(rows)` | `TransformValue[][]` | pipelines that end in a transformer |
 | `transformOne(row)` | `TransformValue[]` | |
 | `inverseTransform(rows)` | `Row[]` | rows of `transform` output (`InverseRows`) back to the features; see [Predicting](predicting.md#inversetransform) |
 | `inverseTransformOne(row)` | `Row` | |
-| `scoreSamples(rows)` | `number[]` | `IsolationForest` |
+| `scoreSamples(rows)` | `number[]` | `IsolationForest` and the other outlier detectors, `KernelDensity` |
+| `scoreSamplesOne(row)` | `number` | |
 | `mahalanobis(rows)` | `number[]` | the squared Mahalanobis distance: covariance estimators, `EllipticEnvelope` (0.19) |
 | `mahalanobisOne(row)` | `number` | |
 | `apply(rows)` | `number[][]` | leaf index per tree: trees, forests, `GradientBoosting*` |
+| `applyOne(row)` | `number[]` | |
 | `decisionPath(rows)` | `number[][][]` | per row, each tree's node ids from the root to the leaf: trees and forests; see [Predicting](predicting.md#decisionpath) |
 | `decisionPathOne(row)` | `number[][]` | |
 | `kneighbors(rows)` | `KNeighbors` | `{ distances, indices }`: per row, the `n_neighbors` nearest training points, nearest first: `KNeighbors*`, `LocalOutlierFactor`, `NearestNeighbors`; see [Predicting](predicting.md#kneighbors) |
@@ -156,7 +189,7 @@ A loaded model. Rows are `Rows`: an array of row objects, or a `Float64Array` of
 
 Each of `predict`, `predictProba`, `predictLogProba`, `decisionFunction`, `transform`, `inverseTransform`, `scoreSamples`, `apply`, `decisionPath`, `kneighbors`, `radiusNeighbors`, `stagedPredict`, `stagedPredictProba`, `stagedDecisionFunction`, `predictJointLogProba`, `mahalanobis`, `score` and `selfTest` has an `*Async` form (`predictAsync` takes `predict`'s options too) that returns a promise and computes off the JS thread. See [Async and threads](async-and-threads.md).
 
-A method the model doesn't have throws `this model has no <method> (it supports: ...)`.
+A method the model doesn't have throws `this model has no <method> (it supports: ...)`, with the code `no_method`.
 
 ### Properties
 
@@ -187,7 +220,7 @@ All read-only.
 
 ## Worklet functions
 
-`workletPredict`, `workletPredictProba`, `workletPredictLogProba`, `workletDecisionFunction`, `workletTransform`, `workletInverseTransform`, `workletScoreSamples`, `workletMahalanobis`, `workletApply`, `workletDecisionPath`, `workletKNeighbors`, `workletRadiusNeighbors`, `workletStagedPredict`, `workletStagedPredictProba` and `workletStagedDecisionFunction` take a `WorkletModel` (`model.worklet`) and rows, and give what the `LearnkitModel` method of the same name gives (`workletPredict` takes `predict`'s options). They are worklets: call them inside a Reanimated or VisionCamera worklet, on its thread. See [Worklets](worklets.md).
+`workletPredict`, `workletPredictProba`, `workletPredictLogProba`, `workletDecisionFunction`, `workletTransform`, `workletInverseTransform`, `workletScoreSamples`, `workletMahalanobis`, `workletApply`, `workletDecisionPath`, `workletKneighbors`, `workletRadiusNeighbors`, `workletStagedPredict`, `workletStagedPredictProba`, `workletStagedDecisionFunction`, `workletPredictJointLogProba` and `workletScore` take a `WorkletModel` (`model.worklet`) and rows, and give what the `LearnkitModel` method of the same name gives (`workletPredict` takes `predict`'s options). They are worklets: call them inside a Reanimated or VisionCamera worklet, on its thread. See [Worklets](worklets.md).
 
 ```ts
 const label = workletPredict(model.worklet, [row])[0];
@@ -203,7 +236,7 @@ type HashedValue =                                  // a FeatureHasher's sample 
   | ReadonlyArray<readonly [string, number | string | boolean | null]>; // "pair"
 type Row = Readonly<Record<string, FeatureValue>>; // keyed by feature name
 type Rows = ReadonlyArray<Row> | Float64Array;     // NaN = missing in a Float64Array
-type ModelSource = LearnkitModelFile | string | ArrayBuffer; // a .lk.json, or an XGBoost, LightGBM or CatBoost model file
+type ModelSource = LearnkitModelFile | string | ArrayBuffer | Uint8Array; // a .lk.json, or an XGBoost, LightGBM or CatBoost model file
 
 type ClassLabel = string | number | boolean; // boolean: a model fitted on boolean labels (0.22)
 type Prediction = ClassLabel;
@@ -217,6 +250,8 @@ type RadiusNeighbors = KNeighbors;       // a row's arrays may be empty
 type RadiusNeighborsRow = KNeighborsRow;
 
 interface PredictOptions { returnStd?: boolean; returnCov?: boolean } // at most one
+type ScoreTargets = ReadonlyArray<ClassLabel | ReadonlyArray<ClassLabel>> | Float64Array; // y: a label or value per row
+interface ScoreOptions { sampleWeight?: ReadonlyArray<number> | Float64Array }
 interface PredictionWithStd<P = number> { mean: P[]; std: P[] }      // std shaped as the predictions
 interface PredictionWithCov<P = number, C = number[][]> { mean: P[]; cov: C } // cov[i][j] (cov[i][j][t] per target)
 

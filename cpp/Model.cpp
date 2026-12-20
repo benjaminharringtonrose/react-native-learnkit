@@ -24,6 +24,11 @@ namespace {
   throw std::runtime_error(msg);
 }
 
+// The file names something this runtime doesn't know (the code "unsupported").
+[[noreturn]] void unsupported(const std::string& msg) {
+  throw UnsupportedError(msg);
+}
+
 const Value& require(const Value& obj, const char* key, std::string_view path) {
   const Value* v = obj.find(key);
   if (!v) fail("model file is missing '" + std::string(path) + key + "'");
@@ -291,7 +296,7 @@ Task parseTask(const std::string& s) {
   if (s == "neighbors") return Task::Neighbors;
   if (s == "density") return Task::Density;
   if (s == "covariance") return Task::Covariance;
-  fail(
+  unsupported(
       "'output.task' must be one of classification, regression, anomaly_detection, transform, clustering, neighbors, "
       "density, covariance (got '" +
       s + "')");
@@ -309,8 +314,9 @@ void readHeader(const Value& root, Model& m) {
   }
   // Compared as a double: a version past int's range can't be converted.
   if (version.number() > kSchemaVersion) {
-    fail("model file has schema_version " + formatDouble(version.number()) + " but this runtime reads up to " +
-         std::to_string(kSchemaVersion) + "; upgrade react-native-learnkit or export with an older learnkit-export");
+    unsupported("model file has schema_version " + formatDouble(version.number()) + " but this runtime reads up to " +
+                std::to_string(kSchemaVersion) +
+                "; upgrade react-native-learnkit or export with an older learnkit-export");
   }
   m.schemaVersion = static_cast<int>(version.number());
   m.exporterVersion = requireString(root, "exporter_version", "");
@@ -344,7 +350,7 @@ void readInput(const Value& root, Model& m) {
     } else if (type == "hashed") {
       feature.type = FeatureType::Hashed;
     } else {
-      fail("'" + path + "type' must be 'number', 'category', 'text' or 'hashed' (got '" + type + "')");
+      unsupported("'" + path + "type' must be 'number', 'category', 'text' or 'hashed' (got '" + type + "')");
     }
     const Value* cats = f.find("categories");
     if (cats && !cats->isNull()) {
@@ -416,7 +422,8 @@ Chain readChain(const Value& parent, const std::string& path, const std::string&
     const std::string type = requireString(json, "type", stepPath);
     const std::string label = prefix + "step " + index + " (" + type + ")";
     const StepKind* kind = findStepKind(type);
-    if (!kind) fail(label + " is not supported by this version of react-native-learnkit; see docs/supported-models.md");
+    if (!kind)
+      unsupported(label + " is not supported by this version of react-native-learnkit; see docs/supported-models.md");
     if (chain.estimator) fail(label + " comes after the final estimator (" + chain.types.back() + ")");
     // "fit_dtype" (optional, 0.22): "float32" when the step was fitted on
     // float32 data ("float64", or no field, otherwise); fittedOnFloat32()
@@ -699,7 +706,7 @@ void readOutput(const Value& root, Model& m) {
       fail("'output.methods[" + std::to_string(i) + "]' must be a string");
     }
     const std::string& name = methods.at(i).string();
-    if (!knownMethods().count(name)) fail("'output.methods' has unknown method '" + name + "'");
+    if (!knownMethods().count(name)) unsupported("'output.methods' has unknown method '" + name + "'");
     m.methods.push_back(name);
   }
 }
@@ -802,7 +809,7 @@ void readSample(const Value& root, Model& m) {
   for (const auto& kv : outputs.members()) {
     const std::string& name = kv.first;
     const Value& values = kv.second;
-    if (!knownMethods().count(name)) fail("'sample.outputs' has unknown method '" + name + "'");
+    if (!knownMethods().count(name)) unsupported("'sample.outputs' has unknown method '" + name + "'");
     bool declared = false;
     for (const auto& d : m.methods) declared = declared || d == name;
     if (!declared) fail("'sample.outputs." + name + "' is not one of 'output.methods'");
@@ -1029,7 +1036,7 @@ bool Model::hasCategories() const {
 std::unique_ptr<Transformer> makeTransformer(const std::string& type, const StepInput& in) {
   const StepKind* kind = findStepKind(type);
   if (!kind)
-    fail(in.label + " is not supported by this version of react-native-learnkit; see docs/supported-models.md");
+    unsupported(in.label + " is not supported by this version of react-native-learnkit; see docs/supported-models.md");
   if (!kind->transformer) fail(in.label + " is not a transformer");
   auto t = kind->transformer(in);
   checkKinds(*t);
@@ -1107,14 +1114,14 @@ Value parseModelDocument(const char* data, size_t size) {
       try {
         return xgboostDocument(parseUbjson(reinterpret_cast<const unsigned char*>(data), size));
       } catch (const std::exception& e) {
-        fail(std::string("XGBoost UBJSON model: ") + e.what());
+        rethrowWith("XGBoost UBJSON model: ", e);
       }
     case LibraryFormat::LightGBMText: {
       const size_t start = bomLength(data, size);
       try {
         return lightgbmDocument(std::string(data + start, size - start));
       } catch (const std::exception& e) {
-        fail(std::string("LightGBM model: ") + e.what());
+        rethrowWith("LightGBM model: ", e);
       }
     }
     case LibraryFormat::None:
@@ -1125,7 +1132,7 @@ Value parseModelDocument(const char* data, size_t size) {
     try {
       return xgboostDocument(std::move(root));
     } catch (const std::exception& e) {
-      fail(std::string("XGBoost model: ") + e.what());
+      rethrowWith("XGBoost model: ", e);
     }
   }
   if (root.isObject() && !root.find("format") && root.find("features_info") &&
@@ -1133,7 +1140,7 @@ Value parseModelDocument(const char* data, size_t size) {
     try {
       return catboostDocument(std::move(root));
     } catch (const std::exception& e) {
-      fail(std::string("CatBoost model: ") + e.what());
+      rethrowWith("CatBoost model: ", e);
     }
   }
   return root;
@@ -1262,22 +1269,24 @@ std::string schemeOf(const std::string& s) {
 }  // namespace
 
 std::string modelFilePath(const std::string& pathOrUri) {
-  if (pathOrUri.empty()) fail("model file path is empty");
+  if (pathOrUri.empty()) throw ArgumentError("model file path is empty");
   const std::string scheme = schemeOf(pathOrUri);
   if (scheme.empty()) return pathOrUri;
   std::string lower = scheme;
   for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
   if (lower != "file") {
-    fail("'" + pathOrUri + "' is a " + scheme +
-         ": URI, not a file path; copy or download it to a file first (for example into the app's cache directory) "
-         "and pass that file's path");
+    throw ArgumentError(
+        "'" + pathOrUri + "' is a " + scheme +
+        ": URI, not a file path; copy or download it to a file first (for example into the app's cache directory) "
+        "and pass that file's path");
   }
   std::string rest = pathOrUri.substr(scheme.size() + 1);
   if (rest.compare(0, 2, "//") == 0) {
     rest.erase(0, 2);
     if (rest.compare(0, 9, "localhost") == 0) rest.erase(0, 9);  // file://localhost/path
   }
-  if (rest.empty() || rest[0] != '/') fail("'" + pathOrUri + "' is not a file URI with an absolute path");
+  if (rest.empty() || rest[0] != '/')
+    throw ArgumentError("'" + pathOrUri + "' is not a file URI with an absolute path");
   std::string path;
   for (size_t i = 0; i < rest.size(); ++i) {
     if (rest[i] != '%') {
@@ -1286,8 +1295,8 @@ std::string modelFilePath(const std::string& pathOrUri) {
     }
     const int hi = i + 2 < rest.size() ? hexDigit(rest[i + 1]) : -1;
     const int lo = hi >= 0 ? hexDigit(rest[i + 2]) : -1;
-    if (lo < 0) fail("'" + pathOrUri + "' has an invalid percent escape");
-    if (hi == 0 && lo == 0) fail("'" + pathOrUri + "' contains %00");
+    if (lo < 0) throw ArgumentError("'" + pathOrUri + "' has an invalid percent escape");
+    if (hi == 0 && lo == 0) throw ArgumentError("'" + pathOrUri + "' contains %00");
     path += static_cast<char>(hi * 16 + lo);
     i += 2;
   }
@@ -1298,7 +1307,7 @@ std::string readModelFile(const std::string& pathOrUri, std::string* resolvedPat
   const std::string path = modelFilePath(pathOrUri);
   if (resolvedPath) *resolvedPath = path;
   std::FILE* f = std::fopen(path.c_str(), "rb");
-  if (!f) fail("cannot open model file '" + path + "': " + std::strerror(errno));
+  if (!f) throw FileError("cannot open model file '" + path + "': " + std::strerror(errno));
   std::string text;
   char buffer[1 << 16];
   size_t n = 0;
@@ -1306,21 +1315,22 @@ std::string readModelFile(const std::string& pathOrUri, std::string* resolvedPat
   const bool readError = std::ferror(f) != 0;
   const int err = errno;
   std::fclose(f);
-  if (readError) fail("cannot read model file '" + path + "': " + std::strerror(err));
+  if (readError) throw FileError("cannot read model file '" + path + "': " + std::strerror(err));
   return text;
 }
 
 void keepIterations(Model& m, double begin, double end) {
   const size_t rounds = m.estimator ? m.estimator->iterations() : 0;
   if (rounds == 0) {
-    fail("iterationRange is for a model whose final step is XGBoost, LightGBM or CatBoost (this one ends in " +
-         (m.steps.empty() ? std::string("no estimator") : m.steps.back().type) + ")");
+    throw ArgumentError(
+        "iterationRange is for a model whose final step is XGBoost, LightGBM or CatBoost (this one ends in " +
+        (m.steps.empty() ? std::string("no estimator") : m.steps.back().type) + ")");
   }
   const bool whole = begin == std::floor(begin) && end == std::floor(end);
   if (!whole || !(begin >= 0) || !(end > begin) || !(end <= static_cast<double>(rounds))) {
-    fail("iterationRange [" + formatDouble(begin) + ", " + formatDouble(end) +
-         "] must be whole numbers [begin, end] with 0 <= begin < end <= " + std::to_string(rounds) +
-         " (the model's boosting rounds)");
+    throw ArgumentError("iterationRange [" + formatDouble(begin) + ", " + formatDouble(end) +
+                        "] must be whole numbers [begin, end] with 0 <= begin < end <= " + std::to_string(rounds) +
+                        " (the model's boosting rounds)");
   }
   m.estimator->keepIterations(static_cast<size_t>(begin), static_cast<size_t>(end));
   m.hasSample = false;
@@ -1333,7 +1343,7 @@ std::shared_ptr<Model> loadModelFile(const std::string& pathOrUri, const std::st
   try {
     return loadModel(text.data(), text.size(), expectedSha256);
   } catch (const std::exception& e) {
-    fail("model file '" + path + "': " + e.what());
+    rethrowWith("model file '" + path + "': ", e);
   }
 }
 

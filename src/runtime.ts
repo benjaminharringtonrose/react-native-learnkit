@@ -1,5 +1,6 @@
 // How the TypeScript reaches the runtime on iOS and Android: the JSI
 // bindings, installed through the TurboModule. runtime.web.ts is the web's.
+import { LearnkitError } from './errors';
 import type { NativeLearnkit } from './types';
 
 declare global {
@@ -14,7 +15,7 @@ export function nativeRuntime(): NativeLearnkit {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const NativeLearnkitModule = require('./NativeLearnkit').default as { install(): boolean };
     if (!NativeLearnkitModule.install() || !globalThis.__learnkit) {
-      throw new Error('[react-native-learnkit] failed to install the JSI bindings');
+      throw new LearnkitError('not_installed', 'failed to install the JSI bindings');
     }
   }
   return globalThis.__learnkit as NativeLearnkit;

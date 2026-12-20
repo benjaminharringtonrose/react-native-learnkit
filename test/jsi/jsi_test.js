@@ -17,20 +17,57 @@ function check(cond, msg) {
   }
 }
 
-function throws(fn, pattern, msg) {
+// The LearnkitError class, once the package is loaded: every error checked
+// after that must be an instance.
+var LearnkitErrorClass = null;
+// The code an error with this message must carry (docs/errors.md), or
+// undefined where the message alone doesn't settle it: then any of the three
+// kinds a wrong call or a wrong file gives.
+function expectedCode(message) {
+  if (/model has been disposed/.test(message)) return 'disposed';
+  if (/this model has no |is not available in a worklet|and the web has none/.test(message)) return 'no_method';
+  if (/the file's SHA-256 is/.test(message)) return 'hash_mismatch';
+  if (/cannot (open|read) model file/.test(message)) return 'io';
+  if (/is not supported by this version|but this runtime reads up to|has unknown method/.test(message)) return 'unsupported';
+  if (/still loading/.test(message)) return 'not_ready';
+  if (/failed selfTest/.test(message)) return 'self_test_failed';
+  if (/didn't see in fitting/.test(message)) return 'value_error';
+  return undefined;
+}
+// '' when `e` is an error as the library promises them, or what is wrong.
+function codeProblem(e, code) {
+  var message = String(e && e.message);
+  if (message.indexOf('[react-native-learnkit] ') !== 0) return '';  // not the library's (a TypeError from the engine)
+  var want = code || expectedCode(message);
+  if (typeof e.code !== 'string') return ' (the error has no code)';
+  if (want ? e.code !== want : ['bad_input', 'bad_file', 'value_error'].indexOf(e.code) < 0) {
+    return ' (code ' + e.code + ', expected ' + (want || 'bad_input, bad_file or value_error') + ')';
+  }
+  if (LearnkitErrorClass && !(e instanceof LearnkitErrorClass)) return ' (not instanceof LearnkitError)';
+  return '';
+}
+
+// `code`: the error's code, where expectedCode() can't tell it from the message.
+function throws(fn, pattern, msg, code) {
   try {
     fn();
   } catch (e) {
     check(pattern.test(String(e && e.message)), msg + ' (message was: ' + (e && e.message) + ')');
+    var problem = codeProblem(e, code);
+    if (problem) check(false, msg + problem);
     return;
   }
   check(false, msg + ' (did not throw)');
 }
 
-function rejects(promise, pattern, msg) {
+function rejects(promise, pattern, msg, code) {
   return promise.then(
     function () { check(false, msg + ' (did not reject)'); },
-    function (e) { check(pattern.test(String(e && e.message)), msg + ' (message was: ' + (e && e.message) + ')'); }
+    function (e) {
+      check(pattern.test(String(e && e.message)), msg + ' (message was: ' + (e && e.message) + ')');
+      var problem = codeProblem(e, code);
+      if (problem) check(false, msg + problem);
+    }
   );
 }
 
@@ -459,6 +496,7 @@ function matrixOf(rows, names) {
     return cache[path];
   }
   var api = req('./index');
+  LearnkitErrorClass = api.LearnkitError;
 
   var rangeX = new Float64Array(6).fill(0.5);
   var rangePath = FIXTURES + '/../library/xgb_iteration_limit.json';
@@ -507,6 +545,34 @@ function matrixOf(rows, names) {
     /^\[react-native-learnkit\] cannot open model file/, 'loadModelFromFileAsync rejects for a missing file'));
   asyncTests.push(rejects(api.loadModelFromFileAsync(FIXTURES),
     /^\[react-native-learnkit\] (cannot read model file|model file) '/, 'loadModelFromFileAsync rejects for a directory'));
+
+  // Error codes. throws() and rejects() check the code of every error above
+  // and below; these are the ones a message doesn't settle, and the class.
+  var E = api.LearnkitError;
+  function caught(fn) { try { fn(); } catch (e) { return e; } return null; }
+  var badFile = caught(function () { api.loadModel('{"format": '); });
+  var unknownStep = caught(function () {
+    api.loadModel(regressionText.replace('"LinearRegression"', '"StepFromTheFuture"'));
+  });
+  var newerFile = caught(function () { api.loadModel(regressionText.replace(/"schema_version": \d+/, '"schema_version": 99')); });
+  var badRow = caught(function () { api.loadModel(regressionText).predict([{}]); });
+  check(badFile instanceof E && badFile instanceof Error && badFile.code === 'bad_file', 'code: a cut-short file is bad_file');
+  check(unknownStep instanceof E && unknownStep.code === 'unsupported' && newerFile.code === 'unsupported',
+    'code: an unknown step and a newer schema_version are unsupported (' + (unknownStep && unknownStep.code) + ', ' +
+    (newerFile && newerFile.code) + ')');
+  check(badRow instanceof E && badRow.code === 'bad_input', 'code: a row without a feature is bad_input');
+  var made = new E('disposed', 'gone');
+  check(made instanceof E && made instanceof Error && made.name === 'LearnkitError' && made.code === 'disposed' &&
+        made.message === '[react-native-learnkit] gone' && !(new Error('[react-native-learnkit] x') instanceof E) &&
+        !(new TypeError('x') instanceof E) && !(null instanceof E) && !('text' instanceof E),
+    'LearnkitError: an Error with the prefix and a code, wherever it was made');
+  var gone = api.loadModel(regressionText);
+  gone.dispose();
+  throws(function () { gone.predict([{}]); }, /model has been disposed$/, 'code: a disposed model', 'disposed');
+  asyncTests.push(rejects(api.loadModelAsync('{"format": '), /^\[react-native-learnkit\] /, 'code: loadModelAsync on a bad file',
+    'bad_file'));
+  asyncTests.push(rejects(api.loadModelFromFileAsync(FIXTURES + '/no-such-model.lk.json'), /cannot open model file/,
+    'code: a missing file', 'io'));
 
   // Integrity: the expected SHA-256 of test/format/regression_minimal.lk.json
   // (hand-written, so it never changes).
@@ -1540,7 +1606,7 @@ function matrixOf(rows, names) {
   var moduleSource = readText(LIB + '/../module/worklet.js');
   var declared = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{/g) || [];
   var marked = moduleSource.match(/export function \w+\([^)]*\)[^{]*\{\s*'worklet';/g) || [];
-  check(declared.length === 31 && marked.length === declared.length,
+  check(declared.length === 33 && marked.length === declared.length,
     'every worklet.ts function is a worklet (' + marked.length + ' of ' + declared.length + ')');
   // The plugin turns each worklet into a const that captures the worklets
   // it calls as it is defined, so a worklet may only call ones above it.
@@ -1562,7 +1628,7 @@ function matrixOf(rows, names) {
   });
   check(late.length === 0, 'worklet.ts calls only worklets defined above the caller (' + late.join(', ') + ')');
   ['workletPredict', 'workletPredictProba', 'workletDecisionFunction', 'workletTransform', 'workletScoreSamples',
-    'workletApply', 'workletPredictLogProba', 'workletInverseTransform', 'workletDecisionPath', 'workletKNeighbors',
+    'workletApply', 'workletPredictLogProba', 'workletInverseTransform', 'workletDecisionPath', 'workletKneighbors', 'workletKNeighbors',
     'workletRadiusNeighbors', 'workletStagedPredict', 'workletStagedPredictProba',
     'workletStagedDecisionFunction', 'workletPredictJointLogProba'].forEach(function (name) {
     check(typeof api[name] === 'function', name + ' is exported');
@@ -1674,9 +1740,26 @@ function matrixOf(rows, names) {
     tree.model.apply(tree.rows));
   compare('workletDecisionPath', tree.model, 'W.workletDecisionPath(model, ' + JSON.stringify(tree.rows) + ')',
     tree.model.decisionPath(tree.rows));
+  // The single-row forms added in 0.23 give the batch's first row.
+  var forestOne = fixture('isolation_forest');
+  var json = JSON.stringify;
+  check(json(tree.model.applyOne(tree.rows[0])) === json(tree.model.apply(tree.rows)[0]) &&
+        Array.isArray(tree.model.applyOne(tree.rows[0])), 'applyOne');
+  check(forestOne.model.scoreSamplesOne(forestOne.rows[0]) === forestOne.model.scoreSamples(forestOne.rows)[0] &&
+        typeof forestOne.model.scoreSamplesOne(forestOne.rows[0]) === 'number', 'scoreSamplesOne');
+  check(forestOne.model.decisionFunctionOne(forestOne.rows[0]) === forestOne.model.decisionFunction(forestOne.rows)[0] &&
+        typeof forestOne.model.decisionFunctionOne(forestOne.rows[0]) === 'number',
+    'decisionFunctionOne: a number where each row has one score');
+  var manyClasses = fixture('gradient_boosting_multiclass');
+  check(json(manyClasses.model.decisionFunctionOne(manyClasses.rows[0])) ===
+        json(manyClasses.model.decisionFunction(manyClasses.rows)[0]) &&
+        manyClasses.model.decisionFunctionOne(manyClasses.rows[0]).length === manyClasses.model.classes.length,
+    'decisionFunctionOne: a score per class beyond two');
   var near = fixture('nearest_neighbors_manhattan');
-  compare('workletKNeighbors', near.model, 'W.workletKNeighbors(model, ' + JSON.stringify(near.rows) + ')',
+  compare('workletKneighbors', near.model, 'W.workletKneighbors(model, ' + JSON.stringify(near.rows) + ')',
     near.model.kneighbors(near.rows));
+  compare('workletKNeighbors (the deprecated name)', near.model,
+    'W.workletKNeighbors(model, ' + JSON.stringify(near.rows) + ')', near.model.kneighbors(near.rows));
   var boosted = fixture('gradient_boosting_multiclass');
   compare('workletStagedPredict', boosted.model, 'W.workletStagedPredict(model, ' + JSON.stringify(boosted.rows) + ')',
     boosted.model.stagedPredict(boosted.rows));

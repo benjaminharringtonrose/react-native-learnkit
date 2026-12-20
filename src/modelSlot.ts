@@ -1,3 +1,4 @@
+import { LearnkitError } from './errors';
 import type { LearnkitModel } from './LearnkitModel';
 
 /** What a model hook returns. */
@@ -5,7 +6,7 @@ export interface ModelSlotState {
   /** The model in use: the last one that loaded (and passed `selfTest`). */
   model: LearnkitModel | undefined;
   /** Why the last load failed, if it did. The previous model stays in use. */
-  error: Error | undefined;
+  error: LearnkitError | undefined;
   /** A load is in progress. */
   loading: boolean;
 }
@@ -83,8 +84,9 @@ export class ModelSlot<K> {
       if (this.verify && next.hasSample) {
         const r = await next.selfTestAsync();
         if (!r.passed) {
-          throw new Error(
-            `[react-native-learnkit] the new model failed selfTest (${r.failureCount} of ${r.values} values differ from scikit-learn)` +
+          throw new LearnkitError(
+            'self_test_failed',
+            `the new model failed selfTest (${r.failureCount} of ${r.values} values differ from scikit-learn)` +
               (this.state.model ? ', so the current model stays in use' : ''),
           );
         }
@@ -92,7 +94,7 @@ export class ModelSlot<K> {
     } catch (e) {
       next?.dispose();
       if (generation !== this.generation) return;
-      this.emit({ model: this.state.model, error: e instanceof Error ? e : new Error(String(e)), loading: false });
+      this.emit({ model: this.state.model, error: e instanceof LearnkitError ? e : new LearnkitError('internal', String(e)), loading: false });
       return;
     }
     if (generation !== this.generation || this.closed) {

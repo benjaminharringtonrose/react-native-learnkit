@@ -19,6 +19,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "Errors.h"
+
 namespace learnkit {
 
 class Value;
@@ -207,13 +209,6 @@ struct SparseRow {
   }
   // Writes the row into `out` (width values).
   void toDense(double* out) const;
-};
-
-// A bad input value. The message names the column and the step but not the
-// row: the runtime puts "row R: " in front.
-class ValueError : public std::runtime_error {
- public:
-  using std::runtime_error::runtime_error;
 };
 
 // A step's column names, which messages quote. A step can have very many

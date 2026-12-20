@@ -1,3 +1,4 @@
+import { LearnkitError } from './errors';
 import type {
   AsyncMethod,
   ClassLabel,
@@ -98,7 +99,8 @@ function offsetRowError(error: unknown, offset: number): unknown {
     head + String(Number(n) + offset),
   );
   if (message === error.message) return error;
-  const moved = new Error(message);
+  const moved = new Error(message) as Error & { code?: unknown };
+  moved.code = (error as { code?: unknown }).code;
   moved.stack = error.stack;
   return moved;
 }
@@ -471,6 +473,14 @@ export class LearnkitModel {
     return this.shape(input, this.call('decisionFunction', input), true);
   }
 
+  /**
+   * `decisionFunction` for one row: a score for a binary classifier (and an
+   * outlier detector), an array of a score per class otherwise.
+   */
+  decisionFunctionOne(row: Row): number | number[] {
+    return (this.decisionFunction([row]) as Array<number | number[]>)[0] as number | number[];
+  }
+
   /** `decisionFunction` off the JS thread; see "Async calls" above. */
   decisionFunctionAsync(rows: ReadonlyArray<Row>): Promise<DecisionValues>;
   decisionFunctionAsync(matrix: Float64Array): Promise<Float64Array>;
@@ -712,6 +722,11 @@ export class LearnkitModel {
     return input instanceof Float64Array ? out : toArray(out);
   }
 
+  /** `scoreSamples` for one row. */
+  scoreSamplesOne(row: Row): number {
+    return this.scoreSamples([row])[0] as number;
+  }
+
   /** `scoreSamples` off the JS thread; see "Async calls" above. */
   scoreSamplesAsync(rows: ReadonlyArray<Row>): Promise<number[]>;
   scoreSamplesAsync(matrix: Float64Array): Promise<Float64Array>;
@@ -796,6 +811,11 @@ export class LearnkitModel {
   apply(input: Rows): number[][] | Float64Array;
   apply(input: Rows): number[][] | Float64Array {
     return this.shape(input, this.call('apply', input), false) as number[][] | Float64Array;
+  }
+
+  /** `apply` for one row: the leaf it reaches in each tree. */
+  applyOne(row: Row): number[] {
+    return this.apply([row])[0] as number[];
   }
 
   /** `apply` off the JS thread; see "Async calls" above. */
@@ -910,7 +930,7 @@ export class LearnkitModel {
   }
 
   private live(): NativeLearnkitModel {
-    if (this.isDisposed) throw new Error('[react-native-learnkit] model has been disposed');
+    if (this.isDisposed) throw new LearnkitError('disposed', 'model has been disposed');
     return this.native;
   }
 
@@ -923,7 +943,7 @@ export class LearnkitModel {
   // Runs a native method on `input`. A model disposed through this object
   // throws here; one disposed natively throws the same error from the call.
   private call<K extends NativeMethod>(name: K, input: Rows): ReturnType<NativeLearnkitModel[K]> {
-    if (this.disposed) throw new Error('[react-native-learnkit] model has been disposed');
+    if (this.disposed) throw new LearnkitError('disposed', 'model has been disposed');
     const method = (this.methods_[name] ??= this.native[name]) as (this: NativeLearnkitModel, input: Rows) => unknown;
     return method.call(this.native, input) as ReturnType<NativeLearnkitModel[K]>;
   }

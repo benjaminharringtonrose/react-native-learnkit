@@ -143,7 +143,7 @@ RowRef forward(const Model& m, const double* x, size_t row, Scratch& sc) {
   try {
     return forwardRow(m, x, sc);
   } catch (const ValueError& e) {
-    fail("row " + std::to_string(row) + ": " + e.what());
+    throw ValueError("row " + std::to_string(row) + ": " + e.what());
   }
 }
 
@@ -170,7 +170,7 @@ void transformerRow(const Model& m, Method method, const double* x, size_t row, 
       if (magnitude) *magnitude = last.scoreSampleMagnitude(z.dense);
     }
   } catch (const ValueError& e) {
-    fail("row " + std::to_string(row) + ": " + e.what());
+    throw ValueError("row " + std::to_string(row) + ": " + e.what());
   }
 }
 
@@ -201,7 +201,7 @@ void computeRow(const Model& m, Method method, const RowRef& z, size_t row, doub
   try {
     computeModel(m, method, z, out);
   } catch (const ValueError& e) {
-    fail("row " + std::to_string(row) + ": " + e.what());
+    throw ValueError("row " + std::to_string(row) + ": " + e.what());
   }
 }
 
@@ -217,7 +217,7 @@ void inverseRow(const Model& m, const double* x, size_t row, Scratch& sc, double
       cur = next;
     }
   } catch (const ValueError& e) {
-    fail("row " + std::to_string(row) + ": " + e.what());
+    throw ValueError("row " + std::to_string(row) + ": " + e.what());
   }
 }
 
