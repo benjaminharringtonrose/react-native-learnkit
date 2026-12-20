@@ -12,6 +12,7 @@
 // so the worker says when it has started, and startWorker() resolves then:
 // with undefined if an error comes first. A worker that fails after that is
 // dropped too (onDead), and later calls run on the page.
+import { LearnkitError, type LearnkitErrorCode } from '../errors';
 import { coreInstantiate, coreLoad, coreRun, coreScore, coreSelfTest } from './core';
 import glue from './learnkit-wasm-glue';
 
@@ -35,6 +36,8 @@ type Request =
 type Reply = {
   id: number;
   error?: string;
+  /** The error's code (LearnkitErrorCode). */
+  code?: string;
   info?: string;
   out?: Float64Array;
   strings?: string;
@@ -76,7 +79,7 @@ function workerMain(
         answer(r);
       },
       function (err: Error) {
-        scope.postMessage({ id: r.id, error: 'the WebAssembly module failed to start: ' + err.message });
+        scope.postMessage({ id: r.id, error: 'the WebAssembly module failed to start: ' + err.message, code: 'internal' });
       },
     );
   };
@@ -98,7 +101,7 @@ function workerMain(
         delete handles[r.key];
       }
     } catch (err) {
-      scope.postMessage({ id: r.id, error: (err as Error).message });
+      scope.postMessage({ id: r.id, error: (err as Error).message, code: (err as { code?: string }).code || 'internal' });
     }
   }
 }
@@ -136,7 +139,7 @@ export function startWorker(compiled: WebAssembly.Module, onDead: () => void): P
     send(request, transfer = []) {
       const id = next++;
       return new Promise<Reply>((resolve, reject) => {
-        if (dead) return reject(new Error('the Web Worker failed'));
+        if (dead) return reject(new LearnkitError('internal', 'the Web Worker failed'));
         pending.set(id, { resolve, reject });
         worker.postMessage({ ...request, id }, transfer);
         if (request.type === 'free') {
@@ -157,7 +160,7 @@ export function startWorker(compiled: WebAssembly.Module, onDead: () => void): P
       const p = pending.get(e.data.id);
       if (!p) return;
       pending.delete(e.data.id);
-      if (e.data.error !== undefined) p.reject(new Error(e.data.error));
+      if (e.data.error !== undefined) p.reject(new LearnkitError((e.data.code || 'internal') as LearnkitErrorCode, e.data.error));
       else p.resolve(e.data);
     };
     worker.onerror = (e: ErrorEvent) => {
@@ -165,7 +168,7 @@ export function startWorker(compiled: WebAssembly.Module, onDead: () => void): P
       worker.terminate();
       onDead();
       if (!up) return started(undefined);
-      const error = new Error('the Web Worker failed: ' + (e.message || 'unknown error'));
+      const error = new LearnkitError('internal', 'the Web Worker failed: ' + (e.message || 'unknown error'));
       for (const p of pending.values()) p.reject(error);
       pending.clear();
     };

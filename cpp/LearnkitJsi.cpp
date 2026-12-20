@@ -36,15 +36,26 @@ jsi::Function fn(jsi::Runtime& rt, const char* name, unsigned int argc, jsi::Hos
   return jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, name), argc, std::move(body));
 }
 
-[[noreturn]] void throwJs(jsi::Runtime& rt, const std::string& msg) {
-  throw jsi::JSError(rt, kErrorPrefix + msg);
+// Every error this module throws or rejects with is a JS Error whose message
+// starts with the prefix and whose `code` is one of the stable codes
+// (docs/errors.md; `LearnkitErrorCode` in src/errors.ts). The code of an
+// error thrown here is "bad_input" unless the call says otherwise: most are
+// about an argument. An error from the core takes errorCode()'s.
+jsi::Object makeError(jsi::Runtime& rt, const std::string& msg, const char* code) {
+  jsi::Object error = rt.global()
+                          .getPropertyAsFunction(rt, "Error")
+                          .callAsConstructor(rt, jsi::String::createFromUtf8(rt, kErrorPrefix + msg))
+                          .asObject(rt);
+  error.setProperty(rt, "code", jsi::String::createFromAscii(rt, code));
+  return error;
 }
 
-jsi::Object makeError(jsi::Runtime& rt, const std::string& msg) {
-  return rt.global()
-      .getPropertyAsFunction(rt, "Error")
-      .callAsConstructor(rt, jsi::String::createFromUtf8(rt, kErrorPrefix + msg))
-      .asObject(rt);
+[[noreturn]] void throwJs(jsi::Runtime& rt, const std::string& msg, const char* code = "bad_input") {
+  throw jsi::JSError(rt, jsi::Value(rt, makeError(rt, msg, code)));
+}
+
+[[noreturn]] void throwJs(jsi::Runtime& rt, const std::exception& e, ErrorPhase phase) {
+  throwJs(rt, e.what(), errorCode(e, phase));
 }
 
 // Reads the model file's text. The TypeScript wrapper turns an imported JSON
@@ -471,8 +482,8 @@ jsi::Value rejectOnThrow(jsi::Runtime& rt, const std::function<jsi::Value()>& bo
   }
 }
 
-void rejectWith(jsi::Runtime& rt, const std::shared_ptr<Deferred>& d, const std::string& msg) {
-  d->reject.asObject(rt).asFunction(rt).call(rt, makeError(rt, msg));
+void rejectWith(jsi::Runtime& rt, const std::shared_ptr<Deferred>& d, const std::string& msg, const char* code) {
+  d->reject.asObject(rt).asFunction(rt).call(rt, makeError(rt, msg, code));
 }
 
 // The workers every async call computes on: one fewer than the cores (so
@@ -542,24 +553,26 @@ JobQueue& jobQueue() {
 // Runs `work` on a job thread, then `finish` on the JS thread through the
 // dispatcher. Nothing that touches jsi:: runs off the JS thread.
 template <typename Result>
-void runInBackground(JsDispatcher dispatcher, std::shared_ptr<Deferred> deferred, std::function<Result()> work,
-                     std::function<jsi::Value(jsi::Runtime&, Result&)> finish) {
-  jobQueue().post([dispatcher = std::move(dispatcher), deferred = std::move(deferred), work = std::move(work),
+void runInBackground(ErrorPhase phase, JsDispatcher dispatcher, std::shared_ptr<Deferred> deferred,
+                     std::function<Result()> work, std::function<jsi::Value(jsi::Runtime&, Result&)> finish) {
+  jobQueue().post([phase, dispatcher = std::move(dispatcher), deferred = std::move(deferred), work = std::move(work),
                    finish = std::move(finish)]() mutable {
     auto result = std::make_shared<Result>();
     std::string error;
+    const char* code = "internal";
     try {
       *result = work();
     } catch (const std::exception& e) {
       error = e.what();
+      code = errorCode(e, phase);
       if (error.empty()) error = "unknown error";
     } catch (...) {
       error = "unknown error";
     }
-    dispatcher([deferred = std::move(deferred), result = std::move(result), error = std::move(error),
+    dispatcher([deferred = std::move(deferred), result = std::move(result), error = std::move(error), code,
                 finish = std::move(finish)](jsi::Runtime& rt) {
       if (!error.empty()) {
-        rejectWith(rt, deferred, error);
+        rejectWith(rt, deferred, error, code);
         return;
       }
       try {
@@ -568,7 +581,7 @@ void runInBackground(JsDispatcher dispatcher, std::shared_ptr<Deferred> deferred
       } catch (const jsi::JSError& e) {
         deferred->reject.asObject(rt).asFunction(rt).call(rt, jsi::Value(rt, e.value()));
       } catch (const std::exception& e) {
-        rejectWith(rt, deferred, e.what());
+        rejectWith(rt, deferred, e.what(), "internal");
       }
     });
   });
@@ -634,7 +647,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
           return jsi::Value(score(*m, call.in.data, call.in.rows, call.y.empty() ? nullptr : call.y.data(),
                                   call.weights.empty() ? nullptr : call.weights.data(), call.in.strings.get()));
         } catch (const std::exception& e) {
-          throwJs(rt, e.what());
+          throwJs(rt, e, ErrorPhase::Call);
         }
       });
     }
@@ -647,7 +660,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
           JsDispatcher dispatcher = self->dispatcher_;
           return makePromise(rt, [m, call, dispatcher](jsi::Runtime&, std::shared_ptr<Deferred> d) {
             runInBackground<double>(
-                dispatcher, std::move(d),
+                ErrorPhase::Call, dispatcher, std::move(d),
                 [m, call]() {
                   return score(*m, call->in.data, call->in.rows, call->y.empty() ? nullptr : call->y.data(),
                                call->weights.empty() ? nullptr : call->weights.data(), call->in.strings.get());
@@ -663,7 +676,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
         try {
           return jsi::Value(selfTestObject(rt, *m, selfTest(*m)));
         } catch (const std::exception& e) {
-          throwJs(rt, e.what());
+          throwJs(rt, e, ErrorPhase::Call);
         }
       });
     }
@@ -675,7 +688,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
           JsDispatcher dispatcher = self->dispatcher_;
           return makePromise(rt, [m, dispatcher](jsi::Runtime&, std::shared_ptr<Deferred> d) {
             runInBackground<SelfTestResult>(
-                dispatcher, std::move(d), [m]() { return selfTest(*m); },
+                ErrorPhase::Call, dispatcher, std::move(d), [m]() { return selfTest(*m); },
                 [m](jsi::Runtime& rt, SelfTestResult& r) { return jsi::Value(selfTestObject(rt, *m, r)); });
           });
         });
@@ -800,7 +813,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
 
   std::shared_ptr<Model> requireModel(jsi::Runtime& rt) {
     std::shared_ptr<Model> m = current();
-    if (!m) throwJs(rt, "model has been disposed");
+    if (!m) throwJs(rt, "model has been disposed", "disposed");
     return m;
   }
 
@@ -817,7 +830,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
     if (m.score == ScoreKind::None) {
       std::string list;
       for (const auto& name : m.methods) list += (list.empty() ? "" : ", ") + name;
-      throwJs(rt, "this model has no score (it supports: " + list + ")");
+      throwJs(rt, "this model has no score (it supports: " + list + ")", "no_method");
     }
     if (n < 1) throwJs(rt, "score requires an input");
     ScoreCall call;
@@ -849,7 +862,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
         std::string(asyncName) + " is not available in a worklet; call " + syncName + " instead";
     return fn(rt, asyncName, 1,
               [message](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
-                throwJs(rt, message);
+                throwJs(rt, message, "no_method");
               });
   }
 
@@ -857,7 +870,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
     if (!supports(m, method)) {
       std::string list;
       for (const auto& name : m.methods) list += (list.empty() ? "" : ", ") + name;
-      throwJs(rt, std::string("this model has no ") + methodName(method) + " (it supports: " + list + ")");
+      throwJs(rt, std::string("this model has no ") + methodName(method) + " (it supports: " + list + ")", "no_method");
     }
   }
 
@@ -875,7 +888,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
       try {
         if (in.rows > 0) packed = runPacked(*m, method, in.data, in.rows, in.strings.get());
       } catch (const std::exception& e) {
-        throwJs(rt, e.what());
+        throwJs(rt, e, ErrorPhase::Call);
       }
       double* p = nullptr;
       jsi::Object arr = makeFloat64Array(rt, packed.size(), p, &cache);
@@ -892,7 +905,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
     try {
       if (in.rows > 0) run(*m, method, in.data, in.rows, out, in.strings.get());
     } catch (const std::exception& e) {
-      throwJs(rt, e.what());
+      throwJs(rt, e, ErrorPhase::Call);
     }
     return methodResult(rt, *m, method, *in.strings, std::move(result), out, in.rows);
   }
@@ -912,7 +925,7 @@ class ModelHostObject : public jsi::HostObject, public std::enable_shared_from_t
     JsDispatcher dispatcher = dispatcher_;
     return makePromise(rt, [m, method, in, dispatcher](jsi::Runtime&, std::shared_ptr<Deferred> d) {
       runInBackground<std::vector<double>>(
-          dispatcher, std::move(d),
+          ErrorPhase::Call, dispatcher, std::move(d),
           [m, method, in]() {
             if (isPacked(method)) {
               return in->rows > 0 ? runPacked(*m, method, in->data, in->rows, in->strings.get(), &workerPool())
@@ -1027,7 +1040,7 @@ void installLearnkit(jsi::Runtime& rt, JsDispatcher dispatcher) {
           m = loadModel(text.data(), text.size(), hash);
           rounds.apply(*m);
         } catch (const std::exception& e) {
-          throwJs(rt, e.what());
+          throwJs(rt, e, ErrorPhase::Load);
         }
         return wrapModel(rt, std::move(m), dispatcher);
       }));
@@ -1045,7 +1058,7 @@ void installLearnkit(jsi::Runtime& rt, JsDispatcher dispatcher) {
                            return makePromise(rt, [dispatcher, text, hash, rounds](jsi::Runtime&,
                                                                                    std::shared_ptr<Deferred> d) {
                              runInBackground<std::shared_ptr<Model>>(
-                                 dispatcher, std::move(d),
+                                 ErrorPhase::Load, dispatcher, std::move(d),
                                  [text, hash, rounds]() {
                                    auto m = loadModel(text->data(), text->size(), hash);
                                    rounds.apply(*m);
@@ -1073,7 +1086,7 @@ void installLearnkit(jsi::Runtime& rt, JsDispatcher dispatcher) {
                          m = loadModelFile(path, hash);
                          rounds.apply(*m);
                        } catch (const std::exception& e) {
-                         throwJs(rt, e.what());
+                         throwJs(rt, e, ErrorPhase::Load);
                        }
                        return wrapModel(rt, std::move(m), dispatcher);
                      }));
@@ -1092,7 +1105,7 @@ void installLearnkit(jsi::Runtime& rt, JsDispatcher dispatcher) {
                            return makePromise(rt, [dispatcher, path, hash, rounds](jsi::Runtime&,
                                                                                    std::shared_ptr<Deferred> d) {
                              runInBackground<std::shared_ptr<Model>>(
-                                 dispatcher, std::move(d),
+                                 ErrorPhase::Load, dispatcher, std::move(d),
                                  [path, hash, rounds]() {
                                    auto m = loadModelFile(*path, hash);
                                    rounds.apply(*m);
@@ -1116,7 +1129,7 @@ void installLearnkit(jsi::Runtime& rt, JsDispatcher dispatcher) {
         try {
           info = inspectModelFile(path);
         } catch (const std::exception& e) {
-          throwJs(rt, e.what());
+          throwJs(rt, e, ErrorPhase::Load);
         }
         return infoObject(rt, info);
       }));
@@ -1131,7 +1144,8 @@ void installLearnkit(jsi::Runtime& rt, JsDispatcher dispatcher) {
                            auto path = std::make_shared<std::string>(args[0].asString(rt).utf8(rt));
                            return makePromise(rt, [dispatcher, path](jsi::Runtime&, std::shared_ptr<Deferred> d) {
                              runInBackground<ModelInfo>(
-                                 dispatcher, std::move(d), [path]() { return inspectModelFile(*path); },
+                                 ErrorPhase::Load, dispatcher, std::move(d),
+                                 [path]() { return inspectModelFile(*path); },
                                  [](jsi::Runtime& rt, ModelInfo& info) { return infoObject(rt, info); });
                            });
                          });

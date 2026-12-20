@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Error codes.** Every error the library throws or rejects with is a `LearnkitError`: an
+  `Error` with the same prefixed message as before and a stable `code` to branch on
+  (`bad_input`, `value_error`, `no_method`, `bad_file`, `unsupported`, `hash_mismatch`,
+  `io`, `disposed`, `self_test_failed`, `not_ready`, `not_installed`, `internal`), set alike
+  by iOS, Android, the web build, the wrapper and the worklet functions. `instanceof
+  LearnkitError` holds for errors made in native code too. Messages may be reworded from
+  here on; the codes are API. `useModel`'s `error` is typed `LearnkitError`. The new
+  "Errors" page lists what each code means and what an app can do about it.
+- The TypeScript API, reviewed for 1.0 (the reference's new "Conventions" section states
+  the rules it follows). Added the three single-row forms that were missing:
+  `decisionFunctionOne`, `scoreSamplesOne`, `applyOne`. Renamed `workletKNeighbors` to
+  `workletKneighbors`, after the method as every other worklet function is; the old name
+  still works, is marked deprecated, and goes in 1.0. Nothing else changes name or shape.
+  A test now checks that the reference names every export and every model member.
 - The file format's spec, reviewed for 1.0: the header's rules that only the loader knew
   (a reader ignores unknown fields, the bounds on `output.targets`, what a sample may
   hold), what every step shares, and the rule for how the format may grow

@@ -144,7 +144,7 @@ if (!info.supported) {
 function ChurnScore({ row }: { row: Row }) {
   const update = useLatestModel(); // your code: { path, sha256 } of the newest downloaded file
   const { model, error } = useModelFromFile(update.path, { sha256: update.sha256 });
-  if (error) log(error.message); // e.g. a corrupted download; the previous model is still in use
+  if (error) log(error.code, error.message); // e.g. 'hash_mismatch'; the previous model is still in use
   return model ? <Text>{String(model.predictOne(row))}</Text> : null;
 }
 ```
@@ -169,12 +169,13 @@ After `dispose()`, `isDisposed` is `true` and every call throws `[react-native-l
 
 ## Errors
 
-Every error starts with `[react-native-learnkit]` and names the field at fault. Loading rejects (or throws, for `loadModel`) when:
+Every error starts with `[react-native-learnkit]`, names the field at fault, and has a `code` to branch on (in brackets below; see [Errors](errors.md)). Loading rejects (or throws, for `loadModel`) when:
 
-- a file can't be opened or read (`cannot open model file '…': No such file or directory`), or a URI names no file (`is a content: URI, not a file path`);
-- the text isn't JSON, or isn't a learnkit model file (`not a learnkit model file`);
-- the file's `schema_version` is newer than this runtime reads (`upgrade react-native-learnkit or export with an older learnkit-export`);
-- a step isn't supported by this version of the runtime (`step 1 (...) is not supported by this version of react-native-learnkit`);
-- a field is missing or inconsistent, for example a coefficient array of the wrong length. The message names the field and the step.
+- a file can't be opened or read (`cannot open model file '…': No such file or directory`) [`io`], or a URI names no file (`is a content: URI, not a file path`) [`bad_input`];
+- the text isn't JSON, or isn't a learnkit model file (`not a learnkit model file`) [`bad_file`];
+- the file's `schema_version` is newer than this runtime reads (`upgrade react-native-learnkit or export with an older learnkit-export`) [`unsupported`];
+- a step isn't supported by this version of the runtime (`step 1 (...) is not supported by this version of react-native-learnkit`) [`unsupported`];
+- the file's SHA-256 isn't the `sha256` you passed [`hash_mismatch`];
+- a field is missing or inconsistent, for example a coefficient array of the wrong length [`bad_file`]. The message names the field and the step.
 
 A file written by learnkit-export doesn't hit the last case unless it was edited or truncated. Errors from a file's contents start with `model file '<path>':`.

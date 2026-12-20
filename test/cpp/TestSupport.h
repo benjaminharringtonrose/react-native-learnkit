@@ -84,6 +84,20 @@ inline void throwsWith(const std::function<void()>& fn, const std::string& needl
   check(false, name + ": did not throw");
 }
 
+// Expects `fn` to throw an error whose stable code (errorCode(), Errors.h)
+// in `phase` is `code`.
+inline void throwsCode(const std::function<void()>& fn, ErrorPhase phase, const std::string& code,
+                       const std::string& name) {
+  try {
+    fn();
+  } catch (const std::exception& e) {
+    const std::string got = errorCode(e, phase);
+    check(got == code, name + ": code '" + got + "', not '" + code + "' (" + e.what() + ")");
+    return;
+  }
+  check(false, name + ": did not throw");
+}
+
 // A valid document with one part swapped out, for the error tests.
 inline std::string doc(const std::string& header = "\"format\": \"learnkit\", \"schema_version\": 1",
                 const std::string& features = "[{\"name\": \"x\", \"type\": \"number\"}]",

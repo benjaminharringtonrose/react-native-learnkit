@@ -683,6 +683,8 @@ void testCategories() {
              "row 1: 'plan' has a category that step 0 (OneHotEncoder) didn't see in fitting, and its handle_unknown "
              "is 'error'",
              "handle_unknown='error' names row, column and step");
+  throwsCode([&] { runRows(*strict, Method::Transform, {strict->categoryValue("free"), kUnknownString}); },
+             ErrorPhase::Call, "value_error", "code: a value scikit-learn refuses keeps its code with the row added");
   throwsWith([&] { runRows(*strict, Method::Transform, {nan}); },
              "row 0: 'plan' is missing (null or NaN), which step 0 (OneHotEncoder) didn't see in fitting",
              "a missing value the encoder didn't see");

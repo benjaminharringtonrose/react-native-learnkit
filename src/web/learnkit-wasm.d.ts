@@ -6,6 +6,7 @@ export interface LearnkitWasm {
   _malloc(bytes: number): number;
   _free(pointer: number): void;
   _lk_error(): number;
+  _lk_error_code(): number;
   _lk_version(): number;
   _lk_schema_version(): number;
   _lk_supported_steps(): number;

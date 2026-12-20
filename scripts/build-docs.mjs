@@ -55,6 +55,7 @@ const ORDER = [
   'async-and-threads',
   'worklets',
   'checking-parity',
+  'errors',
   'migrating-from-forest',
   'api-reference',
   'supported-models',

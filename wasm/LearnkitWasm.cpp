@@ -39,6 +39,16 @@ using namespace learnkit;
 constexpr const char* kVersion = LEARNKIT_VERSION;
 
 std::string g_error;
+const char* g_code = "internal";  // the stable code of g_error (docs/errors.md)
+
+void setError(const std::string& message, const char* code) {
+  g_error = message;
+  g_code = code;
+}
+
+void setError(const std::exception& e, ErrorPhase phase) {
+  setError(e.what(), errorCode(e, phase));
+}
 std::string g_text;  // the last string handed out
 std::vector<double> g_packed;  // a ragged method's rows from the last lk_run
 std::map<int, std::shared_ptr<Model>> g_models;
@@ -228,6 +238,9 @@ extern "C" {
 
 EMSCRIPTEN_KEEPALIVE const char* lk_error() { return g_error.c_str(); }
 
+// The last error's code ("bad_file", "value_error", ...).
+EMSCRIPTEN_KEEPALIVE const char* lk_error_code() { return g_code; }
+
 EMSCRIPTEN_KEEPALIVE const char* lk_version() { return kVersion; }
 
 EMSCRIPTEN_KEEPALIVE int lk_schema_version() { return kSchemaVersion; }
@@ -245,7 +258,7 @@ EMSCRIPTEN_KEEPALIVE int lk_load(const char* data, size_t size, const char* sha2
     g_models[handle] = std::move(m);
     return handle;
   } catch (const std::exception& e) {
-    g_error = e.what();
+    setError(e, ErrorPhase::Load);
     return 0;
   }
 }
@@ -256,7 +269,7 @@ EMSCRIPTEN_KEEPALIVE void lk_free(int handle) { g_models.erase(handle); }
 EMSCRIPTEN_KEEPALIVE const char* lk_info(int handle) {
   const Model* m = model(handle);
   if (!m) {
-    g_error = "model has been disposed";
+    setError("model has been disposed", "disposed");
     return nullptr;
   }
   return give(info(*m));
@@ -267,18 +280,18 @@ EMSCRIPTEN_KEEPALIVE const char* lk_info(int handle) {
 EMSCRIPTEN_KEEPALIVE int lk_width(int handle, int method) {
   const Model* m = model(handle);
   if (!m) {
-    g_error = "model has been disposed";
+    setError("model has been disposed", "disposed");
     return -1;
   }
   if (method < 0 || method >= static_cast<int>(sizeof kMethods / sizeof kMethods[0])) {
-    g_error = "no such method";
+    setError("no such method", "no_method");
     return -1;
   }
   const Method which = kMethods[method];
   if (!supports(*m, which)) {
     std::string list;
     for (const auto& name : m->methods) list += (list.empty() ? "" : ", ") + name;
-    g_error = std::string("this model has no ") + methodName(which) + " (it supports: " + list + ")";
+    setError(std::string("this model has no ") + methodName(which) + " (it supports: " + list + ")", "no_method");
     return -1;
   }
   return static_cast<int>(outputWidth(*m, which));
@@ -373,7 +386,7 @@ EMSCRIPTEN_KEEPALIVE int lk_run(int handle, int method, double* X, size_t rows, 
     }
     return 1;
   } catch (const std::exception& e) {
-    g_error = e.what();
+    setError(e, ErrorPhase::Call);
     return 0;
   }
 }
@@ -411,7 +424,7 @@ EMSCRIPTEN_KEEPALIVE int lk_score(int handle, double* X, size_t rows, const char
     *out = score(*m, X, rows, y, weights, &rowStrings);
     return 1;
   } catch (const std::exception& e) {
-    g_error = e.what();
+    setError(e, ErrorPhase::Call);
     return 0;
   }
 }
@@ -421,13 +434,13 @@ EMSCRIPTEN_KEEPALIVE int lk_score(int handle, double* X, size_t rows, const char
 EMSCRIPTEN_KEEPALIVE int lk_score_takes(int handle) {
   const Model* m = model(handle);
   if (!m) {
-    g_error = "model has been disposed";
+    setError("model has been disposed", "disposed");
     return -1;
   }
   if (m->score == ScoreKind::None) {
     std::string list;
     for (const auto& name : m->methods) list += (list.empty() ? "" : ", ") + name;
-    g_error = "this model has no score (it supports: " + list + ")";
+    setError("this model has no score (it supports: " + list + ")", "no_method");
     return -1;
   }
   return (scoreTakesTargets(*m) ? 1 : 0) | (scoreTakesWeights(*m) ? 2 : 0);
@@ -440,13 +453,13 @@ EMSCRIPTEN_KEEPALIVE const char* lk_result_strings() { return g_text.c_str(); }
 EMSCRIPTEN_KEEPALIVE const char* lk_self_test(int handle) {
   const Model* m = model(handle);
   if (!m) {
-    g_error = "model has been disposed";
+    setError("model has been disposed", "disposed");
     return nullptr;
   }
   try {
     return give(selfTestJson(*m, selfTest(*m)));
   } catch (const std::exception& e) {
-    g_error = e.what();
+    setError(e, ErrorPhase::Call);
     return nullptr;
   }
 }
@@ -455,7 +468,7 @@ EMSCRIPTEN_KEEPALIVE const char* lk_inspect(const char* data, size_t size) {
   try {
     return give(infoJson(inspectModel(data, size)));
   } catch (const std::exception& e) {
-    g_error = e.what();
+    setError(e, ErrorPhase::Load);
     return nullptr;
   }
 }

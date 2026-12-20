@@ -21,11 +21,12 @@ LightGBM); its patterns for layouts, parity testing and threading apply here.
 
 | Path | What |
 |---|---|
-| `src/` | TS API: `index.ts` (exports), `load.ts` (lazy install, `loadModel*`), `useModel.ts` (React hook), `LearnkitModel.ts` (wrapper class), `worklet.ts` (output shaping and the `worklet*` functions), `types.ts` (public + native types), `NativeLearnkit.ts` (codegen spec, one method `install()`) |
+| `src/` | TS API: `index.ts` (exports), `errors.ts` (`LearnkitError`, the codes), `load.ts` (lazy install, `loadModel*`), `useModel.ts` (React hook), `LearnkitModel.ts` (wrapper class), `worklet.ts` (output shaping and the `worklet*` functions), `types.ts` (public + native types), `NativeLearnkit.ts` (codegen spec, one method `install()`) |
 | `cpp/JsonValue.*` | JSON DOM parser; reads numbers itself (Clinger's fast path, then Eisel–Lemire with the table in `cpp/Pow5Table.h`, written by `scripts/generate_pow5_table.py`), bit for bit as `strtod`, which falls back for the rest. Android's `strtod` made it most of a large model's load time. Also `parseUbjson()` for XGBoost's `.ubj` files |
 | `cpp/Model.*` | `learnkit::Model`: reads and validates a `.lk.json` file (or an XGBoost/LightGBM model file, turned into one by `xgboostDocument`/`lightgbmDocument` in `Boosters.cpp`; `libraryFormat()` tells them apart), builds the pipeline, parses the sample; the step registry (`stepKinds()`); `loadModelFile()` and the path/URI rules (`modelFilePath()`) |
 | `cpp/Steps.*` | Step interfaces (`StepInput`, `Transformer`, `Estimator`, `StringTable`, `ValueError`), scalers, `SimpleImputer`, linear models; `Steps.h` declares every factory. A transformer with scikit-learn's `inverse_transform` overrides `hasInverse()`, `inverseInput()` and `inverseTransform()`; `inverseRow()` in `Inference.cpp` runs them last step first |
 | `cpp/Params.h` | Shared readers for step parameters |
+| `cpp/Errors.h` | The core's error kinds and `errorCode()`: the stable code each reaches JS with (header only) |
 | `cpp/Trees.cpp` | Tree estimators: flat per-estimator node arrays in sklearn's node numbering, numeric and categorical splits; gradient boosting's staged methods (`isStaged()` in `Steps.h`: stages × the method's width per row) |
 | `cpp/Encoders.cpp` | `OneHotEncoder`, `OrdinalEncoder`, `ColumnTransformer` and `FeatureUnion` (nested step chains, branch weights), `DictVectorizer` (its keys are the model's optional features: `Feature::optional`, `absentValue()` in `Model.h`) |
 | `cpp/NaiveBayes.cpp` | `GaussianNB` and the discrete naive Bayes models |
@@ -169,6 +170,14 @@ cmake -S test/fuzz -B build/fuzz && cmake --build build/fuzz -j && ASAN_OPTIONS=
   run: the fuzzer runs every method on every model it loads.
 - **Errors:** C++ throws `std::runtime_error`; the JSI layer prefixes messages
   with `[react-native-learnkit] `. Keep that prefix in user-facing TS errors.
+  Every error carries a stable `code` (`LearnkitErrorCode`, `src/errors.ts`;
+  `docs/errors.md` lists them): the core's kinds are the subclasses in
+  `cpp/Errors.h` (`ValueError`, `UnsupportedError`, `HashError`, `FileError`,
+  `ArgumentError`), anything else is `bad_file` while loading and `bad_input`
+  during a call (`errorCode()`). Add context to a message with
+  `rethrowWith()`, which keeps the kind. JSI's `throwJs()`, wasm's
+  `setError()`, the web's `fail()` and `lkError()` in `worklet.ts` take the
+  code; TS throws `LearnkitError`. Codes only grow.
   Messages name the field, feature or step at fault. A bad input value
   throws `ValueError` from the step (naming column and step); the runtime
   adds the row.

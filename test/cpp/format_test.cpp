@@ -494,6 +494,30 @@ void testIntegrity() {
   check(loadModelFile(path, hash) != nullptr, "loadModelFile checks the hash");
   throwsWith([&] { loadModelFile(path, std::string(64, '0')); }, "model file '" + path + "': the file's SHA-256 is",
              "loadModelFile names the file");
+
+  // Error codes: what an app branches on, whatever the message says.
+  const ErrorPhase L = ErrorPhase::Load, C = ErrorPhase::Call;
+  throwsCode([&] { loadModel(changed.data(), changed.size(), hash); }, L, "hash_mismatch", "code: a changed file");
+  throwsCode([&] { loadModelFile(path, std::string(64, '0')); }, L, "hash_mismatch", "code: kept with the path added");
+  throwsCode([&] { loadModel(text.data(), text.size(), "abc"); }, L, "bad_input", "code: a malformed hash");
+  throwsCode([&] { loadModelFile(path + ".missing"); }, L, "io", "code: a file that isn't there");
+  throwsCode([&] { load("{\"format\": "); }, L, "bad_file", "code: cut-short JSON");
+  throwsCode(
+      [&] { load(doc(kHeader, "[{\"name\": \"x\", \"type\": \"number\"}]", "[{\"type\": \"LinearRegression\"}]")); }, L,
+      "bad_file", "code: a missing field");
+  throwsCode([&] { load(doc(kHeader, "[{\"name\": \"x\", \"type\": \"number\"}]", "[{\"type\": \"FutureStep\"}]")); },
+             L, "unsupported", "code: a step this runtime doesn't know");
+  throwsCode([&] { load(doc("\"format\": \"learnkit\", \"schema_version\": 99")); }, L, "unsupported",
+             "code: a newer schema_version");
+  throwsCode([&] { load(doc(kHeader, "[{\"name\": \"x\", \"type\": \"image\"}]")); }, L, "unsupported",
+             "code: a feature type this runtime doesn't know");
+  {
+    auto m = load(text);
+    throwsCode([&] { keepIterations(*m, 0, 1); }, L, "bad_input", "code: iterationRange on a model without rounds");
+  }
+  check(std::string(errorCode(std::bad_alloc(), C)) == "internal" &&
+            std::string(errorCode(std::runtime_error("x"), C)) == "bad_input",
+        "codes: anything else during a call is its input; out of memory is internal");
   std::filesystem::remove(path);
 
   // metadata: kept as JSON, numbers exact, strings escaped.

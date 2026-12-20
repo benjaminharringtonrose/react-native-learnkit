@@ -1,3 +1,4 @@
+import type { LearnkitErrorCode } from './errors';
 import type {
   ClassLabel,
   DecisionValues,
@@ -23,6 +24,18 @@ import type {
 // directive and none may use anything outside this file at run time.
 // LearnkitModel shapes its outputs with the same functions, so a worklet
 // gets the same values as the JS thread.
+
+/**
+ * An error as the native side makes them: an `Error` with the library's
+ * prefix and a `code` (`LearnkitErrorCode`). The `LearnkitError` class isn't
+ * in a worklet runtime; `instanceof LearnkitError` accepts these.
+ */
+export function lkError(code: LearnkitErrorCode, message: string): Error {
+  'worklet';
+  const error = new Error('[react-native-learnkit] ' + message) as Error & { code: LearnkitErrorCode };
+  error.code = code;
+  return error;
+}
 
 /**
  * @internal `out[start..end)` as a JavaScript array. A loop, not
@@ -131,16 +144,18 @@ export function inverseInput(
   'worklet';
   const methods = model.methods;
   if (methods.indexOf('inverse_transform') < 0) {
-    throw new Error(
-      `[react-native-learnkit] this model has no inverse_transform (it supports: ${methods.join(', ')})`,
+    throw lkError(
+      'no_method',
+      `this model has no inverse_transform (it supports: ${methods.join(', ')})`,
     );
   }
   const width = (model.featureNamesOut ?? []).length;
   if (input instanceof Float64Array) {
     for (let j = 0; j < types.length; j++) {
       if (types[j] !== 'number') {
-        throw new Error(
-          `[react-native-learnkit] this model has category features ('${names[j]}'), which a Float64Array ` +
+        throw lkError(
+      'bad_input',
+          `this model has category features ('${names[j]}'), which a Float64Array ` +
             "can't hold; pass an array of rows",
         );
       }
@@ -148,15 +163,16 @@ export function inverseInput(
     return input;
   }
   if (!Array.isArray(input)) {
-    throw new Error('[react-native-learnkit] inverseTransform takes an array of rows or a Float64Array');
+    throw lkError('bad_input', 'inverseTransform takes an array of rows or a Float64Array');
   }
   const rows = input.length;
   const X = new Float64Array(rows * width);
   for (let r = 0; r < rows; r++) {
     const row = input[r];
     if (!Array.isArray(row) || row.length !== width) {
-      throw new Error(
-        `[react-native-learnkit] row ${r} must be an array of ${width} numbers (transform's output columns)`,
+      throw lkError(
+      'bad_input',
+        `row ${r} must be an array of ${width} numbers (transform's output columns)`,
       );
     }
     for (let j = 0; j < width; j++) {
@@ -166,7 +182,7 @@ export function inverseInput(
       } else if (typeof v === 'number') {
         X[r * width + j] = v;
       } else {
-        throw new Error(`[react-native-learnkit] row ${r}, column ${j} must be a number or null`);
+        throw lkError('bad_input', `row ${r}, column ${j} must be a number or null`);
       }
     }
   }
@@ -318,7 +334,7 @@ export function neighborsOf(out: Float64Array, rows: number): KNeighbors {
 export function checkPredictOptions(options: PredictOptions | undefined): void {
   'worklet';
   if (options && options.returnStd && options.returnCov) {
-    throw new Error('[react-native-learnkit] predict: at most one of returnStd and returnCov can be requested');
+    throw lkError('bad_input', 'predict: at most one of returnStd and returnCov can be requested');
   }
 }
 
@@ -387,7 +403,7 @@ export function scoreTargets(model: WorkletModel, y: ScoreTargets | undefined | 
   if (y === undefined || y === null) return undefined;
   if (y instanceof Float64Array) return y;
   if (!Array.isArray(y)) {
-    throw new Error('[react-native-learnkit] score takes y as an array (a label or value per row) or a Float64Array');
+    throw lkError('bad_input', 'score takes y as an array (a label or value per row) or a Float64Array');
   }
   const targets = model.targets ?? 1;
   const classifier = model.task === 'classification';
@@ -399,7 +415,7 @@ export function scoreTargets(model: WorkletModel, y: ScoreTargets | undefined | 
     const row = y[r];
     const isArray = Array.isArray(row);
     if (isArray ? (row as ReadonlyArray<ClassLabel>).length !== targets : targets > 1) {
-      throw new Error(`[react-native-learnkit] y[${r}] must be an array of ${targets} values, one per output`);
+      throw lkError('bad_input', `y[${r}] must be an array of ${targets} values, one per output`);
     }
     for (let k = 0; k < targets; k++) {
       const v = isArray ? (row as ReadonlyArray<ClassLabel>)[k] : (row as ClassLabel);
@@ -409,7 +425,7 @@ export function scoreTargets(model: WorkletModel, y: ScoreTargets | undefined | 
       } else if (typeof v === 'number') {
         out[r * targets + k] = v;
       } else {
-        throw new Error(`[react-native-learnkit] y[${r}] must hold numbers`);
+        throw lkError('bad_input', `y[${r}] must hold numbers`);
       }
     }
   }
@@ -423,11 +439,11 @@ export function scoreWeights(options: ScoreOptions | undefined): Float64Array | 
   if (w === undefined || w === null) return undefined;
   if (w instanceof Float64Array) return w;
   if (!Array.isArray(w)) {
-    throw new Error('[react-native-learnkit] sampleWeight must be an array of numbers or a Float64Array');
+    throw lkError('bad_input', 'sampleWeight must be an array of numbers or a Float64Array');
   }
   const out = new Float64Array(w.length);
   for (let i = 0; i < w.length; i++) {
-    if (typeof w[i] !== 'number') throw new Error(`[react-native-learnkit] sampleWeight[${i}] must be a number`);
+    if (typeof w[i] !== 'number') throw lkError('bad_input', `sampleWeight[${i}] must be a number`);
     out[i] = w[i] as number;
   }
   return out;
@@ -563,10 +579,19 @@ export function workletStagedDecisionFunction(model: WorkletModel, input: Rows):
 }
 
 /** `kneighbors` inside a worklet, shaped as `LearnkitModel.kneighbors`. */
-export function workletKNeighbors(model: WorkletModel, input: Rows): KNeighbors {
+export function workletKneighbors(model: WorkletModel, input: Rows): KNeighbors {
   'worklet';
   const rows = input instanceof Float64Array ? input.length / model.numFeatures : input.length;
   return neighborsOf(model.kneighbors(input), rows);
+}
+
+/**
+ * @deprecated Renamed `workletKneighbors`, after the method (`kneighbors`),
+ * as every other worklet function is named. Removed in 1.0.
+ */
+export function workletKNeighbors(model: WorkletModel, input: Rows): KNeighbors {
+  'worklet';
+  return workletKneighbors(model, input);
 }
 
 /** `scoreSamples` inside a worklet: one score per row. */

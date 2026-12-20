@@ -4,7 +4,7 @@
 // copy functions), so each must stand alone: no imports, no outer names, and
 // nothing a compiler would turn into a call to a helper (no async/await,
 // classes, spread, destructuring or for...of). Errors are thrown as the core
-// gives them, without the "[react-native-learnkit] " prefix.
+// gives them, without the "[react-native-learnkit] " prefix, with its code.
 import type { LearnkitWasm } from './learnkit-wasm';
 
 /** Loads a model; returns its handle and its properties as JSON text. */
@@ -26,7 +26,11 @@ export function coreLoad(
     lk._free(pData);
     lk._free(pHash);
   }
-  if (!handle) throw new Error(lk.UTF8ToString(lk._lk_error()));
+  if (!handle) {
+    var e = new Error(lk.UTF8ToString(lk._lk_error())) as Error & { code: string };
+    e.code = lk.UTF8ToString(lk._lk_error_code());
+    throw e;
+  }
   return { handle: handle, info: lk.UTF8ToString(lk._lk_info(handle)) };
 }
 
@@ -44,7 +48,11 @@ export function coreRun(
   strings: string[],
 ): { out: Float64Array; strings: string } {
   var width = lk._lk_width(handle, method);
-  if (width < 0) throw new Error(lk.UTF8ToString(lk._lk_error()));
+  if (width < 0) {
+    var e = new Error(lk.UTF8ToString(lk._lk_error())) as Error & { code: string };
+    e.code = lk.UTF8ToString(lk._lk_error_code());
+    throw e;
+  }
   var encoder = new TextEncoder();
   var encoded: Uint8Array[] = [];
   var total = 0;
@@ -70,7 +78,9 @@ export function coreRun(
       at += b.length;
     }
     if (!lk._lk_run(handle, method, pX, rows, pText, pLengths, encoded.length, pOut)) {
-      throw new Error(lk.UTF8ToString(lk._lk_error()));
+      var e = new Error(lk.UTF8ToString(lk._lk_error())) as Error & { code: string };
+      e.code = lk.UTF8ToString(lk._lk_error_code());
+      throw e;
     }
     if (ragged) {
       var packed = lk._lk_packed() / 8;
@@ -125,7 +135,9 @@ export function coreScore(
       at += b.length;
     }
     if (!lk._lk_score(handle, pX, rows, pText, pLengths, encoded.length, pY, pW, pOut)) {
-      throw new Error(lk.UTF8ToString(lk._lk_error()));
+      var e = new Error(lk.UTF8ToString(lk._lk_error())) as Error & { code: string };
+      e.code = lk.UTF8ToString(lk._lk_error_code());
+      throw e;
     }
     return lk.HEAPF64[pOut / 8] as number;
   } finally {
@@ -141,7 +153,11 @@ export function coreScore(
 /** The self-test's result as JSON text. */
 export function coreSelfTest(lk: LearnkitWasm, handle: number): string {
   var p = lk._lk_self_test(handle);
-  if (!p) throw new Error(lk.UTF8ToString(lk._lk_error()));
+  if (!p) {
+    var e = new Error(lk.UTF8ToString(lk._lk_error())) as Error & { code: string };
+    e.code = lk.UTF8ToString(lk._lk_error_code());
+    throw e;
+  }
   return lk.UTF8ToString(p);
 }
 

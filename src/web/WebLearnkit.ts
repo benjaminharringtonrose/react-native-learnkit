@@ -9,6 +9,7 @@
 // (worker.ts) for async ones, each when first needed: an app that only uses
 // loadModelAsync (or the hooks) and the *Async methods never parses or
 // computes on the page. The model's bytes are kept for that.
+import { LearnkitError, type LearnkitErrorCode } from '../errors';
 import { coreInstantiate, coreLoad, coreRun, coreScore, coreSelfTest } from './core';
 import createLearnkitWasm, { type LearnkitWasm } from './learnkit-wasm';
 import binary from './learnkit-wasm-binary';
@@ -23,7 +24,6 @@ import type {
   SelfTestResult,
 } from '../types';
 
-const PREFIX = '[react-native-learnkit] ';
 
 let wasm: LearnkitWasm | undefined;
 let compiled: WebAssembly.Module | undefined;
@@ -57,14 +57,16 @@ function workerClient(): Promise<WorkerClient | undefined> {
   return worker;
 }
 
-function fail(message: string): never {
-  throw new Error(PREFIX + message);
+// Most errors made here are about an argument, as in LearnkitJsi.cpp.
+function fail(message: string, code: LearnkitErrorCode = 'bad_input'): never {
+  throw new LearnkitError(code, message);
 }
 
-// A core error (thrown without the prefix) with the prefix.
+// A core error (thrown without the prefix) with the prefix, and its code.
 function prefixed(e: unknown): Error {
   const message = e instanceof Error ? e.message : String(e);
-  return new Error(message.startsWith(PREFIX) ? message : PREFIX + message);
+  const code = (e as { code?: LearnkitErrorCode } | null)?.code ?? 'internal';
+  return new LearnkitError(code, message);
 }
 
 function module(): LearnkitWasm {
@@ -72,6 +74,7 @@ function module(): LearnkitWasm {
     void webReady();
     fail(
       'the WebAssembly runtime is still loading: await ready() before a sync call, or use loadModelAsync or useModel',
+      'not_ready',
     );
   }
   return wasm;
@@ -553,7 +556,7 @@ class WebModel {
   ): Input & { y: Float64Array | null; weights: Float64Array | null } {
     this.live();
     if (!this.info.methods.includes('score')) {
-      fail(`this model has no score (it supports: ${this.info.methods.join(', ')})`);
+      fail(`this model has no score (it supports: ${this.info.methods.join(', ')})`, 'no_method');
     }
     if (input === undefined) fail('score requires an input');
     const call = readInput(this.info, input, 'predict');
@@ -602,7 +605,7 @@ class WebModel {
   }
 
   private live(): void {
-    if (this.disposed) fail('model has been disposed');
+    if (this.disposed) fail('model has been disposed', 'disposed');
   }
 
   // The model on the page, loaded on first use (one loaded by
@@ -637,6 +640,7 @@ class WebModel {
     if (!this.info.methods.includes(SKLEARN_NAMES[METHODS.indexOf(method)] as Info['methods'][number])) {
       fail(
         `this model has no ${SKLEARN_NAMES[METHODS.indexOf(method)]} (it supports: ${this.info.methods.join(', ')})`,
+        'no_method',
       );
     }
     if (input === undefined) fail(`${method} requires an input`);
@@ -724,6 +728,7 @@ function loadOnPage(a: LoadArgs): NativeLearnkitModel {
 function noFiles(name: string): never {
   fail(
     `${name}() reads a file, and the web has none: fetch the model and pass its text or bytes to loadModel or loadModelAsync`,
+    'no_method',
   );
 }
 

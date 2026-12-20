@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <stdexcept>
 
+#include "Errors.h"
+
 namespace learnkit {
 
 namespace {
@@ -92,12 +94,12 @@ void checkSha256(const char* data, size_t size, const std::string& expected) {
   if (expected.empty()) return;
   bool hex = expected.size() == 64;
   for (char c : expected) hex = hex && hexValue(c) >= 0;
-  if (!hex) throw std::runtime_error("the expected SHA-256 must be 64 hex digits, not '" + expected + "'");
+  if (!hex) throw ArgumentError("the expected SHA-256 must be 64 hex digits, not '" + expected + "'");
   const std::string actual = sha256Hex(data, size);
   for (size_t i = 0; i < 64; ++i) {
     if (hexValue(actual[i]) != hexValue(expected[i])) {
-      throw std::runtime_error("the file's SHA-256 is " + actual + ", not the expected " + expected +
-                               ": it isn't the file the app expects (changed, corrupted or cut short)");
+      throw HashError("the file's SHA-256 is " + actual + ", not the expected " + expected +
+                      ": it isn't the file the app expects (changed, corrupted or cut short)");
     }
   }
 }

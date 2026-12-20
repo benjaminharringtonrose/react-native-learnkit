@@ -304,7 +304,7 @@ Transform xgboostTransform(const std::string& objective) {
       objective == "rank:pairwise" || objective == "rank:ndcg" || objective == "rank:map") {
     return Transform::Identity;  // ranking scores, margins, and the classes-only classifiers' margins
   }
-  fail("XGBoost objective '" + objective + "' isn't supported");
+  throw UnsupportedError("XGBoost objective '" + objective + "' isn't supported");
 }
 
 // Lowers one tree; returns whether its leaves hold a value per output
@@ -493,7 +493,7 @@ Ensemble loadXGBoost(const Value& doc, const std::string& path) {
   } else if (gbName.string() == "gblinear") {
     return loadXGBoostLinear(m, at(gb, "model", gp), gp + ".model", numClass, numTarget, lmp, lp);
   } else {
-    fail("XGBoost booster '" + gbName.string() + "' isn't supported (gbtree, dart and gblinear are)");
+    throw UnsupportedError("XGBoost booster '" + gbName.string() + "' isn't supported (gbtree, dart and gblinear are)");
   }
 
   const Value& trees = at(*model, "trees", mp);
@@ -745,7 +745,7 @@ void applyLightGBMObjective(Ensemble& m, const std::string& line) {
              o == "mape" || o == "lambdarank" || o == "rank_xendcg") {
     m.transform = Transform::Identity;
   } else {
-    fail("LightGBM objective '" + o + "' isn't supported");
+    throw UnsupportedError("LightGBM objective '" + o + "' isn't supported");
   }
 }
 

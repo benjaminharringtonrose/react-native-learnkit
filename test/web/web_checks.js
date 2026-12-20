@@ -17,20 +17,52 @@ async function runChecks(api, files, cold) {
     checks++;
     if (!ok) failures.push(msg);
   }
-  function throws(fn, pattern, msg) {
+  var LearnkitErrorClass = api.LearnkitError;
+  // The code an error with this message must carry (docs/errors.md), or
+  // undefined where the message alone doesn't settle it: then any of the three
+  // kinds a wrong call or a wrong file gives.
+  function expectedCode(message) {
+    if (/model has been disposed/.test(message)) return 'disposed';
+    if (/this model has no |is not available in a worklet|and the web has none/.test(message)) return 'no_method';
+    if (/the file's SHA-256 is/.test(message)) return 'hash_mismatch';
+    if (/cannot (open|read) model file/.test(message)) return 'io';
+    if (/is not supported by this version|but this runtime reads up to|has unknown method/.test(message)) return 'unsupported';
+    if (/still loading/.test(message)) return 'not_ready';
+    if (/failed selfTest/.test(message)) return 'self_test_failed';
+    if (/didn't see in fitting/.test(message)) return 'value_error';
+    return undefined;
+  }
+  // '' when `e` is an error as the library promises them, or what is wrong.
+  function codeProblem(e, code) {
+    var message = String(e && e.message);
+    if (message.indexOf('[react-native-learnkit] ') !== 0) return '';  // not the library's (a TypeError from the engine)
+    var want = code || expectedCode(message);
+    if (typeof e.code !== 'string') return ' (the error has no code)';
+    if (want ? e.code !== want : ['bad_input', 'bad_file', 'value_error'].indexOf(e.code) < 0) {
+      return ' (code ' + e.code + ', expected ' + (want || 'bad_input, bad_file or value_error') + ')';
+    }
+    if (LearnkitErrorClass && !(e instanceof LearnkitErrorClass)) return ' (not instanceof LearnkitError)';
+    return '';
+  }
+
+  function throws(fn, pattern, msg, code) {
     try {
       fn();
       check(false, msg + ' (did not throw)');
     } catch (e) {
       check(pattern.test(String(e && e.message)), msg + ' (message was: ' + (e && e.message) + ')');
+      var problem = codeProblem(e, code);
+      if (problem) check(false, msg + problem);
     }
   }
-  async function rejects(promise, pattern, msg) {
+  async function rejects(promise, pattern, msg, code) {
     try {
       await promise;
       check(false, msg + ' (did not reject)');
     } catch (e) {
       check(pattern.test(String(e && e.message)), msg + ' (message was: ' + (e && e.message) + ')');
+      var problem = codeProblem(e, code);
+      if (problem) check(false, msg + problem);
     }
   }
   // Element by element, arrays within (a row of several targets) too.
@@ -631,6 +663,24 @@ async function runChecks(api, files, cold) {
     'loadModelFromFile on the web',
   );
   await rejects(api.loadModelAsync('{"format": "nope"}'), /^\[react-native-learnkit\] /, 'a bad model rejects');
+  // Error codes (throws() and rejects() check every error's): the ones a
+  // message doesn't settle, from the page and from the worker, and the class.
+  var E = api.LearnkitError;
+  var linearText = files.text('fixtures/linear_regression.lk.json');
+  throws(function () { api.loadModel('{"format": '); }, /^\[react-native-learnkit\] /, 'code: a cut-short file', 'bad_file');
+  throws(
+    function () { api.loadModel(linearText.replace('"LinearRegression"', '"StepFromTheFuture"')); },
+    /is not supported by this version/, 'code: an unknown step', 'unsupported');
+  await rejects(api.loadModelAsync('{"format": '), /^\[react-native-learnkit\] /, 'code: a bad file in the worker', 'bad_file');
+  await rejects(
+    api.loadModelAsync(linearText.replace('"LinearRegression"', '"StepFromTheFuture"')),
+    /is not supported by this version/, 'code: an unknown step in the worker', 'unsupported');
+  await rejects(api.loadModelAsync(linearText, { sha256: '0'.repeat(64) }), /the file's SHA-256 is/,
+    'code: another hash in the worker', 'hash_mismatch');
+  var made = new E('io', 'gone');
+  check(made instanceof E && made instanceof Error && made.code === 'io' && made.message === '[react-native-learnkit] gone' &&
+        !(new Error('[react-native-learnkit] x') instanceof E) && !(null instanceof E),
+    'LearnkitError: an Error with the prefix and a code');
   var loaded = await api.loadModelAsync(files.text('fixtures/linear_regression.lk.json'));
   check(loaded.selfTest().passed, 'loadModelAsync');
   throws(

@@ -1,5 +1,7 @@
 import { learnkit } from './load';
 
+export { LearnkitError } from './errors';
+export type { LearnkitErrorCode } from './errors';
 export { LearnkitModel } from './LearnkitModel';
 export {
   inspectModelFile,
@@ -16,6 +18,7 @@ export {
   workletDecisionFunction,
   workletDecisionPath,
   workletInverseTransform,
+  workletKneighbors,
   workletKNeighbors,
   workletMahalanobis,
   workletScore,
